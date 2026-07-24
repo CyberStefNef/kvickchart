@@ -13,7 +13,8 @@ artifact and is not published to crates.io.
 
 Pull request titles follow Conventional Commits. Release Please collects the
 squash-merged titles on `main` and maintains one release pull request. During
-the alpha phase, linked versions use the `0.0.x-alpha.n` form.
+the alpha phase, linked versions start at `0.1.0-alpha.0` and increment the
+prerelease number.
 
 Merging the release pull request creates the component tags and GitHub
 prereleases. The publish job then:
