@@ -7,7 +7,7 @@ Most applications should install `@kvickchart/react` instead. Renderer or
 framework integrations can use this package directly:
 
 ```bash
-npm install @kvickchart/core @kvickchart/wasm-renderer
+npm install @kvickchart/core@alpha @kvickchart/wasm-renderer@alpha
 ```
 
 ```ts

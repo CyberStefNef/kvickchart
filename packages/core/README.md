@@ -10,7 +10,7 @@ Use this package directly when building another framework adapter or integrating
 the state model without React.
 
 ```bash
-npm install @kvickchart/core
+npm install @kvickchart/core@alpha
 ```
 
 ```ts

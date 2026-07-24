@@ -36,8 +36,12 @@ requests read/write access. This lets checks run on Release Please pull
 requests. Without it, Release Please falls back to `GITHUB_TOKEN`; GitHub does
 not trigger additional workflows for pull requests created by that token.
 
-Store a granular npm access token as the `NPM_TOKEN` secret in the protected
-`npm` GitHub environment before merging the first release pull request. The
-token needs permission to create and publish the three public packages in the
-`@kvickchart` scope. The Actions workflow performs the first and subsequent
-publishes in dependency order.
+The first release needs a short-lived granular npm access token because npm
+only allows trusted publishing to be configured after a package exists. Store
+it as the `NPM_TOKEN` secret in the protected `npm` GitHub environment. The
+token needs read/write access to the `@kvickchart` scope and permission to
+bypass 2FA so the workflow can create the three public packages.
+
+After the first release, configure `release.yml` as the GitHub Actions trusted
+publisher for all three packages, grant it `npm publish` access, switch the
+publish job to OIDC, and remove `NPM_TOKEN`.

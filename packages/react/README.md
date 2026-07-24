@@ -5,7 +5,7 @@ The React entry point for
 engine backed by a worker-owned Rust/WebAssembly renderer.
 
 ```bash
-npm install @kvickchart/react
+npm install @kvickchart/react@alpha
 ```
 
 ```tsx

@@ -23,14 +23,14 @@ tooltips, legends, and visual styling.
 
 ## Install
 
-KvickChart is preparing its first alpha release. Once the packages are
-published, React applications can install the public entry point with:
+KvickChart is currently available as an alpha release. React applications can
+install the public entry point with:
 
 ```bash
-npm install @kvickchart/react
+npm install @kvickchart/react@alpha
 ```
 
-Until then, use a source checkout for development and evaluation.
+Alpha releases may contain breaking API changes.
 
 ## Contributor quick start
 
