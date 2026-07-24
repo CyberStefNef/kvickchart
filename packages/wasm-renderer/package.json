@@ -1,0 +1,51 @@
+{
+  "name": "@kvickchart/wasm-renderer",
+  "version": "0.0.0",
+  "description": "Web Worker and WebAssembly renderer bridge for KvickChart.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "chart",
+    "webassembly",
+    "web-worker",
+    "wgpu"
+  ],
+  "homepage": "https://github.com/CyberStefNef/kvickchart#readme",
+  "bugs": {
+    "url": "https://github.com/CyberStefNef/kvickchart/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CyberStefNef/kvickchart.git",
+    "directory": "packages/wasm-renderer"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b && node scripts/copy-generated.mjs",
+    "copy-generated": "node scripts/copy-generated.mjs",
+    "prepack": "npm run build",
+    "test": "vitest --config vitest.config.ts --run",
+    "typecheck": "tsc -p tsconfig.typecheck.json"
+  },
+  "dependencies": {
+    "@kvickchart/core": "0.0.0"
+  }
+}

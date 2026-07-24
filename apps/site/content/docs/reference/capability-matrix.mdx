@@ -1,0 +1,35 @@
+---
+title: Capability matrix
+description: The exhaustive implemented product baseline, with a live example and detailed documentation for every capability.
+icon: ListChecks
+---
+
+This matrix is the documentation coverage contract for the current repository. It lists
+implemented product capability—not proposals or roadmap items.
+
+| # | Capability | Included details | Example | Documentation |
+| --- | --- | --- | --- | --- |
+| 1 | Axes and panes | Number/time axes, multiple axes per pane, shared axes, stacked panes | [Workspace](/examples#analysis-workspace) | [Axes and panes](/docs/guides/axes-and-panes) |
+| 2 | Data inputs | Rows, typed columns, generated ranges | [Data lab](/examples#data-updates) | [Data](/docs/guides/data) |
+| 3 | Data reconciliation | Unchanged/append/replace detection, explicit field updates, resident chunks | [Data lab](/examples#data-updates) | [Data updates](/docs/guides/data-updates) |
+| 4 | Series types | Line, scatter, bar, area | [Mark gallery](/examples#mark-gallery) | [Series types](/docs/guides/series-types) |
+| 5 | Styles and themes | Definition styles, themes, live color/visibility, style-only GPU path | [Mark gallery](/examples#mark-gallery) | [Styling](/docs/guides/styling) |
+| 6 | Scales | Linear, time, log, symlog, reverse, clamp | [Scale gallery](/examples#scale-gallery) | [Scales](/docs/guides/scales-and-domains) |
+| 7 | Transforms | Filter, calculate, bin, aggregate, window, histogram in WASM | [Transform pipeline](/examples#transform-pipeline) | [Transforms](/docs/guides/transforms) |
+| 8 | Domains | Data-follow/fixed policy, fit, wheel, pan, box zoom, reset | [Scale gallery](/examples#scale-gallery) | [Domains](/docs/guides/scales-and-domains) |
+| 9 | Native geometry | Rust-authoritative domains, ticks, layout, render and interaction transforms | [Workspace](/examples#analysis-workspace) | [Worker rendering](/docs/concepts/worker-rendering) |
+| 10 | Picking | x/nearest, pane/axis scope, mark and source provenance | [Interaction](/examples#interaction-accessibility) | [Inspection](/docs/guides/inspection) |
+| 11 | Inspection | Pointer/keyboard/touch, pinning, formatters, tooltip, GPU emphasis | [Interaction](/examples#interaction-accessibility) | [Inspection](/docs/guides/inspection) |
+| 12 | Selection | Click datum, box interval, keyboard interval, DOM presentation | [Interaction](/examples#interaction-accessibility) | [Selection](/docs/guides/selection) |
+| 13 | Interaction tools | Pan/zoom/select, x/y/xy, controller, non-drag alternatives | [Workspace](/examples#analysis-workspace) | [Interaction](/docs/guides/interaction) |
+| 14 | Keyboard accessibility | Exploration, viewport shortcuts, selection, announcements, cursor, data view | [Interaction](/examples#interaction-accessibility) | [Accessibility](/docs/guides/accessibility) |
+| 15 | Runtime editing | Data, visibility, style, axes, panes, series, bindings, ordering | [Runtime lab](/examples#runtime-editing) | [Runtime editing](/docs/guides/runtime-editing) |
+| 16 | Typed definitions | Inferred IDs, category-safe command args and atom keys | [Runtime lab](/examples#runtime-editing) | [Definitions and IDs](/docs/concepts/chart-definition) |
+| 17 | Headless DOM UI | Ticks, labels, hover, selection, legends, tooltips, controls | [Interaction](/examples#interaction-accessibility) | [React composition](/docs/guides/react-composition) |
+| 18 | Million-sample residency | Generated x, resident Rust columns, no viewport retransfers | [Million samples](/examples#million-samples) | [Performance](/docs/concepts/performance) |
+
+## Deliberately outside the current baseline
+
+The project does not currently claim a broad chart-type catalog, SVG rendering, a
+same-canvas main-thread fallback after OffscreenCanvas transfer, server-rendered chart
+pixels, or automatic framework-styled presentation.

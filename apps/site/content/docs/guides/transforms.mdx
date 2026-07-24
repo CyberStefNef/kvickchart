@@ -1,0 +1,90 @@
+---
+title: Build transform pipelines
+description: Run filter, calculate, bin, aggregate, rolling-window, and histogram transforms inside Rust/WASM.
+icon: Workflow
+---
+
+Transforms are ordered series-definition input. They derive a temporary x/y pair inside
+WASM, cache it until source data or the pipeline changes, and preserve source-row
+provenance for picking.
+
+## Pipeline order
+
+```tsx
+{
+  id: "binnedMean",
+  type: "bar",
+  // source fields and bindings omitted
+  transforms: [
+    { type: "filter", field: "y", operator: "gte", value: 0 },
+    { type: "bin", field: "x", maxBins: 80 },
+    { type: "aggregate", groupBy: "x", operation: "mean" },
+  ],
+}
+```
+
+Each step consumes the previous step. Reordering `filter` and `aggregate`, for example,
+can change both the result and provenance.
+
+## Filter
+
+Fields are `"x"` or `"y"`. Operators are `eq`, `neq`, `lt`, `lte`, `gt`, `gte`, and
+`between`.
+
+```tsx
+{ type: "filter", field: "y", operator: "between", value: 20, max: 80 }
+```
+
+`value` is the lower endpoint for `between`; provide `max` as the upper endpoint.
+
+## Calculate
+
+Operations are `add`, `subtract`, `multiply`, `divide`, `pow`, `log`, and `abs`.
+
+```tsx
+{ type: "calculate", field: "y", operation: "multiply", value: 0.001 }
+```
+
+`abs` does not need `value`. Other operations use it as their operand. Invalid numeric
+results are handled by native validation and geometry rules.
+
+## Bin and aggregate
+
+`bin` replaces a field with bin centers. Supply `step` or let `maxBins` derive a step.
+
+```tsx
+{ type: "bin", field: "x", step: 60_000 }
+{ type: "aggregate", groupBy: "x", operation: "mean" }
+```
+
+Aggregate operations are `count`, `sum`, `mean`, `min`, and `max`. The non-grouped
+field supplies aggregate values.
+
+## Window
+
+```tsx
+{ type: "window", field: "y", operation: "mean", size: 24 }
+```
+
+Operations are `mean`, `sum`, `min`, and `max`. `size` is a positive integer count of
+observations.
+
+## Histogram
+
+```tsx
+{ type: "histogram", field: "y", bins: 32 }
+```
+
+Histogram output uses bin centers as x and counts as y. `bins` is optional and must be
+positive when provided.
+
+## Operational guidance
+
+- Keep transforms in the definition when they are chart-specific derived views.
+- Compute upstream when the result is shared by many non-chart consumers.
+- Use typed source columns; transforms do not require row objects.
+- Expect transformed pick items to contain mark indices and source-row provenance.
+- Use separate axes when histogram output has different units from its source series.
+
+The [transform example](/examples#transform-pipeline) executes all six variants. The
+compact discriminated-union reference is in [transform reference](/docs/reference/transforms).

@@ -1,0 +1,116 @@
+---
+title: Getting started
+description: Start the KvickChart workspace and render a first typed React chart.
+icon: Rocket
+---
+
+This tutorial renders one interactive line chart.
+
+## Install the React package
+
+After the first alpha is published, install the public React entry point:
+
+```bash
+npm install @kvickchart/react
+```
+
+KvickChart is currently preparing that first alpha. Contributors and evaluators
+can use a source checkout in the meantime.
+
+## Start the documentation locally
+
+From the repository root:
+
+```bash
+npm ci
+npm run dev:site
+```
+
+Open `http://127.0.0.1:59608`. The local site consumes the same package sources as an
+application would, including the worker and generated WASM asset.
+
+## Define the chart
+
+`defineChart` preserves the literal axis, pane, and series IDs in its return type:
+
+```tsx
+import { defineChart } from "@kvickchart/react"
+
+type Point = {
+  time: number
+  value: number
+}
+
+const definition = defineChart<Point>()({
+  axes: [
+    { id: "time", dimension: "x", type: "time", label: "Time" },
+    { id: "value", dimension: "y", label: "Value" },
+  ],
+  panes: [{ id: "main", xAxes: ["time"], yAxes: ["value"] }],
+  series: [
+    {
+      id: "value",
+      type: "line",
+      x: "time",
+      y: "value",
+      xAxis: "time",
+      yAxis: "value",
+      pane: "main",
+      label: "Value",
+      color: [0.15, 0.64, 0.75, 1],
+    },
+  ],
+})
+```
+
+An axis is a stable scale definition. A pane is a measured rectangular chart area.
+A series binds data fields to one pane and one axis for each dimension.
+
+## Supply data and create the chart
+
+```tsx
+import { Chart, useKvickChart } from "@kvickchart/react"
+
+const data: readonly Point[] = Array.from({ length: 120 }, (_, index) => ({
+  time: Date.UTC(2026, 0, 1, 0, index),
+  value: 48 + Math.sin(index / 10) * 12,
+}))
+
+export function FirstChart() {
+  const chart = useKvickChart({ data, definition })
+
+  return (
+    <Chart.Root chart={chart} className="relative h-80">
+      <Chart.Surface
+        aria-label="Value over time"
+        className="absolute inset-0 size-full"
+      />
+      <Chart.Pane
+        id={chart.ids.panes.main}
+        className="pointer-events-none relative h-full p-10"
+      >
+        <Chart.Plot className="size-full" />
+      </Chart.Pane>
+      <Chart.AxisTicks
+        axisId={chart.ids.axes.time}
+        paneId={chart.ids.panes.main}
+      />
+      <Chart.AxisTicks
+        axisId={chart.ids.axes.value}
+        paneId={chart.ids.panes.main}
+      />
+    </Chart.Root>
+  )
+}
+```
+
+`Chart.Surface` owns the visible canvas and forwards interaction to the worker.
+`Chart.Plot` measures the plot rectangle that Rust uses for scales, rendering, picking,
+and domain proposals. The tick components render ordinary DOM over the canvas.
+
+## Continue
+
+- [Choose the right data representation](/docs/guides/data)
+- [Add axes and panes](/docs/guides/axes-and-panes)
+- [Compose styled React presentation](/docs/guides/react-composition)
+- [Understand chart definitions and inferred IDs](/docs/concepts/chart-definition)

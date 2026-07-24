@@ -1,0 +1,60 @@
+---
+title: Event reference
+description: Chart event discriminants, payload intent, and change-source values.
+icon: Radio
+---
+
+Register `onChartEvent` in core or React options. Command results also include the events
+produced by that command.
+
+## Event union
+
+| `type` | Meaning | Key fields |
+| --- | --- | --- |
+| `stateChanged` | Semantic feature state changed | `slice`, `changed`, `owner`, `source` |
+| `definitionChanged` | Axis/pane/series structure changed | `added`, `removed`, `changed`, `source` |
+| `stateReconciled` | Feature state reconciled after definition change | `added`, `removed`, `preserved`, `nextState` |
+| `definitionChangeBlocked` | Structural command reached readonly definition | `command`, `reason`, `source` |
+| `dataChanged` | Normalized data revision changed | `source` |
+| `stateChangeBlocked` | Feature state write was not allowed | `slice`, `reason`, `source` |
+| `commandBlocked` | Required feature was not registered | `command`, `reason`, `source` |
+| `resolvedStateChanged` | Derived state changed | `changed`, `source` |
+| `resolvedLayoutChanged` | Renderer/layout resolution changed | `changed`, `diagnostics`, `source` |
+| `commandFailed` | Validation rejected a command | `command`, `error`, `source` |
+
+## Change sources
+
+```ts
+type ChangeSource =
+  | "api"
+  | "renderer"
+  | "wheel"
+  | "drag"
+  | "doubleClick"
+  | "keyboard"
+  | "legend"
+  | "brush"
+  | "selection"
+  | "style"
+  | "definition"
+  | "data"
+```
+
+The source lets analytics, collaboration, and undo layers distinguish application
+commands from direct user gestures.
+
+## Block reasons in events
+
+Event reason spellings reflect the event payload and differ from the snake-case
+`CommandBlockedReason` values:
+
+- definition: `readonlyDefinition`;
+- state: `featureNotRegistered`, `readonlyAtom`, `externalAtomOwned`;
+- generic command: `featureNotRegistered`.
+
+Prefer switching on the typed discriminant rather than matching formatted messages.
+
+## Hover callback
+
+`onHoverChange` is separate because pointer hover can update at high frequency and is
+not a semantic chart event. It receives the renderer pick result and change source.

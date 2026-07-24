@@ -1,0 +1,95 @@
+---
+title: Style and theme charts
+description: Configure RGBA styles, definition themes, runtime palette overrides, and application-owned DOM presentation.
+icon: Palette
+---
+
+KvickChart separates GPU mark style from application-owned DOM style. Definitions and
+runtime commands style renderer geometry. Normal CSS styles tooltips, ticks, labels,
+legends, controls, cursor, and selection overlays.
+
+## Colors
+
+The public color type is a normalized RGBA tuple:
+
+```ts
+type Color = readonly [number, number, number, number]
+```
+
+Use the helpers at application boundaries:
+
+```tsx
+import { colorFromHex, colorToHex } from "@kvickchart/react"
+
+const teal = colorFromHex("#14b8a6")
+const editableHex = colorToHex(teal)
+```
+
+## Style precedence
+
+The effective series style is resolved from:
+
+1. built-in defaults;
+2. chart theme defaults;
+3. series definition properties;
+4. runtime style overrides;
+5. transient inspection emphasis.
+
+The exact resolved style is exposed through resolved series state and `useChartSeries()`.
+
+## Theme defaults
+
+```tsx
+theme: {
+  palette: [
+    [0.08, 0.72, 0.65, 1],
+    [0.98, 0.57, 0.24, 1],
+  ],
+  grid: { color: [0.45, 0.5, 0.58, 0.2], width: 1 },
+  axisLine: {
+    color: [0.45, 0.5, 0.58, 0.5],
+    width: 1,
+    tickLength: 5,
+    inset: 0,
+  },
+  marks: {
+    line: { stroke: { width: 2 } },
+    scatter: { marker: { radius: 3 } },
+    bar: { fill: { opacity: 0.7 }, baseline: 0 },
+    area: { fill: { opacity: 0.2 }, baseline: 0 },
+  },
+}
+```
+
+## Runtime style updates
+
+```tsx
+await chart.setSeriesStyle(chart.ids.series.revenue, {
+  color: colorFromHex("#f97316"),
+  opacity: 0.85,
+})
+```
+
+Runtime updates are sent through the style-only worker path and update the GPU palette
+without rebuilding resident fields or prepared layout. The update may also be a function
+of the current resolved style.
+
+Visibility has a dedicated semantic command:
+
+```tsx
+await chart.setSeriesVisible(chart.ids.series.revenue, false, "legend")
+```
+
+## Style the DOM composition
+
+Headless primitives forward class names and element attributes. Registry components are
+copy-owned source, so integrate them with the host design system:
+
+```tsx
+<KvickChartTooltip className="border-slate-700 bg-slate-950 text-white" />
+<KvickChartLegend className="text-xs text-slate-500" />
+<Chart.AxisTicks className="text-[11px] text-slate-500" {...axisProps} />
+```
+
+Do not encode essential state with color alone. Preserve labels, pressed state, cursor
+shape, visible focus, and accessible announcements.

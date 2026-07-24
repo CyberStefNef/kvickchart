@@ -1,0 +1,79 @@
+---
+title: Add durable selection
+description: Select series or intervals through click, box gestures, keyboard commands, and chart APIs.
+icon: MousePointer2
+---
+
+Selection is durable feature state. It differs from hover or pinned inspection because
+application code can retain, render, clear, and react to it independently of the
+current pointer.
+
+## Selection shape
+
+```ts
+type SelectionState = {
+  series: readonly string[]
+  intervals: readonly {
+    id: string
+    axisId: string
+    domain: readonly [number, number]
+    kind: "interval"
+  }[]
+}
+```
+
+## Interaction selection
+
+Set the active tool and mode:
+
+```tsx
+const interaction = useChartInteraction()
+
+interaction.setTool("select")
+interaction.setSelectionMode("x") // "x" | "y" | "xy"
+```
+
+Pointer users can drag or use the two-click alternative. Keyboard users press `S`,
+position the interval with arrows, then hold Space and use arrows to size it.
+
+## Present intervals
+
+The worker owns domain-to-pixel geometry; React owns the DOM overlay:
+
+```tsx
+<Chart.SelectionOverlay
+  axisId={chart.ids.axes.time}
+  renderInterval={(context) => (
+    <div
+      key={context.interval.id}
+      className="border-x border-teal-500 bg-teal-500/15"
+      style={context.style}
+    />
+  )}
+/>
+```
+
+Place the overlay inside the corresponding `Chart.Plot`.
+
+## Command selection
+
+```tsx
+await chart.selectSeries(chart.ids.series.revenue)
+await chart.deselectSeries(chart.ids.series.revenue)
+await chart.addSelectionInterval({
+  id: "review-window",
+  axisId: chart.ids.axes.time,
+  domain: [start, end],
+})
+await chart.removeSelectionInterval("review-window")
+await chart.clearSelection()
+```
+
+The reset methods distinguish initial application state from stock defaults:
+`resetSelectionToInitial()` and `resetSelectionToDefault()`.
+
+## Ownership
+
+Passing an external selection atom makes the host application authoritative. Commands
+that would write an externally owned readonly slice report a blocked result instead of
+silently diverging.

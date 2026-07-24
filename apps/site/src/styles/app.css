@@ -1,0 +1,221 @@
+@import "tailwindcss";
+@import "fumadocs-ui/css/neutral.css";
+@import "fumadocs-ui/css/preset.css";
+@import "@fontsource-variable/geist";
+
+:root {
+  color: #0f172a;
+  background: #ffffff;
+  font-family:
+    "Geist Variable", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
+    sans-serif;
+  --background: #ffffff;
+  --foreground: #0f172a;
+  --card: #ffffff;
+  --card-foreground: #0f172a;
+  --popover: #0f172a;
+  --popover-foreground: #f8fafc;
+  --primary: #0f172a;
+  --primary-foreground: #ffffff;
+  --secondary: #f1f5f9;
+  --secondary-foreground: #0f172a;
+  --muted: #f1f5f9;
+  --muted-foreground: #64748b;
+  --accent: #e2e8f0;
+  --accent-foreground: #0f172a;
+  --destructive: #dc2626;
+  --border: #e2e8f0;
+  --input: #cbd5e1;
+  --ring: #14b8a6;
+  --radius: 0.75rem;
+}
+
+@theme inline {
+  --font-sans: "Geist Variable", sans-serif;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --radius-sm: calc(var(--radius) * 0.65);
+  --radius-md: calc(var(--radius) * 0.82);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.35);
+  --radius-2xl: calc(var(--radius) * 1.7);
+}
+
+@layer base {
+  * {
+    @apply box-border border-border outline-ring/50;
+  }
+
+  html {
+    scroll-behavior: smooth;
+    scrollbar-gutter: stable;
+  }
+
+  body {
+    @apply m-0 bg-background text-foreground antialiased;
+  }
+
+  button,
+  a {
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+@layer components {
+  .site-container {
+    @apply mx-auto w-full max-w-[1180px] px-5 sm:px-8;
+  }
+
+  .eyebrow {
+    @apply text-xs font-semibold uppercase tracking-[0.18em] text-teal-700;
+  }
+
+  .button {
+    @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-full px-5 text-sm font-semibold outline-none transition-colors focus-visible:ring-2 focus-visible:ring-teal-500 focus-visible:ring-offset-2;
+  }
+
+  .button-dark {
+    @apply bg-slate-950 text-white shadow-sm hover:bg-slate-800;
+  }
+
+  .button-light {
+    @apply border border-slate-300 bg-white text-slate-800 shadow-sm hover:bg-slate-50;
+  }
+
+  .feature-card {
+    @apply rounded-2xl border border-slate-200 bg-white p-6 shadow-[0_12px_35px_-25px_rgba(15,23,42,0.45)];
+  }
+
+  .site-grid {
+    background-image:
+      linear-gradient(to right, rgba(148, 163, 184, 0.14) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.14) 1px, transparent 1px);
+    background-size: 48px 48px;
+    mask-image: linear-gradient(to bottom, black, transparent 82%);
+  }
+}
+
+.kvick-axis-tick {
+  position: absolute;
+}
+
+.kvick-axis-tick-mark {
+  display: block;
+  background: currentColor;
+  opacity: 0.55;
+}
+
+.kvick-axis-tick-label {
+  position: absolute;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kvick-axis-ticks-bottom .kvick-axis-tick,
+.kvick-axis-ticks-top .kvick-axis-tick {
+  transform: translateX(-50%);
+}
+
+.kvick-axis-ticks-bottom .kvick-axis-tick-mark,
+.kvick-axis-ticks-top .kvick-axis-tick-mark {
+  width: 1px;
+  height: 5px;
+  margin: 0 auto;
+}
+
+.kvick-axis-ticks-bottom .kvick-axis-tick-label,
+.kvick-axis-ticks-top .kvick-axis-tick-label {
+  left: 50%;
+  width: 82px;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
+.kvick-axis-ticks-bottom .kvick-axis-tick-label {
+  top: 8px;
+}
+
+.kvick-axis-ticks-top .kvick-axis-tick-mark {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+}
+
+.kvick-axis-ticks-top .kvick-axis-tick-label {
+  bottom: 8px;
+}
+
+.kvick-axis-ticks-left .kvick-axis-tick,
+.kvick-axis-ticks-right .kvick-axis-tick {
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
+}
+
+.kvick-axis-ticks-left .kvick-axis-tick-mark,
+.kvick-axis-ticks-right .kvick-axis-tick-mark {
+  position: absolute;
+  top: 50%;
+  width: 5px;
+  height: 1px;
+}
+
+.kvick-axis-ticks-left .kvick-axis-tick-mark {
+  right: 0;
+}
+
+.kvick-axis-ticks-right .kvick-axis-tick-mark {
+  left: 0;
+}
+
+.kvick-axis-ticks-left .kvick-axis-tick-label,
+.kvick-axis-ticks-right .kvick-axis-tick-label {
+  top: -6px;
+  width: calc(100% - 9px);
+}
+
+.kvick-axis-ticks-left .kvick-axis-tick-label {
+  right: 9px;
+  text-align: right;
+}
+
+.kvick-axis-ticks-right .kvick-axis-tick-label {
+  left: 9px;
+}
+
+html > body[data-scroll-locked] {
+  margin-right: 0 !important;
+  --removed-body-scroll-bar-size: 0px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

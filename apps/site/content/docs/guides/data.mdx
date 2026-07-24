@@ -1,0 +1,90 @@
+---
+title: Work with data
+description: Choose row input, typed columns, or generated range fields and update the dataset efficiently.
+icon: Database
+---
+
+Applications pass datasets to KvickChart. Internal revisions, immutable chunks, append
+detection, and worker synchronization are implementation details.
+
+## Row data
+
+Rows are the easiest starting point:
+
+```tsx
+type Point = { time: number; temperature: number }
+
+const data: readonly Point[] = [
+  { time: Date.UTC(2026, 0, 1), temperature: 21.2 },
+  { time: Date.UTC(2026, 0, 1, 0, 1), temperature: 21.4 },
+]
+
+const chart = useKvickChart({ data, definition })
+```
+
+Use rows when the dataset is modest or when row objects are already the natural
+application representation.
+
+## Typed columns
+
+For larger numeric datasets, avoid creating one object per observation:
+
+```tsx
+const data = {
+  time: new Float64Array([1767225600000, 1767225660000]),
+  temperature: new Float32Array([21.2, 21.4]),
+}
+```
+
+All referenced fields must have compatible lengths. KvickChart normalizes columns and
+registers them with the renderer.
+
+## Generated monotonic ranges
+
+When x is regular, `rangeField` represents it as metadata:
+
+```tsx
+import { rangeField } from "@kvickchart/react"
+
+const sampleCount = 1_000_000
+const data = {
+  time: rangeField({
+    start: Date.UTC(2026, 0, 1),
+    step: 250,
+    length: sampleCount,
+  }),
+  value: new Float64Array(sampleCount),
+}
+```
+
+Only the y values need a materialized numeric buffer. Rust computes a range value as
+`start + index * step` and can locate visible samples without binary-searching an
+explicit x column.
+
+## Replace or append data
+
+Call `setData(nextDataset)` with the next application dataset. The core compares it with
+resident normalized fields:
+
+- unchanged fields transfer nothing;
+- append-only growth transfers the tail;
+- other changes replace the affected column.
+
+Applications do not manage renderer versions or chunk identifiers.
+
+## Transforms
+
+A series can declare a pipeline of filter, calculate, bin, aggregate, window, or
+histogram transforms. These run in Rust and preserve source-row provenance for picking.
+
+```tsx
+{
+  id: "rolling",
+  type: "line",
+  // fields and bindings omitted
+  transforms: [
+    { type: "filter", field: "y", operator: "gte", value: 0 },
+    { type: "window", field: "y", operation: "mean", size: 24 },
+  ],
+}
+```

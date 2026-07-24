@@ -1,0 +1,37 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "node",
+  "prerelease": true,
+  "prerelease-type": "alpha",
+  "bump-patch-for-minor-pre-major": true,
+  "separate-pull-requests": false,
+  "packages": {
+    "packages/core": {
+      "component": "core",
+      "package-name": "@kvickchart/core"
+    },
+    "packages/react": {
+      "component": "react",
+      "package-name": "@kvickchart/react"
+    },
+    "packages/wasm-renderer": {
+      "component": "wasm-renderer",
+      "package-name": "@kvickchart/wasm-renderer"
+    }
+  },
+  "plugins": [
+    {
+      "type": "node-workspace",
+      "merge": false
+    },
+    {
+      "type": "linked-versions",
+      "groupName": "kvickchart",
+      "components": [
+        "core",
+        "react",
+        "wasm-renderer"
+      ]
+    }
+  ]
+}

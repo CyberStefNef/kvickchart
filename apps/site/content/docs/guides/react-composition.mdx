@@ -1,0 +1,76 @@
+---
+title: Compose the React presentation
+description: Use headless Chart primitives directly or copy the styled registry composition into your application.
+icon: Component
+---
+
+The React API has two layers:
+
+1. `@kvickchart/react` owns lifecycle integration, interaction behavior, and headless
+   `Chart.*` primitives.
+2. The source registry provides styled components that an application copies, owns, and
+   adapts.
+
+## Headless primitives
+
+The component surface includes:
+
+```text
+Chart.Root
+Chart.Surface
+Chart.Pane
+Chart.Plot
+Chart.AxisTicks
+Chart.AxisLabel
+Chart.InteractionOverlay
+Chart.SelectionOverlay
+Chart.Cursor
+Chart.Inspection
+Chart.Subscribe
+Chart.Status
+Chart.Hover
+```
+
+The canvas draws series, grid, axes, and low-level geometry. Tooltips, legends, labels,
+selection presentation, and product controls remain ordinary DOM.
+
+<Callout type="warning" title="Keep the canvas event path clear">
+  Pane and plot layout usually sits above the canvas for DOM presentation. Give
+  non-interactive layout wrappers `pointer-events: none` (for example Tailwind's
+  `pointer-events-none`) so hover, wheel, and pointer gestures reach `Chart.Surface`.
+  Restore `pointer-events: auto` only on actual DOM controls.
+</Callout>
+
+## Copy-owned presentation
+
+The registry's `KvickChartContainer`, `KvickChartTooltip`, `KvickChartLegend`,
+`KvickChartToolbar`, `KvickChartStatus`, and `KvickChartDataTable` demonstrate one
+composition. They are source, not a fixed visual theme.
+
+This is deliberately different from a large tooltip option tree. The chart owns the
+fast picking contract; the application owns typography, spacing, motion, formatting,
+and design-system integration.
+
+## Keep subscriptions local
+
+Use `Chart.Subscribe` around the smallest UI region that depends on an atom:
+
+```tsx
+<Chart.Subscribe
+  source={chart.atoms.seriesVisibility}
+  selector={(visibility) => visibility.revenue}
+>
+  {(visible) => (
+    <button
+      onClick={() =>
+        void chart.setSeriesVisible(chart.ids.series.revenue, !visible)
+      }
+    >
+      {visible ? "Hide" : "Show"}
+    </button>
+  )}
+</Chart.Subscribe>
+```
+
+Reading `chart.atoms.seriesVisibility.get()` gives a snapshot but does not subscribe a
+React component to future changes.

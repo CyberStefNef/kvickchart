@@ -1,0 +1,95 @@
+---
+title: Configure axes and panes
+description: Bind series to stable axes and lay out single- or multi-pane analysis workspaces.
+icon: PanelsTopLeft
+---
+
+KvickChart separates stable chart semantics from application-owned DOM layout.
+
+## Axes
+
+An axis defines a dimension, type, side, label, unit, and scale:
+
+```tsx
+axes: [
+  {
+    id: "time",
+    dimension: "x",
+    type: "time",
+    label: "Time",
+    format: {
+      locale: "sv-SE",
+      timeZone: "Europe/Stockholm",
+    },
+  },
+  {
+    id: "temperature",
+    dimension: "y",
+    label: "Temperature",
+    unit: "°C",
+  },
+  {
+    id: "pressure",
+    dimension: "y",
+    label: "Pressure",
+    unit: "bar",
+    side: "right",
+  },
+]
+```
+
+Supported scale types are `linear`, `time`, `log`, and `symlog`. Scales can be reversed
+or clamped.
+
+## Timezone and daylight saving time
+
+Time coordinates remain exact epoch-millisecond instants. `format.timeZone` changes
+only their presentation; changing it does not move data, domains, or tick coordinates.
+
+- `"Europe/Stockholm"` uses `+01:00` in winter and `+02:00` in summer.
+- `"+01:00"` is a fixed offset and never observes summer time.
+- `"UTC"` is the default.
+
+During a daylight-saving fallback, two different instants can both render as `02:00`.
+Default compact tick formatting adds the short timezone name only to those ambiguous
+labels, for example `02:00 CEST` and `02:00 CET`. Detailed tooltip and keyboard outputs
+always include the zone name or offset.
+
+A `Temporal.ZonedDateTime` input does not implicitly select the display timezone. Its
+instant determines the coordinate; the axis definition remains the single display
+policy. The current native tick generator uses elapsed millisecond intervals, so this
+feature does not promise calendar-aligned ticks at every local midnight.
+
+## Panes
+
+A pane declares which axes belong to one rectangular plotting region:
+
+```tsx
+panes: [
+  {
+    id: "signals",
+    xAxes: ["time"],
+    yAxes: ["temperature", "pressure"],
+  },
+  {
+    id: "load",
+    xAxes: ["time"],
+    yAxes: ["load"],
+  },
+]
+```
+
+The host application determines pane height and ordering with normal DOM/CSS. Each
+`Chart.Plot` reports its measured rectangle, and Rust prepares native scale geometry
+against those exact pixels.
+
+## Share an axis
+
+Several series and panes may refer to the same axis ID. Domain changes then remain
+coherent because the axis has one feature-state entry and one resolved domain.
+
+## Edit the definition at runtime
+
+The chart instance exposes commands to add, remove, bind, and reorder axes, panes, and
+series. Use `chart.batch()` when a layout change has multiple dependent operations so
+observers receive one valid result rather than intermediate invalid definitions.

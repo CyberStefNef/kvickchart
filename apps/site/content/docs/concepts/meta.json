@@ -1,0 +1,5 @@
+{
+  "title": "Concepts",
+  "icon": "Shapes",
+  "pages": ["chart-definition", "state-model", "worker-rendering", "performance"]
+}

@@ -1,0 +1,98 @@
+---
+title: Update and stream data
+description: Reconcile whole datasets, replace one field, or append a typed chunk without retransmitting resident columns.
+icon: GitCompareArrows
+---
+
+KvickChart supports declarative whole-dataset updates and explicit field commands. Both
+paths update normalized core data first and then synchronize the smallest safe change
+with the worker.
+
+## Choose an update path
+
+| Goal | API | Renderer synchronization |
+| --- | --- | --- |
+| Reconcile application state | `chart.setData(next)` or a new `data` hook option | Unchanged, append, or replace per field |
+| Replace one field | `chart.replaceFieldData(field, values)` | One replacement field |
+| Append to one field | `chart.appendFieldData(field, values)` | Only the appended numeric chunk |
+| Replace every field | `chart.setData(next)` | Per-field classification, not necessarily a full transfer |
+
+## Declarative reconciliation
+
+Passing a new dataset does not automatically mean sending every value again. Normalized
+fields are compared with the current resident revision:
+
+- identical normalized fields remain unchanged;
+- a longer field with the same prefix becomes an append;
+- any other difference becomes a replacement;
+- a change in field use or incompatible shape forces safe replacement.
+
+```tsx
+const chart = useKvickChart({ definition, data })
+
+// A later render may provide a new object. The core classifies each field.
+const next = {
+  time: rangeField({ start, step: 1_000, length: 10_500 }),
+  value: nextValueColumn,
+}
+```
+
+## Explicit append
+
+Use `appendFieldData` when the application already knows it has a tail chunk:
+
+```tsx
+const appended = new Float64Array(512)
+// fill appended
+
+const result = await chart.appendFieldData(
+  chartField,
+  appended,
+  "data",
+)
+
+if (result.status === "failed") {
+  console.error(result.error)
+}
+```
+
+Existing numeric chunks retain identity. When the paired x field is a generated range,
+KvickChart extends its length automatically. Explicit x and y columns must still finish
+with compatible series lengths.
+
+## Explicit replacement
+
+```tsx
+const result = await chart.replaceFieldData(
+  "temperature",
+  new Float32Array(nextTemperature),
+)
+```
+
+Replacement is useful for corrections, recalculation, and data-source switching. The
+input may be a numeric column, generated range, or supported normalized column field
+shape.
+
+## Command results
+
+Every asynchronous mutation resolves to a `CommandResult`:
+
+```ts
+type CommandResult =
+  | { status: "applied"; events: readonly ChartEvent[] }
+  | { status: "blocked"; reason: CommandBlockedReason; events: readonly ChartEvent[] }
+  | { status: "failed"; error: ChartValidationError; events: readonly ChartEvent[] }
+```
+
+`blocked` means ownership or feature registration prevented the command. `failed`
+means validation rejected the requested value. See [commands](/docs/reference/commands)
+and [validation errors](/docs/reference/validation-errors).
+
+## Streaming checklist
+
+1. Prefer `Float32Array` when its precision is sufficient and transfer size matters.
+2. Keep the generated range for regular x samples.
+3. Append batches rather than one value at a time.
+4. Do not mutate a typed array after handing it to the chart.
+5. Listen for `dataChanged` or inspect the returned events if downstream UI needs confirmation.
+6. Use the [runtime example](/examples#runtime-editing) to verify the update behavior.

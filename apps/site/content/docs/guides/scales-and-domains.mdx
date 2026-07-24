@@ -1,0 +1,75 @@
+---
+title: Configure scales and domains
+description: Use linear, time, logarithmic, and symmetric-log scales with data-follow or fixed viewport policies.
+icon: Scaling
+---
+
+Scale configuration is definition input. Domain policy is mutable feature state. Keeping
+them separate lets a chart preserve its semantic scale while users navigate the viewport.
+
+## Scale types
+
+| Type | Use | Important constraints |
+| --- | --- | --- |
+| `linear` | General numeric values | Default for number axes |
+| `time` | Epoch-millisecond temporal values | Default for time axes |
+| `log` | Positive values spanning orders of magnitude | Domain and data must be positive; `base` must be valid |
+| `symlog` | Signed values spanning magnitudes around zero | Configure a positive `constant` |
+
+```tsx
+axes: [
+  { id: "time", dimension: "x", type: "time", scale: { type: "time" } },
+  {
+    id: "magnitude",
+    dimension: "y",
+    scale: { type: "log", base: 10, clamp: true },
+  },
+  {
+    id: "residual",
+    dimension: "y",
+    scale: { type: "symlog", constant: 2 },
+  },
+]
+```
+
+`reverse` swaps screen direction. `clamp` keeps projected values within the active range.
+`base` belongs to log scales; `constant` belongs to symlog scales.
+
+## Domain state
+
+```ts
+type AxisDomainState =
+  | { source: "data" }
+  | { source: "fixed"; domain: readonly [number, number] }
+```
+
+Data-follow domains resolve from visible contributing series. Fixed domains represent
+an application- or interaction-controlled viewport.
+
+## Domain commands
+
+```tsx
+await chart.setAxisDomain(chart.ids.axes.time, [start, end])
+await chart.followAxisData(chart.ids.axes.time)
+await chart.fitAxisDomain(chart.ids.axes.value)
+await chart.panAxisDomain(chart.ids.axes.time, delta)
+await chart.zoomAxisDomain(chart.ids.axes.time, anchor, scale)
+await chart.resetAxisDomain(chart.ids.axes.time)
+```
+
+`resetAxisDomain` returns one axis to its initial policy. The instance also offers
+`resetAxisDomainsToInitial` and `resetAxisDomainsToDefault`.
+
+## Interactive proposals
+
+Wheel, drag pan, and box zoom send pixel-space intent to Rust. The renderer resolves a
+domain proposal from the same geometry used for rendering, then the core commits it as
+feature state. React does not duplicate log, time, symlog, reverse, or clamp math.
+
+## Shared axes
+
+An axis ID has one domain state even when it appears in several panes. Sharing the ID
+coordinates those panes. Use distinct IDs when panes should navigate independently.
+
+Try the [scale gallery](/examples#scale-gallery) and see the exact properties in the
+[definition reference](/docs/reference/definitions).

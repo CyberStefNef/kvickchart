@@ -1,0 +1,129 @@
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
+import { resolve } from "node:path";
+
+const workspaceRoot = resolve(import.meta.dirname, "..");
+const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const cargoCommand = process.platform === "win32" ? "cargo.exe" : "cargo";
+const browserTestPort = String(await availablePort());
+
+const steps = [
+  {
+    label: "Build workspace",
+    command: npmCommand,
+    args: ["run", "build"],
+  },
+  {
+    label: "Test TypeScript",
+    command: npmCommand,
+    args: ["test"],
+  },
+  {
+    label: "Lint publishable packages",
+    command: npmCommand,
+    args: ["run", "lint:packages"],
+  },
+  {
+    label: "Check Rust formatting",
+    command: cargoCommand,
+    args: ["fmt", "--check"],
+  },
+  {
+    label: "Lint Rust",
+    command: cargoCommand,
+    args: ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"],
+  },
+  {
+    label: "Test Rust",
+    command: cargoCommand,
+    args: ["test", "--locked"],
+  },
+  {
+    label: "Verify registry consumer",
+    command: npmCommand,
+    args: ["run", "test:registry-consumer"],
+  },
+  {
+    label: "Build demo",
+    command: npmCommand,
+    args: ["run", "build:demo"],
+  },
+  {
+    label: "Build documentation site",
+    command: npmCommand,
+    args: ["run", "build:site"],
+    env: {
+      KVICKCHART_SITE_TEST_PORT: browserTestPort,
+    },
+  },
+  {
+    label: "Test demo browsers",
+    command: npmCommand,
+    args: ["run", "test:demo:ci"],
+    env: {
+      KVICKCHART_TEST_PRODUCTION: "1",
+      KVICKCHART_TEST_PORT: browserTestPort,
+    },
+  },
+  {
+    label: "Test documentation site",
+    command: npmCommand,
+    args: ["run", "test:site"],
+    env: {
+      KVICKCHART_SITE_TEST_PORT: browserTestPort,
+    },
+  },
+];
+
+for (const step of steps) {
+  process.stdout.write(`\n=== ${step.label} ===\n`);
+  const exitCode = await run(step);
+  if (exitCode !== 0) {
+    process.exitCode = exitCode;
+    break;
+  }
+}
+
+function run({ command, args, env = {} }) {
+  return new Promise((resolveExitCode, reject) => {
+    const child = spawn(command, args, {
+      cwd: workspaceRoot,
+      env: {
+        ...process.env,
+        ...env,
+      },
+      stdio: "inherit",
+    });
+    child.once("error", reject);
+    child.once("exit", (code, signal) => {
+      if (signal) {
+        reject(new Error(`${command} terminated with signal ${signal}`));
+        return;
+      }
+      resolveExitCode(code ?? 1);
+    });
+  });
+}
+
+function availablePort() {
+  return new Promise((resolvePort, reject) => {
+    const server = createServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (!address || typeof address === "string") {
+        server.close();
+        reject(new Error("Could not allocate a browser-test port."));
+        return;
+      }
+      const { port } = address;
+      server.close((error) => {
+        if (error) {
+          reject(error);
+          return;
+        }
+        resolvePort(port);
+      });
+    });
+  });
+}

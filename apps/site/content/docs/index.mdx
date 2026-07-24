@@ -1,0 +1,89 @@
+---
+title: KvickChart documentation
+description: Build interactive, high-volume browser analysis with a worker-owned Rust/WASM renderer and headless React UI.
+icon: BookOpen
+---
+
+KvickChart is a chart engine for interactive browser analysis platforms. It combines a
+framework-independent TypeScript core, a worker-owned Rust/WebAssembly renderer, and a
+thin React adapter.
+
+## Choose a path
+
+<Cards>
+  <Card
+    title="Build your first chart"
+    description="Start the repository, define a chart, and understand the minimum React composition."
+    href="/docs/getting-started"
+  />
+  <Card
+    title="Work with data"
+    description="Choose row data, typed columns, or a generated monotonic range."
+    href="/docs/guides/data"
+  />
+  <Card
+    title="Compose the React UI"
+    description="Layer the canvas, panes, ticks, tooltip, legend, and application-owned controls."
+    href="/docs/guides/react-composition"
+  />
+  <Card
+    title="Understand the renderer"
+    description="Learn what runs in TypeScript, the worker, Rust/WASM, and the DOM."
+    href="/docs/concepts/worker-rendering"
+  />
+  <Card
+    title="Browse every capability"
+    description="Use the 18-row coverage matrix to jump from implemented behavior to examples and contracts."
+    href="/docs/reference/capability-matrix"
+  />
+  <Card
+    title="Use the API reference"
+    description="Look up definitions, data, transforms, commands, events, React primitives, and registry components."
+    href="/docs/reference/core-api"
+  />
+</Cards>
+
+## Product boundary
+
+KvickChart supports:
+
+- line, scatter, bar, and area series;
+- number and time axes with linear, time, log, and symlog scales;
+- multiple axes per pane, shared axes, and stacked panes;
+- row data, typed numeric columns, and generated ranges;
+- filter, calculate, bin, aggregate, window, and histogram transforms;
+- wheel zoom, pan, box zoom, interval selection, hover, and pinned inspection;
+- pointer, touch, and keyboard exploration;
+- runtime definition editing, series visibility, and atom-first state;
+- copy-owned React presentation components.
+
+The focus is making this set faster, more robust, and easier to integrate—not rapidly
+expanding the chart-type catalog.
+
+## Documentation map
+
+The documentation follows four kinds of work:
+
+| Need | Start here |
+| --- | --- |
+| Learn by completing a first chart | [Getting started](/docs/getting-started) |
+| Accomplish a specific integration task | [Guides](/docs/guides/data) |
+| Understand ownership and architecture | [Concepts](/docs/concepts/chart-definition) |
+| Look up an exact type, property, command, or event | [Reference](/docs/reference/capability-matrix) |
+
+The [capability matrix](/docs/reference/capability-matrix) is the exhaustive coverage
+index. Each row points to both a runnable example and its detailed documentation.
+
+## Complete reference
+
+- [Definition properties and inferred IDs](/docs/reference/definitions)
+- [Data input and normalization](/docs/reference/data-api)
+- [All transform discriminants](/docs/reference/transforms)
+- [Framework-independent core exports](/docs/reference/core-api)
+- [All instance commands](/docs/reference/commands)
+- [All semantic events](/docs/reference/events)
+- [React hooks, components, and surface options](/docs/reference/react-api)
+- [Copy-owned registry components](/docs/reference/registry-components)
+- [Renderer bridge contract](/docs/reference/renderer-bridge)
+- [Validation error codes](/docs/reference/validation-errors)
+- [Browser runtime requirements](/docs/reference/browser-support)

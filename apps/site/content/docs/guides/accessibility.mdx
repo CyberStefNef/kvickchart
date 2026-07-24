@@ -1,0 +1,50 @@
+---
+title: Make charts accessible
+description: Support keyboard exploration, screen-reader announcements, and an accessible data view.
+icon: Accessibility
+---
+
+Accessibility is part of the interaction contract rather than an afterthought attached
+to a rendered bitmap.
+
+## Name the surface
+
+Always give `Chart.Surface` a useful accessible name:
+
+```tsx
+<Chart.Surface
+  aria-label="Temperature and pressure over the last 24 hours"
+  onViewDataRequest={() => setDataVisible(true)}
+/>
+```
+
+## Keyboard exploration
+
+The default keyboard model keeps normal page navigation available until the user presses
+Enter on the focused chart.
+
+- Left and Right move between visible samples.
+- Up and Down change visible series.
+- Home and End jump to a boundary.
+- Plus and Minus zoom.
+- Control or Command with arrows pans.
+- `0` resets the viewport.
+- `P` pins a reading.
+- `S` begins keyboard interval selection.
+- Shift+Enter requests the accessible data view.
+- Escape clears a pinned reading or exits exploration.
+
+Screen-reader announcements describe focus, boundaries, selection, and viewport
+changes. Applications can customize the instructions and announcement formatter.
+
+## Provide the underlying data
+
+A chart is not a replacement for its data. Use `onViewDataRequest` to reveal a table or
+another structured view. The copy-owned registry includes a paginated
+`KvickChartDataTable` reference implementation.
+
+## Preserve host-page behavior
+
+Focused wheel zoom and opt-in touch gestures prevent the chart from unexpectedly
+capturing ordinary page scrolling. Keep visible toolbar alternatives for pan, zoom,
+selection, reset, pinning, help, and data access.

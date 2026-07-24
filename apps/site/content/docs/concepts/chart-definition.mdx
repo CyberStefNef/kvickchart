@@ -1,0 +1,53 @@
+---
+title: Chart definitions and IDs
+description: Understand the declarative model that connects application data, axes, panes, and series.
+icon: Braces
+---
+
+A chart definition is an ordered, application-owned description with stable IDs.
+
+## Fields are not axes
+
+A field or accessor names the data used for x or y. An axis is a stable scale definition.
+A series explicitly binds both:
+
+```tsx
+{
+  id: "temperature",
+  type: "line",
+  x: "timestamp",
+  y: "temperatureC",
+  xAxis: "time",
+  yAxis: "temperature",
+  pane: "main",
+}
+```
+
+This separation allows several series to share one axis, one field to participate in
+different transformed series, and panes to arrange axes independently of storage.
+
+## Literal inference
+
+`defineChart<Row>()({...})` preserves exact IDs. The resulting chart exposes:
+
+```tsx
+chart.ids.axes.time
+chart.ids.panes.main
+chart.ids.series.temperature
+```
+
+Axis, pane, and series IDs are branded by category. An axis ID cannot be passed to a
+pane prop merely because both values are strings.
+
+## Static and runtime definitions
+
+Static definitions provide the narrowest autocomplete. Applications that supply a broad
+writable definition atom for runtime editing retain the same API with indexed string
+keys, such as `chart.ids.axes[axisId]`.
+
+## State ownership
+
+Definitions and data are application input. Mutable chart-semantic state belongs to
+features such as axis domains, series visibility, and durable selection. Resolved state
+contains derived output such as domains, styles, hover, renderer input, and runtime
+status.

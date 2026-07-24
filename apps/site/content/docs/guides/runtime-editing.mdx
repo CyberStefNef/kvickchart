@@ -1,0 +1,93 @@
+---
+title: Edit a chart at runtime
+description: Add, remove, rebind, and reorder chart structure with a writable definition atom and transactional commands.
+icon: Blocks
+---
+
+Structural commands require a writable definition atom. A definition passed only as a
+plain value is intentionally readonly: data, domain, style, visibility, and selection
+commands still work, while structural commands return `readonly_definition`.
+
+## Supply a writable definition
+
+```tsx
+import { createAtom } from "@tanstack/store"
+import type { ChartDefinitionInput } from "@kvickchart/react"
+
+const definitionAtom = createAtom<ChartDefinitionInput<Point>>(definition)
+
+function RuntimeChart() {
+  const chart = useKvickChart({ definitionAtom, data })
+  // ...
+}
+```
+
+Keep the atom identity stable across renders, for example in module scope or a ref.
+
+## Structural commands
+
+| Area | Commands |
+| --- | --- |
+| Axes | `addAxis`, `removeAxis` |
+| Panes | `addPane`, `removePane`, `setPaneXAxes`, `setPaneYAxes` |
+| Series | `addSeries`, `removeSeries`, `moveSeriesBefore`, `moveSeriesAfter` |
+| Bindings | `setSeriesX`, `setSeriesY`, `setSeriesXAxis`, `setSeriesYAxis`, `setSeriesPane` |
+
+```tsx
+await chart.addSeries("diagnostic", {
+  type: "scatter",
+  x: "time",
+  y: "temperature",
+  xAxis: "time",
+  yAxis: "temperature",
+  pane: "main",
+  label: "Diagnostic samples",
+})
+```
+
+## Batch dependent edits
+
+Use `batch` when individual intermediate definitions would be invalid or when consumers
+should observe one semantic change:
+
+```tsx
+const result = await chart.batch((tx) => {
+  tx.addAxis("diagnosticY", {
+    dimension: "y",
+    label: "Diagnostic",
+    side: "right",
+  })
+  tx.setPaneYAxes(chart.ids.panes.main, [
+    chart.ids.axes.temperature,
+    "diagnosticY",
+  ])
+  tx.addSeries("diagnostic", {
+    type: "line",
+    x: "time",
+    y: "diagnostic",
+    xAxis: "time",
+    yAxis: "diagnosticY",
+    pane: "main",
+  })
+})
+```
+
+The transaction validates and commits one next definition. If validation fails, none of
+its operations apply.
+
+## Reconciliation
+
+Definition changes reconcile semantic feature state:
+
+- state for compatible surviving IDs is preserved;
+- state for removed IDs is removed;
+- defaults are created for new IDs;
+- changes and preservation are described by `definitionChanged` and `stateReconciled` events.
+
+## Dynamic typing
+
+A static `defineChart` gives the narrowest literal ID unions. A broad writable
+`ChartDefinitionInput<Row>` allows new string IDs at runtime. Choose based on whether
+structure is fixed or user-editable.
+
+Try [runtime and data editing](/examples#runtime-editing).

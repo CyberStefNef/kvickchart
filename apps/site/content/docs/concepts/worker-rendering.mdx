@@ -1,0 +1,45 @@
+---
+title: Worker-owned rendering
+description: Understand the TypeScript, worker, Rust/WASM, GPU, and DOM boundaries.
+icon: Cpu
+---
+
+The default browser path transfers the visible canvas to a worker and renders through
+wgpu's GL/WebGL2 backend.
+
+## Ownership
+
+| Layer | Responsibility |
+| --- | --- |
+| TypeScript core | Definition, normalized data, feature state, commands, events, renderer snapshots |
+| React adapter | Lifecycle, DOM measurement, input forwarding, headless presentation primitives |
+| Worker bridge | Ordered input delivery, column synchronization, render and pick requests |
+| Rust/WASM | Resident columns, transforms, domains, scales, layout, picking, scene preparation |
+| wgpu/WebGL2 | GPU pipelines and visible canvas frames |
+| Application DOM | Labels, ticks, tooltip, legend, toolbar, selection presentation |
+
+The worker-owned Rust chart is authoritative for prepared layout, scale geometry,
+rendering, picking, and domain proposals.
+
+## Why there is no automatic same-canvas fallback
+
+`transferControlToOffscreen()` transfers ownership of a DOM canvas. It is a one-way
+operation for that element, so silently switching the same canvas to a main-thread
+renderer after initialization failure is not a safe recovery strategy.
+
+Applications should render an explicit loading, unsupported, or error state through
+`Chart.Status`.
+
+## Data residency
+
+When an application provides a new dataset, the core detects unchanged, append-only,
+and replacement fields. The worker keeps synchronized Rust-owned columns. Pan, zoom,
+hover, selection, and style changes operate against that resident data rather than
+resending numeric columns.
+
+## Detail-preserving lines
+
+Ordered line samples are reduced only when several samples map to the same rendered
+pixel column. Each such column retains the first, last, minimum-y, and maximum-y
+samples in source order. Non-monotonic or gap-bearing data uses an exact path when
+reduction would be unsafe.

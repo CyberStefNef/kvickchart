@@ -1,0 +1,55 @@
+---
+title: Renderer bridge reference
+description: The framework-independent contract between core/React state and a renderer implementation.
+icon: Cable
+---
+
+`KvickRendererBridge` is the asynchronous boundary used by the React adapter. The default
+implementation creates the worker-owned WASM renderer.
+
+## Responsibility groups
+
+| Group | Representative types |
+| --- | --- |
+| Lifecycle | `RendererSurface`, `RendererBridgeResult`, `RendererBridgeError` |
+| Input | `RendererInput`, `RendererPlotRect`, `RendererSeriesStyle` |
+| Frames | `RendererFrameResult` |
+| Ticks | `RendererAxisTicksRequest`, `RendererAxisTicksResult`, `RendererAxisTick` |
+| Picking | `RendererPickRequest`, `RendererNavigatePickRequest`, `RendererPickResult`, `RendererPickItem` |
+| Domains | `RendererAxisDomainProposalRequest`, `RendererAxisDomainProposalResult` |
+| Style | `RendererSeriesStyleUpdate`, `RendererSeriesStyleOverrides`, `RendererSeriesEmphasis` |
+
+## Renderer input
+
+Resolved renderer input combines the normalized definition and data with feature-derived
+axis domains, visibility, style, selection context, and measured plot rectangles. The
+bridge synchronizes resident data before it asks native code to resolve and render.
+
+## Plot rectangles
+
+React reports pane/plot measurements in CSS pixels. Native layout returns the geometry
+used for ticks, domains, picking, and interaction. Renderer-native output is the
+authority; DOM components consume it.
+
+## Picking
+
+Pick requests specify pointer/keyboard intent, mode, tolerance, and pane/axis scope.
+Pick items carry series and source identity. Navigation requests move through native
+candidate ordering without requiring React to scan data.
+
+## Domain proposals
+
+Wheel, pan, and box interactions request domain proposals using pixel-space inputs and
+interaction mode. The result identifies axes and proposed domains, which core feature
+commands then validate and commit.
+
+## Style updates
+
+Style updates are separate from full renderer input so palette, visibility, and emphasis
+can change without rebuilding columns or layout.
+
+## Custom renderer caution
+
+A custom bridge must preserve ordering, cancellation/latest-task behavior, revisions,
+surface lifecycle, and error/status reporting. Treat it as an advanced integration
+surface rather than a simple draw callback.

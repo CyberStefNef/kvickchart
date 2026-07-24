@@ -1,0 +1,53 @@
+---
+title: State, ownership, and resolution
+description: Understand definition/data input, feature atoms, resolved renderer output, and externally owned state.
+icon: Orbit
+---
+
+KvickChart separates what the application supplies, what users mutate, and what the
+renderer derives.
+
+## Four layers
+
+| Layer | Examples | Owner |
+| --- | --- | --- |
+| Input | Definition, row/column data | Application |
+| Semantic feature state | Axis domain policy, visibility, selection | Internal or external atom |
+| Resolved state | Active domains, effective styles, layout, status | Core and renderer |
+| Transient presentation | Hover, keyboard inspection, pin, preview | React controller |
+
+This avoids storing derived pixels in application state and avoids treating ephemeral
+hover as durable chart semantics.
+
+## Stock features
+
+The default core registers:
+
+- `axisDomains`;
+- `seriesVisibility`;
+- `selection`.
+
+Each feature supplies normalization, atoms, commands, reconciliation, and optional
+resolved state. Advanced consumers can build a custom feature list with `chartFeatures`
+and `ChartFeature`.
+
+## Internal and external ownership
+
+Without external atoms, KvickChart owns writable feature atoms. Passing an atom through
+`atoms` makes that slice application-owned. The chart reads it and reports attempted
+incompatible writes as blocked instead of maintaining a hidden second value.
+
+## Initial versus default
+
+Initial state is the normalized application-provided starting state. Default state is
+the stock feature baseline. Reset APIs name which target they use:
+
+- `resetAxisDomainsToInitial` versus `resetAxisDomainsToDefault`;
+- `resetSeriesVisibilityToInitial` versus `resetSeriesVisibilityToDefault`;
+- `resetSelectionToInitial` versus `resetSelectionToDefault`.
+
+## Resolved output
+
+Resolved state is safe to observe but not directly mutate. It includes renderer-active
+domains, layout diagnostics, effective series styles, and lifecycle status. Mutate the
+semantic input through commands and let resolution recompute.

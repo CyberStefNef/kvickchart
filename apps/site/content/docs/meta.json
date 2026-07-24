@@ -1,0 +1,13 @@
+{
+  "title": "KvickChart",
+  "pages": [
+    "index",
+    "getting-started",
+    "---Guides---",
+    "guides",
+    "---Concepts---",
+    "concepts",
+    "---Reference---",
+    "reference"
+  ]
+}

@@ -1,0 +1,113 @@
+---
+title: Data API reference
+description: Chart data input types, generated ranges, normalized fields, validation, and update inputs.
+icon: Database
+---
+
+## Public functions
+
+| Export | Signature summary | Purpose |
+| --- | --- | --- |
+| `rangeField` | `(input: RangeFieldInput) => RangeField` | Represent a regular or endpoint-derived sequence as metadata |
+| `isRangeField` | `(value: unknown) => value is RangeField` | Identify a branded public range |
+| `validateChartData` | `({ data, definition }) => readonly ChartValidationError[]` | Collect data/definition compatibility errors |
+| `normalizeChartData` | `({ data, definition }) => NormalizedChartData` | Validate and produce revisioned columnar data |
+
+`@kvickchart/react` re-exports `rangeField`. Lower-level validation and normalized data
+types come from `@kvickchart/core`.
+
+## Input types
+
+```ts
+type NumericColumnInput =
+  | Float64Array
+  | Float32Array
+  | readonly number[]
+
+type TemporalInstantLike = {
+  readonly epochMilliseconds: number
+}
+
+type TemporalColumnInput = readonly TemporalInstantLike[]
+
+type ColumnFieldInput =
+  | NumericColumnInput
+  | TemporalColumnInput
+  | RangeField
+  | ChunkedNumericFieldInput
+
+type ColumnData<Row> =
+  Readonly<Partial<Record<FieldKey<Row>, ColumnFieldInput>>> &
+  Readonly<Record<string, ColumnFieldInput | undefined>>
+
+type ChartData<Row> = readonly Row[] | ColumnData<Row>
+```
+
+The chunked type participates in the accepted column shape internally. The public core
+index currently exports its surrounding `ColumnFieldInput` type but not the
+`chunkedNumericField` constructor; ordinary applications should use typed columns plus
+`appendFieldData`.
+
+## Range forms
+
+Fixed-step:
+
+```ts
+rangeField({ start: 0, step: 0.5, length: 1_000 })
+```
+
+Endpoint-derived:
+
+```ts
+rangeField({ start: 0, end: 100, length: 201 })
+```
+
+Temporal endpoints may be numeric epoch milliseconds, `Temporal.Instant`, or
+`Temporal.ZonedDateTime`. KvickChart uses the exact-instant portion of the Temporal API:
+
+```ts
+{ epochMilliseconds: number }
+```
+
+That structural contract works with native Temporal and compatible polyfills without
+making either one a KvickChart runtime dependency. It is accepted for row x values,
+Temporal column x values, and `rangeField` start/end values. Values normalize to epoch
+milliseconds before crossing into Rust/WASM, so sub-millisecond Temporal precision is
+not retained.
+
+`Date`, timestamp strings, `Temporal.PlainDate`, and `Temporal.PlainDateTime` are
+rejected. Convert a plain value to a zoned exact instant in application code first so
+the timezone and ambiguous/skipped-time policy remain explicit.
+
+## Normalized fields
+
+`NormalizedNumericField` contains immutable `Float64Array` chunks, total length, optional
+domain, revision, and a replace/append change descriptor. Its compatibility `values`
+view materializes lazily.
+
+`NormalizedRangeField` contains start, step, length, domain, revision, and a
+replace/append-range change descriptor.
+
+`NormalizedChartData` contains:
+
+- `fields`: field ID to normalized field;
+- `fieldUses`: field ID to x/y use;
+- `rowCount`;
+- `revision`.
+
+Normalized types are primarily renderer-integration surfaces. Applications generally
+keep their original data and use chart commands.
+
+## Constraints
+
+- Referenced x and y fields must exist.
+- A series' x and y fields must have equal length.
+- Numeric values must be finite where required by the data validator.
+- Temporal x values must be `Temporal.Instant` or `Temporal.ZonedDateTime` compatible
+  exact instants.
+- Temporal columns are valid only for x accessors.
+- A generated range must have a valid finite definition and non-negative length.
+- An append must preserve compatible paired lengths.
+
+See [working with data](/docs/guides/data), [streaming updates](/docs/guides/data-updates),
+and [validation errors](/docs/reference/validation-errors).

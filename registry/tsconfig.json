@@ -1,0 +1,22 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "skipLibCheck": true,
+    "noEmit": true,
+    "isolatedModules": true,
+    "moduleDetection": "force",
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "baseUrl": "..",
+    "paths": {
+      "@/components/ui/kvick-chart": ["registry/default/ui/kvick-chart.tsx"],
+      "@/lib/utils": ["apps/demo/src/lib/utils.ts"]
+    }
+  },
+  "include": ["default/**/*.tsx"]
+}

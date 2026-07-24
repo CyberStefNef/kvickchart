@@ -1,0 +1,45 @@
+{
+  "name": "kvickchart-workspace",
+  "description": "Open-source Rust/WASM chart engine with a TypeScript core and headless React integration.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.6.2",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run generate:site && tsc -b && npm run test:registry && npm --workspace @kvickchart/wasm-renderer run copy-generated",
+    "check:packages": "npm run build && npm run lint:packages",
+    "ci": "node scripts/ci.mjs",
+    "generate:site": "npm --workspace @kvickchart/site run generate",
+    "test": "vitest --run",
+    "test:core": "tsc -p packages/core/tsconfig.typecheck.json && vitest --config packages/core/vitest.config.ts --run",
+    "pretest:demo": "npm run build",
+    "test:demo": "npm --workspace @kvickchart/demo run test:browser",
+    "test:demo:ci": "npm --workspace @kvickchart/demo run test:browser:ci",
+    "test:registry": "tsc -p registry/tsconfig.json && shadcn registry validate registry.json",
+    "test:registry-consumer": "node scripts/verify-registry-consumer.mjs",
+    "test:site": "npm --workspace @kvickchart/site run test:browser",
+    "test:wasm-renderer": "tsc -p packages/wasm-renderer/tsconfig.typecheck.json && vitest --config packages/wasm-renderer/vitest.config.ts --run",
+    "dev:demo": "npm --workspace @kvickchart/demo run dev",
+    "dev:site": "npm --workspace @kvickchart/site run dev",
+    "build:demo": "npm --workspace @kvickchart/demo run build",
+    "build:site": "npm --workspace @kvickchart/site run build",
+    "typecheck:site": "npm --workspace @kvickchart/site run typecheck",
+    "build:wasm": "scripts/package-wasm.sh",
+    "lint:packages": "publint packages/core --strict && publint packages/wasm-renderer --strict && publint packages/react --strict && attw --pack packages/core --profile esm-only && attw --pack packages/wasm-renderer --profile esm-only && attw --pack packages/react --profile esm-only"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@types/node": "^24.10.1",
+    "publint": "^0.3.22",
+    "typescript": "~5.7.2",
+    "vitest": "^4.1.7"
+  }
+}

@@ -1,0 +1,93 @@
+---
+title: Transform reference
+description: Exact discriminated-union properties and accepted operations for every WASM series transform.
+icon: Workflow
+---
+
+`DataTransformInput` is the union below. Transforms are applied in array order.
+
+## Filter
+
+```ts
+{
+  type: "filter"
+  field: "x" | "y"
+  operator: "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "between"
+  value: number
+  max?: number
+}
+```
+
+`max` is used by `between`.
+
+## Calculate
+
+```ts
+{
+  type: "calculate"
+  field: "x" | "y"
+  operation: "add" | "subtract" | "multiply" | "divide" | "pow" | "log" | "abs"
+  value?: number
+}
+```
+
+`abs` does not require an operand.
+
+## Bin
+
+```ts
+{
+  type: "bin"
+  field: "x" | "y"
+  step?: number
+  maxBins?: number
+}
+```
+
+When `step` is omitted, the native transform derives a positive width from the data
+extent and `maxBins` (default 40).
+
+## Aggregate
+
+```ts
+{
+  type: "aggregate"
+  groupBy: "x" | "y"
+  operation: "count" | "sum" | "mean" | "min" | "max"
+}
+```
+
+The opposite field supplies values for operations other than count.
+
+## Window
+
+```ts
+{
+  type: "window"
+  field: "x" | "y"
+  operation: "mean" | "sum" | "min" | "max"
+  size: number
+}
+```
+
+`size` must be a positive integer.
+
+## Histogram
+
+```ts
+{
+  type: "histogram"
+  field: "x" | "y"
+  bins?: number
+}
+```
+
+The result pair is bin centers on x and counts on y. The native default is 40 bins.
+
+## Cache and provenance
+
+Pipelines reuse cached output until a source field revision or transform definition
+changes. Every output mark tracks the source row indices that contributed to it.
+
+For worked pipelines, see [the transform guide](/docs/guides/transforms) and
+[live example](/examples#transform-pipeline).

@@ -1,0 +1,60 @@
+---
+title: Configure interaction
+description: Add pan, box zoom, selection, hover, pinning, and non-drag alternatives.
+icon: MousePointer2
+---
+
+`Chart.Root` owns an explicit interaction tool—`pan`, `zoom`, or `select`—and an `x`,
+`y`, or `xy` selection mode.
+
+## Build a toolbar
+
+Descendants use `useChartInteraction()` instead of duplicating tool state:
+
+```tsx
+function ChartTools() {
+  const interaction = useChartInteraction()
+
+  return (
+    <div role="toolbar" aria-label="Chart interaction tools">
+      <button onClick={() => interaction.setTool("pan")}>Pan</button>
+      <button onClick={() => interaction.setTool("zoom")}>Box zoom</button>
+      <button onClick={() => interaction.setTool("select")}>Select</button>
+      <button onClick={interaction.zoomIn}>Zoom in</button>
+      <button onClick={interaction.reset}>Reset</button>
+    </div>
+  )
+}
+```
+
+`Chart.InteractionOverlay` presents the current box without changing the renderer's
+domain calculations.
+
+## Wheel and touch defaults
+
+Focused wheel zoom requires deliberate canvas focus before capturing page scrolling.
+Single-touch chart gestures are disabled by default so the browser can scroll the page.
+Enable touch interaction only when the surrounding product makes that behavior clear.
+
+## Live axis ticks
+
+`Chart.AxisTicks` moves its existing ticks during pan and zoom by default. This keeps
+the DOM axis aligned with the canvas while avoiding formatter and tick-generation work
+on every interaction frame. Tick values and labels are regenerated when the interaction
+commits.
+
+Set `liveDuringInteraction={false}` as a performance opt-out when a view has many DOM
+axes, expensive custom formatters, or a constrained main-thread budget. The canvas still
+previews the interaction, but that axis waits until commit before its ticks move and its
+labels update.
+
+## Hover and inspection
+
+Pointer, touch, and keyboard inspection resolve the same renderer pick result.
+`useChartInspection()` adds pinning and transient series emphasis without moving that
+ephemeral presentation state into core feature atoms.
+
+## Non-drag alternatives
+
+Box zoom and interval selection accept two clicks as an alternative to a sustained
+drag. A visible Reset button should accompany double-click reset.

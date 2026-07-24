@@ -1,0 +1,82 @@
+---
+title: Core API reference
+description: Public values and type families exported from @kvickchart/core, grouped by responsibility.
+icon: Box
+---
+
+`@kvickchart/core` is framework-independent. This page inventories its public index,
+including advanced integration types.
+
+## Definition values
+
+| Export | Purpose |
+| --- | --- |
+| `defineChart` | Preserve row fields and literal IDs while validating TypeScript relationships |
+| `validateChartDefinition` | Return all definition errors |
+| `normalizeChartDefinition` | Validate and build indexed normalized model |
+| `addAxis`, `removeAxis` | Immutable axis helpers |
+| `addPane`, `removePane` | Immutable pane helpers |
+| `addSeries`, `removeSeries` | Immutable series helpers |
+| `setPaneXAxes`, `setPaneYAxes` | Replace a pane axis list |
+| `setSeriesX`, `setSeriesY` | Rebind series fields |
+| `setSeriesXAxis`, `setSeriesYAxis` | Rebind series axes |
+| `setSeriesPane` | Move a series to a pane |
+| `moveSeriesBefore`, `moveSeriesAfter` | Change series order |
+
+Definition types include `ChartDefinitionInput`, `AxisDefinitionInput`,
+`AxisFormatDefinitionInput`,
+`PaneDefinitionInput`, the four series inputs, style/theme types, `DataTransformInput`,
+normalized model types, field/ID extraction helpers, and branded ID types.
+
+## Data values
+
+| Export | Purpose |
+| --- | --- |
+| `rangeField` | Construct a generated range |
+| `isRangeField` | Narrow an unknown value |
+| `validateChartData` | Collect validation errors |
+| `normalizeChartData` | Produce revisioned normalized fields |
+
+See [Data API](/docs/reference/data-api) for all public data types.
+
+## Color values
+
+`colorFromHex` converts CSS hex input to normalized RGBA. `colorToHex` converts a color
+tuple to editable hex output.
+
+## Core state values
+
+| Export | Purpose |
+| --- | --- |
+| `createKvickChartCore` | Create a framework-independent instance |
+| `reconcileKvickChartState` | Reconcile feature state against a definition |
+| `chartFeatures` | Create/compose a typed custom feature list |
+| `stockChartFeatures` | Default domains, visibility, and selection features |
+| `axisDomainsFeature` | Domain state feature |
+| `seriesVisibilityFeature` | Visibility state feature |
+| `selectionFeature` | Selection state feature |
+
+The associated type families describe core options/instances, atoms, features, dynamic
+commands, batch transactions, resolved state, status, commands, events, reconciliation,
+and style overrides.
+
+## Renderer bridge types
+
+The core exports the `KvickRendererBridge` contract plus input, surface, plot rectangle,
+frame, tick, pick, navigation, domain proposal, style update, emphasis, error, and result
+types. See [renderer bridge](/docs/reference/renderer-bridge).
+
+## Validation values
+
+| Export | Purpose |
+| --- | --- |
+| `ChartValidationException` | Exception containing a readonly error list |
+| `formatChartValidationError` | Convert a structured error to a human-readable message |
+
+See [validation errors](/docs/reference/validation-errors).
+
+## Advanced feature types
+
+Custom feature authors use `ChartFeature`, feature context types, feature-state/resolved
+type extractors, atom surfaces, and dynamic command handler types. This is a lower-level
+extension point; most React applications should start with the stock feature list.

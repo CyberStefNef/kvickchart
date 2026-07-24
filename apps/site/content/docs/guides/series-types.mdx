@@ -1,0 +1,108 @@
+---
+title: Choose a series type
+description: Configure line, scatter, bar, and area series and understand their mark-specific styles.
+icon: ChartNoAxesCombined
+---
+
+Every series binds an x field and y field to one pane, one x-axis, and one y-axis. Its
+`type` selects the geometry and narrows the style properties accepted by TypeScript.
+
+## Common properties
+
+```ts
+{
+  id: string
+  type: "line" | "scatter" | "bar" | "area"
+  x: FieldKey<Row>
+  y: FieldKey<Row>
+  xAxis: string
+  yAxis: string
+  pane: string
+  label?: string
+  color?: readonly [number, number, number, number]
+  opacity?: number
+  transforms?: readonly DataTransformInput[]
+}
+```
+
+RGBA color channels are numbers from zero to one. `label` is used by resolved series
+presentation such as legends and inspection.
+
+## Line
+
+Use line series for ordered samples where connection and trend matter.
+
+```tsx
+{
+  id: "temperature",
+  type: "line",
+  // bindings omitted
+  stroke: { color: [0.1, 0.75, 0.68, 1], width: 2, opacity: 0.9 },
+  markers: { shape: "circle", radius: 2.5 },
+}
+```
+
+Set `markers: false` to guarantee no marker style. Marker shapes are `circle`, `square`,
+and `diamond`.
+
+## Scatter
+
+Use scatter series when individual observations and proximity matter more than order:
+
+```tsx
+{
+  id: "observations",
+  type: "scatter",
+  // bindings omitted
+  marker: {
+    shape: "diamond",
+    radius: 4,
+    fill: { opacity: 0.75 },
+    stroke: { width: 1 },
+  },
+}
+```
+
+The scatter property is singular: `marker`.
+
+## Bar
+
+```tsx
+{
+  id: "count",
+  type: "bar",
+  // bindings omitted
+  baseline: 0,
+  width: 0.8,
+  fill: { opacity: 0.7 },
+  stroke: { width: 1, opacity: 0.9 },
+}
+```
+
+`width` is expressed in domain units. `baseline` defaults through the normalized style
+and should be explicit when zero is semantically important.
+
+## Area
+
+```tsx
+{
+  id: "load",
+  type: "area",
+  // bindings omitted
+  baseline: 0,
+  fill: { opacity: 0.2 },
+  stroke: { width: 1.5 },
+}
+```
+
+Area combines a baseline fill with an optional outline. Use it when magnitude relative
+to a meaningful baseline matters; avoid overlapping many opaque areas.
+
+## Layer order
+
+Series render in definition order. Use `moveSeriesBefore` and `moveSeriesAfter` for
+runtime ordering. Put broad filled geometry before lines and focused scatter marks when
+you want the latter to remain visible.
+
+See the [live mark gallery](/examples#mark-gallery), [definition reference](/docs/reference/definitions),
+and [styling guide](/docs/guides/styling).

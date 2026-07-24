@@ -1,0 +1,90 @@
+---
+title: Command reference
+description: Every chart instance mutation grouped by data, style, definition, domains, visibility, selection, and transactions.
+icon: Terminal
+---
+
+Commands resolve a structured result and emit zero or more semantic events. Their final
+optional argument is usually a `ChangeSource`.
+
+## Generic and data
+
+| Method | Purpose |
+| --- | --- |
+| `setOptions(optionsOrUpdater, source?)` | Reconcile supported core options |
+| `setData(data, source?)` | Reconcile a whole dataset |
+| `replaceFieldData(field, data, source?)` | Replace one referenced field |
+| `appendFieldData(field, values, source?)` | Append one numeric chunk |
+| `dispatchCommand(name, payload?, source?)` | Dispatch a registered stock or dynamic command |
+| `batch(callback, source?)` | Commit several semantic operations transactionally |
+
+## Runtime definition
+
+| Method | Purpose |
+| --- | --- |
+| `addAxis(id, input, source?)` / `removeAxis(id, source?)` | Add or remove an axis |
+| `addPane(id, input, source?)` / `removePane(id, source?)` | Add or remove a pane |
+| `addSeries(id, input, source?)` / `removeSeries(id, source?)` | Add or remove a series |
+| `setPaneXAxes(paneId, axisIds, source?)` | Replace a pane's x-axis membership |
+| `setPaneYAxes(paneId, axisIds, source?)` | Replace a pane's y-axis membership |
+| `setSeriesX(seriesId, field, source?)` | Rebind the x field |
+| `setSeriesY(seriesId, field, source?)` | Rebind the y field |
+| `setSeriesXAxis(seriesId, axisId, source?)` | Rebind the x-axis |
+| `setSeriesYAxis(seriesId, axisId, source?)` | Rebind the y-axis |
+| `setSeriesPane(seriesId, paneId, source?)` | Rebind the pane |
+| `moveSeriesBefore(seriesId, siblingId, source?)` | Reorder before a sibling |
+| `moveSeriesAfter(seriesId, siblingId, source?)` | Reorder after a sibling |
+
+These methods require a writable definition atom. Referenced axes or panes cannot be
+removed until dependent bindings are removed or changed.
+
+## Domains
+
+| Method | Purpose |
+| --- | --- |
+| `setAxisDomain(axisId, [min, max], source?)` | Set fixed domain |
+| `followAxisData(axisId, source?)` | Return to data-follow policy |
+| `fitAxisDomain(axisId, source?)` | Resolve a domain that fits contributors |
+| `zoomAxisDomain(axisId, anchor, scale, source?)` | Zoom one domain |
+| `panAxisDomain(axisId, delta, source?)` | Pan one domain |
+| `resetAxisDomain(axisId, source?)` | Restore that axis' initial policy |
+| `resetAxisDomainsToInitial(source?)` | Restore normalized initial state |
+| `resetAxisDomainsToDefault(source?)` | Restore stock data-follow defaults |
+
+## Visibility and style
+
+| Method | Purpose |
+| --- | --- |
+| `setSeriesVisible(seriesId, visible, source?)` | Set semantic visibility |
+| `resetSeriesVisibilityToInitial(source?)` | Restore initial visibility |
+| `resetSeriesVisibilityToDefault(source?)` | Show stock-default series |
+| `setSeriesStyle(seriesId, patchOrUpdater, source?)` | Apply runtime style override |
+
+## Selection
+
+| Method | Purpose |
+| --- | --- |
+| `selectSeries(seriesId, source?)` | Add a selected series |
+| `deselectSeries(seriesId, source?)` | Remove a selected series |
+| `addSelectionInterval(input, source?)` | Add an axis-domain interval |
+| `removeSelectionInterval(id, source?)` | Remove an interval |
+| `clearSelection(source?)` | Clear series and intervals |
+| `resetSelectionToInitial(source?)` | Restore initial selection |
+| `resetSelectionToDefault(source?)` | Restore stock empty selection |
+
+## Non-promise setters
+
+Renderer integrations use `setPlotRects`, `setHover`, `setRendererAxisDomains`, and
+`setStatus` to publish measured or resolved output.
+
+## Result and blocked reasons
+
+```ts
+type CommandBlockedReason =
+  | "readonly_definition"
+  | "feature_not_registered"
+  | "external_atom_owned"
+```
+
+`applied` includes emitted events. `blocked` indicates ownership/registration policy.
+`failed` contains a structured validation error. There is no ambiguous boolean result.

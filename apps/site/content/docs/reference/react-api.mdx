@@ -1,0 +1,205 @@
+---
+title: React API reference
+description: Hooks, instance types, controlled root props, surface interaction options, and every headless Chart primitive.
+icon: Atom
+---
+
+`@kvickchart/react` combines core state with the default WASM bridge and headless DOM
+composition. It re-exports `defineChart`, `rangeField`, color helpers, and the commonly
+needed core definition/renderer types.
+
+## Creation hooks
+
+### useKvickChart
+
+```ts
+useKvickChart({
+  definition?,        // readonly definition input
+  definitionAtom?,    // writable runtime definition
+  data?,
+  renderer?,
+  features?,
+  atoms?,
+  initialState?,
+  onChartEvent?,
+  onHoverChange?,
+})
+```
+
+The return type is `KvickChartReactInstance`: the typed core instance plus optional
+renderer and readonly runtime `status`.
+
+### useKvickChartSuspense
+
+Creates the same typed instance through the suspense-aware default renderer-loading
+path. Use the non-suspense hook when explicit `Chart.Status` presentation is preferable.
+
+## Context hooks
+
+| Export | Returns |
+| --- | --- |
+| `useKvickChartInstance` | Nearest chart instance |
+| `useChartInteraction` | Interaction state and controller methods |
+| `useChartInspection` | Unified current/pinned inspection and emphasis controller |
+| `useChartHover` | Raw transient `RendererPickResult` |
+| `useChartData` | Current resolved `RendererInput` or undefined |
+| `useChartSeries` | Resolved series labels/styles keyed by ID |
+| `useChartStatus` | User-facing loading/ready/empty/unsupported/error state |
+| `useKvickPaneId` | Nearest pane's branded ID |
+
+## useChartInteraction controller
+
+State:
+
+- `tool`: `pan`, `zoom`, or `select`;
+- `selectionMode`: `x`, `y`, or `xy`;
+- `focused`;
+- `exploring`;
+- active `preview`.
+
+Methods:
+
+```ts
+cancel()
+enterExplore()
+exitExplore()
+panBy(dx, dy)
+reset()
+setSelectionMode(mode)
+setTool(tool)
+zoomIn()
+zoomOut()
+```
+
+Pixel-direction controller actions are resolved by renderer geometry.
+
+## useChartInspection controller
+
+```ts
+{
+  canPin: boolean
+  clearPinned(): void
+  emphasizedSeriesId?: string
+  pin(): void
+  pinned: boolean
+  result: RendererPickResult
+  setEmphasizedSeries(id | undefined): void
+  togglePinned(): void
+}
+```
+
+## Chart.Root
+
+Required: `chart`. Optional controlled/uncontrolled interaction props:
+
+```ts
+{
+  defaultInteractionTool?: "pan" | "zoom" | "select"
+  interactionTool?: "pan" | "zoom" | "select"
+  onInteractionToolChange?: (tool) => void
+  defaultSelectionMode?: "x" | "y" | "xy"
+  selectionMode?: "x" | "y" | "xy"
+  onSelectionModeChange?: (mode) => void
+}
+```
+
+It accepts normal div props and `asChild`.
+
+## Chart.Surface
+
+The surface accepts canvas attributes plus:
+
+| Prop | Type/default | Purpose |
+| --- | --- | --- |
+| `automaticInteractions` | `boolean`, true | Enable built-in gesture handling |
+| `automaticHover` | `boolean`, true | Enable renderer picking on pointer movement |
+| `automaticKeyboard` | `boolean`, true | Add focus, shortcuts, instructions, announcements |
+| `clickSelect` | `boolean`, true | Enable click datum selection |
+| `doubleClickReset` | `boolean`, true | Enable direct reset |
+| `doubleClickResetMode` | `x \| y \| xy`, xy | Axes reset by double click |
+| `dragPan` | `boolean`, true | Enable drag pan for pan tool |
+| `dragPanMode` | `x \| y \| xy`, x | Pan axes |
+| `hoverMode` | `x \| nearest`, x | Pick comparison |
+| `hoverScope` | `pane \| axis`, pane | Candidate scope |
+| `hoverTolerancePx` | `number` | Nearest rejection distance |
+| `inspectionDimOpacity` | `number`, 0.18 | Non-emphasized GPU opacity |
+| `touchInteractions` | `boolean`, false | Capture touch gestures |
+| `touchInspection` | `boolean`, true | Allow touch reading |
+| `wheelZoom` | `boolean \| "focused"`, focused | Wheel capture policy |
+| `wheelZoomMode` | `x \| y \| xy`, x | Wheel axes |
+
+Keyboard configuration props:
+
+- `keyboardInstructions`;
+- `keyboardAnnouncementFormatter`;
+- `keyboardPageStep`;
+- `keyboardPanStep`;
+- `keyboardSelectionStep`;
+- `keyboardZoomDelta`;
+- `onKeyboardHelpRequest`;
+- `onViewDataRequest`.
+
+Frame/lifecycle integration uses `onRenderFrame`. Normal pointer, focus, key, double-click,
+and wheel handlers are called before built-in behavior and may prevent default to opt out.
+
+<Callout type="warning" title="Pointer layering">
+  DOM pane/plot wrappers commonly sit above the absolute canvas. Give non-interactive
+  wrappers `pointer-events: none`, then opt real controls back into pointer events, or
+  hover and wheel events will never reach the surface.
+</Callout>
+
+## Layout and axis components
+
+| Component | Important props |
+| --- | --- |
+| `Chart.Pane` | Required `id`, div props, `asChild` |
+| `Chart.Plot` | Div props, `asChild`; measures native plot rectangle |
+| `Chart.AxisTicks` | `axisId`, optional `paneId`, `side`, counts/lane sizes, `format`, `liveDuringInteraction` (default `true`) |
+| `Chart.AxisLabel` | `axisId`, optional `paneId`, `side`, lane sizes |
+
+Tick formatter context provides axis, axis ID, pane ID, value, index, and tick list.
+During pan and zoom, `Chart.AxisTicks` repositions its existing tick set by default and
+regenerates values and labels after commit. Set `liveDuringInteraction={false}` to keep
+DOM ticks static during the preview when many axes or expensive formatters make
+main-thread work more important than live alignment.
+
+## Default formatting helpers
+
+| Export | Purpose |
+| --- | --- |
+| `formatAxisTickValues` | Batch-format tick values with adaptive time detail and DST fallback disambiguation |
+| `formatAxisTickValue` | Format one tick, optionally in the context of its sibling ticks |
+| `formatAxisDetailValue` | Format an isolated tooltip/accessibility value with units and timezone detail |
+
+These functions consume the normalized axis `format` policy. The registry tooltip uses
+the same detail helper as keyboard announcements; applications can also use them when
+building copy-owned presentation.
+
+## Interaction and selection presentation
+
+| Component | Purpose |
+| --- | --- |
+| `Chart.InteractionOverlay` | Render active box zoom/selection preview |
+| `Chart.SelectionOverlay` | Render durable intervals for one axis |
+| `Chart.Cursor` | Render hover, pinned, or keyboard cursor geometry |
+
+`SelectionOverlay.renderInterval` receives interval, axis, domain, pane, orientation, plot
+rectangle, index, and computed CSS style.
+
+## Render-prop components
+
+| Component | Render value |
+| --- | --- |
+| `Chart.Inspection` | Unified inspection controller/result |
+| `Chart.Hover` | Raw hover pick result |
+| `Chart.Status` | User-facing view status |
+| `Chart.Subscribe` | Selected atom/store value |
+
+`Chart.Subscribe` accepts `source`, optional `selector`, optional selector options, and a
+render function. Use it to keep subscriptions local.
+
+## Instance mutations
+
+The React instance exposes all core data, definition, domain, visibility, style,
+selection, batch, and dynamic command methods. See [command reference](/docs/reference/commands)
+and [event reference](/docs/reference/events).

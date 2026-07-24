@@ -1,0 +1,18 @@
+{
+  "title": "Reference",
+  "icon": "Library",
+  "pages": [
+    "capability-matrix",
+    "definitions",
+    "data-api",
+    "transforms",
+    "core-api",
+    "commands",
+    "events",
+    "react-api",
+    "registry-components",
+    "renderer-bridge",
+    "validation-errors",
+    "browser-support"
+  ]
+}

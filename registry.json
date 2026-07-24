@@ -1,0 +1,35 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry.json",
+  "name": "kvickchart",
+  "homepage": "https://github.com/CyberStefNef/kvickchart",
+  "items": [
+    {
+      "name": "kvick-chart",
+      "type": "registry:ui",
+      "title": "KvickChart",
+      "description": "Styled, user-owned components for the headless KvickChart React primitives.",
+      "dependencies": ["@kvickchart/react"],
+      "files": [
+        {
+          "path": "registry/default/ui/kvick-chart.tsx",
+          "type": "registry:ui",
+          "target": "components/ui/kvick-chart.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-basic",
+      "type": "registry:block",
+      "title": "Basic KvickChart",
+      "description": "A complete single-pane chart with axes, tooltip, and interactive legend.",
+      "registryDependencies": ["kvick-chart"],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-basic.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-basic.tsx"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+---
+title: Browser support
+description: Runtime requirements and the behavior to provide when the worker renderer is unavailable.
+icon: MonitorCog
+---
+
+The default browser renderer requires:
+
+- WebAssembly;
+- Web Workers;
+- `OffscreenCanvas` and `transferControlToOffscreen()`;
+- a WebGL2-capable environment supported by wgpu's GL backend.
+
+KvickChart does not automatically replace the default path with a second main-thread
+renderer.
+
+## Present runtime status
+
+Use `Chart.Status` or the registry's `KvickChartStatus` to distinguish:
+
+- `loading`
+- `ready`
+- `empty`
+- `unsupported`
+- `error`
+
+An unsupported environment should receive an explanation or alternative data view, not
+a blank canvas.
+
+## Test the real deployment
+
+GPU, worker, CSP, asset-path, and WASM MIME behavior can differ between development and
+production hosting. Browser tests should verify:
+
+1. the worker initializes;
+2. the reported backend is WebGL;
+3. the canvas contains rendered pixels;
+4. resize and pointer interaction work;
+5. keyboard exploration produces announcements;
+6. the unsupported presentation remains usable.

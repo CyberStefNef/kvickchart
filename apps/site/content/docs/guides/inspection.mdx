@@ -1,0 +1,77 @@
+---
+title: Configure picking and inspection
+description: Resolve renderer-native picks and present consistent hover, pinned, touch, and keyboard readings.
+icon: ScanSearch
+---
+
+Picking answers “what datum is near this intent?” Inspection turns that result into
+product UI. Both use renderer-authoritative scale geometry.
+
+## Pick modes
+
+`Chart.Surface` accepts:
+
+- `hoverMode="x"` to compare candidates by x position;
+- `hoverMode="nearest"` to compare two-dimensional screen distance;
+- `hoverScope="pane"` to limit candidates to the active pane;
+- `hoverScope="axis"` to further respect axis bindings;
+- `hoverTolerancePx` to reject distant nearest candidates.
+
+```tsx
+<Chart.Surface
+  hoverMode="nearest"
+  hoverScope="pane"
+  hoverTolerancePx={28}
+/>
+```
+
+## Pick result
+
+A renderer pick result contains screen coordinates, pane context, and one or more items.
+Items identify the series, transformed mark index, source values, distance, and source
+provenance where a transform combined or filtered rows.
+
+The same shape drives:
+
+- pointer and touch hover;
+- keyboard navigation;
+- `Chart.Cursor`;
+- `Chart.Inspection` and registry tooltip content;
+- screen-reader announcements;
+- transient GPU emphasis.
+
+## Read inspection state
+
+```tsx
+function PinButton() {
+  const inspection = useChartInspection()
+
+  return (
+    <button
+      disabled={!inspection.pinned && !inspection.canPin}
+      onClick={inspection.togglePinned}
+    >
+      {inspection.pinned ? "Unpin" : "Pin reading"}
+    </button>
+  )
+}
+```
+
+The controller exposes current result, pinned state, pin availability, and series
+emphasis controls. Pinned inspection survives pointer departure but remains transient
+presentation state rather than durable chart selection.
+
+## Format values
+
+Use surface formatter props and registry tooltip render hooks to add units, localized
+time, domain-specific labels, and missing-value behavior. Keep visual and announced
+values consistent.
+
+## Raw hover versus inspection
+
+`useChartHover()` reads the transient renderer pick result. `useChartInspection()` adds
+keyboard/pinned resolution and control methods. Prefer inspection for user-facing
+tooltip and cursor UI; use raw hover for specialized pointer-only effects.
+
+See [selection](/docs/guides/selection) for durable application state and the
+[interaction example](/examples#interaction-accessibility).

@@ -1,0 +1,73 @@
+---
+title: Registry component reference
+description: Styled, copy-owned chart components and the product behavior each one demonstrates.
+icon: PanelsTopLeft
+---
+
+The source registry wraps headless React primitives with one Tailwind-based composition.
+Applications copy this source and own it; it is not a runtime theme package.
+
+## Components
+
+| Component | Underlying API | Added behavior |
+| --- | --- | --- |
+| `KvickChartContainer` | `Chart.Root` | Relative container, border/background slots |
+| `KvickChartSurface` | `Chart.Surface` | Full-size canvas, focus ring |
+| `KvickChartCursor` | `Chart.Cursor` | Positioned inspection cursor style |
+| `KvickChartInteractionOverlay` | `Chart.InteractionOverlay` | Zoom/selection preview style |
+| `KvickChartToolbar` | Interaction/inspection hooks | Tools, axes mode, pan, zoom, reset, explore, pin, help, data request |
+| `KvickChartDataTable` | `useChartData` | Paginated accessible row/column view |
+| `KvickChartTooltip` | Inspection and series hooks | Multi-series formatted reading |
+| `KvickChartStatus` | `Chart.Status` | Loading, empty, unsupported, and error presentation |
+| `KvickChartLegend` | Visibility atom and inspection | Toggle visibility and transiently emphasize series |
+
+## Toolbar props
+
+The toolbar accepts normal `div` props plus:
+
+```ts
+{
+  dataVisible?: boolean
+  onDataVisibleChange?: (visible: boolean) => void
+}
+```
+
+Supplying the callback enables its View data button.
+
+## Data table props
+
+```ts
+{
+  open?: boolean
+  onClose?: () => void
+  pageSize?: number
+  formatValue?: (
+    value: number,
+    fieldId: string,
+    rowIndex: number,
+  ) => React.ReactNode
+}
+```
+
+The table is a non-modal dialog-like overlay, focuses its Close button, supports Escape,
+labels row ranges, and pages normalized fields.
+
+## Tooltip props
+
+Tooltip props include normal `div` props plus formatting and rendering hooks for pick
+items, axes, values, and content. Inspect the copied source when tailoring domain-specific
+readings; its purpose is to be edited.
+
+## Legend props
+
+The legend accepts normal `div` props, `interactive?: boolean`, and an optional series-ID
+icon map. Interactive entries use `aria-pressed`, call `setSeriesVisible`, and emphasize
+their series on pointer or keyboard focus.
+
+## Status props
+
+`KvickChartStatus` accepts normal container props and custom content for loading, empty,
+unsupported, and error states. Content may be a node or a formatter where the state
+provides an error.
+
+See [React composition](/docs/guides/react-composition) for ownership guidance.

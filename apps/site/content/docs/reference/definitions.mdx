@@ -1,0 +1,202 @@
+---
+title: Definition reference
+description: Exact axis, scale, pane, series, mark-style, theme, and ID inference surfaces.
+icon: Braces
+---
+
+A `ChartDefinitionInput<Row>` contains ordered `axes`, `panes`, and `series` arrays plus
+an optional `theme`. `defineChart<Row>()` preserves literal IDs and validates their
+relationships at compile time.
+
+## AxisDefinitionInput
+
+| Property | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `id` | `string` | yes | Stable axis identifier |
+| `dimension` | `"x" \| "y"` | yes | Axis dimension |
+| `type` | `"number" \| "time"` | no | Value/formatting type |
+| `label` | `string` | no | Application-facing label |
+| `unit` | `string` | no | Unit used by default formatters |
+| `side` | x: `"top" \| "bottom"`; y: `"left" \| "right"` | no | Presentation side |
+| `tickCount` | `number` | no | Preferred native/DOM tick count |
+| `emptyVisibility` | `"show" \| "hide"` | no | Whether an empty axis stays present |
+| `scale` | `ScaleDefinitionInput` | no | Scale geometry options |
+| `format` | `AxisFormatDefinitionInput` | no | Default locale and time-zone presentation |
+
+The dimension narrows valid sides in `defineChart`.
+
+## AxisFormatDefinitionInput
+
+```ts
+type AxisFormatDefinitionInput = {
+  locale?: string | readonly string[]
+  timeZone?: string
+}
+```
+
+`locale` configures default tick, tooltip, and accessibility number/date formatting.
+`timeZone` is valid only for time axes and accepts IANA identifiers such as
+`"Europe/Stockholm"`, `"UTC"`, and fixed offsets such as `"+01:00"`. Time axes default
+to UTC; locale defaults to the runtime locale. Invalid locales and timezones are
+definition validation errors.
+
+## ScaleDefinitionInput
+
+| Property | Type | Meaning |
+| --- | --- | --- |
+| `type` | `"linear" \| "log" \| "symlog" \| "time"` | Projection type |
+| `clamp` | `boolean` | Clamp projected values to range |
+| `reverse` | `boolean` | Reverse screen direction |
+| `base` | `number` | Logarithmic base |
+| `constant` | `number` | Symlog linear-region constant |
+
+Log domains must be positive. Base and constant are validated for their corresponding
+scale. See [scales and domains](/docs/guides/scales-and-domains).
+
+## PaneDefinitionInput
+
+```ts
+type PaneDefinitionInput = {
+  id: string
+  xAxes: readonly string[]
+  yAxes: readonly string[]
+}
+```
+
+Every listed axis must exist and match the list dimension. A shared axis ID may appear
+in several panes.
+
+## Common series fields
+
+Every series includes:
+
+| Property | Type | Required |
+| --- | --- | --- |
+| `id` | `string` | yes |
+| `type` | `"line" \| "scatter" \| "bar" \| "area"` | yes |
+| `x`, `y` | `FieldKey<Row>` | yes |
+| `xAxis`, `yAxis` | axis ID | yes |
+| `pane` | pane ID | yes |
+| `label` | `string` | no |
+| `color` | `Color` | no |
+| `opacity` | `number` | no |
+| `transforms` | `readonly DataTransformInput[]` | no |
+
+`Color` is `readonly [red, green, blue, alpha]` with normalized numeric channels.
+
+## LineSeriesDefinitionInput
+
+```ts
+{
+  type: "line"
+  stroke?: StrokeStyleInput
+  markers?: false | MarkerStyleInput
+}
+```
+
+## ScatterSeriesDefinitionInput
+
+```ts
+{
+  type: "scatter"
+  marker?: MarkerStyleInput
+}
+```
+
+Note that scatter uses singular `marker`; line uses plural `markers`.
+
+## BarSeriesDefinitionInput
+
+```ts
+{
+  type: "bar"
+  fill?: FillStyleInput
+  stroke?: StrokeStyleInput
+  width?: number
+  baseline?: number
+}
+```
+
+## AreaSeriesDefinitionInput
+
+```ts
+{
+  type: "area"
+  fill?: FillStyleInput
+  stroke?: StrokeStyleInput
+  baseline?: number
+}
+```
+
+## Style inputs
+
+```ts
+type StrokeStyleInput = {
+  color?: Color
+  width?: number
+  opacity?: number
+}
+
+type FillStyleInput = {
+  color?: Color
+  opacity?: number
+}
+
+type MarkerStyleInput = {
+  shape?: "circle" | "square" | "diamond"
+  radius?: number
+  fill?: FillStyleInput
+  stroke?: StrokeStyleInput
+}
+```
+
+## ChartThemeInput
+
+```ts
+type ChartThemeInput = {
+  palette?: readonly Color[]
+  grid?: StrokeStyleInput
+  axisLine?: StrokeStyleInput & {
+    tickLength?: number
+    inset?: number
+  }
+  marks?: {
+    line?: {
+      stroke?: StrokeStyleInput
+      markers?: MarkerStyleInput
+    }
+    scatter?: { marker?: MarkerStyleInput }
+    bar?: {
+      fill?: FillStyleInput
+      stroke?: StrokeStyleInput
+      width?: number
+      baseline?: number
+    }
+    area?: {
+      fill?: FillStyleInput
+      stroke?: StrokeStyleInput
+      baseline?: number
+    }
+  }
+}
+```
+
+## Inferred types
+
+The public type helpers include:
+
+- `ChartRowOf<Definition>`;
+- `AxisIdOf`, `XAxisIdOf`, and `YAxisIdOf`;
+- `PaneIdOf` and `SeriesIdOf`;
+- branded `AxisId`, `XAxisId`, `YAxisId`, `PaneId`, and `SeriesId`;
+- `ChartIds<Definition>`.
+
+The instance `ids` object maps exact literal IDs into the corresponding branded category.
+
+## Normalized model
+
+`normalizeChartDefinition` returns a `CoreChartModel` containing the normalized definition,
+ordered ID arrays, and `Map` indexes for axes, panes, and series. Normalized axes make
+type, side, and core scale properties explicit.
+
+Transform shapes have their own [exact reference](/docs/reference/transforms).

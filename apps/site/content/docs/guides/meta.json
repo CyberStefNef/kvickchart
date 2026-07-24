@@ -1,0 +1,20 @@
+{
+  "title": "Guides",
+  "icon": "ListChecks",
+  "pages": [
+    "data",
+    "data-updates",
+    "series-types",
+    "styling",
+    "axes-and-panes",
+    "scales-and-domains",
+    "transforms",
+    "interaction",
+    "inspection",
+    "selection",
+    "accessibility",
+    "runtime-editing",
+    "events-and-state",
+    "react-composition"
+  ]
+}

@@ -1,0 +1,58 @@
+---
+title: Observe events and state
+description: Subscribe to semantic atoms, resolved output, command events, hover, and runtime status at the right level.
+icon: RadioTower
+---
+
+KvickChart exposes several observation levels because durable semantic state, resolved
+renderer output, status, and transient hover have different lifetimes.
+
+## Pick the narrowest source
+
+| Need | Source |
+| --- | --- |
+| Durable domains, visibility, selection | `chart.atoms` or `chart.store` |
+| Resolved domains, styles, layout, status | `chart.resolvedAtoms` or `chart.resolvedStore` |
+| Command audit and reconciliation | `onChartEvent` |
+| Raw transient hover | `onHoverChange` or `useChartHover` |
+| User-facing view status | `useChartStatus` or `Chart.Status` |
+
+## Event callback
+
+```tsx
+const chart = useKvickChart({
+  definition,
+  data,
+  onChartEvent(event) {
+    if (event.type === "commandFailed") {
+      reportValidation(event.command, event.error)
+    }
+  },
+})
+```
+
+Events identify their `source`, such as `api`, `renderer`, `wheel`, `drag`, `keyboard`,
+`legend`, `selection`, `style`, `definition`, or `data`.
+
+## Local React subscriptions
+
+```tsx
+<Chart.Subscribe
+  source={chart.atoms.seriesVisibility}
+  selector={(state) => state.revenue ?? true}
+>
+  {(visible) => <span>{visible ? "Visible" : "Hidden"}</span>}
+</Chart.Subscribe>
+```
+
+Localize subscriptions around the smallest dependent subtree. Calling `.get()` reads a
+snapshot and does not establish a React subscription.
+
+## Avoid using hover as application history
+
+Hover is high-frequency and intentionally transient. Persist an explicit selection or a
+domain-specific application record when the reading should survive pointer movement or
+chart remounting.
+
+See the complete [event union](/docs/reference/events), [state model](/docs/concepts/state-model),
+and [commands](/docs/reference/commands).

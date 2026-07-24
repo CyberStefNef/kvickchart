@@ -1,0 +1,67 @@
+---
+title: Performance architecture
+description: Understand resident columns, generated ranges, detail-preserving reduction, cached transforms, and compact interaction commands.
+icon: Gauge
+---
+
+KvickChart is optimized for repeated analysis interaction over data that is larger than
+is comfortable to copy or process on every React render.
+
+## The hot path
+
+1. Application data is normalized to numeric columns.
+2. Columns cross the worker boundary once or as append/replacement deltas.
+3. Rust owns resident column storage and transform caches.
+4. Plot rectangles and semantic state produce native scale/layout snapshots.
+5. wgpu prepares and draws marks through WebGL2.
+6. Pan, zoom, picking, and style changes send compact intent, not source columns.
+
+## Million-sample input
+
+Use a generated range for regular x and one materialized y column:
+
+```tsx
+const count = 1_000_000
+const data = {
+  x: rangeField({ start: 0, step: 0.25, length: count }),
+  y: new Float32Array(count),
+}
+```
+
+This avoids allocating eight additional megabytes for a million-value `Float64Array` x
+column. The [live million-sample example](/examples#million-samples) delays allocation
+until the user requests it.
+
+## Append behavior
+
+Numeric fields are represented as immutable chunks. An append scans and transfers only
+the new chunk; the resident prefix retains identity. Generated paired ranges extend by
+metadata.
+
+## Line detail
+
+For ordered data, samples are reduced only when multiple observations occupy the same
+pixel column. The prepared path retains first, last, minimum-y, and maximum-y samples in
+source order. Non-monotonic or gap-bearing input takes an exact path when reduction
+would be unsafe.
+
+## Transform caching
+
+WASM transform results are keyed by source data revision and transform pipeline.
+Viewport-only changes reuse them. Provenance arrays let transformed marks still report
+their source rows.
+
+## Measure the correct thing
+
+Test built production assets on a representative browser and GPU. Track:
+
+- worker initialization and first rendered frame;
+- source-to-resident transfer volume;
+- interaction frame duration;
+- pick latency;
+- append and replacement time;
+- memory after repeated updates;
+- absence of repeat transfers during viewport and style changes.
+
+The repository browser performance suite guards the current million-sample interaction
+and resident-data contract.

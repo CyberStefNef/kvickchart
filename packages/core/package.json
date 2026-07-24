@@ -1,0 +1,52 @@
+{
+  "name": "@kvickchart/core",
+  "version": "0.0.0",
+  "description": "Framework-independent chart definitions, data normalization, state, commands, and events.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "chart",
+    "data-visualization",
+    "typescript"
+  ],
+  "homepage": "https://github.com/CyberStefNef/kvickchart#readme",
+  "bugs": {
+    "url": "https://github.com/CyberStefNef/kvickchart/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CyberStefNef/kvickchart.git",
+    "directory": "packages/core"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "main": "./dist/index.js",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc -b",
+    "prepack": "npm run build",
+    "typecheck": "tsc -p tsconfig.typecheck.json",
+    "test": "vitest --run"
+  },
+  "dependencies": {
+    "@tanstack/store": "^0.11.0"
+  },
+  "devDependencies": {
+    "vitest": "^4.1.7"
+  }
+}
