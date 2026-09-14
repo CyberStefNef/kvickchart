@@ -1,0 +1,55 @@
+# Dependencies and build output
+node_modules/
+/target/
+/packages/*/dist/
+/apps/*/dist/
+/apps/*/dist-types/
+/apps/site/.source/
+/apps/site/.tanstack/
+/.release/
+/apps/site/content/docs/api/
+*.tsbuildinfo
+
+# Tests and diagnostics
+/coverage/
+/apps/*/playwright-report/
+/apps/*/test-results/
+*.log
+npm-debug.log*
+
+# Local environment
+.env
+.env.*
+!.env.example
+
+# Editors and operating systems
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local AI-agent and deployment metadata
+/.agents/
+/.claude/
+/.codex/
+/.openai/
+
+# Recorded interaction test artifacts
+/tests/replay/dist/
+/tests/replay/results/
+/tests/replay/report/
+
+# Python trace tooling and nested Playwright output
+__pycache__/
+/tests/replay/tests/replay/report/
+/tests/replay/tests/replay/results/
+
+# Built registry items and public sample
+/apps/site/public/r/
+/apps/site/public/examples/signal.columns
+
+# Chart docs and preview catalog are generated from registry sources.
+/apps/site/content/docs/components/
+/apps/site/src/components/registry-chart-catalog.tsx

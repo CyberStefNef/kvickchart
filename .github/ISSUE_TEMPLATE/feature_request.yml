@@ -1,0 +1,57 @@
+name: Feature request
+description: Propose a focused improvement to KvickChart.
+title: "[Feature]: "
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Explain the user problem before proposing an API. Large changes may need design discussion before implementation.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What user need or limitation should the project address?
+    validations:
+      required: true
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use case
+      description: Show the workflow, chart, or application that needs this capability.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed direction
+      description: Describe a possible solution, API, or interaction if you have one.
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: What workarounds or other approaches have you tried?
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Core definitions, data, or state
+        - React integration
+        - Worker or WASM bridge
+        - Rust renderer
+        - Registry components
+        - Documentation or examples
+        - Build or development tooling
+    validations:
+      required: true
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for related proposals.
+          required: true
+        - label: This request describes a user problem, not only an implementation preference.
+          required: true

@@ -1,0 +1,58 @@
+{
+  "name": "kvickchart-workspace",
+  "description": "Open-source Rust/WASM chart engine with a TypeScript core and headless React integration.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.6.2",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm run generate:site && tsc -b && npm run test:registry && npm --workspace @kvickchart/wasm-renderer run copy-generated",
+    "check:packages": "npm run build && npm run lint:packages",
+    "ci": "node scripts/ci.mjs",
+    "generate:site": "npm --workspace @kvickchart/site run generate",
+    "test": "vitest --run",
+    "test:api-docs": "node scripts/generate-api-docs.mjs --check",
+    "test:core": "tsc -p packages/core/tsconfig.typecheck.json && vitest --config packages/core/vitest.config.ts --run",
+    "pretest:demo": "npm run build",
+    "test:demo": "npm --workspace @kvickchart/demo run test:browser",
+    "test:demo:ci": "npm --workspace @kvickchart/demo run test:browser:ci",
+    "test:registry": "tsc -p registry/tsconfig.json && shadcn registry validate registry.json",
+    "test:registry-consumer": "node scripts/verify-registry-consumer.mjs",
+    "test:site": "npm --workspace @kvickchart/site run test:browser",
+    "test:react": "tsc -p packages/react/tsconfig.typecheck.json && vitest --run packages/react/tests",
+    "test:wasm-renderer": "tsc -p packages/wasm-renderer/tsconfig.typecheck.json && vitest --config packages/wasm-renderer/vitest.config.ts --run",
+    "dev:demo": "npm --workspace @kvickchart/demo run dev",
+    "dev:site": "npm --workspace @kvickchart/site run dev",
+    "build:demo": "npm --workspace @kvickchart/demo run build",
+    "build:site": "npm --workspace @kvickchart/site run build",
+    "typecheck:site": "npm --workspace @kvickchart/site run typecheck",
+    "build:wasm": "bash scripts/package-wasm.sh",
+    "check:wasm": "bash scripts/check-wasm.sh",
+    "typecheck:packages": "npm run typecheck --workspace @kvickchart/core --workspace @kvickchart/wasm-renderer --workspace @kvickchart/react",
+    "pack:release": "node scripts/release.mjs pack",
+    "lint:packages": "publint packages/core --strict && publint packages/wasm-renderer --strict && publint packages/react --strict && attw --pack packages/core --profile esm-only && attw --pack packages/wasm-renderer --profile esm-only && attw --pack packages/react --profile esm-only",
+    "test:replay": "node scripts/replay.mjs test",
+    "test:replay:performance": "node scripts/replay.mjs test --project performance",
+    "test:replay:unit": "node --test tests/replay/case.test.mjs",
+    "replay:import": "node scripts/replay.mjs import",
+    "pretest:replay:unit": "tsc -b packages/react",
+    "test:docs": "node scripts/check-docs.mjs",
+    "build:registry": "node scripts/build-registry.mjs",
+    "test:pages": "node scripts/verify-pages.mjs"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.60.0",
+    "@arethetypeswrong/cli": "^0.18.5",
+    "@types/node": "^24.10.1",
+    "publint": "^0.3.22",
+    "typescript": "~5.7.2",
+    "vitest": "^4.1.7"
+  }
+}

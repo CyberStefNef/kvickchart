@@ -1,0 +1,63 @@
+---
+title: Composition
+description: Compose DOM primitives and preserve instance types across components.
+---
+
+`Chart.Root` provides a chart instance. Place one `Chart.Surface` and the measured
+panes/plots inside it. Add ticks, labels, overlays, controls, and readouts as needed.
+The [headless example](/docs/start/headless) shows a complete layout without a styling dependency.
+
+## Components
+
+| Component | Use |
+| --- | --- |
+| `Root`, `Surface` | Chart context, canvas, and input handling. |
+| `Pane`, `Plot` | Measured layout. |
+| `AxisTicks`, `AxisLabel` | Axis text. |
+| `InteractionOverlay` | Active box gesture. |
+| `SelectionOverlay` | Committed interval selections. |
+| `Cursor` | Inspection position. |
+| `Hover`, `Inspection` | Picked-value render props. |
+| `Subscribe`, `Status` | Selected state and loading/error presentation. |
+
+DOM primitives accept classes and styles. Components with `asChild` merge props
+into one child element. Child styles win; classes are concatenated. Child event
+handlers run first and may cancel the primitive handler with `preventDefault()`.
+Both refs, including React 19 callback cleanup, are preserved. The child must
+forward DOM props and its ref. Canvas and render-prop components do not use this pattern.
+
+## Typed extracted components
+
+Create the context family at module scope. This example uses the data and
+definition exported by [the headless example](/docs/start/headless):
+
+```tsx
+import { createChartContext, useKvickChart } from "@kvickchart/react";
+import { data, definition } from "./first-chart";
+
+function useMetricsChart() { return useKvickChart({ data, definition }); }
+const MetricsChart = createChartContext<ReturnType<typeof useMetricsChart>>();
+function VisibilityButton() {
+  const chart = MetricsChart.useChart();
+  return <MetricsChart.Subscribe source={chart.atoms.seriesVisibility}>
+    {(visibility) => <button onClick={() => void chart.setSeriesVisible(chart.ids.series.signal, visibility.signal === false)}>
+      {visibility.signal === false ? "Show signal" : "Hide signal"}
+    </button>}
+  </MetricsChart.Subscribe>;
+}
+export function Metrics() {
+  const chart = useMetricsChart();
+  return <MetricsChart.Root chart={chart} style={{ position: "relative", height: 320 }}>
+    <MetricsChart.Surface aria-label="Signal" style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }} />
+    <MetricsChart.Pane id={chart.ids.panes.main} style={{ height: "100%", padding: 40, boxSizing: "border-box", pointerEvents: "none" }}>
+      <MetricsChart.Plot style={{ width: "100%", height: "100%" }} />
+    </MetricsChart.Pane>
+    <div style={{ position: "absolute", top: 0 }}><VisibilityButton /></div>
+  </MetricsChart.Root>;
+}
+```
+
+The family's `useChart()` preserves IDs and custom feature methods. It returns
+the instance without subscribing to all state changes. Use `Subscribe` for the
+slice rendered by a component. Each family needs its own matching `Root`.
+Standard `Chart.*` and copied registry components can be used inside it.

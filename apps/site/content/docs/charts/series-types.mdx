@@ -1,0 +1,53 @@
+---
+title: Series types
+description: Choose marks, area baselines, and stacking behavior.
+---
+
+For a ready-to-use component, choose a block from the [chart catalog](/docs/components).
+This guide explains how to configure marks in a chart definition.
+
+
+Every series binds `x`, `y`, `xAxis`, `yAxis`, and `pane`, and has a stable `id`.
+Change `type` to select the mark. For grouped/stacked bars, heatmaps, pie/donut,
+financial charts, and statistical intervals, see [native chart types](/docs/charts/native-types):
+
+| Type | Main settings |
+| --- | --- |
+| `line` | `curve: "linear"` or `"step-after"`; `stroke` controls width, dashes, and joins. |
+| `scatter` | `marker` controls radius and shape. |
+| `bar` | `width`, constant `baseline`, and `fill`. |
+| `area` | `curve`, `fill`, optional `stroke`, baseline, and stacking. |
+
+Use `step-after` for a value held until the next observation. Missing y values
+are gaps, not zeros. All types support labels, color, visibility, and picking.
+
+## Area bands and stacks
+
+```ts
+import type { SeriesDefinitionInput } from "@kvickchart/react";
+
+export const band: SeriesDefinitionInput<"time" | "upper" | "lower"> = {
+  id: "band", type: "area", pane: "main",
+  x: "time", y: "upper", baselineField: "lower", xAxis: "time", yAxis: "value",
+  color: [0.1, 0.6, 0.5, 0.3],
+};
+export const stacked: SeriesDefinitionInput<"time" | "value"> = {
+  id: "part", type: "area", pane: "main",
+  x: "time", y: "value", xAxis: "time", yAxis: "value",
+  stack: "total", stackGaps: "gap",
+};
+```
+
+A constant `baseline` defaults to zero. `baselineField` makes a band between two
+fields; x, y, and baseline lengths must match. A variable baseline cannot be
+combined with transforms.
+
+Give multiple area series the same nonempty `stack` to stack their raw y values
+in definition order. Hiding a series recalculates the remaining baselines and
+domain. Missing x positions contribute zero by default. `stackGaps: "gap"`
+interrupts a band and the bands above it when required data is missing.
+
+Picked stack coordinates are rendered positions. Use source provenance or a
+local source lookup when a tooltip needs the original contribution.
+
+<Live example="mark-gallery" />

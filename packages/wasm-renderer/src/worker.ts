@@ -1,0 +1,448 @@
+import { readWasmStream } from "./stream.ts";
+import type {
+  NormalizedDataField,
+  NormalizedNullableNumericField,
+  NormalizedNumericField,
+  NormalizedResidentField,
+  RendererAxisDomainProposalRequest,
+  RendererAxisTicksRequest,
+  RendererInput,
+  RendererNavigatePickRequest,
+  RendererPanToPixelsPreviewRequest,
+  RendererPickRequest,
+  RendererSeriesEmphasis,
+  RendererSeriesStyleUpdate,
+  RendererSurface,
+} from "@kvickchart/core";
+
+import {
+  createWasmRendererBridge,
+  type WorkerRendererDataFieldPayload,
+  type WorkerRendererInputPayloadValue,
+  type WasmRendererBindings,
+  type WasmRendererBridgeOptions,
+  type WasmStreamSource,
+  type StreamRequest,
+} from "./index.ts";
+
+type RendererWorkerRequestType =
+  | "loadStream"
+  | "initialize"
+  | "setRenderInput"
+  | "setAxisDomains"
+  | "setSeriesEmphasis"
+  | "setSeriesStyles"
+  | "resize"
+  | "render"
+  | "previewPanToPixels"
+  | "axisTicks"
+  | "resolvedAxisDomains"
+  | "axisDomainProposal"
+  | "pick"
+  | "navigatePick"
+  | "destroy";
+
+type RendererWorkerRequest = {
+  readonly id: number;
+  readonly type: RendererWorkerRequestType;
+  readonly payload?: unknown;
+  readonly revision?: number;
+};
+
+type RendererSurfaceConfigPayload = {
+  readonly width: number;
+  readonly height: number;
+  readonly devicePixelRatio: number;
+};
+
+type WorkerGlobalLike = {
+  readonly addEventListener: (
+    type: "message",
+    listener: (event: { readonly data: unknown }) => void,
+  ) => void;
+  readonly postMessage: (message: unknown) => void;
+};
+
+const workerGlobal = globalThis as unknown as WorkerGlobalLike;
+let loadedSource: { id: string; source: WasmStreamSource } | undefined;
+const renderer = createWasmRendererBridge({
+  loadWasm: loadGeneratedWasmBindings,
+  releaseSource: releaseIngestedSource,
+  resolveSource: (id) => {
+    if (loadedSource?.id !== id)
+      throw new Error(
+        "Resident column belongs to a different or disposed source",
+      );
+    return loadedSource.source;
+  },
+} satisfies WasmRendererBridgeOptions);
+let currentCanvas: OffscreenCanvas | undefined;
+const numericColumns = new Map<
+  string,
+  NormalizedNumericField | NormalizedNullableNumericField | NormalizedResidentField
+>();
+let serializedQueue: Promise<void> = Promise.resolve();
+let appliedRenderInputRevision = 0;
+let currentSourceInput: RendererInput | undefined;
+
+workerGlobal.addEventListener("message", (event) => {
+  const message = event.data as RendererWorkerRequest;
+  if (!shouldSerializeRequest(message.type)) {
+    void handleMessage(message);
+    return;
+  }
+  serializedQueue = serializedQueue.then(
+    () => handleMessage(message),
+    () => handleMessage(message),
+  );
+});
+
+function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
+  return ![
+    "pick",
+    "navigatePick",
+    "axisTicks",
+    "axisDomainProposal",
+    "previewPanToPixels",
+  ].includes(type);
+}
+
+async function handleMessage(message: RendererWorkerRequest): Promise<void> {
+  const start = performance.now();
+  try {
+    const result = await handleRequest(message);
+    const handledMs = performance.now() - start;
+    if (message.id !== 0) {
+      workerGlobal.postMessage({ id: message.id, result, handledMs });
+    }
+  } catch (cause) {
+    const handledMs = performance.now() - start;
+    if (message.id !== 0) {
+      workerGlobal.postMessage({
+        id: message.id,
+        handledMs,
+        result: {
+          status: "error",
+          error: {
+            code: "render_failed",
+            message: cause instanceof Error ? cause.message : String(cause),
+            cause,
+          },
+        },
+      });
+    }
+  }
+}
+
+async function handleRequest(message: RendererWorkerRequest) {
+  switch (message.type) {
+    case "loadStream": {
+      if (loadedSource)
+        throw new Error(
+          "A worker source is immutable; create a new source for another load",
+        );
+      const bindings = await loadGeneratedWasmBindings();
+      if (!bindings.WasmStreamSource)
+        throw new Error("WASM stream decoder is unavailable");
+      const request = message.payload as StreamRequest;
+      const loaded = await readWasmStream(
+        request,
+        (lengths) => new bindings.WasmStreamSource!(lengths),
+        (pointCount) =>
+          workerGlobal.postMessage({ type: "streamProgress", pointCount }),
+      );
+      loadedSource = { id: request.id, source: loaded.source };
+      return { status: "ok", value: loaded.result } as const;
+    }
+
+    case "initialize":
+      currentCanvas = (message.payload as RendererSurface)
+        .canvas as OffscreenCanvas;
+      return await renderer.initialize(message.payload as RendererSurface);
+    case "setAxisDomains":
+    case "setRenderInput":
+      if (
+        message.revision !== undefined &&
+        message.revision <= appliedRenderInputRevision
+      ) {
+        return { status: "ok", value: undefined } as const;
+      }
+      if (message.type === "setAxisDomains" && !currentSourceInput) {
+        throw new Error("Axis domains require an installed source input");
+      }
+      const hydrated =
+        message.type === "setRenderInput"
+          ? hydrateWorkerRendererInput(
+              message.payload as WorkerRendererInputPayloadValue,
+            )
+          : {
+              ...currentSourceInput!,
+              axisDomains: message.payload as RendererInput["axisDomains"],
+            };
+      currentSourceInput = hydrated;
+      const setInputResult = await renderer.setRenderInput(hydrated);
+      if (setInputResult.status === "ok") {
+        if (message.revision !== undefined)
+          appliedRenderInputRevision = message.revision;
+      }
+      return setInputResult;
+    case "setSeriesStyles":
+      return await renderer.setSeriesStyles(
+        message.payload as readonly RendererSeriesStyleUpdate[],
+      );
+    case "setSeriesEmphasis":
+      return renderer.setSeriesEmphasis
+        ? await renderer.setSeriesEmphasis(
+            message.payload as RendererSeriesEmphasis,
+          )
+        : {
+            status: "ok",
+            value: undefined,
+          };
+    case "resize":
+      if (!currentCanvas) {
+        return {
+          status: "error",
+          error: {
+            code: "renderer_not_initialized",
+            message: "Renderer has not been initialized",
+          },
+        } as const;
+      }
+      return await renderer.resize({
+        canvas: currentCanvas,
+        ...(message.payload as RendererSurfaceConfigPayload),
+      });
+    case "render":
+      return await renderer.render();
+    case "previewPanToPixels":
+      return await renderer.previewPanToPixels(
+        message.payload as RendererPanToPixelsPreviewRequest,
+      );
+    case "axisTicks":
+      return await renderer.axisTicks(
+        message.payload as RendererAxisTicksRequest,
+      );
+    case "resolvedAxisDomains":
+      return await renderer.resolvedAxisDomains();
+    case "axisDomainProposal":
+      return await renderer.axisDomainProposal(
+        message.payload as RendererAxisDomainProposalRequest,
+      );
+    case "pick":
+      return await renderer.pick(message.payload as RendererPickRequest);
+    case "navigatePick":
+      return await renderer.navigatePick(
+        message.payload as RendererNavigatePickRequest,
+      );
+    case "destroy":
+      renderer.destroy();
+      currentCanvas = undefined;
+      currentSourceInput = undefined;
+      numericColumns.clear();
+      appliedRenderInputRevision = 0;
+      return { status: "ok", value: undefined } as const;
+    default:
+      return {
+        status: "error",
+        error: {
+          code: "render_failed",
+          message: `Unknown WASM renderer worker request ${(message as RendererWorkerRequest).type}`,
+        },
+      } as const;
+  }
+}
+
+// In-place release also drops references held by the incoming worker message.
+// The worker keeps field metadata; all subsequent rendering and picking use WASM.
+function releaseIngestedSource(field: NormalizedDataField): void {
+  if (field.kind === "range" || field.kind === "residentNumeric") return;
+  (field.chunks as unknown[]).length = 0;
+  if (field.change.kind === "append") {
+    (field.change.chunks as unknown[]).length = 0;
+  }
+}
+
+function hydrateWorkerRendererInput(
+  payload: WorkerRendererInputPayloadValue,
+): RendererInput {
+  const fields = new Map<string, NormalizedDataField>();
+  const seenFields = new Set<string>();
+  for (const [fieldId, field] of payload.data.fields) {
+    seenFields.add(fieldId);
+    if (field.kind === "numeric") {
+      fields.set(fieldId, hydrateNumericField(fieldId, field));
+      continue;
+    }
+    if (field.kind === "nullableNumeric") {
+      fields.set(fieldId, hydrateNullableNumericField(fieldId, field));
+      continue;
+    }
+    fields.set(fieldId, field);
+  }
+
+  for (const fieldId of numericColumns.keys()) {
+    if (!seenFields.has(fieldId)) {
+      numericColumns.delete(fieldId);
+    }
+  }
+
+  return {
+    definition: payload.definition,
+    data: {
+      fields,
+      fieldUses: payload.data.fieldUses,
+      rowCount: payload.data.rowCount,
+      revision: payload.data.revision,
+    },
+    axisDomains: payload.axisDomains,
+    seriesVisibility: payload.seriesVisibility,
+    seriesStyleOverrides: payload.seriesStyleOverrides,
+    plotRects: payload.plotRects,
+  };
+}
+
+function hydrateNullableNumericField(
+  fieldId: string,
+  field: Extract<
+    WorkerRendererDataFieldPayload,
+    { readonly kind: "nullableNumeric" }
+  >,
+): NormalizedNullableNumericField {
+  const current = numericColumns.get(fieldId);
+  if (field.sync === "none") {
+    if (
+      !current ||
+      current.kind !== "nullableNumeric" ||
+      current.revision !== field.revision
+    ) {
+      throw new Error(
+        `Renderer worker is missing resident nullable column ${fieldId}`,
+      );
+    }
+    return current;
+  }
+  if (!field.chunks) {
+    throw new Error(
+      `Renderer worker received no chunks for nullable column ${fieldId}`,
+    );
+  }
+
+  const chunks = field.chunks;
+  const next: NormalizedNullableNumericField = {
+    kind: "nullableNumeric",
+    chunks,
+    length: field.length,
+    domain: field.domain,
+    revision: field.revision,
+    change: { kind: "replace" },
+    transferOwnership: false,
+    get values(): Float64Array {
+      throw new Error(
+        "Source values are owned by WASM; inspect samples through native picking",
+      );
+    },
+  };
+  numericColumns.set(fieldId, next);
+  return next;
+}
+
+function hydrateNumericField(
+  fieldId: string,
+  field: Extract<WorkerRendererDataFieldPayload, { readonly kind: "numeric" }>,
+): NormalizedNumericField | NormalizedResidentField {
+  const current = numericColumns.get(fieldId);
+  if (field.sync === "none") {
+    if (
+      !current ||
+      (current.kind !== "numeric" && current.kind !== "residentNumeric") ||
+      current.revision !== field.revision
+    ) {
+      throw new Error(
+        `Renderer worker is missing resident numeric column ${fieldId}`,
+      );
+    }
+    return current;
+  }
+  if (!field.chunks) {
+    throw new Error(
+      `Renderer worker received no chunks for numeric column ${fieldId}`,
+    );
+  }
+  if (field.sync === "append") {
+    if (
+      !current ||
+      current.kind !== "numeric" ||
+      current.revision !== field.baseRevision
+    ) {
+      throw new Error(
+        `Renderer worker cannot append stale numeric column ${fieldId}`,
+      );
+    }
+    const next = hydratedNumericField({
+      chunks: [...current.chunks, ...field.chunks],
+      length: field.length,
+      domain: field.domain,
+      revision: field.revision,
+      change: {
+        kind: "append",
+        baseRevision: current.revision,
+        chunks: field.chunks,
+      },
+    });
+    numericColumns.set(fieldId, next);
+    return next;
+  }
+  if (field.source) {
+    const next: NormalizedResidentField = {
+      kind: "residentNumeric",
+      source: field.source,
+      length: field.length,
+      domain: field.domain,
+      revision: field.revision,
+      change: { kind: "replace" },
+    };
+    numericColumns.set(fieldId, next);
+    return next;
+  }
+  const next = hydratedNumericField({
+    chunks: field.chunks,
+    length: field.length,
+    domain: field.domain,
+    revision: field.revision,
+    change: { kind: "replace" },
+  });
+  numericColumns.set(fieldId, next);
+  return next;
+}
+
+function hydratedNumericField(options: {
+  readonly chunks: readonly Float64Array[];
+  readonly length: number;
+  readonly domain?: readonly [number, number];
+  readonly revision: number;
+  readonly change: NormalizedNumericField["change"];
+}): NormalizedNumericField {
+  return {
+    kind: "numeric",
+    chunks: options.chunks,
+    length: options.length,
+    domain: options.domain,
+    revision: options.revision,
+    change: options.change,
+    get values(): Float64Array {
+      throw new Error(
+        "Source values are owned by WASM; inspect samples through native picking",
+      );
+    },
+  };
+}
+
+async function loadGeneratedWasmBindings(): Promise<WasmRendererBindings> {
+  const bindings = await import("./generated/kvickchart.js");
+  return {
+    WasmStreamSource: bindings.WasmStreamSource,
+    create_chart: bindings.create_chart,
+    create_chart_offscreen: bindings.create_chart_offscreen,
+  };
+}

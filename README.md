@@ -1,0 +1,107 @@
+# KvickChart
+
+KvickChart renders line, scatter, bar, area, heatmap, pie/donut, radar, radial, financial, and
+statistical charts in a Rust/WASM worker. Bar charts support categories, grouping,
+signed stacks, percentage stacks, and horizontal layouts.
+A TypeScript core manages definitions, data, atoms, and commands. React primitives
+provide layout, axes, controls, and inspection UI. Styled components can be
+copied from the registry and composed in your application.
+
+## Install and use
+
+```bash
+npm install @kvickchart/react@alpha
+```
+
+For a complete starter, choose a block from the
+[chart catalog](https://cyberstefnef.github.io/kvickchart/docs/components).
+
+Use React 19. Alpha APIs may change between releases.
+
+- [Install and browser requirements](apps/site/content/docs/start/install.mdx)
+- [First chart: complete example](apps/site/content/docs/start/your-first-chart.mdx)
+- [Data formats and accessors](apps/site/content/docs/data/inputs.mdx)
+- [Direct WASM streams](apps/site/content/docs/data/wasm-streams.mdx)
+- [Component composition](apps/site/content/docs/react/composition.mdx)
+- [Copying registry components](apps/site/content/docs/react/registry.mdx)
+
+The engine supports number and time axes, linear/log/symlog scales, shared axes
+and panes, transforms, pointer and keyboard inspection, pan/zoom, and selection.
+See [supported charts and limits](apps/site/content/docs/meta/scope.mdx).
+
+## Contributor quick start
+
+You need Node.js 24 or newer, npm, and the stable Rust toolchain. The checked-in
+WASM runtime lets most TypeScript and documentation work start without
+rebuilding the Rust bindings.
+
+From a fresh checkout:
+
+```bash
+npm ci
+npm run build
+npm test
+npm run test:docs
+cargo test --locked
+```
+
+Start the documentation and examples:
+
+```bash
+npm run dev:site
+```
+
+The site runs at `http://127.0.0.1:59608`. For the larger interactive
+development workspace, run `npm run dev:demo` and open
+`http://127.0.0.1:59607`.
+
+## Repository structure
+
+| Path                     | Purpose                                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| `packages/core`          | Chart definitions, normalized data, state, commands, and events          |
+| `packages/react`         | React lifecycle integration and headless `Chart.*` primitives            |
+| `packages/wasm-renderer` | Worker bridge and WASM runtime integration                               |
+| `src`                    | Rust layout, transforms, picking, scene construction, and wgpu rendering |
+| `registry`               | Copy-owned React presentation components                                 |
+| `apps/demo`              | Integrated development and performance workspace                         |
+| `apps/site`              | Documentation and focused examples                                       |
+
+See [the architecture guide](docs/architecture.md) for the runtime flow and
+ownership boundaries.
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup,
+project conventions, generated files, testing, and pull requests.
+
+For a complete local CI run, install the browser runtimes and run:
+
+```bash
+npx playwright install chromium
+npm run ci
+```
+
+On Playwright-supported Debian/Ubuntu hosts, `npx playwright install --with-deps
+chromium` can install browser binaries and operating-system libraries together.
+On other distributions, including Arch Linux, install any missing shared libraries
+with the system package manager and use `npx playwright install chromium`.
+
+Please use GitHub Issues in this repository for reproducible bugs and focused
+feature proposals. Security reports must follow [SECURITY.md](SECURITY.md) and
+must not be filed as public issues.
+
+Maintainers can find the alpha release and one-time npm bootstrap process in
+[docs/releasing.md](docs/releasing.md). Release automation deploys the validated
+documentation site after package publication succeeds.
+
+## Browser requirements
+
+The default renderer requires WebAssembly, Web Workers, `OffscreenCanvas`,
+`transferControlToOffscreen()`, and WebGL2. Applications should provide an
+explicit unsupported state and accessible data view when those capabilities are
+unavailable. KvickChart does not switch to a second charting library.
+
+## License
+
+KvickChart is available under the [MIT License](LICENSE).

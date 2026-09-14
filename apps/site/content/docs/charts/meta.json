@@ -1,0 +1,10 @@
+{
+  "title": "Chart model",
+  "pages": [
+    "series-types",
+    "native-types",
+    "axes-panes",
+    "scales-domains",
+    "styling"
+  ]
+}

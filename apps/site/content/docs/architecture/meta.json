@@ -1,0 +1,8 @@
+{
+  "title": "Internals",
+  "pages": [
+    "rendering",
+    "state-ownership",
+    "performance"
+  ]
+}

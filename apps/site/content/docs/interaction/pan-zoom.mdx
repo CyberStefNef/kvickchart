@@ -1,0 +1,25 @@
+---
+title: Pan and zoom
+description: Configure canvas gestures and add non-drag navigation controls.
+---
+
+`Chart.Surface` enables drag pan and focused wheel zoom by default.
+`wheelZoom="focused"` zooms only after the canvas gains focus; `true` also handles
+wheel input while hovered, and `false` disables it. `dragPanMode` and
+`wheelZoomMode` accept `x`, `y`, or `xy`.
+
+Charts use direct gestures and keyboard navigation without a toolbar. Focus the
+canvas and press Enter to explore; +/− zooms, Control or Command with arrows pans,
+and 0 resets the view. The registry frame shows help on ? and opens its data view
+on Shift+Enter.
+
+For an application-specific interaction, `useChartInteraction()` exposes `zoomIn`,
+`zoomOut`, `panBy`, `reset`, and `setTool`. Set `defaultInteractionTool="zoom"` or
+`"select"` on `Chart.Root` when a chart should begin with a box gesture.
+
+`panBy` uses CSS pixels. Add `Chart.InteractionOverlay` to display the active box
+rectangle. Escape cancels a box interaction. Accepted drag/wheel proposals update
+axis state while navigating; do not assume the external domain stays unchanged
+until pointer-up. Rejected proposals keep the previous domain.
+
+<Live example="analysis-workspace" />

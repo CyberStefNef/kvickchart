@@ -1,0 +1,648 @@
+{
+  "schema": "kvickchart-replay/2",
+  "viewport": {
+    "width": 1291,
+    "height": 990,
+    "deviceScaleFactor": 1
+  },
+  "fixture": {
+    "kind": "dense",
+    "series": 623,
+    "samples": 10080,
+    "width": 1243,
+    "height": 560,
+    "nullable": true
+  },
+  "budgets": {
+    "dispatchP95Ms": 25,
+    "workerTaskMaxMs": 50,
+    "mainTaskMaxMs": 50,
+    "requests": {
+      "axisDomainProposal": {
+        "p95Ms": 100
+      },
+      "render": {
+        "maxMs": 500
+      }
+    }
+  },
+  "id": "dense-live-refinement",
+  "title": "New geometry while holding a pan and reversing a fast zoom",
+  "runs": [
+    "correctness",
+    "performance"
+  ],
+  "provenance": {
+    "kind": "authored",
+    "inferred": [],
+    "workload": "Automated reproduction of the observed missing right edge during held pan on the deterministic 623-series fixture. Uses packed nullable columns with periodic missing samples, exercising the dashboard projection path."
+  },
+  "phases": [
+    {
+      "name": "zoom-in",
+      "events": [
+        {
+          "type": "wheel",
+          "at": 0,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 15,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 30,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 45,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 60,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 75,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 90,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 105,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 120,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 135,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 150,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 165,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "minColoredPixels": 500,
+        "domainsChanged": [
+          "time"
+        ],
+        "minRequests": {
+          "render": 1
+        }
+      }
+    },
+    {
+      "name": "pan-held",
+      "events": [
+        {
+          "type": "down",
+          "at": 0,
+          "x": 0.65,
+          "y": 0.48,
+          "button": 0,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 30,
+          "x": 0.63875,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 55,
+          "x": 0.6275000000000001,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 80,
+          "x": 0.61625,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 105,
+          "x": 0.605,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 130,
+          "x": 0.59375,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 155,
+          "x": 0.5825,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 180,
+          "x": 0.57125,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 205,
+          "x": 0.56,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 230,
+          "x": 0.5487500000000001,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 255,
+          "x": 0.5375,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 280,
+          "x": 0.52625,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 305,
+          "x": 0.515,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 330,
+          "x": 0.50375,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 355,
+          "x": 0.49250000000000005,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 380,
+          "x": 0.48125,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 405,
+          "x": 0.47000000000000003,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 430,
+          "x": 0.45875,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 455,
+          "x": 0.4475,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 480,
+          "x": 0.43625,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 505,
+          "x": 0.42500000000000004,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 530,
+          "x": 0.41375,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 555,
+          "x": 0.4025,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 580,
+          "x": 0.39125000000000004,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 605,
+          "x": 0.38,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 630,
+          "x": 0.36875,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 655,
+          "x": 0.3575,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 680,
+          "x": 0.34625,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 705,
+          "x": 0.335,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 730,
+          "x": 0.32375,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 755,
+          "x": 0.3125,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 780,
+          "x": 0.30125,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 805,
+          "x": 0.29000000000000004,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 830,
+          "x": 0.27875000000000005,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 855,
+          "x": 0.2675,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 880,
+          "x": 0.25625000000000003,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 905,
+          "x": 0.24500000000000005,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 930,
+          "x": 0.23374999999999996,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 955,
+          "x": 0.22249999999999998,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 980,
+          "x": 0.21125,
+          "y": 0.48,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 1005,
+          "x": 0.2,
+          "y": 0.48,
+          "buttons": 1
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "minColoredPixels": 100000,
+        "domainsChanged": [
+          "time"
+        ],
+        "minRequests": {
+          "render": 1
+        },
+        "minLiveRenders": 1
+      }
+    },
+    {
+      "name": "release",
+      "events": [
+        {
+          "type": "up",
+          "at": 0,
+          "x": 0.2,
+          "y": 0.48,
+          "button": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "minColoredPixels": 500,
+        "pixelsUnchanged": true
+      },
+      "budgets": {
+        "dispatchP95Ms": 25,
+        "workerTaskMaxMs": 50,
+        "mainTaskMaxMs": 50,
+        "requests": {
+          "axisDomainProposal": {
+            "maxMs": 50
+          }
+        }
+      }
+    },
+    {
+      "name": "zoom-out",
+      "events": [
+        {
+          "type": "wheel",
+          "at": 0,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 15,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 30,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 45,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 60,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 75,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 90,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 105,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 120,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 135,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 150,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 165,
+          "x": 0.58,
+          "y": 0.48,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "minColoredPixels": 500,
+        "domainsChanged": [
+          "time"
+        ],
+        "minRequests": {
+          "render": 1
+        }
+      }
+    }
+  ]
+}
