@@ -1,0 +1,171 @@
+{
+  "schema": "kvickchart-replay/2",
+  "id": "streamed-source",
+  "title": "Zoom and pan a source fetched and decoded in WASM",
+  "runs": [
+    "correctness"
+  ],
+  "provenance": {
+    "kind": "authored",
+    "inferred": []
+  },
+  "viewport": {
+    "width": 800,
+    "height": 500,
+    "deviceScaleFactor": 1
+  },
+  "fixture": {
+    "kind": "snapshot",
+    "snapshot": {
+      "stream": {
+        "id": "stream-fixture",
+        "request": {
+          "url": "/stream-fixture.columns"
+        }
+      },
+      "data": {
+        "x": {
+          "kind": "range",
+          "start": 0,
+          "step": 1,
+          "length": 1440
+        },
+        "y": {
+          "kind": "residentNumeric",
+          "source": {
+            "id": "stream-fixture",
+            "column": 0
+          },
+          "length": 1440,
+          "domain": [
+            1.0000097934492964,
+            2.9999937428570207
+          ]
+        }
+      },
+      "definition": {
+        "axes": [
+          {
+            "id": "x",
+            "dimension": "x"
+          },
+          {
+            "id": "y",
+            "dimension": "y"
+          }
+        ],
+        "panes": [
+          {
+            "id": "main",
+            "xAxes": [
+              "x"
+            ],
+            "yAxes": [
+              "y"
+            ]
+          }
+        ],
+        "series": [
+          {
+            "id": "signal",
+            "type": "line",
+            "pane": "main",
+            "x": "x",
+            "xAxis": "x",
+            "y": "y",
+            "yAxis": "y"
+          }
+        ]
+      },
+      "surface": {
+        "hoverMode": "nearest",
+        "wheelZoom": "focused",
+        "wheelZoomMode": "x",
+        "dragPan": true,
+        "dragPanMode": "x"
+      },
+      "layout": {
+        "width": 760,
+        "height": 440,
+        "plots": [
+          {
+            "paneId": "main",
+            "x": 60,
+            "y": 30,
+            "width": 680,
+            "height": 370
+          }
+        ]
+      }
+    }
+  },
+  "phases": [
+    {
+      "name": "zoom",
+      "events": [
+        {
+          "at": 0,
+          "type": "move",
+          "x": 0.5,
+          "y": 0.5,
+          "buttons": 0
+        },
+        {
+          "at": 32,
+          "type": "wheel",
+          "x": 0.5,
+          "y": 0.5,
+          "deltaX": 0,
+          "deltaY": -120,
+          "deltaMode": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 10,
+        "domainsChanged": [
+          "x"
+        ]
+      }
+    },
+    {
+      "name": "pan",
+      "events": [
+        {
+          "at": 0,
+          "type": "down",
+          "x": 0.5,
+          "y": 0.5,
+          "buttons": 1,
+          "button": 0
+        },
+        {
+          "at": 32,
+          "type": "move",
+          "x": 0.6,
+          "y": 0.5,
+          "buttons": 1
+        },
+        {
+          "at": 64,
+          "type": "up",
+          "x": 0.6,
+          "y": 0.5,
+          "buttons": 0,
+          "button": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 10,
+        "domainsChanged": [
+          "x"
+        ]
+      }
+    }
+  ],
+  "budgets": {
+    "dispatchP95Ms": 25
+  }
+}

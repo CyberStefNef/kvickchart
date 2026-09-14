@@ -1,0 +1,88 @@
+name: Bug report
+description: Report a reproducible problem in KvickChart.
+title: "[Bug]: "
+labels:
+  - needs-triage
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Do not disclose security vulnerabilities here; follow SECURITY.md instead.
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What went wrong?
+      placeholder: A concise description of the problem.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Minimal reproduction
+      description: Provide a small repository, code sample, or exact sequence of steps.
+      placeholder: |
+        1. Configure ...
+        2. Render ...
+        3. Observe ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+      description: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include errors, logs, screenshots, or recordings when useful. Remove private data.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Core definitions, data, or state
+        - React integration
+        - Worker or WASM bridge
+        - Rust renderer
+        - Registry components
+        - Documentation or examples
+        - Build or development tooling
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Revision
+      description: Commit SHA, branch, or version where the problem occurs.
+      placeholder: main at abc1234
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Environment
+      description: Include operating system, browser and version, Node.js version, Rust version, and relevant hardware.
+    validations:
+      required: true
+  - type: input
+    id: data_scale
+    attributes:
+      label: Dataset scale
+      description: Number of rows, panes, and series, if relevant.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues for the same problem.
+          required: true
+        - label: I removed private data and secrets from this report.
+          required: true
+        - label: This is not a security vulnerability.
+          required: true

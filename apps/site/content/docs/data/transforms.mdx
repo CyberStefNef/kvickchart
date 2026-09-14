@@ -1,0 +1,48 @@
+---
+title: Transforms
+description: Apply filters, arithmetic, grouping, windows, and histograms in series order.
+---
+
+Put `transforms` on a series. Each step consumes the preceding step's output.
+Fields are the series channels `x` and `y`, not application column names.
+
+```ts
+import type { DataTransformInput } from "@kvickchart/core";
+
+export const rolling: readonly DataTransformInput[] = [
+  { type: "filter", field: "y", operator: "gte", value: 0 },
+  { type: "calculate", field: "y", operation: "multiply", value: 1000 },
+  { type: "window", field: "y", operation: "mean", size: 9 },
+];
+export const grouped: readonly DataTransformInput[] = [
+  { type: "bin", field: "x", step: 60_000 },
+  { type: "aggregate", groupBy: "x", operation: "mean" },
+];
+export const distribution: readonly DataTransformInput[] = [
+  { type: "histogram", field: "y", bins: 16 },
+];
+```
+
+| Transform | Settings |
+| --- | --- |
+| `filter` | `field`, `operator`, `value`; add `max` for `between`. |
+| `calculate` | `field`, `operation`, and an operand `value` where required. |
+| `bin` | `field` and `step` or `maxBins`. Binning alone does not aggregate. |
+| `aggregate` | `groupBy` and `operation`: count, sum, mean, min, or max. |
+| `window` | `field`, positive integer `size`, and mean, sum, min, or max. |
+| `histogram` | `field` and optional `bins`; output x is the bin center and y is its count. |
+
+For a histogram of time-series values, use a numeric x axis for the output rather
+than a time axis. A variable `baselineField` cannot be combined with transforms.
+Transformed picks include source-index provenance; an aggregate is not one original row.
+When a filter removes every row, later `bin`, `aggregate`, and `histogram` steps
+produce an empty series: the chart still renders, and the axis falls back to its
+remaining contributors.
+
+Transforms run in the worker over the whole series, and each series is recomputed
+only when its own fields or pipeline change. Filters, calculations, bins, and
+windows take linear time; aggregates and histograms add a sort or bin pass. Window
+picks record every source row in the window, so provenance memory grows with rows ×
+`size`. Keep windows small on series with millions of rows.
+
+<Live example="transform-gallery" />

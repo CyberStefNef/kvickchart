@@ -1,0 +1,9 @@
+{
+  "title": "React & customization",
+  "pages": [
+    "composition",
+    "state-events",
+    "runtime-editing",
+    "registry"
+  ]
+}

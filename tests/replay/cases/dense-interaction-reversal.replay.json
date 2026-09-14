@@ -1,0 +1,861 @@
+{
+  "schema": "kvickchart-replay/2",
+  "id": "dense-interaction-reversal",
+  "title": "Rapid wheel reversal and drag return on 623 traces",
+  "runs": [
+    "correctness",
+    "performance"
+  ],
+  "provenance": {
+    "kind": "recorded",
+    "inferred": [],
+    "initialObservation": {
+      "rendered": true,
+      "domains": {
+        "time": [
+          1788134400000,
+          1788739140000
+        ],
+        "value": [
+          -0.0999999999924625,
+          113.10195231552895
+        ]
+      },
+      "hoverSeries": [],
+      "selectedCount": 0,
+      "lineSegments": 1580932
+    },
+    "workload": "Recorded by automated Chromium mouse control on the deterministic dense fixture; columns replaced with the identical generator recipe"
+  },
+  "viewport": {
+    "width": 1291,
+    "height": 990,
+    "deviceScaleFactor": 1
+  },
+  "fixture": {
+    "kind": "dense",
+    "series": 623,
+    "samples": 10080,
+    "width": 1243,
+    "height": 560
+  },
+  "phases": [
+    {
+      "name": "reverse-wheel",
+      "events": [
+        {
+          "at": 0,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.580000001964124,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 0,
+          "clickCount": 1
+        },
+        {
+          "at": 99.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 111.30000001192093,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 122.89999997615814,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 136.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 149.39999997615814,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 161.5999999642372,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 184.19999998807907,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -120,
+          "deltaMode": 0
+        },
+        {
+          "at": 196.30000001192093,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 210.30000001192093,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 219.80000001192093,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 231.39999997615814,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 248.69999998807907,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 268.19999998807907,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -120,
+          "deltaMode": 0
+        },
+        {
+          "at": 291.80000001192093,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -120,
+          "deltaMode": 0
+        },
+        {
+          "at": 303.19999998807907,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": -60,
+          "deltaMode": 0
+        },
+        {
+          "at": 899.1999999880791,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 911,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 923.5999999642372,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 935.6999999880791,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 948,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 959.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 972.5999999642372,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 983.5999999642372,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1007.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 120,
+          "deltaMode": 0
+        },
+        {
+          "at": 1019.1999999880791,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1033.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1044.0999999642372,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1057.199999988079,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1067.8999999761581,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1080.5,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1091.300000011921,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        },
+        {
+          "at": 1103.8999999761581,
+          "modifiers": 0,
+          "type": "wheel",
+          "x": 0.5792437650844731,
+          "y": 0.4785714285714286,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1,
+          "deltaX": 0,
+          "deltaY": 60,
+          "deltaMode": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "domains": {
+          "time": {
+            "value": [
+              1788134400000,
+              1788739140000
+            ],
+            "tolerance": 1
+          }
+        },
+        "minRequests": {
+          "axisDomainProposal": 1,
+          "render": 1
+        },
+        "minColoredPixels": 500
+      },
+      "observed": {
+        "rendered": true,
+        "domains": {
+          "time": [
+            1788134400000.0005,
+            1788739140000.0002
+          ],
+          "value": [
+            -0.0999999999924625,
+            113.10195231552895
+          ]
+        },
+        "hoverSeries": [],
+        "selectedCount": 0,
+        "lineSegments": 1580929
+      },
+      "budgets": {
+        "dispatchP95Ms": 25,
+        "workerTaskMaxMs": 50,
+        "mainTaskMaxMs": 50,
+        "requests": {
+          "axisDomainProposal": {
+            "p95Ms": 100
+          }
+        }
+      }
+    },
+    {
+      "name": "drag-return",
+      "events": [
+        {
+          "at": 0,
+          "modifiers": 0,
+          "type": "down",
+          "x": 0.580000001964124,
+          "y": 0.4799999782017299,
+          "button": 0,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 41.299999952316284,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6248707606345535,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 54.69999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6467654902610871,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 78.19999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6884212724067277,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 90.09999996423721,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7077811525794448,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 103.79999995231628,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.725910459903585,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 118.19999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7426345837471088,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 125.89999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7577924168311293,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 139.19999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7712380247353932,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 150.5999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7828418734758397,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 161.5999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.792492302597672,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 174.39999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8000962617218926,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 185.29999995231628,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8055806363290677,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 212.39999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8100000137488687,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 222.19999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8088924932748391,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 234.69999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8055806363290677,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 246.29999995231628,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.8000962617218926,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 270.39999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7828418734758397,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 295.39999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7577924168311293,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 307,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7426345837471088,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 319.69999998807907,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.725910459903585,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 331.5999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.7077811525794448,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 343.0999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6884212724067277,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 358.0999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6680171656589401,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 367.5999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6467654902610871,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 379.39999997615814,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.6248707606345535,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 402.0999999642372,
+          "modifiers": 0,
+          "type": "move",
+          "x": 0.580000001964124,
+          "y": 0.4799999782017299,
+          "button": -1,
+          "buttons": 1,
+          "clickCount": 1
+        },
+        {
+          "at": 450.39999997615814,
+          "modifiers": 0,
+          "type": "up",
+          "x": 0.580000001964124,
+          "y": 0.4799999782017299,
+          "button": 0,
+          "buttons": 0,
+          "clickCount": 1
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minLineSegments": 1,
+        "domains": {
+          "time": {
+            "value": [
+              1788134400000,
+              1788739140000
+            ],
+            "tolerance": 1
+          }
+        },
+        "minRequests": {
+          "axisDomainProposal": 1
+        },
+        "minColoredPixels": 500
+      },
+      "observed": {
+        "rendered": true,
+        "domains": {
+          "time": [
+            1788134400000.0005,
+            1788739140000.0002
+          ],
+          "value": [
+            -0.0999999999924625,
+            113.10195231552895
+          ]
+        },
+        "hoverSeries": [],
+        "selectedCount": 1,
+        "lineSegments": 1580929
+      },
+      "budgets": {
+        "dispatchP95Ms": 25,
+        "workerTaskMaxMs": 50,
+        "mainTaskMaxMs": 50,
+        "requests": {
+          "axisDomainProposal": {
+            "p95Ms": 100
+          }
+        }
+      }
+    }
+  ],
+  "budgets": {
+    "dispatchP95Ms": 25,
+    "workerTaskMaxMs": 50,
+    "mainTaskMaxMs": 50,
+    "requests": {
+      "pick": {
+        "p95Ms": 150,
+        "maxMs": 150
+      },
+      "axisDomainProposal": {
+        "p95Ms": 100
+      }
+    }
+  }
+}

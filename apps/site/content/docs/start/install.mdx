@@ -1,0 +1,57 @@
+---
+title: Install
+description: Install React support or the framework-independent core.
+---
+
+## Install a chart block
+
+Use React 19 and a shadcn application with Tailwind, an `@/` import alias, and
+`cn` at `@/lib/utils`. Choose a block from the [chart catalog](/docs/components)
+and run its install command. It installs the React dependency and copies the
+editable source into your app.
+
+<RegistryInstall item="kvick-chart-line" />
+
+Then follow [Your first chart](/docs/start/your-first-chart). To build without
+Tailwind, use the package installation below and the [headless example](/docs/start/headless).
+
+## Install the React package
+
+```bash
+npm install @kvickchart/react@alpha
+```
+
+Use React 19. Import `Chart`, `defineChart`, `useKvickChart`, and the common data
+helpers from `@kvickchart/react`. The package includes the core and renderer dependencies.
+
+Alpha releases use `@alpha`. Bare installs follow `latest`, which stays unchanged
+until a stable release. Registry commands install the exact documented version.
+
+## Bundler and browser
+
+The default renderer starts a module worker and loads a `.wasm` asset. Vite is
+used by the examples and consumer checks in this repository. Verify that your
+production build serves both assets; do not copy a development worker URL into
+application code. Other bundlers must support module workers and WASM asset URLs.
+
+The browser needs WebAssembly, Web Workers, `OffscreenCanvas`, canvas transfer,
+and WebGL2. Mount the chart on the client. The React hook handles its renderer
+lifecycle; browser-side stream loading belongs in an effect or application loader.
+
+Each release loads the production worker and WASM, renders, and exercises pointer,
+keyboard, and back/forward-cache restoration in desktop Chromium, Firefox, and
+WebKit on macOS. Mobile browsers, real touch devices, and bundlers other than Vite
+are not in that matrix; verify them in your application before relying on them.
+
+## Core without React
+
+```bash
+npm install @kvickchart/core@alpha @kvickchart/wasm-renderer@alpha
+```
+
+The core manages definitions, data, state, and commands. It does not create DOM,
+measure plots, or attach pointer handlers. Use it when building an adapter; the
+[renderer reference](/docs/api) describes the bridge contract. The live example's
+TypeScript core tab demonstrates state setup, while its preview uses React.
+
+Next: [Your first chart](/docs/start/your-first-chart).

@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          toolchain: 1.95.0
+          components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
+      - name: Install dependencies
+        run: npm ci
+      - name: Install browsers
+        run: npx playwright install --with-deps chromium firefox
+      - name: Run CI
+        run: npm run ci
+        env:
+          # Only the Firefox compat test runs headed on a virtual display.
+          KVICKCHART_COMPAT_DISPLAY: xvfb-run -a
+          KVICKCHART_COMPAT_HEADED: "1"
+      - name: Upload validated release artifacts
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: release-${{ github.sha }}
+          path: .release/
+          include-hidden-files: true
+          retention-days: 30
+      - name: Upload failure diagnostics
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() }}
+        with:
+          name: playwright-results
+          path: |
+            apps/demo/playwright-report
+            apps/demo/test-results
+            apps/site/playwright-report
+            apps/site/test-results
+            tests/replay/report
+            tests/replay/results
+            .release/wasm-mismatch
+          include-hidden-files: true
+          retention-days: 7
+
+  webkit:
+    # Linux WebKit builds get no WebGL2 for worker-owned canvases on GPU-less
+    # runners. macOS runs the engine Safari ships with a working graphics stack.
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build workspace and demo
+        run: npm run build && npm run build:demo
+      - name: Install WebKit
+        run: npx playwright install webkit
+      - name: Test production demo in WebKit
+        working-directory: apps/demo
+        run: npx playwright test --project=webkit tests/demo-compat.spec.ts
+        env:
+          KVICKCHART_TEST_PRODUCTION: "1"
+      - name: Upload failure diagnostics
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: ${{ failure() }}
+        with:
+          name: playwright-webkit-results
+          path: |
+            apps/demo/playwright-report
+            apps/demo/test-results

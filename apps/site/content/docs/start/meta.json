@@ -1,0 +1,13 @@
+{
+  "title": "Get started",
+  "pages": [
+    "overview",
+    "install",
+    "your-first-chart",
+    "playground",
+    "headless",
+    "anatomy",
+    "troubleshooting",
+    "agents"
+  ]
+}

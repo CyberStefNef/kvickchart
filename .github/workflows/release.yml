@@ -1,0 +1,143 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      recovery_run_id:
+        description: "Validated workflow run to recover (leave empty for normal releases)"
+        type: string
+      release_sha:
+        description: "Full commit SHA of that validated run"
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release_please:
+    name: Prepare release
+    runs-on: ubuntu-latest
+    if: ${{ !inputs.recovery_run_id }}
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    outputs:
+      releases_created: ${{ steps.release.outputs.releases_created }}
+    steps:
+      - name: Create or update the release pull request
+        id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        with:
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+  validate:
+    needs: release_please
+    if: ${{ needs.release_please.outputs.releases_created == 'true' }}
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish npm packages
+    needs: [release_please, validate]
+    if: ${{ always() && ((needs.release_please.outputs.releases_created == 'true' && needs.validate.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' && inputs.release_sha != '')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+      - name: Verify recovery source
+        if: ${{ inputs.recovery_run_id != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
+          RELEASE_SHA: ${{ inputs.release_sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RECOVERY_RUN_ID}`;
+          const api = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
+          const run = api(endpoint);
+          assert.equal(run.head_sha, process.env.RELEASE_SHA);
+          assert.equal(run.head_branch, 'main');
+          assert(['push', 'workflow_dispatch'].includes(run.event));
+          assert(['.github/workflows/ci.yml', '.github/workflows/release.yml'].includes(run.path));
+          const { jobs } = api(`${endpoint}/jobs?per_page=100`);
+          assert(jobs.some(job => ['Run CI', 'Upload validated release artifacts'].every(name =>
+            job.steps.some(step => step.name === name && step.conclusion === 'success'))),
+            'Recovery requires a successful full validation and artifact upload');
+          JS
+      - name: Download validated artifacts
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-${{ inputs.release_sha || github.sha }}
+          path: .release/
+          run-id: ${{ inputs.recovery_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - name: Publish validated tarballs
+        run: node scripts/release.mjs publish
+
+  deploy_docs:
+    name: Deploy matching documentation
+    needs: publish
+    if: ${{ always() && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      contents: read
+      actions: read
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.release_sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: release-${{ inputs.release_sha || github.sha }}
+          path: .release/
+          run-id: ${{ inputs.recovery_run_id || github.run_id }}
+          github-token: ${{ github.token }}
+      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+        with:
+          path: .release/site
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+      - name: Verify public install
+        env:
+          DOCS_URL: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          node scripts/verify-registry-consumer.mjs --registry "${DOCS_URL%/}/r/"

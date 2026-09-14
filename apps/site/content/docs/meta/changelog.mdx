@@ -1,0 +1,52 @@
+---
+title: Changelog
+description: Track user-visible package and documentation changes.
+---
+
+Changes in the current alpha. Package changelogs record version history.
+
+## Current alpha
+
+- Reorganized documentation into Get started, Charts, Guides, and API. Added
+  individual generated chart pages, exact-source previews, a short registry quick
+  start, separate headless setup, mobile navigation, and page-by-page navigation.
+- Added Copy page, Markdown discovery links, a structured `/api/docs` index, and
+  expanded interactive source in agent-readable documentation. Static builds use
+  portable links unless `KVICKCHART_DOCS_ORIGIN` supplies a canonical origin.
+
+- Added 17 installable chart-family blocks covering all supported marks and bar
+  variants, with application data props, live previews, and per-chart install commands.
+  The frame now supports polar layouts and category/color legends.
+- Added the copy-owned Cartesian `KvickChartFrame` and complete basic, dense-signal,
+  and remote-source registry blocks. The docs site serves self-contained install
+  items under `/r/`.
+- Removed the registry toolbar and the toolbars in public examples and the demo.
+  Charts use direct gestures and keyboard interaction; the frame opens help on ?
+  and data on Shift+Enter. Dense charts offer a contextual series panel.
+- Added searchable, paged series controls with reversible isolation and bounded
+  tooltip readings that can be paged while pinned.
+- Added hex-based theme helpers, light/dark recipes, and a native-source starter
+  with retry, cancellation, disposal, and alternative inspection content.
+
+- `useChartData()` now returns a data view. Use `useChartRendererInput()` for
+  renderer input.
+- Native normalized fields use `kind: "residentNumeric"`; they no longer expose
+  `values` or `chunks`. Tables must check local-read capabilities.
+- Added `defineSource`, `appendData`, editable-definition helpers, and typed chart contexts.
+- Added `Date` x inputs and numeric/temporal field validation in `defineChart`.
+- Fixed `asChild` merging for classes, styles, event handlers, and refs.
+
+- Changed connected solid strokes to bounded miter joins by default, with
+  explicit `round` and `bevel` alternatives.
+- Added envelope-preserving dense-area reduction for sharp area boundaries
+  without increasing the pixel workload.
+- Made `Chart.Surface` render at 1× by default and added explicit numeric and
+  `device` pixel-ratio selection.
+- Added step-after line and area paths with matching hover picking.
+- Added renderer-owned named dash patterns.
+- Added variable-baseline area bands for precomputed positive and negative stacks.
+- Added declarative, visibility-aware area stacks with configurable zero or gap
+  handling for missing x values.
+- Added styled axis zero lines.
+- Rebuilt the documentation around generated API references, compiled live
+  examples, a shared application shell, search, and persistent light/dark themes.
