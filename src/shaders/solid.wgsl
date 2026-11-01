@@ -1,6 +1,6 @@
 struct SolidUniforms {
     translate: vec2<f32>,
-    _padding: vec2<f32>,
+    scale: vec2<f32>,
 };
 
 struct PaletteUniforms {
@@ -43,7 +43,7 @@ fn resolve_color(encoded: vec4<f32>) -> vec4<f32> {
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.position = vec4<f32>(input.position + uniforms.translate, 0.0, 1.0);
+    output.position = vec4<f32>(input.position * uniforms.scale + uniforms.translate, 0.0, 1.0);
     output.color = render_color(resolve_color(input.color));
     output.color.a *= select(1.0, input.radii.x, input.rect.z == 0.0 && input.radii.y == 1.0);
     output.rect = input.rect;

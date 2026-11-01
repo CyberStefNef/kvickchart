@@ -73,7 +73,7 @@ const chartDef = defineChart<Row>()({
 });
 
 describe("chart definition validation", () => {
-  test("accepts step curves, named dashes, zero lines, area baselines, and stacks", () => {
+  test.each(["step-after", "step-before"] as const)("accepts step curves, named dashes, zero lines, area baselines, and stacks (%s)", (curve) => {
     type BandRow = {
       time: number;
       upper: number;
@@ -100,7 +100,7 @@ describe("chart definition validation", () => {
           xAxis: "time",
           yAxis: "value",
           pane: "main",
-          curve: "step-after",
+          curve,
           stroke: { dash: "dash-dot", join: "bevel" },
         },
         {
@@ -122,7 +122,7 @@ describe("chart definition validation", () => {
       normalizeChartDefinition(definition).seriesById.get("band"),
     ).toMatchObject({
       baselineField: "lower",
-      curve: "step-after",
+      curve,
       stroke: { dash: "dash-dot", join: "bevel" },
     });
     expect(
@@ -167,7 +167,7 @@ describe("chart definition validation", () => {
         expect.stringContaining("zero line stroke.dash"),
         expect.stringContaining("stroke.dash"),
         expect.stringContaining("stroke.join"),
-        expect.stringContaining("curve must be linear or step-after"),
+        expect.stringContaining("curve must be linear, step-after or step-before"),
         expect.stringContaining("mutually exclusive"),
         expect.stringContaining(
           "baselineField cannot be combined with transforms",

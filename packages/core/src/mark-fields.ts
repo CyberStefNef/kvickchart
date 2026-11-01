@@ -6,6 +6,8 @@ export function numericMarkFields(
   series: SeriesDefinitionInput,
 ): readonly string[] {
   switch (series.type) {
+    case "interval":
+      return [series.x2, ...(series.colorField !== undefined ? [series.colorField] : [])];
     case "heatmap":
       return [series.value];
     case "candlestick":

@@ -186,7 +186,7 @@ export function TransformGallery({
             <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">
               {transform ? `${transform} output` : "Ordered transform pipelines"}
             </span>
-            <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)] border-b border-l border-border" />
+            <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)]" />
           </Chart.Pane>
           <Chart.AxisTicks
             axisId={chart.ids.axes.signal}
@@ -206,7 +206,7 @@ export function TransformGallery({
             <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">
               Histogram output
             </span>
-            <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)] border-b border-l border-border" />
+            <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)]" />
           </Chart.Pane>
           <Chart.AxisTicks
             axisId={chart.ids.axes.histogramValue}

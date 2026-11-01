@@ -127,6 +127,7 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
     }
 
     NativeRenderInput {
+        reveal: None,
         surface: Some(NativeRenderSurface {
             width: BENCH_PLOT_LEFT + BENCH_PLOT_WIDTH + 40.0,
             height: BENCH_PLOT_TOP + BENCH_PLOT_HEIGHT + 60.0,
@@ -138,6 +139,8 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
         },
         axes: vec![
             NativeRenderAxis {
+                constrain_to_data: false,
+                reset_domain: None,
                 category_count: None,
                 id: "timeAxis".to_string(),
                 dimension: "x".to_string(),
@@ -153,6 +156,8 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
                 },
             },
             NativeRenderAxis {
+                constrain_to_data: false,
+                reset_domain: None,
                 category_count: None,
                 id: "powerAxis".to_string(),
                 dimension: "y".to_string(),

@@ -30,7 +30,7 @@ impl SolidVertex {
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct SolidUniforms {
     pub translate: [f32; 2],
-    pub _padding: [f32; 2],
+    pub scale: [f32; 2],
 }
 
 #[repr(C)]
@@ -177,16 +177,19 @@ pub struct MarkerInstance {
     pub color: Color,
     pub stroke_color: Color,
     pub stroke_width: f32,
+    /// Physical pixel half extents for exact rectangular cells, shape code 3.
+    pub rectangle_half_size: [f32; 2],
 }
 
 impl MarkerInstance {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+    pub const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
         2 => Float32x2,
         3 => Float32,
         4 => Float32,
         5 => Float32x4,
         6 => Float32x4,
-        7 => Float32
+        7 => Float32,
+        8 => Float32x2
     ];
 
     pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
@@ -203,6 +206,8 @@ impl MarkerInstance {
 pub struct MarkerUniforms {
     pub viewport: [f32; 2],
     pub translate: [f32; 2],
+    pub scale: [f32; 2],
+    pub _padding: [f32; 2],
 }
 
 #[repr(C)]
@@ -239,8 +244,10 @@ impl RenderMetrics {
 
 #[derive(Clone)]
 pub struct PreparedScene {
+    pub(crate) heatmaps: Vec<HeatmapScene>,
     pub palette: PaletteUniforms,
     pub solid_vertices: Vec<SolidVertex>,
+    pub axis_ranges: Vec<AxisSceneRange>,
     pub grid_solid_len: usize,
     pub overlay_solid_len: usize,
     #[allow(dead_code)]
@@ -262,6 +269,60 @@ pub struct PreparedScene {
     pub plot_area: [u32; 4],
 }
 
+/// A view over immutable original values. No cell geometry is materialized.
+#[derive(Clone, Debug)]
+pub(crate) struct HeatmapScene {
+    pub(crate) pane_id: String,
+    pub(crate) grid: std::sync::Arc<crate::native_heatmap::HeatmapGrid>,
+    pub(crate) opacity: f32,
+    pub(crate) view: HeatmapView,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct HeatmapView {
+    pub(crate) rect: [f64; 4],
+    pub(crate) index_at_left: f64,
+    pub(crate) index_per_pixel: f64,
+    pub(crate) y: [f64; 2],
+}
+
+#[derive(Clone, Debug)]
+pub struct AxisSceneRange {
+    pub pane_id: String,
+    pub axis_id: String,
+    pub vertices: Range<usize>,
+    pub color: Color,
+    pub hover_color: Color,
+    pub active_color: Color,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AxisNavigation {
+    pub pane_id: String,
+    pub axis_id: String,
+    pub state: AxisNavigationPhase,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AxisNavigationPhase {
+    Hover,
+    Active,
+}
+
+impl AxisSceneRange {
+    pub fn navigation_color(&self, navigation: Option<&AxisNavigation>) -> Color {
+        match navigation
+            .filter(|state| state.pane_id == self.pane_id && state.axis_id == self.axis_id)
+        {
+            Some(state) if state.state == AxisNavigationPhase::Active => self.active_color,
+            Some(_) => self.hover_color,
+            None => self.color,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 pub struct LayerSceneRange {
@@ -269,6 +330,10 @@ pub struct LayerSceneRange {
     pub line: Range<usize>,
     pub compact_line: Range<usize>,
     pub marker: Range<usize>,
+    /// Binary-search culling requires monotonic source X; arbitrary scatter
+    /// layers keep their original order and rely on the GPU scissor.
+    pub marker_monotonic: bool,
+    pub marker_uniform: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,6 +352,8 @@ pub struct LineSceneRange {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDrawGroup {
+    /// Rebuild indexed interval rectangles in the same preview frame as resident data.
+    pub dynamic_data: bool,
     pub multisample: bool,
     pub pane_id: String,
     pub scissor: [u32; 4],

@@ -21,16 +21,21 @@ export {
   type CategoryColumnInput,
   type ColorScaleInput,
   type HeatmapSeriesDefinitionInput,
+  type IntervalSeriesDefinitionInput,
   type PieSeriesDefinitionInput,
   type RadarSeriesDefinitionInput,
   type RadialSeriesDefinitionInput,
   type FinancialSeriesDefinitionInput,
   type BoxPlotSeriesDefinitionInput,
   type ErrorBarSeriesDefinitionInput,
-
 } from "@kvickchart/core";
 
-export {
-  loadWasmStream,
-  type WasmStreamDataset,
-} from "@kvickchart/wasm-renderer";
+export { loadWasmStream, type WasmStreamDataset } from "@kvickchart/wasm-renderer";
+
+export * from "./reveal.ts";
+export * from "./annotations.tsx";
+
+export * from "./css-colors.ts";
+
+export type { ChartTooltipProps } from "./tooltip.tsx";
+export { useChartAxisDomain } from "./axis-domain.ts";

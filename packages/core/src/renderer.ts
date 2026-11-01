@@ -31,6 +31,17 @@ export type RendererInput = {
   readonly seriesVisibility: SeriesVisibilityState;
   readonly seriesStyleOverrides: RendererSeriesStyleOverrides;
   readonly plotRects: readonly RendererPlotRect[];
+  /** Native GPU presentation. Does not change data, domains or ingestion. */
+  readonly reveal?: RendererRevealOptions;
+};
+
+/** Reveal data in Cartesian panes using the renderer's resident GPU raster. */
+export type RendererRevealOptions = {
+  readonly mode?: "initial" | "append" | "initial-and-append";
+  readonly axisId?: string;
+  readonly duration?: number | "adaptive";
+  readonly complete?: boolean;
+  readonly easing?: "linear" | "ease-out" | "ease-in-out";
 };
 
 /** Runtime-overridable paint properties for one series. */
@@ -108,8 +119,16 @@ export type RendererAxisTicksResult =
 /** Axis dimensions affected by pan, zoom, selection, or reset interaction. */
 export type RendererAxisDomainInteractionMode = "x" | "y" | "xy";
 
+/** A specific axis in a pane. Axis lanes need not lie inside the plot. */
+export type RendererAxisNavigationTarget = {
+  readonly paneId: string;
+  readonly axisId: string;
+};
+
 /** Interaction geometry submitted to the renderer for domain inversion. */
-export type RendererAxisDomainProposalRequest =
+export type RendererAxisDomainProposalRequest = {
+  readonly target?: RendererAxisNavigationTarget;
+} & (
   | {
       readonly type: "wheel";
       /** Absolute domains visible when this wheel request was issued. */
@@ -118,6 +137,19 @@ export type RendererAxisDomainProposalRequest =
       readonly y: number;
       readonly deltaY: number;
       readonly deltaMode?: number;
+      readonly mode?: RendererAxisDomainInteractionMode;
+      readonly preview?: boolean;
+    }
+  | {
+      /** Two-touch scale and translation measured from one gesture-start basis. */
+      readonly type: "pinch";
+      readonly interactionId: string | number;
+      readonly startX: number;
+      readonly startY: number;
+      readonly x: number;
+      readonly y: number;
+      /** Initial finger distance divided by current finger distance. */
+      readonly scale: number;
       readonly mode?: RendererAxisDomainInteractionMode;
       readonly preview?: boolean;
     }
@@ -149,7 +181,8 @@ export type RendererAxisDomainProposalRequest =
       readonly x: number;
       readonly y: number;
       readonly mode?: RendererAxisDomainInteractionMode;
-    };
+    }
+);
 
 /** One axis-domain change proposed by the renderer. */
 export type RendererAxisDomainProposalAxis = {
@@ -192,7 +225,12 @@ export type RendererPickItem = {
   };
   readonly geometry:
     | { readonly kind: "cell"; readonly bounds: readonly [number, number, number, number] }
-    | { readonly kind: "arc"; readonly startAngle: number; readonly endAngle: number; readonly innerRadius: number }
+    | {
+        readonly kind: "arc";
+        readonly startAngle: number;
+        readonly endAngle: number;
+        readonly innerRadius: number;
+      }
     | { readonly kind: "interval"; readonly low: number; readonly high: number }
     | { readonly kind: "point" }
     | {
@@ -251,6 +289,11 @@ export type RendererNavigatePickRequest = {
 export type RendererFrameResult = {
   readonly rendered: boolean;
   readonly stats?: unknown;
+  /** Actual backing bitmap size. A worker-owned canvas's DOM attributes may be stale. */
+  readonly surface?: {
+    readonly pixelWidth: number;
+    readonly pixelHeight: number;
+  };
 };
 
 /** Temporary pixel translation applied while a pan gesture is active. */
@@ -277,10 +320,18 @@ export type RendererBridgeResult<T> =
   | { readonly status: "ok"; readonly value: T }
   | { readonly status: "error"; readonly error: RendererBridgeError };
 
+/** Transient feedback applied to the renderer's existing axis geometry. */
+export type RendererAxisNavigationState = RendererAxisNavigationTarget & {
+  readonly state: "hover" | "active";
+};
+
 /** Framework-independent lifecycle, rendering, interaction, and teardown contract. */
 export type KvickRendererBridge = {
+  /** Stop native presentation motion and show the current data immediately. */
+  readonly finishReveal?: () => Promise<RendererBridgeResult<void>>;
   readonly initialize: (surface: RendererSurface) => Promise<RendererBridgeResult<void>>;
   readonly setRenderInput: (input: RendererInput) => Promise<RendererBridgeResult<void>>;
+  readonly setAxisNavigation?: (state: RendererAxisNavigationState | null) => Promise<RendererBridgeResult<void>>;
   readonly setSeriesStyles: (
     updates: readonly RendererSeriesStyleUpdate[],
   ) => Promise<RendererBridgeResult<void>>;
@@ -306,7 +357,9 @@ export type KvickRendererBridge = {
   readonly axisDomainProposal: (
     request: RendererAxisDomainProposalRequest,
   ) => Promise<RendererBridgeResult<RendererAxisDomainProposalResult>>;
-  readonly pick: (request: RendererPickRequest) => Promise<RendererBridgeResult<RendererPickResult>>;
+  readonly pick: (
+    request: RendererPickRequest,
+  ) => Promise<RendererBridgeResult<RendererPickResult>>;
   readonly navigatePick: (
     request: RendererNavigatePickRequest,
   ) => Promise<RendererBridgeResult<RendererPickResult>>;

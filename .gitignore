@@ -53,3 +53,7 @@ __pycache__/
 # Chart docs and preview catalog are generated from registry sources.
 /apps/site/content/docs/components/
 /apps/site/src/components/registry-chart-catalog.tsx
+
+# Local render diagnostics
+/output/
+/test-results/

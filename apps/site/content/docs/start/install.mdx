@@ -42,6 +42,9 @@ Each release loads the production worker and WASM, renders, and exercises pointe
 keyboard, and back/forward-cache restoration in desktop Chromium, Firefox, and
 WebKit on macOS. Mobile browsers, real touch devices, and bundlers other than Vite
 are not in that matrix; verify them in your application before relying on them.
+Touch gestures also have trusted multi-contact Chromium emulation tests for
+pinch, panning, page scrolling, cancellation, and tap inspection. This does not
+replace testing on physical devices.
 
 ## Core without React
 

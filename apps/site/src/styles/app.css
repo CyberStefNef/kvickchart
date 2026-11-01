@@ -246,13 +246,6 @@
 .kvick-axis-tick {
   position: absolute;
 }
-
-.kvick-axis-tick-mark {
-  display: block;
-  background: currentColor;
-  opacity: 0.55;
-}
-
 .kvick-axis-tick-label {
   position: absolute;
   overflow: hidden;
@@ -264,14 +257,6 @@
 .kvick-axis-ticks-top .kvick-axis-tick {
   transform: translateX(-50%);
 }
-
-.kvick-axis-ticks-bottom .kvick-axis-tick-mark,
-.kvick-axis-ticks-top .kvick-axis-tick-mark {
-  width: 1px;
-  height: 5px;
-  margin: 0 auto;
-}
-
 .kvick-axis-ticks-bottom .kvick-axis-tick-label,
 .kvick-axis-ticks-top .kvick-axis-tick-label {
   left: 50%;
@@ -283,13 +268,6 @@
 .kvick-axis-ticks-bottom .kvick-axis-tick-label {
   top: 8px;
 }
-
-.kvick-axis-ticks-top .kvick-axis-tick-mark {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-}
-
 .kvick-axis-ticks-top .kvick-axis-tick-label {
   bottom: 8px;
 }
@@ -300,23 +278,6 @@
   right: 0;
   transform: translateY(-50%);
 }
-
-.kvick-axis-ticks-left .kvick-axis-tick-mark,
-.kvick-axis-ticks-right .kvick-axis-tick-mark {
-  position: absolute;
-  top: 50%;
-  width: 5px;
-  height: 1px;
-}
-
-.kvick-axis-ticks-left .kvick-axis-tick-mark {
-  right: 0;
-}
-
-.kvick-axis-ticks-right .kvick-axis-tick-mark {
-  left: 0;
-}
-
 .kvick-axis-ticks-left .kvick-axis-tick-label,
 .kvick-axis-ticks-right .kvick-axis-tick-label {
   top: -6px;

@@ -24,6 +24,7 @@ export const nativeExampleCaptions: Record<string, [string, string, string]> = {
   horizontal: ["Monthly revenue", "Actual and forecast side by side", "January–April 2026"],
   pie: ["Traffic sources", "January–April 2026", "Visits by acquisition channel"],
   donut: ["Traffic sources", "January–April 2026", "Visits by acquisition channel"],
+  interval: ["Activity timeline", "Independent and overlapping occurrences", "Original start and end positions"],
   heatmap: ["Activity by day", "Morning and afternoon sessions", "Monday–Tuesday · Two sessions daily"],
   candlestick: ["Daily price range", "Open, close, and intraday range", "Four sessions · Price in USD"],
   ohlc: ["Daily price range", "Open, high, low, and close", "Four sessions · Price in USD"],
@@ -92,12 +93,12 @@ export function NativeMarks({ kind = "grouped", comparison = false, cornerRadius
       </Chart.Pane>
       {!pie && (
         <>
-          <Chart.AxisTicks tickMarks={false}
+          <Chart.AxisTicks
             className="text-[11px] text-muted-foreground"
             axisId={chart.ids.axes.x}
             paneId={chart.ids.panes.main}
           />
-          <Chart.AxisTicks tickMarks={false}
+          <Chart.AxisTicks
             className="text-[11px] text-muted-foreground"
             axisId={chart.ids.axes.y}
             paneId={chart.ids.panes.main}

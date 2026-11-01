@@ -102,7 +102,8 @@ test("every chart family installs from its preview and fits a mobile frame", asy
   page.on("pageerror", error => errors.push(error.message));
   const manifest = await (await request.get("/r/registry.json")).json();
   const kinds = manifest.items.filter((item: { name: string; type: string }) => item.type === "registry:block" && !["kvick-chart-basic", "kvick-chart-signals", "kvick-chart-remote"].includes(item.name)).map((item: { name: string }) => item.name.replace("kvick-chart-", ""));
-  expect(kinds).toHaveLength(17);
+  expect(kinds).toHaveLength(18);
+  expect(kinds).toContain("interval");
   for (const kind of kinds) {
     await page.goto(`/docs/components/${kind}`);
     const gallery = page.locator(`[data-chart-example="${kind}"]`).frameLocator("iframe");

@@ -141,6 +141,14 @@ impl GpuContext {
                 .find(|format| !format.is_srgb())
                 .unwrap_or(capabilities.formats[0]);
 
+            let (width, height, device_pixel_ratio) = bounded_surface_size(
+                width,
+                height,
+                size.device_pixel_ratio,
+                device.limits().max_texture_dimension_2d,
+            );
+            canvas.set_width(width);
+            canvas.set_height(height);
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
@@ -161,7 +169,7 @@ impl GpuContext {
                 surface,
                 config,
                 backend,
-                device_pixel_ratio: size.device_pixel_ratio,
+                device_pixel_ratio,
             };
 
             Ok((gpu_device, context))
@@ -236,6 +244,14 @@ impl GpuContext {
                 .find(|format| !format.is_srgb())
                 .unwrap_or(capabilities.formats[0]);
 
+            let (width, height, device_pixel_ratio) = bounded_surface_size(
+                width,
+                height,
+                device_pixel_ratio,
+                device.limits().max_texture_dimension_2d,
+            );
+            canvas.set_width(width);
+            canvas.set_height(height);
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
@@ -264,8 +280,13 @@ impl GpuContext {
     }
 
     pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
-        let width = width.max(1);
-        let height = height.max(1);
+        let (width, height, ratio) = bounded_surface_size(
+            width,
+            height,
+            self.device_pixel_ratio,
+            device.limits().max_texture_dimension_2d,
+        );
+        self.device_pixel_ratio = ratio;
         match &self.canvas {
             CanvasTarget::Html(canvas) => {
                 if canvas.width() != width {
@@ -370,9 +391,32 @@ fn physical_surface_size(width: u32, height: u32, device_pixel_ratio: f32) -> (u
     (physical(width), physical(height))
 }
 
+// Preserve CSS coordinates and every source row when a long canvas exceeds the
+// device texture limit. Only backing resolution changes, uniformly on both axes.
+fn bounded_surface_size(width: u32, height: u32, ratio: f32, limit: u32) -> (u32, u32, f32) {
+    let width = width.max(1);
+    let height = height.max(1);
+    let factor = (f64::from(limit.max(1)) / f64::from(width.max(height))).min(1.0);
+    (
+        (f64::from(width) * factor).round().max(1.0) as u32,
+        (f64::from(height) * factor).round().max(1.0) as u32,
+        (f64::from(normalized_device_pixel_ratio(ratio)) * factor) as f32,
+    )
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{normalized_device_pixel_ratio, physical_surface_size};
+    use super::{bounded_surface_size, normalized_device_pixel_ratio, physical_surface_size};
+
+    #[test]
+    fn oversized_canvas_keeps_css_coordinates_inside_device_limits() {
+        assert_eq!(bounded_surface_size(800, 600, 2.0, 8192), (800, 600, 2.0));
+        let (width, height, ratio) = bounded_surface_size(2560, 20000, 2.0, 8192);
+        assert_eq!(height, 8192);
+        assert!(width <= 8192);
+        assert!((height as f32 / ratio - 10000.0).abs() < 0.01);
+        assert!((width as f32 / ratio - 1280.0).abs() < 1.0);
+    }
 
     #[test]
     fn offscreen_surface_dimensions_are_scaled_to_physical_pixels() {

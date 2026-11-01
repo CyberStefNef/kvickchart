@@ -1,12 +1,38 @@
 import type { StreamRequest, StreamResult, WasmStreamSource } from "./index.ts";
 
+type SourceFactory = (lengths: Uint32Array) => WasmStreamSource;
+
 /** The browser transports bytes; WASM decodes all observation frames. */
 export async function readWasmStream(
   request: StreamRequest,
-  createSource: (lengths: Uint32Array) => WasmStreamSource,
+  createSource: SourceFactory | Promise<SourceFactory>,
   onProgress: (points: number) => void,
+  onUpdate?: (source: WasmStreamSource, value: StreamResult) => void,
 ): Promise<{ source: WasmStreamSource; result: StreamResult }> {
-  const response = await fetch(request.url, request.init);
+  // Fetch starts while the worker imports and compiles its WASM module. Cancel
+  // the owned response if either operation fails, including a late response.
+  const controller = new AbortController();
+  let failed = false;
+  let ownedResponse: Response | undefined;
+  let response: Response;
+  let factory: SourceFactory;
+  try {
+    [response, factory] = await Promise.all([
+      fetch(request.url, { ...request.init, signal: controller.signal }).then(
+        (value) => {
+          ownedResponse = value;
+          if (failed) void value.body?.cancel().catch(() => undefined);
+          return value;
+        },
+      ),
+      createSource,
+    ]);
+  } catch (error) {
+    failed = true;
+    controller.abort();
+    await ownedResponse?.body?.cancel().catch(() => undefined);
+    throw error;
+  }
   if (!response.ok) {
     let message = `Source request failed (${response.status})`;
     try {
@@ -42,7 +68,11 @@ export async function readWasmStream(
   };
   try {
     const prefix = await readExactly(12);
-    if (new TextDecoder().decode(prefix.subarray(0, 8)) !== "KVICK001")
+    if (
+      !["KVICK001", "KVICK002"].includes(
+        new TextDecoder().decode(prefix.subarray(0, 8)),
+      )
+    )
       throw new Error("Unsupported source stream format");
     const headerLength = new DataView(prefix.buffer).getUint32(8, true);
     const header = JSON.parse(
@@ -58,15 +88,38 @@ export async function readWasmStream(
       )
     )
       throw new Error("Invalid source column lengths");
-    source = createSource(
+    source = factory(
       Uint32Array.from(header.columns, (column) => column.length),
     );
+    onUpdate?.(source, {
+      metadata: header.metadata,
+      columns: source.snapshot(),
+      pointCount: 0,
+      maxPendingBytes: 0,
+    });
     let points = 0;
+    let publishedLength = -1;
     const write = (bytes: Uint8Array) => {
       const next = source!.write(bytes);
+      const metadata = source!.take_metadata();
+      if (metadata !== undefined) {
+        header.metadata = JSON.parse(metadata);
+      }
       if (next !== points) {
         points = next;
         onProgress(points);
+      }
+      // A common prefix is renderable as soon as every correlated column arrives.
+      // Partial network fragments allocate no snapshots and schedule no render.
+      const length = onUpdate ? source!.received_length() : 0;
+      if (onUpdate && (length !== publishedLength || metadata !== undefined)) {
+        publishedLength = length;
+        onUpdate(source!, {
+          metadata: header.metadata,
+          columns: source!.snapshot(),
+          pointCount: points,
+          maxPendingBytes: source!.max_pending_bytes(),
+        });
       }
     };
     if (offset < chunk.length) write(chunk.subarray(offset));

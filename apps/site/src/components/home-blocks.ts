@@ -15,6 +15,7 @@ export const blockFacts = {
   stacked: { values: 2, series: 3, shape: "rows" },
   percent: { values: 2, series: 3, shape: "rows" },
   horizontal: { values: 2, series: 1, shape: "rows" },
+  interval: { values: 4, series: 1, shape: "rows" },
   heatmap: { values: 3, series: 1, shape: "rows" },
   pie: { values: 2, series: 1, shape: "rows" },
   donut: { values: 2, series: 1, shape: "rows" },

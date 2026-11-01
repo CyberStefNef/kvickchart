@@ -173,6 +173,15 @@ pub(super) fn validate_native_axis(axis: &NativeRenderAxis) -> KvickResult<()> {
             axis.id
         )));
     }
+    if let Some(domain) = axis.reset_domain
+        && (!native_valid_domain(domain)
+            || (axis.scale.kind == NativeScaleType::Log && domain[0] <= 0.0))
+    {
+        return Err(KvickError::message(format!(
+            "Native render input axis {} resetDomain must be a finite increasing domain valid for its scale",
+            axis.id
+        )));
+    }
     let _ = (axis.kind, axis.label.as_deref());
     Ok(())
 }

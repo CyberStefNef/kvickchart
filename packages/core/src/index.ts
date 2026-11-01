@@ -63,6 +63,8 @@ export {
 export {
   type KvickRendererBridge,
   type RendererAxisDomainInteractionMode,
+  type RendererAxisNavigationTarget,
+  type RendererAxisNavigationState,
   type RendererAxisDomainProposalAxis,
   type RendererAxisDomainProposalRequest,
   type RendererAxisDomainProposalResult,
@@ -73,6 +75,7 @@ export {
   type RendererBridgeResult,
   type RendererFrameResult,
   type RendererInput,
+  type RendererRevealOptions,
   type RendererNavigatePickRequest,
   type RendererPanToPixelsPreviewRequest,
   type RendererPickItem,
@@ -223,6 +226,18 @@ export {
 export type { NumericFieldKey, XFieldKey } from "./types.ts";
 export type { AppendDataInput } from "./data.ts";
 
-export type { RadarSeriesDefinitionInput, RadialSeriesDefinitionInput, AxisCategory, CategoryFieldKey, ColorScaleInput, HeatmapSeriesDefinitionInput, PieSeriesDefinitionInput, FinancialSeriesDefinitionInput, BoxPlotSeriesDefinitionInput, ErrorBarSeriesDefinitionInput } from "./types.ts";
+export type {
+  RadarSeriesDefinitionInput,
+  RadialSeriesDefinitionInput,
+  AxisCategory,
+  CategoryFieldKey,
+  ColorScaleInput,
+  HeatmapSeriesDefinitionInput,
+  IntervalSeriesDefinitionInput,
+  PieSeriesDefinitionInput,
+  FinancialSeriesDefinitionInput,
+  BoxPlotSeriesDefinitionInput,
+  ErrorBarSeriesDefinitionInput,
+} from "./types.ts";
 
 export type { CategoryColumnInput } from "./data.ts";

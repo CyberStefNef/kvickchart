@@ -104,7 +104,7 @@ export function formatAxisTickValues(
       tickStep(values),
       axis.format.timeZone ?? "UTC",
     );
-    const formatter = new Intl.DateTimeFormat(locale, dateTimeOptions);
+    const formatter = cachedDateTimeFormat(locale, dateTimeOptions);
     const labels = values.map((value) =>
       Number.isFinite(value) ? formatter.format(value) : "—",
     );
@@ -128,7 +128,7 @@ export function formatAxisDetailValue(
   const locale = resolveLocale(options.locale ?? axis?.format.locale);
   if (axis?.type === "time") {
     try {
-      return new Intl.DateTimeFormat(locale, {
+      return cachedDateTimeFormat(locale, {
         year: "numeric",
         month: "short",
         day: "numeric",
@@ -171,7 +171,7 @@ function formatNumber(
   const configuredDigits = axis?.format.maximumFractionDigits;
   const maximumFractionDigits =
     configuredDigits ?? (detail ? 2 : Math.abs(value) >= 10 ? 1 : 2);
-  return new Intl.NumberFormat(locale, { maximumFractionDigits, ...(axis?.format.notation === "percent" ? { style: "percent" } : {}) }).format(value === 0 ? 0 : value);
+  return cachedNumberFormat(locale, { maximumFractionDigits, ...(axis?.format.notation === "percent" ? { style: "percent" } : {}) }).format(value === 0 ? 0 : value);
 }
 
 function resolveNumberScale(
@@ -316,7 +316,9 @@ function disambiguateWallTimes(
  * with one, and a chart re-formats the same axis configuration on every tick
  * response. Instances are immutable, so they are reused by configuration.
  */
+const FORMATTER_CACHE_CEILING = 128;
 const dateTimeFormatCache = new Map<string, Intl.DateTimeFormat>();
+const numberFormatCache = new Map<string, Intl.NumberFormat>();
 
 function cachedDateTimeFormat(
   locale: string | string[] | undefined,
@@ -328,7 +330,21 @@ function cachedDateTimeFormat(
     return cached;
   }
   const formatter = new Intl.DateTimeFormat(locale, options);
+  if (dateTimeFormatCache.size >= FORMATTER_CACHE_CEILING) dateTimeFormatCache.clear();
   dateTimeFormatCache.set(key, formatter);
+  return formatter;
+}
+
+function cachedNumberFormat(
+  locale: string | string[] | undefined,
+  options: Intl.NumberFormatOptions,
+): Intl.NumberFormat {
+  const key = `${Array.isArray(locale) ? locale.join(",") : (locale ?? "")}|${JSON.stringify(options)}`;
+  const cached = numberFormatCache.get(key);
+  if (cached) return cached;
+  const formatter = new Intl.NumberFormat(locale, options);
+  if (numberFormatCache.size >= FORMATTER_CACHE_CEILING) numberFormatCache.clear();
+  numberFormatCache.set(key, formatter);
   return formatter;
 }
 

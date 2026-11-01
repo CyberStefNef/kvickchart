@@ -69,7 +69,7 @@ test("presents the product and starts the real chart renderer", async ({
   await expect(page.locator(".stage-add")).toBeEnabled();
 
   // The block index lists every registry block with its install name.
-  await expect(page.locator(".home-blocks tbody tr")).toHaveCount(20);
+  await expect(page.locator(".home-blocks tbody tr")).toHaveCount(21);
   await expect(
     page.getByRole("link", { name: "Candlestick", exact: true }),
   ).toHaveAttribute("href", "/docs/components/candlestick");

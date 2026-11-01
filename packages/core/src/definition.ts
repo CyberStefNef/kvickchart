@@ -93,6 +93,8 @@ type ValidateSeries<
       readonly x: Extract<Axes[number], { readonly id: Series["xAxis"] }> extends { readonly type: "category" } ? CategoryFieldKey<Row> : XFieldKey<Row>;
       readonly y: Extract<Axes[number], { readonly id: Series["yAxis"] }> extends { readonly type: "category" } ? CategoryFieldKey<Row> : NumericFieldKey<Row>;
       readonly value?: NumericFieldKey<Row>;
+      readonly x2?: NumericFieldKey<Row>;
+      readonly colorField?: NumericFieldKey<Row>;
       readonly open?: NumericFieldKey<Row>;
       readonly low?: NumericFieldKey<Row>;
       readonly high?: NumericFieldKey<Row>;
@@ -455,6 +457,9 @@ export function validateChartDefinition<Row>(
       if (axesById.get(series.xAxis)?.type !== "category") errors.push({ code: "invalid_definition_options", reason: `pie ${series.id} requires a category x axis for stable slice IDs` });
       if (definition.series.some((other) => other.pane === series.pane && other.id !== series.id)) errors.push({ code: "invalid_definition_options", reason: `pie ${series.id} requires its own pane` });
     }
+    if (series.type === "interval") {
+      if (axesById.get(series.xAxis)?.type === "category") errors.push({ code: "invalid_definition_options", reason: `interval ${series.id} requires a continuous x axis` });
+    }
     if (series.type === "heatmap") {
       if (axesById.get(series.xAxis)?.type !== "category" && series.cellWidth === undefined) errors.push({ code: "invalid_definition_options", reason: `heatmap ${series.id} requires cellWidth on a continuous x axis` });
       if (axesById.get(series.yAxis)?.type !== "category" && series.cellHeight === undefined) errors.push({ code: "invalid_definition_options", reason: `heatmap ${series.id} requires cellHeight on a continuous y axis` });
@@ -543,6 +548,16 @@ function validateAxisFormat(
   errors: ChartValidationError[],
   axis: AxisDefinitionInput,
 ): void {
+  if (axis.constrainToData !== undefined && typeof axis.constrainToData !== "boolean") {
+    errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} constrainToData must be boolean` });
+  }
+  if (axis.resetDomain !== undefined && (
+    !Array.isArray(axis.resetDomain) || axis.resetDomain.length !== 2 ||
+    !Number.isFinite(axis.resetDomain[0]) || !Number.isFinite(axis.resetDomain[1]) || axis.resetDomain[0] >= axis.resetDomain[1] ||
+    (axis.scale?.type === "log" && axis.resetDomain[0] <= 0)
+  )) {
+    errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} resetDomain must be a finite increasing domain valid for its scale` });
+  }
   if (axis.type === "category") {
     const ids = axis.categories?.map((category) => typeof category === "string" ? category : category?.id);
     if (!ids?.length || ids.some((id) => typeof id !== "string" || !id.length) || new Set(ids).size !== ids.length) {
@@ -732,7 +747,7 @@ function validateSeriesOptions(
   errors: ChartValidationError[],
   series: SeriesDefinitionInput,
 ): void {
-  if (!["line", "scatter", "bar", "area", "heatmap", "pie", "radar", "radial", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type)) {
+  if (!["line", "scatter", "bar", "area", "interval", "heatmap", "pie", "radar", "radial", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type)) {
     errors.push({
       code: "invalid_definition_options",
       reason: `series ${series.id} has invalid type ${String(series.type)}`,
@@ -767,6 +782,14 @@ function validateSeriesOptions(
     if (series.innerRadius !== undefined && (!Number.isFinite(series.innerRadius) || series.innerRadius < 0 || series.innerRadius >= 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} innerRadius must be between zero (inclusive) and one (exclusive)` });
     if (series.padAngle !== undefined && (!Number.isFinite(series.padAngle) || series.padAngle < 0 || series.padAngle > Math.PI)) errors.push({ code: "invalid_definition_options", reason: `${subject} padAngle must be between zero and pi` });
     for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
+  }
+  if (series.type === "interval") {
+    validatePositive(errors, subject, "cellHeight", series.cellHeight);
+    validateNonNegative(errors, subject, "minWidth", series.minWidth);
+    validateFill(errors, subject, series.fill);
+    validateStroke(errors, subject, series.stroke);
+    for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
+    if (series.colorField && !series.colors?.length) errors.push({code:"invalid_definition_options",reason:`${subject} colorField requires a palette`});
   }
   if (series.type === "heatmap") {
     validatePositive(errors, subject, "cellWidth", series.cellWidth);
@@ -881,6 +904,8 @@ function validateTheme(
   });
   validateStroke(errors, "theme grid", theme.grid);
   validateStroke(errors, "theme axisLine", theme.axisLine);
+  validateColor(errors, "theme axisLine", "hoverColor", theme.axisLine?.hoverColor);
+  validateColor(errors, "theme axisLine", "activeColor", theme.axisLine?.activeColor);
   validateNonNegative(
     errors,
     "theme axisLine",
@@ -950,10 +975,10 @@ function validateCurve(
   subject: string,
   curve: string | undefined,
 ): void {
-  if (curve !== undefined && curve !== "linear" && curve !== "step-after") {
+  if (curve !== undefined && curve !== "linear" && curve !== "step-after" && curve !== "step-before") {
     errors.push({
       code: "invalid_definition_options",
-      reason: `${subject} curve must be linear or step-after`,
+      reason: `${subject} curve must be linear, step-after or step-before`,
     });
   }
 }

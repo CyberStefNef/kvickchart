@@ -69,3 +69,17 @@ describe("latest task controller", () => {
     expect(controller.isIdle()).toBe(true);
   });
 });
+
+
+test("queued updates preserve active work, while cancellation revokes it", async () => {
+  const first = deferred();
+  const controller = createLatestTaskController();
+  let active!: () => boolean;
+  controller.schedule(async ({ isActive }) => { active = isActive; await first.promise; });
+  controller.schedule(() => {});
+  expect(active()).toBe(true);
+  controller.cancel();
+  expect(active()).toBe(false);
+  first.resolve();
+  await vi.waitFor(() => expect(controller.isIdle()).toBe(true));
+});

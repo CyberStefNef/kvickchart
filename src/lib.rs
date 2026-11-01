@@ -79,6 +79,8 @@ struct PendingResize {
 #[serde(rename_all = "camelCase")]
 struct NativeRenderInput {
     #[serde(default)]
+    reveal: Option<native_reveal::NativeRevealOptions>,
+    #[serde(default)]
     surface: Option<NativeRenderSurface>,
     data: NativeRenderData,
     #[serde(default)]
@@ -128,6 +130,10 @@ struct NativeRenderDataField {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeRenderAxis {
+    #[serde(default)]
+    constrain_to_data: bool,
+    #[serde(default)]
+    reset_domain: Option<[f64; 2]>,
     #[serde(default)]
     category_count: Option<usize>,
     id: String,
@@ -292,6 +298,7 @@ struct NativeRenderInputSummary {
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 struct NativePreparedLayout {
+    source_columns: Arc<Vec<(String, StoredColumn)>>,
     mark_data: Option<Arc<NativeMarkData>>,
     panes: Vec<NativePreparedPane>,
     scales: Vec<NativePreparedScale>,
@@ -301,16 +308,18 @@ struct NativePreparedLayout {
     theme: ThemeSpec,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 struct NativePreparedPane {
     pane_id: String,
     rect: [f64; 4],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 #[allow(dead_code)]
 struct NativePreparedScale {
+    constrain_to_data: bool,
+    reset_domain: Option<[f64; 2]>,
     category_count: Option<usize>,
     pane_id: String,
     axis_id: String,
@@ -429,6 +438,7 @@ fn native_resolve_series_style(
             None,
         ),
         MarkKind::Bar
+        | MarkKind::Interval
         | MarkKind::Heatmap
         | MarkKind::Pie
         | MarkKind::Radial
@@ -816,6 +826,8 @@ enum NativeAxisDomainProposalRequest {
         delta_mode: Option<f64>,
         #[serde(default)]
         mode: Option<String>,
+        #[serde(default)]
+        target: Option<NativeAxisNavigationTarget>,
     },
     #[serde(rename_all = "camelCase")]
     Pan {
@@ -827,6 +839,21 @@ enum NativeAxisDomainProposalRequest {
         y: f64,
         #[serde(default)]
         mode: Option<String>,
+        #[serde(default)]
+        target: Option<NativeAxisNavigationTarget>,
+    },
+    #[serde(rename_all = "camelCase")]
+    Pinch {
+        interaction_id: NativeInteractionId,
+        start_x: f64,
+        start_y: f64,
+        x: f64,
+        y: f64,
+        scale: f64,
+        #[serde(default)]
+        mode: Option<String>,
+        #[serde(default)]
+        target: Option<NativeAxisNavigationTarget>,
     },
     #[serde(rename_all = "camelCase")]
     Select {
@@ -836,6 +863,8 @@ enum NativeAxisDomainProposalRequest {
         y: f64,
         #[serde(default)]
         mode: Option<String>,
+        #[serde(default)]
+        target: Option<NativeAxisNavigationTarget>,
     },
     #[serde(rename_all = "camelCase")]
     Reset {
@@ -843,7 +872,28 @@ enum NativeAxisDomainProposalRequest {
         y: f64,
         #[serde(default)]
         mode: Option<String>,
+        #[serde(default)]
+        target: Option<NativeAxisNavigationTarget>,
     },
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativeAxisNavigationTarget {
+    pane_id: String,
+    axis_id: String,
+}
+
+impl NativeAxisDomainProposalRequest {
+    fn target(&self) -> Option<&NativeAxisNavigationTarget> {
+        match self {
+            Self::Wheel { target, .. }
+            | Self::Pan { target, .. }
+            | Self::Pinch { target, .. }
+            | Self::Select { target, .. }
+            | Self::Reset { target, .. } => target.as_ref(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
@@ -1083,7 +1133,9 @@ impl KvickChart {
         self.native_full_scene_upload_layout = None;
         self.native_scene_builder = None;
         self.native_scene_upload_basis = None;
-        self.native_pan_proposal_cache = None;
+        // The drag basis contains only scale metadata, not source snapshots.
+        // Keep it for the held gesture: its displacement is still measured
+        // from pointer-down even when incoming readings replace the source.
         self.bump_native_scene_revision();
     }
 
@@ -1273,6 +1325,7 @@ impl KvickChart {
     }
 
     pub fn set_render_input(&mut self, input: JsValue) -> Result<JsValue, JsValue> {
+        self.apply_pending_resize()?;
         let input: NativeRenderInput = serde_wasm_bindgen::from_value(input).map_err(js_error)?;
         let (summary, layout) = validate_and_prepare_native_render_input(
             &input,
@@ -1280,16 +1333,27 @@ impl KvickChart {
             self.native_layout.as_ref(),
         )
         .map_err(js_error)?;
+        self.renderer.queue_reveal(
+            native_reveal::snapshot(&layout, input.reveal.as_ref()),
+            input.reveal.clone(),
+        );
+        let unchanged = self
+            .native_layout
+            .as_ref()
+            .is_some_and(|previous| native_scene_layout_unchanged(previous, &layout));
         self.native_axis_domain_preview = None;
         self.native_input = Some(input);
         self.native_layout = Some(layout);
         self.data_store.mark_prepared();
-        self.bump_native_scene_revision();
+        if !unchanged {
+            self.bump_native_scene_revision();
+        }
         serde_wasm_bindgen::to_value(&summary).map_err(js_error)
     }
 
     /// Commit an accepted interaction without reinstalling unchanged data and series.
     pub fn native_commit_axis_domains(&mut self, previews: JsValue) -> Result<(), JsValue> {
+        self.renderer.cancel_reveal_for_view();
         let previews: Vec<NativeAxisDomainPreview> =
             serde_wasm_bindgen::from_value(previews).map_err(js_error)?;
         let input = self
@@ -1314,6 +1378,22 @@ impl KvickChart {
             applied += 1;
         }
         serde_wasm_bindgen::to_value(&NativeSeriesStyleUpdateSummary { applied }).map_err(js_error)
+    }
+
+    pub fn native_set_axis_navigation(&mut self, navigation: JsValue) -> Result<bool, JsValue> {
+        let navigation: Option<geometry::AxisNavigation> =
+            serde_wasm_bindgen::from_value(navigation).map_err(js_error)?;
+        if let (Some(state), Some(layout)) = (navigation.as_ref(), self.native_layout.as_ref())
+            && !layout
+                .scales
+                .iter()
+                .any(|scale| scale.pane_id == state.pane_id && scale.axis_id == state.axis_id)
+        {
+            return Err(JsValue::from_str(
+                "Axis navigation target is not in the pane",
+            ));
+        }
+        Ok(self.renderer.set_axis_navigation(navigation))
     }
 
     pub fn set_series_emphasis(
@@ -1537,6 +1617,7 @@ impl KvickChart {
         dx_pixels: f32,
         dy_pixels: f32,
     ) -> Result<(), JsValue> {
+        self.renderer.cancel_reveal_for_view();
         let state_apply_start = now_ms();
         let applied_resize = self.apply_pending_resize()?;
         let state_apply_ms = elapsed_ms(state_apply_start);
@@ -1588,18 +1669,44 @@ impl KvickChart {
 
     /// Prepare without replacing the visible scene mid-refinement.
     /// Returns 0 when complete, 1 to continue, or 2 while waiting for the GPU.
-    pub fn prepare_native_scene_step(&mut self) -> Result<u8, JsValue> {
+    pub fn prepare_native_scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
         self.apply_pending_resize()?;
         let Some(layout) = self.native_layout.as_ref() else {
             return Ok(0);
         };
+        // Resident line/area previews keep their established immediate GPU
+        // path; scatter precision rebases must prepare their indexed view first.
+        if preview_only == Some(true)
+            && layout
+                .series
+                .iter()
+                .any(|series| series.mark != MarkKind::Scatter)
+            && (self.renderer.has_native_scene(self.native_scene_revision)
+                || self
+                    .native_full_scene_layout
+                    .as_ref()
+                    .is_some_and(|previous| native_full_scene_source_unchanged(previous, layout)))
+        {
+            return Ok(0);
+        }
+        let visible_layout =
+            native_layout_with_preview_domains(layout, self.native_axis_domain_preview.as_ref());
+        let layout = visible_layout.as_ref();
         if self.renderer.has_native_scene(self.native_scene_revision) {
             return Ok(if self.renderer.frame_ready() { 0 } else { 2 });
         }
         if self
             .native_full_scene_layout
             .as_ref()
-            .is_some_and(|previous| native_full_scene_reusable(previous, layout))
+            .is_some_and(|previous| {
+                native_full_scene_reusable(previous, layout)
+                    && native_axis_preview_precision_reusable(
+                        layout,
+                        &previous.scales,
+                        &HashMap::new(),
+                        self.renderer.scene_metrics(),
+                    )
+            })
             && self.renderer.reuse_native_scene(self.native_scene_revision)
         {
             self.native_scene_builder = None;
@@ -1633,14 +1740,30 @@ impl KvickChart {
                 *revision == self.native_scene_revision && builder.metrics == metrics
             })
         {
-            let layout = native_layout_with_preview_domains(
-                layout,
-                self.native_axis_domain_preview
+            let layout = layout.clone();
+            let scatter_rebase = layout
+                .series
+                .iter()
+                .all(|series| series.mark == MarkKind::Scatter)
+                && self
+                    .native_full_scene_layout
                     .as_ref()
-                    .filter(|domains| native_line_axis_preview(layout, domains).is_none()),
-            )
-            .into_owned();
-            let mut builder = NativeSceneBuilder::new(&layout, metrics);
+                    .is_some_and(|previous| {
+                        native_full_scene_source_unchanged(previous, &layout)
+                            && !native_axis_preview_precision_reusable(
+                                &layout,
+                                self.native_scene_basis
+                                    .as_deref()
+                                    .unwrap_or(&previous.scales),
+                                &HashMap::new(),
+                                metrics,
+                            )
+                    });
+            let mut builder = if scatter_rebase {
+                NativeSceneBuilder::for_viewport(&layout, metrics)
+            } else {
+                NativeSceneBuilder::new(&layout, metrics)
+            };
             let (line_capacity, compact_capacity) = self.renderer.native_scene_capacities();
             builder.scene.line_segments.reserve(line_capacity);
             builder
@@ -1671,6 +1794,23 @@ impl KvickChart {
         self.renderer.warm_pan_cache()
     }
 
+    /// One cached GPU presentation tick. Never prepares or uploads series geometry.
+    pub fn native_animate_reveal(&mut self) -> Result<bool, JsValue> {
+        let (active, stats) = self.renderer.animate_reveal()?;
+        if let Some(stats) = stats {
+            self.last_frame_stats = Some(KvickFrameStats {
+                render_ms: stats.total_ms,
+                renderer: Some(stats),
+                ..Default::default()
+            });
+        }
+        Ok(active)
+    }
+
+    pub fn native_finish_reveal(&mut self) {
+        self.renderer.finish_reveal();
+    }
+
     pub fn render(&mut self) -> Result<(), JsValue> {
         let state_apply_start = now_ms();
         let applied_resize = self.apply_pending_resize()?;
@@ -1681,7 +1821,51 @@ impl KvickChart {
             let data_store = &self.data_store;
             let native_axis_domain_preview = self.native_axis_domain_preview.as_ref();
             let scene_basis = self.native_scene_basis.as_deref();
-            if let Some(preview) = native_axis_domain_preview.and_then(|domains| {
+            if let Some(previews) = native_axis_domain_preview.and_then(|domains| {
+                // Preserve the existing dense single-pane GPU line cache.
+                if native_line_axis_preview_from_basis(
+                    native_layout,
+                    scene_basis.unwrap_or(&native_layout.scales),
+                    domains,
+                )
+                .is_some()
+                {
+                    return None;
+                }
+                self.native_full_scene_layout.as_ref().and_then(|prepared| {
+                    native_full_scene_source_unchanged(prepared, native_layout)
+                        .then(|| {
+                            native_pane_axis_previews(
+                                native_layout,
+                                scene_basis.unwrap_or(&native_layout.scales),
+                                domains,
+                            )
+                        })
+                        .flatten()
+                })
+            }) {
+                self.renderer.render_generated_scene_pane_axis_preview(
+                    (native_axis_preview_geometry_reusable(
+                        native_layout,
+                        scene_basis.unwrap_or(&native_layout.scales),
+                        native_axis_domain_preview.unwrap(),
+                    ) && native_axis_preview_precision_reusable(
+                        native_layout,
+                        scene_basis.unwrap_or(&native_layout.scales),
+                        native_axis_domain_preview.unwrap(),
+                        self.renderer.scene_metrics(),
+                    ))
+                    .then_some(self.native_scene_revision),
+                    &previews,
+                    |metrics, overlays| {
+                        let layout = native_layout_with_preview_domains(
+                            native_layout,
+                            native_axis_domain_preview,
+                        );
+                        native_refresh_preview_overlays(layout.as_ref(), metrics, overlays);
+                    },
+                )?
+            } else if let Some(preview) = native_axis_domain_preview.and_then(|domains| {
                 native_line_axis_preview_from_basis(
                     native_layout,
                     scene_basis.unwrap_or(&native_layout.scales),
@@ -1873,6 +2057,59 @@ impl KvickChart {
     }
 }
 
+/// Every series in a pane must agree on its affine transform. Panes can share a
+/// time axis while their independent value axes move or zoom by different amounts.
+fn native_pane_axis_previews(
+    layout: &NativePreparedLayout,
+    basis: &[NativePreparedScale],
+    domains: &HashMap<String, [f64; 2]>,
+) -> Option<Vec<renderer::pane_axes::PaneAxisPreview>> {
+    layout
+        .panes
+        .iter()
+        .map(|pane| {
+            let mut transform: Option<([f32; 2], [f32; 2])> = None;
+            for series in layout.series.iter().filter(|s| s.pane_id == pane.pane_id) {
+                if !matches!(
+                    series.mark,
+                    MarkKind::Line
+                        | MarkKind::Area
+                        | MarkKind::Scatter
+                        | MarkKind::Heatmap
+                        | MarkKind::Interval
+                ) {
+                    return None;
+                }
+                let x = native_axis_basis_preview(
+                    layout,
+                    basis,
+                    domains,
+                    &pane.pane_id,
+                    &series.x_axis_id,
+                )?;
+                let y = native_axis_basis_preview(
+                    layout,
+                    basis,
+                    domains,
+                    &pane.pane_id,
+                    &series.y_axis_id,
+                )?;
+                let next = ([x.0 as f32, y.0 as f32], [x.1 as f32, y.1 as f32]);
+                if transform.is_some_and(|previous| previous != next) {
+                    return None;
+                }
+                transform = Some(next);
+            }
+            let (scale, translation) = transform.unwrap_or(([1.0; 2], [0.0; 2]));
+            Some(renderer::pane_axes::PaneAxisPreview {
+                pane_id: pane.pane_id.clone(),
+                scale,
+                translate_pixels: translation,
+            })
+        })
+        .collect()
+}
+
 fn native_line_axis_preview(
     layout: &NativePreparedLayout,
     preview_domains: &HashMap<String, [f64; 2]>,
@@ -1993,8 +2230,10 @@ mod native_data;
 mod native_packed;
 mod native_stream;
 use native_packed::PackedColumn;
+mod native_heatmap;
 mod native_layout;
 mod native_picking;
+mod native_reveal;
 mod native_scene;
 
 use native_data::*;

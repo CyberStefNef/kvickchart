@@ -9,6 +9,13 @@ struct StreamColumnInfo {
     length: usize,
     domain: Option<[f64; 2]>,
 }
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StreamColumnSnapshot {
+    length: usize,
+    received_length: usize,
+    domain: Option<[f64; 2]>,
+}
 
 struct Frame {
     column: usize,
@@ -24,6 +31,7 @@ struct StreamDecoder {
     points: u64,
     complete: bool,
     max_pending_bytes: usize,
+    metadata: Option<String>,
 }
 impl StreamDecoder {
     fn new(lengths: Vec<usize>) -> Self {
@@ -41,6 +49,7 @@ impl StreamDecoder {
             points: 0,
             complete: false,
             max_pending_bytes: 0,
+            metadata: None,
         }
     }
     fn write(&mut self, mut bytes: &[u8]) -> Result<(), String> {
@@ -75,6 +84,10 @@ impl StreamDecoder {
                         );
                     }
                     self.complete = true;
+                } else if frame.column == u32::MAX as usize - 1 {
+                    self.metadata = Some(
+                        String::from_utf8(payload).map_err(|_| "Invalid source metadata UTF-8")?,
+                    );
                 } else {
                     let bitmap_bytes = if frame.observed > 0 && frame.observed < frame.length {
                         frame.length.div_ceil(8)
@@ -126,6 +139,11 @@ impl StreamDecoder {
                         return Err("Invalid source terminator".into());
                     }
                     8
+                } else if column == u32::MAX as usize - 1 {
+                    if observed != 0 || length == 0 {
+                        return Err("Invalid source metadata frame".into());
+                    }
+                    length
                 } else {
                     let info = self.info.get(column).ok_or("Unknown source column")?;
                     if length == 0
@@ -192,8 +210,34 @@ impl WasmStreamSource {
             .map_err(|error| JsValue::from_str(&error))?;
         serde_wasm_bindgen::to_value(&self.decoder.info).map_err(js_error)
     }
+    /// Metadata only. Values stay in immutable packed chunks, including while rendering.
+    pub fn snapshot(&self) -> Result<JsValue, JsValue> {
+        let columns: Vec<_> = self
+            .decoder
+            .info
+            .iter()
+            .zip(&self.decoder.columns)
+            .map(|(info, column)| StreamColumnSnapshot {
+                length: info.length,
+                received_length: column.length,
+                domain: info.domain,
+            })
+            .collect();
+        serde_wasm_bindgen::to_value(&columns).map_err(js_error)
+    }
     pub fn max_pending_bytes(&self) -> usize {
         self.decoder.max_pending_bytes
+    }
+    pub fn take_metadata(&mut self) -> Option<String> {
+        self.decoder.metadata.take()
+    }
+    pub fn received_length(&self) -> usize {
+        self.decoder
+            .columns
+            .iter()
+            .map(|column| column.length)
+            .min()
+            .unwrap_or(0)
     }
 }
 #[wasm_bindgen]
@@ -203,27 +247,54 @@ impl KvickChart {
         field_id: String,
         source: &WasmStreamSource,
         index: usize,
+        length: Option<usize>,
     ) -> Result<(), JsValue> {
-        source
-            .decoder
-            .finish()
-            .map_err(|error| JsValue::from_str(&error))?;
         validate_field_id(&field_id)?;
         let column = source
             .decoder
             .columns
             .get(index)
             .ok_or_else(|| JsValue::from_str("Unknown source column"))?;
+        let prefix;
+        let column = if let Some(length) = length {
+            if length > column.length {
+                return Err(JsValue::from_str("Stream prefix is not received"));
+            }
+            if length < column.length {
+                prefix = Arc::new(column.prefix(length));
+                &prefix
+            } else {
+                column
+            }
+        } else {
+            column
+        };
+        if matches!(self.data_store.columns.get(&field_id), Some(StoredColumn::Packed { values, .. }) if Arc::ptr_eq(values, column))
+        {
+            return Ok(());
+        }
+        let previous = self.data_store.columns.get(&field_id);
+        let revision = previous.map_or(1, |column| column.revision().wrapping_add(1));
+        let appended = previous.and_then(|previous| {
+            let StoredColumn::Packed { values, revision } = previous else {
+                return None;
+            };
+            column.extends(values).then_some((*revision, values.length))
+        });
         self.data_store.columns.insert(
             field_id.clone(),
             StoredColumn::Packed {
                 values: Arc::clone(column),
-                revision: 1,
+                revision,
             },
         );
-        self.data_store
-            .changes
-            .insert(field_id, StoredColumnChange::Replace);
+        if let Some((revision, length)) = appended {
+            self.data_store.record_append(&field_id, revision, length);
+        } else {
+            self.data_store
+                .changes
+                .insert(field_id, StoredColumnChange::Replace);
+        }
         self.bump_native_scene_revision();
         Ok(())
     }
@@ -232,6 +303,32 @@ impl KvickChart {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn partial_render_snapshots_share_received_chunks_and_preserve_old_values() {
+        let mut decoder = StreamDecoder::new(vec![4]);
+        let frame = |values: [f64; 2]| {
+            let mut bytes = Vec::new();
+            for word in [0u32, 2, 2] {
+                bytes.extend(word.to_le_bytes());
+            }
+            for value in values {
+                bytes.extend(value.to_le_bytes());
+            }
+            bytes
+        };
+        decoder.write(&frame([1.0, 2.0])).unwrap();
+        let previous = Arc::clone(&decoder.columns[0]);
+        assert!(decoder.finish().is_err());
+        decoder.write(&frame([3.0, 4.0])).unwrap();
+        assert!(decoder.columns[0].extends(&previous));
+        assert_eq!(previous.length, 2);
+        assert!(previous.value_at(2).is_nan());
+        let prefix = decoder.columns[0].prefix(2);
+        assert_eq!(prefix.value_at(1), 2.0);
+        assert!(prefix.value_at(2).is_nan());
+        assert_eq!(decoder.columns[0].value_at(3), 4.0);
+    }
+
     fn fixture() -> Vec<u8> {
         let mut bytes = Vec::new();
         for word in [0u32, 3, 2] {

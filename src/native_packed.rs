@@ -27,6 +27,133 @@ enum Presence {
 }
 
 impl PackedColumn {
+    pub(crate) fn first_present(&self, range: Range<usize>, forward: bool) -> Option<usize> {
+        if range.start >= range.end {
+            return None;
+        }
+        let lo = self
+            .chunks
+            .partition_point(|chunk| chunk.start + chunk.length <= range.start);
+        let hi = self.chunks.partition_point(|chunk| chunk.start < range.end);
+        let chunks: Box<dyn Iterator<Item = &Arc<PackedChunk>> + '_> = if forward {
+            Box::new(self.chunks[lo..hi].iter())
+        } else {
+            Box::new(self.chunks[lo..hi].iter().rev())
+        };
+        for chunk in chunks {
+            let start = range.start.saturating_sub(chunk.start);
+            let end = range.end.saturating_sub(chunk.start).min(chunk.length);
+            match &chunk.presence {
+                Presence::None => continue,
+                Presence::All => {
+                    let values = &chunk.values[start..end];
+                    let index = if forward {
+                        values.iter().position(|value| value.is_finite())
+                    } else {
+                        values.iter().rposition(|value| value.is_finite())
+                    };
+                    if let Some(index) = index {
+                        return Some(chunk.start + start + index);
+                    }
+                }
+                Presence::Bitmap { words, ranks } => {
+                    let indices: Box<dyn Iterator<Item = usize>> = if forward {
+                        Box::new(start / 64..end.div_ceil(64))
+                    } else {
+                        Box::new((start / 64..end.div_ceil(64)).rev())
+                    };
+                    for index in indices {
+                        let lower = start.saturating_sub(index * 64).min(64);
+                        let upper = end.saturating_sub(index * 64).min(64);
+                        let mut word =
+                            words[index] & (u64::MAX.checked_shl(lower as u32).unwrap_or(0));
+                        if upper < 64 {
+                            word &= (1u64 << upper) - 1;
+                        }
+                        while word != 0 {
+                            let bit = if forward {
+                                word.trailing_zeros() as usize
+                            } else {
+                                63 - word.leading_zeros() as usize
+                            };
+                            let packed = ranks[index] as usize
+                                + (words[index] & ((1u64 << bit) - 1)).count_ones() as usize;
+                            if chunk.values[packed].is_finite() {
+                                return Some(chunk.start + index * 64 + bit);
+                            }
+                            word &= !(1u64 << bit);
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+    /// Iterate retained values directly, skipping absent bitmap spans without
+    /// allocating a dense column or doing a rank/binary search per sample.
+    pub(crate) fn visit_present(&self, range: Range<usize>, mut visit: impl FnMut(usize, f64)) {
+        if range.start >= range.end {
+            return;
+        }
+        for chunk in self
+            .chunks
+            .iter()
+            .skip_while(|chunk| chunk.start + chunk.length <= range.start)
+            .take_while(|chunk| chunk.start < range.end)
+        {
+            match &chunk.presence {
+                Presence::None => {}
+                Presence::All => {
+                    let lo = range.start.saturating_sub(chunk.start);
+                    let hi = range.end.saturating_sub(chunk.start).min(chunk.length);
+                    for (offset, value) in chunk.values[lo..hi].iter().enumerate() {
+                        visit(chunk.start + lo + offset, *value);
+                    }
+                }
+                Presence::Bitmap { words, ranks } => {
+                    let lo = range.start.saturating_sub(chunk.start) / 64;
+                    let hi = range
+                        .end
+                        .saturating_sub(chunk.start)
+                        .min(chunk.length)
+                        .div_ceil(64);
+                    for word_index in lo..hi {
+                        let mut word = words[word_index];
+                        let mut packed = ranks[word_index] as usize;
+                        while word != 0 {
+                            let bit = word.trailing_zeros() as usize;
+                            let index = chunk.start + word_index * 64 + bit;
+                            if range.contains(&index) {
+                                visit(index, chunk.values[packed]);
+                            }
+                            packed += 1;
+                            word &= word - 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    pub(super) fn prefix(&self, length: usize) -> Self {
+        Self {
+            length,
+            chunks: self
+                .chunks
+                .iter()
+                .take_while(|chunk| chunk.start < length)
+                .cloned()
+                .collect(),
+        }
+    }
+    pub(super) fn extends(&self, previous: &Self) -> bool {
+        self.length > previous.length
+            && self.chunks.len() >= previous.chunks.len()
+            && self
+                .chunks
+                .iter()
+                .zip(&previous.chunks)
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+    }
     pub(super) fn append(
         &mut self,
         length: usize,
@@ -153,6 +280,35 @@ impl DataStore {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nearest_presence_skips_empty_chunks_word_boundaries_and_nonfinite_values() {
+        let mut source = PackedColumn::default();
+        source
+            .append(3, 1, &[], vec![f64::NAN, 2.0, f64::NAN])
+            .unwrap();
+        source.append(500_000, 0, &[], vec![]).unwrap();
+        let mut bitmap = vec![0; 17];
+        for index in [0, 63, 64, 65, 129] {
+            bitmap[index / 8] |= 1 << (index % 8);
+        }
+        source
+            .append(130, 2, &bitmap, vec![3.0, f64::NAN, 4.0, f64::NAN, 5.0])
+            .unwrap();
+        assert_eq!(source.first_present(0..source.length, true), Some(1));
+        assert_eq!(source.first_present(2..source.length, true), Some(500_003));
+        assert_eq!(source.first_present(3..500_067, false), Some(500_003));
+        assert_eq!(
+            source.first_present(500_004..source.length, true),
+            Some(500_067)
+        );
+        assert_eq!(
+            source.first_present(500_068..source.length, true),
+            Some(500_132)
+        );
+        assert_eq!(source.first_present(0..source.length, false), Some(500_132));
+        assert_eq!(source.first_present(3..500_003, true), None);
+        assert_eq!(source.first_present(10..10, false), None);
+    }
     #[test]
     fn packed_source_preserves_values_gaps_chunk_boundaries_and_snapshot_ownership() {
         let mut source = PackedColumn::default();

@@ -1,10 +1,12 @@
 # KvickChart
 
-KvickChart renders line, scatter, bar, area, heatmap, pie/donut, radar, radial, financial, and
+KvickChart renders line, scatter, bar, area, interval, heatmap, pie/donut, radar, radial, financial, and
 statistical charts in a Rust/WASM worker. Bar charts support categories, grouping,
 signed stacks, percentage stacks, and horizontal layouts.
 A TypeScript core manages definitions, data, atoms, and commands. React primitives
-provide layout, axes, controls, and inspection UI. Styled components can be
+provide layout, axis labels, controls, and inspection UI. The renderer owns axis
+baselines, tick marks, and hover/drag colors. Axis lanes support independent
+panning, pointer-anchored zoom, and reset without application gesture handlers. Styled components can be
 copied from the registry and composed in your application.
 
 ## Install and use
@@ -31,7 +33,9 @@ See [supported charts and limits](apps/site/content/docs/meta/scope.mdx).
 
 ## Contributor quick start
 
-You need Node.js 24 or newer, npm, and the stable Rust toolchain. The checked-in
+You need Node.js 24 or newer, npm, and the stable Rust toolchain. Rebuilding WASM
+also requires `rustup component add rust-src` so standard-library diagnostic paths
+match the release build. The checked-in
 WASM runtime lets most TypeScript and documentation work start without
 rebuilding the Rust bindings.
 

@@ -7,9 +7,7 @@ vi.mock("../src/index.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/index.ts")>();
   return {
     ...original,
-    createWasmRendererBridge: (
-      options: Parameters<typeof original.createWasmRendererBridge>[0],
-    ) =>
+    createWasmRendererBridge: (options: Parameters<typeof original.createWasmRendererBridge>[0]) =>
       original.createWasmRendererBridge({
         ...options,
         loadWasm: async () => ({
@@ -59,6 +57,9 @@ test("worker consumes transferred sources and keeps native sample indexes across
   );
   Object.assign(state.chart, {
     prepare_native_scene_step: () => 0,
+    native_animate_reveal: () => false,
+    native_finish_reveal: () => {},
+    native_set_axis_navigation: () => false,
     native_warm_pan_cache: () => true,
     native_axis_ticks: () => ({ active: false }),
     native_resolved_axis_domains: () => ({}),

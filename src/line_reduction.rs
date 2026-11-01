@@ -8,6 +8,55 @@ pub(crate) fn simplify_monotonic_line(points: &[[f32; 2]], tolerance: f64) -> Ve
 pub(crate) fn simplify_screen_line(points: &[[f32; 2]], tolerance: f64) -> Vec<[f32; 2]> {
     simplify_line(points, tolerance, false)
 }
+
+/// Retain source indices bounding both edges of a monotonic filled band. A
+/// segment's endpoint slope must stay inside every preceding point's vertical
+/// error corridor. Horizontal zoom cannot change that error. The scan is linear
+/// even for noisy bands, and coincident timestamps remain explicit.
+pub(crate) fn simplify_monotonic_band(points: &[[f32; 3]], tolerance: f64) -> Vec<usize> {
+    if points.len() <= 2 {
+        return (0..points.len()).collect();
+    }
+    let mut kept = vec![0];
+    let mut start = 0;
+    let mut lower = [f64::NEG_INFINITY; 2];
+    let mut upper = [f64::INFINITY; 2];
+    for index in 1..points.len() {
+        let mut dx = f64::from(points[index][0]) - f64::from(points[start][0]);
+        let outside = points[index][0] == points[index - 1][0]
+            || dx == 0.0
+            || (0..2).any(|edge| {
+                let slope =
+                    (f64::from(points[index][edge + 1]) - f64::from(points[start][edge + 1])) / dx;
+                slope < lower[edge] || slope > upper[edge]
+            });
+        if outside {
+            if index - 1 > start {
+                kept.push(index - 1);
+            }
+            start = index - 1;
+            lower = [f64::NEG_INFINITY; 2];
+            upper = [f64::INFINITY; 2];
+            dx = f64::from(points[index][0]) - f64::from(points[start][0]);
+            if dx == 0.0 {
+                kept.push(index);
+                start = index;
+                continue;
+            }
+        }
+        for edge in 0..2 {
+            let dy = f64::from(points[index][edge + 1]) - f64::from(points[start][edge + 1]);
+            let a = (dy - tolerance) / dx;
+            let b = (dy + tolerance) / dx;
+            lower[edge] = lower[edge].max(a.min(b));
+            upper[edge] = upper[edge].min(a.max(b));
+        }
+    }
+    if kept.last().copied() != Some(points.len() - 1) {
+        kept.push(points.len() - 1);
+    }
+    kept
+}
 #[allow(
     clippy::needless_range_loop,
     reason = "Split indices are retained for the simplification stack"
@@ -98,6 +147,58 @@ fn segment_distance_squared(point: [f32; 2], a: [f32; 2], b: [f32; 2]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn filled_band_bounds_both_edges_under_horizontal_zoom() {
+        for direction in [-1.0, 1.0] {
+            let source: Vec<_> = (0..4097)
+                .map(|i| {
+                    [
+                        direction * i as f32 / 64.0,
+                        (i as f32 * 0.013).sin() * 100.0 + if i % 173 == 0 { 20.0 } else { 0.0 },
+                        (i as f32 * 0.037).cos() * 40.0 + if i % 191 == 0 { -50.0 } else { 0.0 },
+                    ]
+                })
+                .collect();
+            let kept = simplify_monotonic_band(&source, 0.125);
+            assert_eq!(kept.first(), Some(&0));
+            assert_eq!(kept.last(), Some(&(source.len() - 1)));
+            assert!(kept.len() < source.len());
+            for zoom in [1.0, 64.0, 4096.0] {
+                let scaled: Vec<_> = source.iter().map(|p| [p[0] * zoom, p[1], p[2]]).collect();
+                assert_eq!(simplify_monotonic_band(&scaled, 0.125), kept);
+                for pair in kept.windows(2) {
+                    let a = scaled[pair[0]];
+                    let b = scaled[pair[1]];
+                    for p in &scaled[pair[0]..=pair[1]] {
+                        let t = (f64::from(p[0]) - f64::from(a[0]))
+                            / (f64::from(b[0]) - f64::from(a[0]));
+                        for edge in 1..3 {
+                            let expected =
+                                f64::from(a[edge]) + t * (f64::from(b[edge]) - f64::from(a[edge]));
+                            assert!((f64::from(p[edge]) - expected).abs() <= 0.12501);
+                        }
+                    }
+                }
+            }
+        }
+        let vertical = [
+            [0.0, 0.0, 0.0],
+            [0.0, 100.0, -20.0],
+            [0.0, -100.0, 70.0],
+            [1.0, 0.0, 0.0],
+        ];
+        assert_eq!(simplify_monotonic_band(&vertical, 0.125), vec![0, 1, 2, 3]);
+        let coincident = [
+            [0.0, 0.0, 0.0],
+            [1.0, 1.0, 1.0],
+            [1.0, 1.05, 1.05],
+            [2.0, 2.0, 2.0],
+        ];
+        assert_eq!(
+            simplify_monotonic_band(&coincident, 0.125),
+            vec![0, 1, 2, 3]
+        );
+    }
     #[test]
     fn simplification_bounds_every_source_point_and_preserves_endpoints() {
         for direction in [-1.0, 1.0] {

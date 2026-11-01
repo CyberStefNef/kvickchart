@@ -85,7 +85,7 @@ test("guided API examples open as runnable, editable TSX", async ({ page }) => {
     await page.goto(`/docs/${path}`);
     const guided = page.locator("[data-live-example]").first();
     await guided.getByRole("button", { name: "Edit code", exact: true }).click();
-    const playground = page.locator("[data-live-playground]");
+    const playground = guided.locator("[data-live-playground]");
     const preview = playground.frameLocator("iframe");
     await expect(preview.locator('[data-render-status="rendered"]')).toBeVisible({ timeout: 30000 });
     await expect(playground).toHaveAttribute("data-phase", "Live");
@@ -98,7 +98,7 @@ test("guided API examples open as runnable, editable TSX", async ({ page }) => {
         return ctx.getImageData(2, 2, 1, 1).data[0];
       })).toBeLessThan(60);
     }
-    await page.getByRole("button", { name: "Back to guided example" }).click();
-    await expect(page.locator("[data-live-playground]")).toHaveCount(0);
+    await guided.getByRole("button", { name: "Back to guided example" }).click();
+    await expect(guided.locator("[data-live-playground]")).toHaveCount(0);
   }
 });

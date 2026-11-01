@@ -21,7 +21,7 @@ concurrency:
 jobs:
   release_please:
     name: Prepare release
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     if: ${{ !inputs.recovery_run_id }}
     permissions:
       contents: write
@@ -49,7 +49,7 @@ jobs:
     name: Publish npm packages
     needs: [release_please, validate]
     if: ${{ always() && ((needs.release_please.outputs.releases_created == 'true' && needs.validate.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' && inputs.release_sha != '')) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: npm
     permissions:
@@ -104,7 +104,7 @@ jobs:
     name: Deploy matching documentation
     needs: publish
     if: ${{ always() && needs.publish.result == 'success' }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

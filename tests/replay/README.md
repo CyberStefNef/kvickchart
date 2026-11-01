@@ -1,7 +1,8 @@
 # Replay tests
 
 Run recorded chart interactions against a production build. The replay codec and
-recorder in `support/` are repository test helpers and are not published.
+recorder are published through `@kvickchart/react/replay`; `support/` reexports
+that same implementation for the test fixture.
 
 ```sh
 npm run test:replay:unit
@@ -15,6 +16,12 @@ npm run replay:import -- /path/to/recording.replay.json
 Correctness runs check behavior and report input cadence. Performance runs enforce
 input cadence, worker, request, browser-frame, and chart-frame budgets; they require a real GPU
 and reject software fallback. Runs use one worker and no automatic retries.
+The three dense scatter navigation cases belong to the hardware-GPU performance
+suite, retaining their complete source populations and input-window rendering
+requirements. `scatter-navigation-smoke` checks XY wheel navigation, a held pan
+and release stability with four small unsorted nullable source columns in ordinary
+correctness CI, including software GPU runners. Native tests separately check
+original-value picking, source ordering, missing values and precision rebasing.
 Use `--headed` to display Chromium, `--video` to retain video, and `--profile`
 for V8 CPU samples. Video and profiled runs are diagnostic, not timing baselines.
 
@@ -38,7 +45,7 @@ state can contain the original bug and is not an expected result.
 | `domains`, `domainsChanged` | Axis domains and tolerances |
 | `hoverSeries`, `selectedCount` | Inspection and selection |
 | `minColoredPixels` | Visible chart ink |
-| `minLiveRenders` | Renders completed during input |
+| `minLiveRenders` | Presented render requests or acknowledged native previews completed during input |
 | `pixelsChanged` | Movement changed the previous checkpoint image |
 | `pixelsUnchanged` | Release preserved the previous checkpoint image |
 | `pixelsStableAfterMs` | Early output matches the settled image |

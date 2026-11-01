@@ -41,6 +41,7 @@ export function installProbe() {
             worker: id,
             id: data.id,
             type: data.type,
+            preview: data.type === "axisDomainProposal" && data.payload?.preview === true && ["wheel", "pan", "pinch"].includes(data.payload.type),
             start: performance.now(),
           });
           probe.activeRequests[`${id}:${data.id}`] = pending.get(data.id);
@@ -64,6 +65,9 @@ export function installProbe() {
           duration: end - entry.start,
           handled: data.handledMs,
           stats: data.result?.value?.stats,
+          // Active preview acknowledgements wait for native presentation;
+          // superseded proposals return inactive and never count as a frame.
+          previewPresented: entry.preview && data.result?.status === "ok" && data.result.value?.active === true,
           error:
             data.error ??
             (data.result?.status === "error" ? data.result.error : undefined),

@@ -11,6 +11,7 @@ import type {
   RendererPanToPixelsPreviewRequest,
   RendererPickRequest,
   RendererSeriesEmphasis,
+  RendererAxisNavigationState,
   RendererSeriesStyleUpdate,
   RendererSurface,
 } from "@kvickchart/core";
@@ -30,10 +31,12 @@ type RendererWorkerRequestType =
   | "initialize"
   | "setRenderInput"
   | "setAxisDomains"
+  | "setAxisNavigation"
   | "setSeriesEmphasis"
   | "setSeriesStyles"
   | "resize"
   | "render"
+  | "finishReveal"
   | "previewPanToPixels"
   | "axisTicks"
   | "resolvedAxisDomains"
@@ -47,6 +50,7 @@ type RendererWorkerRequest = {
   readonly type: RendererWorkerRequestType;
   readonly payload?: unknown;
   readonly revision?: number;
+  readonly receivedAt?: number;
 };
 
 type RendererSurfaceConfigPayload = {
@@ -79,14 +83,19 @@ const renderer = createWasmRendererBridge({
 let currentCanvas: OffscreenCanvas | undefined;
 const numericColumns = new Map<
   string,
-  NormalizedNumericField | NormalizedNullableNumericField | NormalizedResidentField
+  | NormalizedNumericField
+  | NormalizedNullableNumericField
+  | NormalizedResidentField
 >();
 let serializedQueue: Promise<void> = Promise.resolve();
 let appliedRenderInputRevision = 0;
 let currentSourceInput: RendererInput | undefined;
 
 workerGlobal.addEventListener("message", (event) => {
-  const message = event.data as RendererWorkerRequest;
+  const message: RendererWorkerRequest = {
+    ...(event.data as RendererWorkerRequest),
+    receivedAt: performance.now(),
+  };
   if (!shouldSerializeRequest(message.type)) {
     void handleMessage(message);
     return;
@@ -99,6 +108,8 @@ workerGlobal.addEventListener("message", (event) => {
 
 function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
   return ![
+    "setAxisNavigation",
+    "loadStream",
     "pick",
     "navigatePick",
     "axisTicks",
@@ -141,19 +152,33 @@ async function handleRequest(message: RendererWorkerRequest) {
         throw new Error(
           "A worker source is immutable; create a new source for another load",
         );
-      const bindings = await loadGeneratedWasmBindings();
-      if (!bindings.WasmStreamSource)
-        throw new Error("WASM stream decoder is unavailable");
+      const factory = loadGeneratedWasmBindings().then((bindings) => {
+        if (!bindings.WasmStreamSource)
+          throw new Error("WASM stream decoder is unavailable");
+        return (lengths: Uint32Array) =>
+          new bindings.WasmStreamSource!(lengths);
+      });
       const request = message.payload as StreamRequest;
       const loaded = await readWasmStream(
         request,
-        (lengths) => new bindings.WasmStreamSource!(lengths),
+        factory,
         (pointCount) =>
           workerGlobal.postMessage({ type: "streamProgress", pointCount }),
+        request.progressive
+          ? (source, value) => {
+              loadedSource = { id: request.id, source };
+              workerGlobal.postMessage({ type: "streamUpdate", value });
+            }
+          : undefined,
       );
       loadedSource = { id: request.id, source: loaded.source };
       return { status: "ok", value: loaded.result } as const;
     }
+
+    case "finishReveal":
+      return (
+        (await renderer.finishReveal?.()) ?? { status: "ok", value: undefined }
+      );
 
     case "initialize":
       currentCanvas = (message.payload as RendererSurface)
@@ -170,7 +195,7 @@ async function handleRequest(message: RendererWorkerRequest) {
       if (message.type === "setAxisDomains" && !currentSourceInput) {
         throw new Error("Axis domains require an installed source input");
       }
-      const hydrated =
+      let hydrated =
         message.type === "setRenderInput"
           ? hydrateWorkerRendererInput(
               message.payload as WorkerRendererInputPayloadValue,
@@ -179,6 +204,16 @@ async function handleRequest(message: RendererWorkerRequest) {
               ...currentSourceInput!,
               axisDomains: message.payload as RendererInput["axisDomains"],
             };
+      if (message.type === "setRenderInput" && hydrated.reveal) {
+        // Preserve producer cadence independently of the serialized render queue.
+        hydrated = {
+          ...hydrated,
+          reveal: {
+            ...hydrated.reveal,
+            arrivalTime: message.receivedAt,
+          } as RendererInput["reveal"],
+        };
+      }
       currentSourceInput = hydrated;
       const setInputResult = await renderer.setRenderInput(hydrated);
       if (setInputResult.status === "ok") {
@@ -190,6 +225,8 @@ async function handleRequest(message: RendererWorkerRequest) {
       return await renderer.setSeriesStyles(
         message.payload as readonly RendererSeriesStyleUpdate[],
       );
+    case "setAxisNavigation":
+      return renderer.setAxisNavigation!(message.payload as RendererAxisNavigationState | null);
     case "setSeriesEmphasis":
       return renderer.setSeriesEmphasis
         ? await renderer.setSeriesEmphasis(
@@ -289,6 +326,7 @@ function hydrateWorkerRendererInput(
 
   return {
     definition: payload.definition,
+    reveal: payload.reveal,
     data: {
       fields,
       fieldUses: payload.data.fieldUses,

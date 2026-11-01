@@ -21,7 +21,9 @@ declare global {
 }
 function dense(f: Extract<ReplayCase["fixture"], { kind: "dense" }>): ReplaySnapshot {
   const data: Record<string, ColumnFieldInput> = {
-    time: rangeField({ start: 1788134400000, step: 60000, length: f.samples }),
+    time: f.mark === "scatter"
+      ? Float64Array.from({ length: f.samples }, (_, i) => 25 + 15 * Math.sin(i * 0.013) + 2 * Math.cos(i * 0.37))
+      : rangeField({ start: 1788134400000, step: 60000, length: f.samples }),
   };
   const series = Array.from({ length: f.series }, (_, s) => {
     const id = `signal-${s}`;
@@ -46,13 +48,13 @@ function dense(f: Extract<ReplayCase["fixture"], { kind: "dense" }>): ReplaySnap
     }
     return {
       id,
-      type: "line" as const,
+      type: f.mark ?? "line",
       x: "time",
       y: id,
       xAxis: "time",
       yAxis: "value",
       pane: "main",
-      markers: false as const,
+      ...(f.mark === "scatter" ? { marker: { radius: 1.5 }, opacity: 0.9 } : { markers: false as const }),
       color: [0.15 + (s % 3) * 0.2, 0.3, 0.65, 1] as const,
     };
   });
@@ -60,7 +62,7 @@ function dense(f: Extract<ReplayCase["fixture"], { kind: "dense" }>): ReplaySnap
     data,
     definition: {
       axes: [
-        { id: "time", type: "time", dimension: "x" },
+        { id: "time", type: f.mark === "scatter" ? "number" : "time", dimension: "x" },
         { id: "value", dimension: "y" },
       ],
       panes: [{ id: "main", xAxes: ["time"], yAxes: ["value"] }],
@@ -69,9 +71,9 @@ function dense(f: Extract<ReplayCase["fixture"], { kind: "dense" }>): ReplaySnap
     surface: {
       hoverMode: "nearest",
       wheelZoom: "focused",
-      wheelZoomMode: "x",
+      wheelZoomMode: f.mark === "scatter" ? "xy" : "x",
       dragPan: true,
-      dragPanMode: "x",
+      dragPanMode: f.mark === "scatter" ? "xy" : "x",
     },
     layout: {
       width: f.width,

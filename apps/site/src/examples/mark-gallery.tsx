@@ -152,12 +152,12 @@ export function MarkGallery({
       <Chart.Pane id={chart.ids.panes.marks} className={`pointer-events-none relative z-[1] h-full ${compact ? "pl-14 pr-6 pb-12 pt-[92px]" : "px-14 pb-12 pt-6"}`}>
         <Chart.Plot data-example-plot className="relative size-full" />
       </Chart.Pane>
-      <Chart.AxisTicks tickMarks={false}
+      <Chart.AxisTicks
         axisId={chart.ids.axes.x}
         className="z-[2] text-[10px] text-muted-foreground"
         paneId={chart.ids.panes.marks}
       />
-      <Chart.AxisTicks tickMarks={false}
+      <Chart.AxisTicks
         axisId={chart.ids.axes.value}
         className="z-[2] text-[10px] text-muted-foreground"
         paneId={chart.ids.panes.marks}

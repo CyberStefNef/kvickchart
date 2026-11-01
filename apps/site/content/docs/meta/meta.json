@@ -3,6 +3,7 @@
   "pages": [
     "changelog",
     "scope",
+    "mobile-compatibility",
     "contributing"
   ]
 }
