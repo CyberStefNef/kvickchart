@@ -45,7 +45,9 @@
     "pretest:replay:unit": "tsc -b packages/react",
     "test:docs": "node scripts/check-docs.mjs",
     "build:registry": "node scripts/build-registry.mjs",
-    "test:pages": "node scripts/verify-pages.mjs"
+    "test:pages": "node scripts/verify-pages.mjs",
+    "test:mobile:audit": "playwright test --config apps/site/playwright.mobile.config.ts --project=android-phone --project=small-phone --project=tablet && playwright test --config apps/demo/playwright.mobile.config.ts",
+    "test:mobile:webkit": "playwright test --config apps/site/playwright.mobile.config.ts --project=webkit-phone"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

@@ -300,6 +300,30 @@ pub(super) fn native_navigate_visible_point(
     start: Option<usize>,
     forward: bool,
 ) -> Option<NativePickCandidate> {
+    if series.mark == MarkKind::Interval {
+        let data = native_mark_series(layout, series)?;
+        let xs = &layout.scales[series.x_scale_index];
+        let ys = &layout.scales[series.y_scale_index];
+        let indices = interval_indices(
+            data,
+            xs.domain[0].min(xs.domain[1]),
+            xs.domain[0].max(xs.domain[1]),
+            ys.domain[0].min(ys.domain[1]),
+            ys.domain[0].max(ys.domain[1]),
+        );
+        let row = if forward {
+            indices
+                .map(|i| &data.rows[i])
+                .filter(|row| start.is_none_or(|start| row.index >= start))
+                .min_by_key(|row| row.index)
+        } else {
+            indices
+                .map(|i| &data.rows[i])
+                .filter(|row| start.is_none_or(|start| row.index <= start))
+                .max_by_key(|row| row.index)
+        }?;
+        return Some(native_extended_point(layout, series, data, row, 0.0));
+    }
     let (visible_start, visible_end) =
         native_series_visible_index_window(layout, data_store, series)
             .ok()
@@ -690,7 +714,14 @@ pub(super) fn native_pick_nearest_series_candidate_accelerated_search(
     let Some(x_scale) = layout.scales.get(series.x_scale_index) else {
         return NativeNearestCandidateSearch::Unsupported;
     };
-    let domain = native_pick_x_tolerance_domain(canvas_x, tolerance_px, x_scale);
+    let reach = tolerance_px
+        + if series.mark == MarkKind::Scatter {
+            f64::from(series.marker_radius)
+        } else {
+            0.0
+        };
+    let domain = native_pick_x_tolerance_domain(canvas_x, reach, x_scale);
+    let domain = [domain[0].next_down(), domain[1].next_up()];
     match series.x_direction {
         Some(1) | Some(-1) => {
             let increasing = series.x_direction == Some(1);
@@ -1098,13 +1129,23 @@ pub(super) fn native_update_best_segment_candidate(
     canvas_x: f64,
     canvas_y: f64,
 ) {
-    if series.curve == LineCurve::StepAfter {
-        let corner = NativeSegmentPickPoint {
-            index: end.index,
-            x: end.x,
-            y: start.y,
-            canvas_x: end.canvas_x,
-            canvas_y: start.canvas_y,
+    if series.curve != LineCurve::Linear {
+        let corner = if series.curve == LineCurve::StepBefore {
+            NativeSegmentPickPoint {
+                index: end.index,
+                x: start.x,
+                y: end.y,
+                canvas_x: start.canvas_x,
+                canvas_y: end.canvas_y,
+            }
+        } else {
+            NativeSegmentPickPoint {
+                index: end.index,
+                x: end.x,
+                y: start.y,
+                canvas_x: end.canvas_x,
+                canvas_y: start.canvas_y,
+            }
         };
         native_update_best_linear_segment_candidate(best, start, corner, canvas_x, canvas_y);
         native_update_best_linear_segment_candidate(best, corner, end, canvas_x, canvas_y);
@@ -1228,6 +1269,7 @@ pub(super) fn native_mark_distance_px(
             series.marker_shape,
         ),
         MarkKind::Line
+        | MarkKind::Interval
         | MarkKind::Heatmap
         | MarkKind::Pie
         | MarkKind::Radar
@@ -1373,9 +1415,45 @@ pub(super) fn native_pick_nearest_series_placement(
     tolerance_px: f64,
 ) -> Option<NativeNearestPlacement> {
     let access = native_series_coordinate_access(layout, data_store, series)?;
+    let domains = (series.mark == MarkKind::Scatter).then(|| {
+        let reach = tolerance_px + f64::from(series.marker_radius);
+        let x = native_pick_x_tolerance_domain(canvas_x, reach, access.x_scale);
+        let y = native_pick_x_tolerance_domain(canvas_y, reach, access.y_scale);
+        (
+            [x[0].next_down(), x[1].next_up()],
+            [y[0].next_down(), y[1].next_up()],
+        )
+    });
     let mut best: Option<NativeNearestPlacement> = None;
     for index in indexes {
-        let Some(coordinate) = native_series_coordinate_from_access(&access, index) else {
+        let coordinate = if let Some((x_domain, y_domain)) = domains {
+            if index >= access.length {
+                continue;
+            }
+            // Coarse unsorted-X blocks can overlap a narrow pointer window
+            // while none of their original values do. Reject before reading Y
+            // or projecting, without changing exact marker-distance semantics.
+            let x = access.x_column.value_at(index);
+            if !x.is_finite()
+                || (!access.x_scale.scale.clamp
+                    && x_domain.iter().all(|v| v.is_finite())
+                    && (x < x_domain[0] || x > x_domain[1]))
+            {
+                continue;
+            }
+            let y = access.y_column.value_at(index);
+            if !y.is_finite()
+                || (!access.y_scale.scale.clamp
+                    && y_domain.iter().all(|v| v.is_finite())
+                    && (y < y_domain[0] || y > y_domain[1]))
+            {
+                continue;
+            }
+            native_series_coordinate_from_values(&access, x, y)
+        } else {
+            native_series_coordinate_from_access(&access, index)
+        };
+        let Some(coordinate) = coordinate else {
             continue;
         };
         let distance_px = native_mark_distance_px(
@@ -1735,12 +1813,13 @@ pub(super) fn native_pick_series_interpolated_x_candidate(
     }
 
     let t = (target_x - nearest.x) / (neighbor.x - nearest.x);
-    let step_point = if nearest.index < neighbor.index {
-        nearest
-    } else {
-        neighbor
+    let step_point = match series.curve {
+        LineCurve::StepBefore if nearest.index > neighbor.index => nearest,
+        LineCurve::StepBefore => neighbor,
+        _ if nearest.index < neighbor.index => nearest,
+        _ => neighbor,
     };
-    let y = if series.curve == LineCurve::StepAfter {
+    let y = if series.curve != LineCurve::Linear {
         step_point.y
     } else {
         nearest.y + (neighbor.y - nearest.y) * t
@@ -1748,7 +1827,7 @@ pub(super) fn native_pick_series_interpolated_x_candidate(
     if !y.is_finite() {
         return None;
     }
-    let index = if series.curve == LineCurve::StepAfter {
+    let index = if series.curve != LineCurve::Linear {
         step_point.index
     } else if (target_x - nearest.x).abs() <= (target_x - neighbor.x).abs() {
         nearest.index
@@ -2003,6 +2082,11 @@ pub(super) fn native_series_point(
     index: usize,
 ) -> Option<NativePickCandidate> {
     if let Some(data) = native_mark_series(layout, series) {
+        if let Some(grid) = &data.grid {
+            return grid
+                .row(index)
+                .map(|row| native_extended_point(layout, series, data, &row, 0.0));
+        }
         return data
             .rows
             .binary_search_by_key(&index, |row| row.index)
@@ -2086,7 +2170,7 @@ pub(super) fn native_series_coordinate(
     native_series_coordinate_from_access(&access, index)
 }
 
-fn native_series_coordinate_access<'a>(
+pub(super) fn native_series_coordinate_access<'a>(
     layout: &'a NativePreparedLayout,
     _data_store: &'a DataStore,
     series: &'a NativePreparedSeries,
@@ -2105,7 +2189,7 @@ fn native_series_coordinate_access<'a>(
     })
 }
 
-fn native_series_coordinate_from_access(
+pub(super) fn native_series_coordinate_from_access(
     access: &NativeSeriesCoordinateAccess<'_>,
     index: usize,
 ) -> Option<NativeSeriesCoordinate> {
@@ -2114,6 +2198,16 @@ fn native_series_coordinate_from_access(
     }
     let x = access.x_column.value_at(index);
     let y = access.y_column.value_at(index);
+    native_series_coordinate_from_values(access, x, y)
+}
+
+/// Project already-validated source candidates without reading packed columns
+/// a second time after native index and viewport rejection.
+pub(super) fn native_series_coordinate_from_values(
+    access: &NativeSeriesCoordinateAccess<'_>,
+    x: f64,
+    y: f64,
+) -> Option<NativeSeriesCoordinate> {
     if !x.is_finite() || !y.is_finite() {
         return None;
     }

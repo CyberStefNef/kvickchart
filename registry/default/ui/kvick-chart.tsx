@@ -11,7 +11,6 @@ import {
   useChartData,
   useChartRendererInput,
   useChartInspection,
-  useChartPointerPosition,
   useChartSeries,
   type Color,
   type AxisCategory,
@@ -120,10 +119,10 @@ function KvickChartFrame({ chart, children, className, style, "aria-label": labe
         return <React.Fragment key={`${id}:${axis}`}>
           <Chart.AxisTicks paneId={chart.ids.panes[id]} axisId={chart.ids.axes[axis]}
             tickLaneSize={horizontal ? 28 : lane} labelLaneSize={20}
-            className="pointer-events-none z-[2] text-[11px] text-muted-foreground" />
+            className="z-[2] text-[11px] text-muted-foreground" />
           {showLabel && <Chart.AxisLabel paneId={chart.ids.panes[id]} axisId={chart.ids.axes[axis]}
             tickLaneSize={horizontal ? 28 : lane} labelLaneSize={20}
-            className="pointer-events-none z-[2] overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground"
+            className="z-[2] overflow-hidden whitespace-nowrap text-[11px] text-muted-foreground"
             style={{ display: "flex", alignItems: "center", justifyContent: "center", ...(horizontal ? {} : { writingMode: "vertical-rl", transform: "rotate(180deg)" }) }} />}
         </React.Fragment>
       })
@@ -504,7 +503,7 @@ type KvickChartTooltipContentProps = React.ComponentProps<"div"> & {
   pageSize?: number
 }
 
-type KvickChartTooltipProps = KvickChartTooltipContentProps & {
+type KvickChartTooltipProps = Omit<KvickChartTooltipContentProps, "content"> & {
   /** Pointer placement is independent of data selection. Fixed stays in the plot's top right. */
   position?: "pointer" | "item" | "fixed"
   offset?: number
@@ -514,81 +513,23 @@ type KvickChartTooltipProps = KvickChartTooltipContentProps & {
   animationDuration?: number
   /** Replace the content while retaining positioning and pinned-reading controls. */
   content?: React.ReactNode
+  open?: boolean
+  anchor?: { readonly x: number; readonly y: number }
 }
 
-function useTooltipPosition(ref: React.RefObject<HTMLDivElement | null>, anchorX: number, anchorY: number, revision: number, fixed: boolean, offset: number) {
-  const [size, setSize] = React.useState({ width: 0, height: 0, parentWidth: 0, parentHeight: 0 })
-  React.useLayoutEffect(() => {
-    const element = ref.current
-    const parent = element?.offsetParent as HTMLElement | null
-    if (!element || !parent) return
-    const measure = () => {
-      const next = { width: element.offsetWidth, height: element.offsetHeight, parentWidth: parent.clientWidth, parentHeight: parent.clientHeight }
-      setSize(old => Object.keys(next).every(key => old[key as keyof typeof old] === next[key as keyof typeof next]) ? old : next)
-    }
-    measure()
-    const observer = new ResizeObserver(measure)
-    observer.observe(element)
-    observer.observe(parent)
-    return () => observer.disconnect()
-  }, [ref, revision])
-  const place = (anchorX: number, anchorY: number) => {
-    const gap = Math.max(0, offset)
-    const leftSide = anchorX + gap + size.width > size.parentWidth - 8
-    const above = anchorY + gap + size.height > size.parentHeight - 8
-    return {
-      left: Math.max(8, Math.min(fixed ? anchorX - size.width - gap : leftSide ? anchorX - size.width - gap : anchorX + gap, size.parentWidth - size.width - 8)),
-      top: Math.max(8, Math.min(fixed ? anchorY + gap : above ? anchorY - size.height - gap : anchorY + gap, size.parentHeight - size.height - 8)),
-      placement: fixed ? "fixed" : `${above ? "top" : "bottom"}-${leftSide ? "end" : "start"}`,
-    }
-  }
-  return { ...place(anchorX, anchorY), place }
-}
-
-function KvickChartTooltip({ className, style, position = "pointer", offset = 12, smooth = true, animationDuration = 120, content, formatSeriesLabel, formatValue, formatX, hideLabel, hideIndicator, indicator, icons, locale, pageSize, ...props }: KvickChartTooltipProps) {
+function KvickChartTooltip({ className, content, formatSeriesLabel, formatValue, formatX, hideLabel, hideIndicator, indicator, icons, locale, pageSize, ...props }: KvickChartTooltipProps) {
   const inspection = useChartInspection()
-  const input = useChartRendererInput()
-  const ref = React.useRef<HTMLDivElement>(null)
-  const hover = inspection.result
-  const [trackingReady, setTrackingReady] = React.useState(false)
-  React.useEffect(() => {
-    setTrackingReady(false)
-    if (!hover.active) return
-    // Paint the measured position before enabling movement transitions.
-    // Otherwise first-use measurement can animate from the fallback at (8, 8).
-    let nextFrame = 0
-    const firstFrame = requestAnimationFrame(() => {
-      nextFrame = requestAnimationFrame(() => setTrackingReady(true))
-    })
-    return () => {
-      cancelAnimationFrame(firstFrame)
-      cancelAnimationFrame(nextFrame)
-    }
-  }, [hover.active])
-  const plot = hover.active ? input?.plotRects.find(rect => rect.paneId === hover.paneId) : undefined
-  const anchorX = hover.active ? position === "fixed" && plot ? plot.x + plot.width : position === "pointer" ? hover.pointerX ?? hover.canvasX : hover.canvasX : 0
-  const anchorY = hover.active ? position === "fixed" && plot ? plot.y : position === "pointer" ? hover.pointerY ?? hover.canvasY : hover.canvasY : 0
-  const placement = useTooltipPosition(ref, anchorX, anchorY, hover.active ? hover.items.length : 0, position === "fixed", offset)
-  useChartPointerPosition(point => {
-    if (!ref.current) return
-    const next = point ? placement.place(point.x, point.y) : placement
-    ref.current.style.transform = `translate(${next.left}px, ${next.top}px)`
-    ref.current.dataset.placement = next.placement
-  }, smooth && position === "pointer" && hover.active && !inspection.pinned)
-  if (!hover.active) return null
-  return <div {...props} ref={ref} role={inspection.pinned ? "group" : "tooltip"}
-    aria-label={inspection.pinned ? "Pinned chart reading" : undefined} aria-live={inspection.pinned ? "polite" : undefined}
-    data-slot="kvick-chart-tooltip" data-pinned={inspection.pinned ? "true" : "false"} data-placement={placement.placement}
-    className={cn("absolute z-50 grid max-h-[calc(100%-1rem)] min-w-32 max-w-[min(24rem,calc(100%-1rem))] gap-2 overflow-auto rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md motion-reduce:transition-none", smooth && trackingReady && !inspection.pinned ? "transition-transform" : "transition-none", inspection.pinned ? "pointer-events-auto" : "pointer-events-none", className)}
-    style={{ left: 0, top: 0, transform: `translate(${placement.left}px, ${placement.top}px)`, transitionDuration: `${Math.max(0, animationDuration)}ms`, transitionTimingFunction: "ease-out", ...style }}>
-    {inspection.pinned && <div className="flex items-center justify-between gap-4 text-muted-foreground"><span>Pinned reading</span><button type="button" aria-label="Unpin chart reading" className="rounded px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring" onClick={() => {
-      const surface = ref.current?.closest('[data-slot="kvick-chart"]')?.querySelector<HTMLCanvasElement>('canvas')
+  return <Chart.Tooltip {...props}
+    className={cn("z-50 grid max-h-[calc(100%-1rem)] min-w-32 max-w-[min(24rem,calc(100%-1rem))] gap-2 overflow-auto rounded-lg border border-border/60 bg-popover px-3 py-2 text-xs text-popover-foreground shadow-md motion-reduce:transition-none", className)}
+    content={<>
+    {inspection.pinned && <div className="flex items-center justify-between gap-4 text-muted-foreground"><span>Pinned reading</span><button type="button" aria-label="Unpin chart reading" className="flex items-center justify-center rounded px-1 hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:min-h-[44px] pointer-coarse:min-w-[44px]" onClick={(event) => {
+      const surface = event.currentTarget.closest('[data-slot="kvick-chart"]')?.querySelector<HTMLCanvasElement>('canvas')
       inspection.setEmphasizedSeries(undefined)
       inspection.clearPinned()
       surface?.focus({ preventScroll: true })
     }}>×</button></div>}
-    {content ?? <KvickChartTooltipContent {...{ formatSeriesLabel, formatValue, formatX, hideLabel, hideIndicator, indicator, icons, locale, pageSize }} />}
-  </div>
+      {content ?? <KvickChartTooltipContent {...{ formatSeriesLabel, formatValue, formatX, hideLabel, hideIndicator, indicator, icons, locale, pageSize }} />}
+    </>} />
 }
 
 /** Copyable content component; usable inside the default tooltip or a custom inspection panel. */
@@ -620,12 +561,12 @@ function KvickChartTooltipContent({ className, formatSeriesLabel, formatValue, f
     {hover.items.slice(start, start + size).map(item => {
       const definition = definitions.get(item.seriesId)
       const horizontal = definition?.type === "bar" && definition.orientation === "horizontal"
-      const axis = axes.get(horizontal ? item.xAxisId : item.yAxisId)
+      const axis = axes.get(horizontal || item.mark === "interval" ? item.xAxisId : item.yAxisId)
       const value = item.values?.value ?? (horizontal ? item.x : item.y)
       const color = item.color ?? series[item.seriesId]?.color
       const label = formatSeriesLabel ? formatSeriesLabel(item.seriesId, series[item.seriesId]?.label ?? item.seriesId) : series[item.seriesId]?.label ?? item.seriesId
       const Icon = icons?.[item.seriesId]
-      const multi = ["candlestick", "ohlc", "boxplot", "errorbar"].includes(item.mark)
+      const multi = ["interval", "candlestick", "ohlc", "boxplot", "errorbar"].includes(item.mark)
       const valueContent = formatValue ? formatValue(value, item, axis)
         : multi ? <MarkValues item={item} axis={axis} locale={locale} />
         : item.mark === "bar" && item.values ? <MarkValues item={item} axis={axis} locale={locale} />
@@ -664,6 +605,8 @@ function MarkValues({
 }) {
   const values = item.values ?? {}
   const labels: Record<string, string> = {
+    start: "Start",
+    end: "End",
     value: "Value",
     fraction: "Share",
     open: "Open",
@@ -674,7 +617,7 @@ function MarkValues({
     median: "Median",
     q3: "Upper quartile",
   }
-  const order = item.mark === "boxplot" ? ["low", "q1", "median", "q3", "high"] : item.mark === "candlestick" || item.mark === "ohlc" ? ["open", "high", "low", "close"] : ["value", "low", "high"]
+  const order = item.mark === "interval" ? ["start", "end"] : item.mark === "boxplot" ? ["low", "q1", "median", "q3", "high"] : item.mark === "candlestick" || item.mark === "ohlc" ? ["open", "high", "low", "close"] : ["value", "low", "high"]
   const entries = order.filter(name => values[name] !== undefined).map(name => [name, values[name]] as const)
   if (item.mark === "bar") {
     // Stack boundaries describe geometry; the reading remains the original value.

@@ -1,6 +1,8 @@
 struct MarkerUniforms {
     viewport: vec2<f32>,
     translate: vec2<f32>,
+    scale: vec2<f32>,
+    _padding: vec2<f32>,
 };
 
 struct PaletteUniforms {
@@ -15,6 +17,7 @@ struct VertexInput {
     @location(5) color: vec4<f32>,
     @location(6) stroke_color: vec4<f32>,
     @location(7) stroke_width: f32,
+    @location(8) rectangle_half_size: vec2<f32>,
 };
 
 struct VertexOutput {
@@ -46,12 +49,26 @@ fn resolve_color(encoded: vec4<f32>) -> vec4<f32> {
 fn vs_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
     let antialias_extent = 1.0;
-    let pixel_offset = input.corner * (input.radius + antialias_extent);
+    let rectangle = input.shape > 2.5;
+    let extent = select(vec2<f32>(input.radius + antialias_extent), input.rectangle_half_size, rectangle);
+    let pixel_offset = input.corner * extent;
     let clip_offset = vec2<f32>(
         pixel_offset.x / uniforms.viewport.x * 2.0,
         -pixel_offset.y / uniforms.viewport.y * 2.0
     );
-    output.position = vec4<f32>(input.center + uniforms.translate + clip_offset, 0.0, 1.0);
+    let projected = input.center * uniforms.scale + uniforms.translate;
+    let pixel_center = vec2<f32>(
+        (projected.x + 1.0) * uniforms.viewport.x * 0.5,
+        (1.0 - projected.y) * uniforms.viewport.y * 0.5
+    );
+    // Snap at the displayed scale, never bake pixel rounding into source centers.
+    let snapped = floor(pixel_center) + vec2<f32>(0.5);
+    let center = vec2<f32>(
+        snapped.x / uniforms.viewport.x * 2.0 - 1.0,
+        1.0 - snapped.y / uniforms.viewport.y * 2.0
+    );
+    // Dense cells must keep their exact boundaries, including subpixel rows.
+    output.position = vec4<f32>(select(center, projected, rectangle) + clip_offset, 0.0, 1.0);
     output.local = pixel_offset;
     output.color = render_color(resolve_color(input.color));
     output.shape = input.shape;
@@ -73,6 +90,9 @@ fn fs_main(input: VertexOutput) -> @location(0) vec4<f32> {
         signed_distance = square_distance;
     }
     let antialias = clamp(fwidth(signed_distance) * 0.75, 0.55, 1.0);
+    if input.shape > 2.5 {
+        return vec4<f32>(input.color.rgb * input.color.a, input.color.a);
+    }
     let outer_coverage = clamp(0.5 - signed_distance / antialias, 0.0, 1.0);
     if input.stroke_width <= 0.0 || input.stroke_color.a <= 0.0 {
         let alpha = input.color.a * outer_coverage;

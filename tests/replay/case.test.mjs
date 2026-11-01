@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import {
   parseReplay,
+  redactReplayCredentials,
   stringifyReplay,
   validateReplayCase,
   assertReplayObservation,
@@ -456,4 +457,31 @@ test("moving-chart assertions reject frozen images and missing samples", () => {
     ).length,
     1,
   );
+});
+
+test("replay snapshots redact credential headers without modifying the request", () => {
+  const source = { stream: { request: { init: { headers: {
+    Authorization: "private-token", COOKIE: "session", "Proxy-Authorization": "proxy", Accept: "application/vnd.kvickchart.columns",
+  } } } } };
+  const copy = redactReplayCredentials(source);
+  assert.deepEqual(copy.stream.request.init.headers, { Accept: "application/vnd.kvickchart.columns" });
+  assert.equal(source.stream.request.init.headers.Authorization, "private-token");
+});
+
+test("live rendering includes presented native previews and excludes cancelled or coalesced work", () => {
+  const requests = [
+    { type: "axisDomainProposal", end: 100, previewPresented: true },
+    { type: "axisDomainProposal", end: 120, previewPresented: false },
+    { type: "axisDomainProposal", end: 140 },
+    { type: "axisDomainProposal", end: 160, previewPresented: true, error: "failed" },
+    { type: "render", end: 180, stats: { renderer: { presented: false } } },
+    { type: "render", end: 200, stats: { renderer: { presented: true } } },
+    { type: "axisDomainProposal", end: 300, previewPresented: true },
+  ];
+  const wheel = [{ type: "wheel", buttons: 0 }];
+  assert.equal(countLiveRenders(requests, wheel, false, 250, 400), 2);
+  assert.equal(countLiveRenders(requests, wheel, true, 250, 400), 2);
+  const held = [{ type: "down", buttons: 1 }];
+  assert.equal(countLiveRenders(requests, held, false, 250, 400), 3);
+  assert.equal(countLiveRenders(requests, held, true, 250, 400), 2);
 });

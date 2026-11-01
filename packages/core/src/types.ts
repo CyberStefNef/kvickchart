@@ -117,6 +117,10 @@ export type AxisDefinitionInput<
   readonly label?: string;
   readonly unit?: string;
   readonly side?: AxisSideFor<Dimension>;
+  /** Keep interactive pan/zoom inside the full data domain. Defaults to false. */
+  readonly constrainToData?: boolean;
+  /** Domain restored by native reset gestures. Defaults to following the full data extent. */
+  readonly resetDomain?: readonly [number, number];
   readonly tickCount?: number;
   readonly emptyVisibility?: AxisEmptyVisibility;
   readonly scale?: ScaleDefinitionInput;
@@ -147,7 +151,7 @@ export type PaneDefinitionInput<Id extends string = string> = {
 };
 
 /** Mark kinds supported by the chart definition. */
-export type SeriesType = "line" | "scatter" | "bar" | "area" | "heatmap" | "pie" | "radar" | "radial" | "candlestick" | "ohlc" | "boxplot" | "errorbar";
+export type SeriesType = "line" | "scatter" | "bar" | "area" | "interval" | "heatmap" | "pie" | "radar" | "radial" | "candlestick" | "ohlc" | "boxplot" | "errorbar";
 
 /** Linear RGBA input, with channels from zero to one. Use colorFromHex for CSS swatches. Rendering composites opacity in sRGB to match CSS/SVG. */
 export type Color = readonly [number, number, number, number];
@@ -165,7 +169,7 @@ export type StrokeDash =
 export type LineJoin = "miter" | "round" | "bevel";
 
 /** Path interpolation supported by line and area strokes. */
-export type LineCurve = "linear" | "step-after";
+export type LineCurve = "linear" | "step-after" | "step-before";
 
 /** How a stacked area treats an x value that is absent from one member. */
 export type AreaStackGaps = "zero" | "gap";
@@ -322,6 +326,21 @@ export type AreaSeriesDefinitionInput<
   readonly curve?: LineCurve;
 };
 
+/** An independent horizontal interval at y, retaining both original x boundaries. */
+export type IntervalSeriesDefinitionInput<Field extends string = string, Id extends string = string> = SeriesDefinitionCommon<Field, Id> & {
+  readonly type: "interval";
+  readonly x2: Field;
+  /** Minimum displayed width in CSS pixels, without changing source bounds. Defaults to 1. */
+  readonly minWidth?: number;
+  /** Height in y-axis units; category lanes default to 0.8. */
+  readonly cellHeight?: number;
+  /** Optional zero-based per-observation palette index. */
+  readonly colorField?: Field;
+  readonly colors?: readonly Color[];
+  readonly fill?: FillStyleInput;
+  readonly stroke?: StrokeStyleInput;
+};
+
 /** Numeric color mapping for heatmap cells. */
 export type ColorScaleInput = {
   readonly domain?: readonly [number, number];
@@ -414,6 +433,7 @@ export type SeriesDefinitionInput<
   | BarSeriesDefinitionInput<Field, Id>
   | AreaSeriesDefinitionInput<Field, Id>
   | HeatmapSeriesDefinitionInput<Field, Id>
+  | IntervalSeriesDefinitionInput<Field, Id>
   | PieSeriesDefinitionInput<Field, Id>
   | RadarSeriesDefinitionInput<Field, Id>
   | RadialSeriesDefinitionInput<Field, Id>
@@ -428,6 +448,8 @@ export type ChartThemeInput = {
   readonly palette?: readonly Color[];
   readonly grid?: StrokeStyleInput & { readonly horizontal?: boolean; readonly vertical?: boolean };
   readonly axisLine?: StrokeStyleInput & {
+    readonly hoverColor?: Color;
+    readonly activeColor?: Color;
     readonly tickLength?: number;
     readonly inset?: number;
   };

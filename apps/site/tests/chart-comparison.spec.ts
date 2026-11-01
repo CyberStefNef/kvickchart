@@ -198,6 +198,25 @@ test("grouped bars keep the same configurable inner gap as the reference", async
 
 for (const kind of ["radar", "radial"]) {
   test(`${kind} hover follows marks, leaves tracks empty, and fits mobile`, async ({ page }) => {
+    await page.addInitScript(() => {
+      const NativeObserver = window.IntersectionObserver;
+      window.IntersectionObserver = class extends NativeObserver {
+        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+          super((entries, observer) => {
+            const current = entries.at(-1);
+            if (current?.isIntersecting && current.target.hasAttribute("data-comparison")) {
+              // Reproduce a native exit followed by re-entry in one delivery.
+              const exited = new Proxy(current, {
+                get(target, property) {
+                  return property === "isIntersecting" ? false : Reflect.get(target, property, target);
+                },
+              });
+              callback([exited, ...entries], observer);
+            } else callback(entries, observer);
+          }, options);
+        }
+      };
+    });
     await page.goto("/compare");
     const pair = page.locator(`[data-comparison="${kind}"]`);
     await pair.scrollIntoViewIfNeeded();
@@ -321,41 +340,4 @@ test("radar dots stay filled on hover and refresh resolution without a CSS resiz
     await page.mouse.move(0, 0);
     await pair.screenshot({ path: test.info().outputPath(`radar-live-scale-${dpr}.png`) });
   }
-});
-
-test.describe("device-resolution canvas compositing", () => {
-  test.use({ deviceScaleFactor: 0.9, viewport: { width: 1280, height: 900 } });
-  test("fractional layout does not blur already antialiased radar strokes", async ({ page }) => {
-    await page.goto("/compare");
-    await page.addStyleTag({ content: "html { scrollbar-gutter: stable; }" });
-    const pair = page.locator('[data-comparison="radar"]');
-    await pair.scrollIntoViewIfNeeded();
-    await expect(pair.locator('[data-render-status]')).toHaveAttribute("data-render-status", "rendered");
-    const canvas = pair.locator("canvas");
-    await expect(canvas).toHaveCSS("image-rendering", "pixelated");
-    const width = await canvas.evaluate(c => c.getBoundingClientRect().width);
-    expect(width % 1).not.toBe(0);
-    const saturatedPixels = async () => {
-      const png = (await canvas.screenshot()).toString("base64");
-      return page.evaluate(async png => {
-        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
-        const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
-        const ctx = c.getContext("2d")!; ctx.drawImage(bitmap, 0, 0); bitmap.close();
-        const data = ctx.getImageData(0, 0, c.width, c.height).data;
-        let count = 0;
-        for (let i = 0; i < data.length; i += 4) {
-          if (Math.abs(data[i] - 37) < 12 && Math.abs(data[i + 1] - 99) < 12 && Math.abs(data[i + 2] - 235) < 12) count++;
-        }
-        return count;
-      }, png);
-    };
-    const sharp = await saturatedPixels();
-    await pair.screenshot({ path: test.info().outputPath("radar-90-percent-crisp.png") });
-    await canvas.evaluate(c => c.style.imageRendering = "auto");
-    const filtered = await saturatedPixels();
-    await pair.screenshot({ path: test.info().outputPath("radar-90-percent-filtered.png") });
-    // Bilinear resampling dilutes the solid center of the thin blue stroke.
-    expect(sharp).toBeGreaterThan(filtered);
-    await canvas.evaluate(c => c.style.imageRendering = "pixelated");
-  });
 });

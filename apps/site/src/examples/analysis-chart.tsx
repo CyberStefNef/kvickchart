@@ -166,7 +166,7 @@ export function AnalysisChart({
             <span className="text-[10px] text-muted-foreground">Drag to pan · wheel to zoom</span>
           )}
         </div>
-        <Chart.Plot className="relative h-[calc(100%-1.5rem)] border-b border-l border-border">
+        <Chart.Plot className="relative h-[calc(100%-1.5rem)]">
           {focus === undefined || focus === "selection" ? (
             <TimeSelection axisId={chart.ids.axes.time} />
           ) : null}
@@ -180,7 +180,7 @@ export function AnalysisChart({
         <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-muted-foreground">
           System load
         </span>
-        <Chart.Plot className="relative mt-1 h-[calc(100%-1.25rem)] border-b border-l border-border">
+        <Chart.Plot className="relative mt-1 h-[calc(100%-1.25rem)]">
           {focus === undefined || focus === "selection" ? (
             <TimeSelection axisId={chart.ids.axes.time} />
           ) : null}

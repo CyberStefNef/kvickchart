@@ -35,6 +35,14 @@ interpolation error bound of 0.125 device pixels. That bound survives arbitrary
 horizontal scaling and translation, so time-axis zoom and both-axis pan reuse
 resident geometry. Y zoom-in, data, styles, layout, or renderer-size changes still
 invalidate it; Y zoom-out remains within the original error bound.
+Symlog scales use the same resident geometry path: changing only the shared
+time domain leaves the symlog value mapping and vertical error bound unchanged.
+Stacked panes therefore reuse their geometry together during horizontal zoom;
+vertical magnification and changes to the symlog constant still require refinement.
+Sparse full-length area bands use per-series worst-case preflight and actual
+accumulated geometry checks. Their combined unreduced worst cases no longer
+exclude the resident path when the simplified scene fits the existing budget.
+The per-series and finished-scene memory limits remain unchanged.
 
 Long lines share an 8-byte point buffer between adjacent segments. Four offset
 bindings read previous/start/end/next from that same buffer; six style vertices
@@ -295,3 +303,115 @@ failures on the previous sharp build, with slower median frame delivery. This
 is an incomplete performance improvement and must not be represented as release
 acceptance. The test-only `REPLAY_REFERENCE_WASM` hook records the reference hash
 and runs the same fixtures and budgets without replacing application assets.
+
+
+## Unsorted scatter navigation
+
+Scatter now retains complete source geometry without requiring monotonic X.
+Marker centers use the existing GPU affine transform; marker radius, stroke and
+antialiasing stay in physical pixels. Both-axis zoom reuses this geometry rather
+than applying the vertical-error refinement rule for reduced line and area
+boundaries. That rule still applies independently to their value axes in mixed
+charts. Precision bounds, source/style/size invalidation and the existing geometry
+budget remain in force.
+
+Unsorted marker layers preserve original paint order and use the GPU scissor.
+Only monotonic layers use binary-search draw culling. Coincident source points
+remain distinct instances, and native picking retains original sample indexes
+and missing pairs. No raster scaling or sample reduction is used.
+
+`dense-scatter-navigation` replays eight nullable, unsorted series with 10,080
+samples each through XY zoom, a held XY pan and release. It checks visible ink,
+movement and release stability. Native tests check offscreen retention,
+coincident markers, original-index picking, device densities and mixed-pane
+refinement. Local before/after timing artifacts live in `output/scatter-*`.
+
+
+## Multi-month scatter bandwidth and hover
+
+The actual eight-inverter April–October observations route contains 2,074,376
+valid paired markers. Retaining geometry removed rebuilding but left the
+60-byte generic instance fetch and per-point color updates in the hot path.
+Uniform-style point layers now upload one eight-byte center per original pair
+and four shared style vertices per layer. A triangle-strip pipeline uses the
+unchanged marker coverage shader, preserving screen-space radius, stroke,
+antialiasing and sample paint order. Hover emphasis updates only those shared
+style vertices. Generic per-cell colors, including irregular heatmaps, retain
+the original instance pipeline. Upload conversion stays bounded to four MiB
+between worker turns.
+
+The actual-route replay uses a read-only export from the same raw Signal service.
+All four settled canvas digests match the previous renderer byte-for-byte,
+including the held-pan/release checkpoints. Reports and the retained original
+column stream are in the local `output/scatter-real-*` directories and
+`output/scatter-real-route/`. This extends the earlier weekly/monthly synthetic
+validation to the supplied multi-month source. No source samples are dropped,
+merged, reordered or smoothed.
+
+## Deep scatter precision rebasing
+
+Deep zoom retains the existing 0.125-physical-pixel precision budget. When a
+full-source scatter transform exceeds it, the scene builder projects only
+native-index candidates that can reach the padded view. Original paired f64
+columns remain authoritative for values and picking. Candidate ranges retain
+source order and coincident samples. Missing pairs stay missing; source samples
+are not aggregated, capped or replaced. The padded view includes marker radius,
+antialiasing, snapping and neighboring f64 edge values. Clamped scales retain
+points that project onto the axis boundary.
+
+`prepare_native_scene_step(previewOnly?)` now resolves the effective preview
+before deciding whether old geometry is reusable. Immediate scatter previews and axis feedback
+share the bridge's cancellable cooperative preparation loop, so they cannot
+fall through to an unbounded synchronous full-history rebuild. The preview-only
+mode preserves the established resident line/area fast path. Large scatter
+series yield every 8,192 indexed source candidates, including cold full-extent
+resets; a series is no longer an unbounded unit of worker work. Rebuild the WASM
+bindings and JavaScript bridge together.
+
+Native regressions check candidate bounds, deep-view allocation, original-index
+picking, missing pairs, coincident points, source paint order, device densities,
+clamping, edge footprints and yielding within a single large series. Nearest
+scatter picking also rejects original values outside the pointer footprint before
+projection, including when coarse unsorted-X blocks overlap the window. Marker
+radius expands the indexed pointer window; exact shape distance still selects
+the original winning sample. The bridge regression holds a preview behind a GPU
+fence, services picking and cancels preparation on reset without drawing a stale
+view. Actual-route deep-zoom replays and retained source columns live under the
+local `output/scatter-deep-*` paths.
+
+
+Solid stepped areas can share the resident full-source line/area zoom path with
+symlog panes. Every step endpoint is retained, including collinear source values;
+linear-band simplification would move ending-hour interval boundaries. Area
+stroke preflight reserves both segments per step interval. Gaps and baseline
+validity are unchanged. Date and number formatter instances are also reused by
+locale/options in bounded caches so axis and inspection updates do not construct
+Intl objects for every tick on every wheel frame.
+
+
+## Shared numeric and interval previews
+
+Interval-only panes can share the native pane preview pass with resident
+line/area geometry. The preview refreshes interval rectangles from native indexes
+at the current domain. It draws them in the same render pass as the transformed
+numeric geometry. Reusing an affine transform for interval rectangles would
+magnify their minimum display width, so interval geometry uses current screen
+coordinates instead. Original endpoints, missing values, colors and source-index
+picking remain authoritative. Panes that mix intervals with other mark kinds
+keep conservative scene preparation to preserve paint ordering. Interval memory
+preflight and source-change invalidation remain active.
+
+The native regression combines symlog lines, stepped areas and categorical
+intervals. It checks shared X transforms, resident geometry and index reuse,
+one-CSS-pixel interval widths at two device densities, exact original endpoints,
+missing endpoints, source replacement and oversized-scene rejection.
+
+
+## Explicit reset domains
+
+An axis can supply `resetDomain` to restore an application-owned display period.
+The native reset proposal uses that fixed range across all panes sharing the axis,
+including direct-axis targets. Unconfigured axes retain their data-following reset.
+This does not constrain wheel/pan or change source extents. Held intervals can keep
+their original starts outside a display period without expanding its reset window.
+Core and native validation require a finite increasing domain valid for the scale.

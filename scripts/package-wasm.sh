@@ -23,8 +23,14 @@ if [ "${KVICKCHART_WASM_DEBUG:-0}" != "1" ]; then
   cargo_args+=(--no-default-features)
 fi
 
-# Normalize diagnostic paths so a checkout on another machine yields the same bytes.
-export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$(rustc --print sysroot)=/rust-toolchain --remap-path-prefix=$PWD=."
+# rustc can normalize precompiled standard-library diagnostic paths only when
+# their source is installed. Missing rust-src otherwise changes the WASM bytes.
+rust_sysroot="$(rustc --print sysroot)"
+if [ ! -f "${rust_sysroot}/lib/rustlib/src/rust/library/core/src/lib.rs" ]; then
+  echo "Reproducible WASM builds require rust-src. Run: rustup component add rust-src" >&2
+  exit 1
+fi
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${rust_sysroot}=/rust-toolchain --remap-path-prefix=$PWD=."
 cargo "${cargo_args[@]}"
 
 "${wasm_bindgen}" \

@@ -8,6 +8,7 @@ import type {
   NormalizedDataField,
   RendererBridgeError,
   RendererBridgeResult,
+  RendererAxisNavigationState,
   RendererAxisDomainProposalRequest,
   RendererAxisDomainProposalResult,
   RendererAxisTicksResult,
@@ -31,6 +32,9 @@ export type WasmStreamSource = {
     length: number;
     domain?: readonly [number, number] | null;
   }[];
+  snapshot(): StreamResult["columns"];
+  take_metadata(): string | undefined;
+  received_length(): number;
   max_pending_bytes(): number;
   free(): void;
 };
@@ -38,6 +42,8 @@ export type WasmStreamSource = {
 export type StreamRequest = {
   readonly id: string;
   readonly url: string;
+  /** Publish renderable native handles during ingestion. Opt-in avoids preview work for completed-only consumers. */
+  readonly progressive?: boolean;
   readonly init?: {
     method?: string;
     headers?: Record<string, string>;
@@ -50,6 +56,7 @@ export type StreamResult = {
   readonly metadata: unknown;
   readonly columns: readonly {
     length: number;
+    receivedLength?: number;
     domain?: readonly [number, number] | null;
   }[];
   readonly pointCount: number;
@@ -64,12 +71,18 @@ export type WasmStreamDataset = {
   readonly columns: readonly ResidentNumericFieldInput[];
   readonly pointCount: number;
   readonly maxPendingBytes: number;
+  readonly complete?: boolean;
   dispose(): void;
 };
 /** Fetch in the rendering worker and decode directly into its native source store. */
 export async function loadWasmStream(
   request: Omit<StreamRequest, "id">,
-  options: { signal?: AbortSignal; onProgress?: (points: number) => void } = {},
+  options: {
+    signal?: AbortSignal;
+    onProgress?: (points: number) => void;
+    /** Publish each available common column prefix; values never cross the worker boundary. */
+    onUpdate?: (source: WasmStreamDataset) => void;
+  } = {},
 ): Promise<WasmStreamDataset> {
   const id = crypto.randomUUID();
   request = Object.freeze({
@@ -86,38 +99,66 @@ export async function loadWasmStream(
         }
       : {}),
   });
+  let previous: StreamResult | undefined;
+  let columns: readonly ResidentNumericFieldInput[] = [];
+  const dataset = (value: StreamResult): WasmStreamDataset => {
+    const complete = value.columns.every(
+      (column) => column.receivedLength === undefined,
+    );
+    const length = value.columns.reduce(
+      (minimum, column) => Math.min(minimum, column.receivedLength ?? column.length),
+      Infinity,
+    );
+    columns = value.columns.map((column, index) => {
+      const before = previous?.columns[index];
+      return before &&
+        columns[index]?.length === length &&
+        before.domain?.[0] === column.domain?.[0] &&
+        before.domain?.[1] === column.domain?.[1]
+        ? columns[index]!
+        : residentNumericField(
+            { id, column: index },
+            length,
+            column.domain ?? undefined,
+          );
+    });
+    previous = value;
+    return {
+      id,
+      request,
+      renderer,
+      metadata: value.metadata,
+      pointCount: value.pointCount,
+      maxPendingBytes: value.maxPendingBytes,
+      complete,
+      columns,
+      dispose: () => renderer.disposeSource(),
+    };
+  };
   const renderer = createWorkerWasmRendererBridge({
     retainSource: true,
     onStreamProgress: options.onProgress,
+    onStreamUpdate: options.onUpdate
+      ? (value) => options.onUpdate!(dataset(value))
+      : undefined,
   });
   const abort = () => renderer.disposeSource();
   if (options.signal?.aborted)
     throw options.signal.reason ?? new Error("Source load aborted");
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
-    const result = await renderer.loadStream({ ...request, id });
+    const result = await renderer.loadStream({
+      ...request,
+      id,
+      progressive: !!options.onUpdate,
+    });
     if (options.signal?.aborted)
       throw options.signal.reason ?? new Error("Source load aborted");
     if (result.status !== "ok")
       throw Object.assign(new Error(result.error.message), {
         cause: result.error.cause,
       });
-    return {
-      id,
-      request,
-      renderer,
-      metadata: result.value.metadata,
-      pointCount: result.value.pointCount,
-      maxPendingBytes: result.value.maxPendingBytes,
-      columns: result.value.columns.map((column, index) =>
-        residentNumericField(
-          { id, column: index },
-          column.length,
-          column.domain ?? undefined,
-        ),
-      ),
-      dispose: () => renderer.disposeSource(),
-    };
+    return dataset(result.value);
   } catch (error) {
     renderer.disposeSource();
     throw error;
@@ -135,9 +176,12 @@ type StreamingWorkerBridge = KvickRendererBridge & {
 
 /** Low-level shape implemented by the generated WASM chart binding. */
 export type WasmKvickChart = {
-  readonly prepare_native_scene_step: () => number;
+  readonly native_set_axis_navigation: (state: RendererAxisNavigationState | null) => boolean;
+  readonly prepare_native_scene_step: (previewOnly?: boolean) => number;
   readonly set_render_input: (input: unknown) => unknown;
   readonly native_warm_pan_cache: () => boolean;
+  readonly native_animate_reveal: () => boolean;
+  readonly native_finish_reveal: () => void;
   readonly native_commit_axis_domains: (
     previews: readonly NativeAxisDomainPreviewPayload[],
   ) => void;
@@ -179,6 +223,7 @@ export type WasmKvickChart = {
     fieldId: string,
     source: WasmStreamSource,
     index: number,
+    length?: number,
   ) => void;
   readonly begin_source_replacement: () => void;
   readonly reset_nullable_column: (fieldId: string) => unknown;
@@ -266,6 +311,7 @@ export type WasmRendererWorkerLike = Pick<
 export type WasmRendererWorkerBridgeOptions = {
   readonly retainSource?: boolean;
   readonly onStreamProgress?: (points: number) => void;
+  readonly onStreamUpdate?: (value: StreamResult) => void;
   readonly createWorker?: () => WasmRendererWorkerLike;
   readonly unsupportedReason?: string;
 };
@@ -300,9 +346,12 @@ export function createWorkerWasmRendererBridge(
 ): StreamingWorkerBridge {
   let worker: WasmRendererWorkerLike | undefined;
   let initialized = false;
-  let workerFailure: Extract<RendererBridgeResult<never>, { status: "error" }> | undefined;
+  let workerFailure:
+    | Extract<RendererBridgeResult<never>, { status: "error" }>
+    | undefined;
   let sourceDisposed = false;
   let latestInput: RendererInput | undefined;
+  let latestAxisNavigation: RendererAxisNavigationState | null = null;
   let latestSeriesEmphasis: RendererSeriesEmphasis | undefined;
   let nextRequestId = 0;
   let lifecycleSequence = 0;
@@ -311,10 +360,7 @@ export function createWorkerWasmRendererBridge(
   let renderInputInFlight = false;
   let queuedRenderInput: QueuedWorkerRenderInput | undefined;
   const renderInputIdleWaiters: Array<() => void> = [];
-  let dataColumnSnapshots = new Map<
-    string,
-    WorkerRendererDataColumnSnapshot
-  >();
+  let dataColumnSnapshots = new Map<string, WorkerRendererDataColumnSnapshot>();
   const pendingRequests = new Map<number, PendingWorkerRequest<unknown>>();
 
   const ensureWorker = () => {
@@ -329,6 +375,22 @@ export function createWorkerWasmRendererBridge(
       ? options.createWorker()
       : createDefaultRendererWorker();
     worker.onmessage = (event) => {
+      if (event.data?.type === "streamUpdate") {
+        try {
+          options.onStreamUpdate?.(event.data.value);
+        } catch (cause) {
+          const failure = error(
+            "render_failed",
+            "Invalid progressive source update",
+            cause,
+          );
+          if (failure.status === "error") workerFailure = failure;
+          failPendingRequests(failure);
+          worker?.terminate();
+          worker = undefined;
+        }
+        return;
+      }
       if (event.data?.type === "streamProgress") {
         options.onStreamProgress?.(event.data.pointCount);
         return;
@@ -344,7 +406,11 @@ export function createWorkerWasmRendererBridge(
     worker.onerror = (event) => {
       workerFailure = {
         status: "error",
-        error: { code: "render_failed", message: "WASM renderer worker failed", cause: event },
+        error: {
+          code: "render_failed",
+          message: "WASM renderer worker failed",
+          cause: event,
+        },
       };
       initialized = false;
       sentSourceSignature = undefined;
@@ -414,6 +480,7 @@ export function createWorkerWasmRendererBridge(
       initialized = false;
       latestInput = undefined;
       latestSeriesEmphasis = undefined;
+      latestAxisNavigation = null;
       sentSourceSignature = undefined;
       dataColumnSnapshots.clear();
       resolveQueuedRenderInput(disposed);
@@ -445,6 +512,7 @@ export function createWorkerWasmRendererBridge(
         return result;
       }
       initialized = true;
+      if (latestAxisNavigation) await request<void>("setAxisNavigation", latestAxisNavigation);
       if (!latestInput) {
         return latestSeriesEmphasis
           ? await request<void>("setSeriesEmphasis", latestSeriesEmphasis)
@@ -477,6 +545,13 @@ export function createWorkerWasmRendererBridge(
         return error("renderer_not_initialized", "Renderer has been destroyed");
       }
       return await request<void>("setSeriesStyles", updates);
+    },
+
+    setAxisNavigation: async (state) => {
+      latestAxisNavigation = state;
+      if (workerFailure) return workerFailure;
+      if (!initialized) return ok(undefined);
+      return await request<void>("setAxisNavigation", state);
     },
 
     setSeriesEmphasis: async (emphasis) => {
@@ -520,6 +595,11 @@ export function createWorkerWasmRendererBridge(
         return error("renderer_not_initialized", "Renderer has been destroyed");
       }
       return await request<RendererFrameResult>("render", undefined);
+    },
+
+    finishReveal: async () => {
+      if (!initialized) return ok(undefined);
+      return await request<void>("finishReveal", undefined);
     },
 
     previewPanToPixels: async (panRequest) => {
@@ -684,7 +764,9 @@ export function createWorkerWasmRendererBridge(
       payload.transfer,
       "render_failed",
       revision,
-      () => { dataColumnSnapshots = nextSnapshots; },
+      () => {
+        dataColumnSnapshots = nextSnapshots;
+      },
     );
     sentSourceSignature = result.status === "ok" ? signature : undefined;
     return result;
@@ -735,6 +817,7 @@ export function createWasmRendererBridge(
 ): KvickRendererBridge {
   let chart: WasmKvickChart | undefined;
   let rendererBackend: string | undefined;
+  let axisFeedbackSequence = 0;
   let previewSequence = 0;
   let latestPreview: readonly NativeAxisDomainPreviewPayload[] = [];
   let pendingPreviews: (readonly NativeAxisDomainPreviewPayload[])[] = [];
@@ -757,7 +840,40 @@ export function createWasmRendererBridge(
     panWarmTimer = setTimeout(warm, 80);
   }
 
+  let cancelRevealFrame: (() => void) | undefined;
+  function cancelRevealPump(): void {
+    cancelRevealFrame?.();
+    cancelRevealFrame = undefined;
+  }
+  function scheduleReveal(): void {
+    if (cancelRevealFrame || !chart) return;
+    const tick = () => {
+      cancelRevealFrame = undefined;
+      if (!chart) return;
+      try {
+        if (chart.native_animate_reveal()) scheduleReveal();
+        else schedulePanWarm();
+      } catch {
+        chart.native_finish_reveal();
+        // The next ordinary render owns error reporting and presentation recovery.
+      }
+    };
+    if (typeof globalThis.requestAnimationFrame === "function") {
+      const id = globalThis.requestAnimationFrame(tick);
+      cancelRevealFrame = () => globalThis.cancelAnimationFrame(id);
+    } else {
+      const id = setTimeout(tick, 16);
+      cancelRevealFrame = () => clearTimeout(id);
+    }
+  }
+  function finishNativeReveal(): void {
+    cancelRevealPump();
+    chart?.native_finish_reveal();
+    if (chart?.native_animate_reveal()) scheduleReveal();
+  }
+
   let latestInput: RendererInput | undefined;
+  let latestAxisNavigation: RendererAxisNavigationState | null = null;
   let latestSeriesEmphasis: RendererSeriesEmphasis | undefined;
   let latestSurface: RendererSurface | undefined;
   let lifecycleSequence = 0;
@@ -768,6 +884,7 @@ export function createWasmRendererBridge(
     initialize: async (surface) => {
       const initializeSequence = lifecycleSequence + 1;
       lifecycleSequence = initializeSequence;
+      cancelRevealPump();
       latestSurface = surface;
       if (!supportsWorkerOwnedSurface(surface)) {
         return error(
@@ -791,6 +908,7 @@ export function createWasmRendererBridge(
         }
         chart = nextChart;
         rendererBackend = chart.backend?.();
+        chart.native_set_axis_navigation(latestAxisNavigation);
         dataColumnSnapshots.clear();
         transformState = undefined;
         installedSourceSignature = undefined;
@@ -911,6 +1029,36 @@ export function createWasmRendererBridge(
       }
     },
 
+    setAxisNavigation: async (state) => {
+      latestAxisNavigation = state;
+      const sequence = ++axisFeedbackSequence;
+      const renderingChart = chart;
+      if (!renderingChart) return ok(undefined);
+      try {
+        if (!renderingChart.native_set_axis_navigation(state)) return ok(undefined);
+        while (chart === renderingChart && sequence === axisFeedbackSequence) {
+          if (!await prepareNativeScene(renderingChart,
+            () => chart === renderingChart && sequence === axisFeedbackSequence, true)) break;
+          renderingChart.render();
+          const stats = renderingChart.last_frame_stats?.() as {
+            renderer?: { presented?: boolean; path?: string };
+          } | undefined;
+          if (
+            stats?.renderer?.presented !== false ||
+            !stats.renderer.path?.endsWith("-coalesced")
+          ) break;
+          // A held drag can occupy both GPU submissions when hover resumes.
+          // Keep the latest feedback pending until a presentation slot opens.
+          // Resident paths stay immediate; scatter rebases remain cooperative.
+          await yieldToRendererInput();
+          await new Promise<void>((resolve) => setTimeout(resolve, 1));
+        }
+        return ok(undefined);
+      } catch (cause) {
+        return error("render_failed", "Failed to update axis navigation", cause);
+      }
+    },
+
     setSeriesEmphasis: async (emphasis) => {
       latestSeriesEmphasis = emphasis;
       if (!chart) {
@@ -957,29 +1105,25 @@ export function createWasmRendererBridge(
       }
       try {
         const renderingChart = chart;
-        let sliceStart = performance.now();
-        for (;;) {
-          const step = renderingChart.prepare_native_scene_step();
-          if (step === 0) break;
-          // Message turns service input and reset timer nesting. Poll GPU
-          // completion at 1 ms without busy spinning or the 4 ms timer clamp.
-          if (step !== 1 && step !== 2)
-            throw new Error(`Unknown native scene preparation step ${step}`);
-          if (step === 2 || performance.now() - sliceStart >= 4) {
-            await yieldToRendererInput();
-            if (step === 2)
-              await new Promise<void>((resolve) => setTimeout(resolve, 1));
-            sliceStart = performance.now();
-          }
-          if (chart !== renderingChart) return ok({ rendered: false });
-        }
+        if (!await prepareNativeScene(renderingChart, () => chart === renderingChart))
+          return ok({ rendered: false });
         const renderResult = renderingChart.render();
         const stats = rendererFrameStats(chart, rendererBackend, renderResult);
-        schedulePanWarm();
-        return ok({ rendered: true, stats } satisfies RendererFrameResult);
+        if (latestInput?.reveal && !latestInput.reveal.complete)
+          scheduleReveal();
+        else {
+          cancelRevealPump();
+          schedulePanWarm();
+        }
+        return ok(renderedFrame(stats, latestSurface));
       } catch (cause) {
         return error("render_failed", "Renderer failed to draw a frame", cause);
       }
+    },
+
+    finishReveal: async () => {
+      finishNativeReveal();
+      return ok(undefined);
     },
 
     previewPanToPixels: async (request) => {
@@ -990,13 +1134,14 @@ export function createWasmRendererBridge(
         );
       }
       try {
+        finishNativeReveal();
         chart.native_preview_pan_to_pixels(
           request.paneId,
           request.dx,
           request.dy,
         );
         const stats = rendererFrameStats(chart, rendererBackend);
-        return ok({ rendered: true, stats } satisfies RendererFrameResult);
+        return ok(renderedFrame(stats, latestSurface));
       } catch (cause) {
         return error(
           "render_failed",
@@ -1061,7 +1206,10 @@ export function createWasmRendererBridge(
       }
       try {
         cancelPanWarm();
-        const proposal = chart.native_axis_domain_proposal(request);
+        finishNativeReveal();
+        const renderingChart = chart;
+        const sequence = ++previewSequence;
+        const proposal = renderingChart.native_axis_domain_proposal(request);
         if (
           request.type === "reset" ||
           (request.type !== "select" && !request.preview)
@@ -1069,7 +1217,6 @@ export function createWasmRendererBridge(
           latestPreview = [];
           pendingPreviews = [];
         }
-        applyNativeAxisDomainPreview(chart, request, proposal);
         if (
           request.type !== "reset" &&
           request.type !== "select" &&
@@ -1080,9 +1227,11 @@ export function createWasmRendererBridge(
           if (previews) {
             latestPreview = previews;
             pendingPreviews.push(previews);
-            previewSequence += 1;
           }
         }
+        await applyNativeAxisDomainPreview(renderingChart, request, proposal,
+          () => chart === renderingChart && previewSequence === sequence);
+        if (chart !== renderingChart || previewSequence !== sequence) return ok({ active: false });
         schedulePanWarm();
         return ok(proposal);
       } catch (cause) {
@@ -1131,6 +1280,7 @@ export function createWasmRendererBridge(
     destroy: () => {
       cancelPanWarm();
       lifecycleSequence += 1;
+      cancelRevealPump();
       chart?.free?.();
       chart = undefined;
       rendererBackend = undefined;
@@ -1209,6 +1359,7 @@ function rendererSourceSignature(
     rendererJsonKey(input.seriesVisibility),
     rendererJsonKey(input.seriesStyleOverrides),
     dataKey,
+    input.reveal ? rendererJsonKey(input.reveal) : "",
   ];
 }
 
@@ -1218,7 +1369,14 @@ function applyRendererInput(
   surface: RendererSurface | undefined,
   transforms: readonly NativeSeriesTransformResultPayload[] = [],
 ): void {
-  chart.set_render_input(buildNativeRenderInput(input, surface, transforms));
+  const payload = buildNativeRenderInput(input, surface, transforms);
+  chart.set_render_input({
+    ...payload,
+    reveal: payload.reveal && {
+      arrivalTime: performance.now(),
+      ...payload.reveal,
+    },
+  });
 }
 
 type NativeRenderInputPayload = {
@@ -1238,6 +1396,7 @@ type NativeRenderInputPayload = {
   readonly axisDomains: RendererInput["axisDomains"];
   readonly seriesVisibility: RendererInput["seriesVisibility"];
   readonly theme?: RendererInput["definition"]["theme"];
+  readonly reveal?: RendererInput["reveal"];
 };
 
 type NativeSeriesTransformRequestPayload =
@@ -1284,6 +1443,8 @@ type NativeRenderDataFieldPayload =
     };
 
 type NativeRenderAxisPayload = {
+  readonly constrainToData?: boolean;
+  readonly resetDomain?: readonly [number, number];
   readonly id: string;
   readonly dimension: "x" | "y";
   readonly type: "number" | "time" | "category";
@@ -1359,7 +1520,7 @@ type NativeRenderSeriesPayload = {
   readonly baseline?: number;
   readonly baselineField?: string;
   readonly options?: Readonly<Record<string, unknown>>;
-  readonly curve?: "linear" | "step-after";
+  readonly curve?: "linear" | "step-after" | "step-before";
   readonly showMarkers?: boolean;
 };
 
@@ -1417,10 +1578,14 @@ function buildNativeRenderInput(
       ],
     },
     axes: input.definition.axes.map((axis) => ({
+      ...(axis.constrainToData === undefined ? {} : { constrainToData: axis.constrainToData }),
+      ...(axis.resetDomain === undefined ? {} : { resetDomain: axis.resetDomain }),
       id: axis.id,
       dimension: axis.dimension,
       type: axis.type,
-      ...(axis.type === "category" ? { categoryCount: axis.categories?.length } : {}),
+      ...(axis.type === "category"
+        ? { categoryCount: axis.categories?.length }
+        : {}),
       side: axis.side,
       label: axis.label,
       tickCount: axis.tickCount,
@@ -1453,9 +1618,12 @@ function buildNativeRenderInput(
         colorOverride: input.seriesStyleOverrides[series.id]?.color,
         opacity: series.opacity,
         ...nativeSeriesStyle(series),
-        ...(!["line", "scatter", "area"].includes(series.type) ? { options: series } : {}),
+        ...(!["line", "scatter", "area"].includes(series.type)
+          ? { options: series }
+          : {}),
       };
     }),
+    reveal: input.reveal,
     plotRects: input.plotRects,
     axisDomains: input.axisDomains,
     seriesVisibility: input.seriesVisibility,
@@ -1500,7 +1668,10 @@ function nativeSeriesStyle(
           : { marker: series.markers, showMarkers: true }),
       };
     case "radar":
-      return { fill: { ...series.fill, opacity: series.fill?.opacity ?? 0.2 }, stroke: { ...series.stroke, width: series.stroke?.width ?? 1.5 } };
+      return {
+        fill: { ...series.fill, opacity: series.fill?.opacity ?? 0.2 },
+        stroke: { ...series.stroke, width: series.stroke?.width ?? 1.5 },
+      };
     case "radial":
       return {};
     case "scatter":
@@ -1512,7 +1683,14 @@ function nativeSeriesStyle(
         ...(series.width === undefined ? {} : { width: series.width }),
         ...(series.baseline === undefined ? {} : { baseline: series.baseline }),
       };
-    case "heatmap": case "pie": case "candlestick": case "ohlc": case "boxplot": case "errorbar":
+    case "interval":
+      return { ...(series.stroke ? {stroke:series.stroke} : {}), ...(series.fill ? {fill:series.fill} : {}) };
+    case "heatmap":
+    case "pie":
+    case "candlestick":
+    case "ohlc":
+    case "boxplot":
+    case "errorbar":
       return {};
     case "area":
       return {
@@ -1606,7 +1784,8 @@ function syncSeriesTransforms(
   );
   const results = requests.flatMap((request) => {
     const result =
-      computedById.get(request.seriesId) ?? previousResults.get(request.seriesId);
+      computedById.get(request.seriesId) ??
+      previousResults.get(request.seriesId);
     return result ? [result] : [];
   });
   return { signatures, results };
@@ -1666,6 +1845,7 @@ function syncRendererDataColumns(
       return (
         previous?.kind === "numeric" &&
         field.kind !== "range" &&
+        field.kind !== "residentNumeric" &&
         previous.revision !== field.revision &&
         !(
           field.kind === "numeric" &&
@@ -1693,6 +1873,7 @@ function syncRendererDataColumns(
           fieldId,
           resolveSource(field.source.id),
           field.source.column,
+          field.length,
         );
         snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
       }
@@ -1875,11 +2056,34 @@ function tightFloat64Array(values: Float64Array): Float64Array {
     : values.slice();
 }
 
-function applyNativeAxisDomainPreview(
+/** Cooperative preparation shared by committed frames and scatter previews. */
+async function prepareNativeScene(
+  chart: WasmKvickChart,
+  isCurrent: () => boolean,
+  previewOnly = false,
+): Promise<boolean> {
+  let sliceStart = performance.now();
+  while (isCurrent()) {
+    const step = previewOnly ? chart.prepare_native_scene_step(true) : chart.prepare_native_scene_step();
+    if (step === 0) return isCurrent();
+    if (step !== 1 && step !== 2)
+      throw new Error(`Unknown native scene preparation step ${step}`);
+    if (step === 2 || performance.now() - sliceStart >= 4) {
+      await yieldToRendererInput();
+      if (step === 2)
+        await new Promise<void>((resolve) => setTimeout(resolve, 1));
+      sliceStart = performance.now();
+    }
+  }
+  return false;
+}
+
+async function applyNativeAxisDomainPreview(
   chart: WasmKvickChart,
   request: RendererAxisDomainProposalRequest,
   proposal: RendererAxisDomainProposalResult,
-): void {
+  isCurrent: () => boolean,
+): Promise<void> {
   if (request.type === "reset" || request.type === "select") {
     return;
   }
@@ -1891,7 +2095,18 @@ function applyNativeAxisDomainPreview(
     return;
   }
   chart.native_preview_axis_domains(previews);
-  chart.render();
+  while (isCurrent()) {
+    if (!await prepareNativeScene(chart, isCurrent, true)) return;
+    chart.render();
+    const stats = chart.last_frame_stats?.() as {
+      renderer?: { presented?: boolean; path?: string };
+    } | undefined;
+    if (stats?.renderer?.presented !== false || !stats.renderer.path?.endsWith("-coalesced")) return;
+    // A coalesced submission keeps the old canvas visible. Do not acknowledge
+    // its new domains to DOM annotations or axes until the preview is painted.
+    await yieldToRendererInput();
+    await new Promise<void>((resolve) => setTimeout(resolve, 1));
+  }
 }
 
 function fixedAxisDomainPreviews(
@@ -1919,6 +2134,16 @@ function applyResize(chart: WasmKvickChart, surface: RendererSurface): void {
     surface.height,
     surface.devicePixelRatio,
   );
+}
+
+function renderedFrame(stats: unknown, surface: RendererSurface | undefined): RendererFrameResult {
+  const pixelWidth = surface?.canvas.width;
+  const pixelHeight = surface?.canvas.height;
+  return {
+    rendered: true,
+    stats,
+    ...(pixelWidth && pixelHeight ? { surface: { pixelWidth, pixelHeight } } : {}),
+  };
 }
 
 function rendererFrameStats(
@@ -1983,7 +2208,10 @@ async function createChart(
 type RequiredNativeChartMethod =
   | "prepare_native_scene_step"
   | "set_render_input"
+  | "native_set_axis_navigation"
   | "native_warm_pan_cache"
+  | "native_animate_reveal"
+  | "native_finish_reveal"
   | "native_commit_axis_domains"
   | "set_series_emphasis"
   | "set_series_styles"
@@ -2011,8 +2239,11 @@ type RequiredNativeChartMethod =
 function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
   const requiredMethods: readonly RequiredNativeChartMethod[] = [
     "prepare_native_scene_step",
+    "native_set_axis_navigation",
     "set_render_input",
     "native_warm_pan_cache",
+    "native_animate_reveal",
+    "native_finish_reveal",
     "native_commit_axis_domains",
     "set_series_emphasis",
     "set_series_styles",
@@ -2065,10 +2296,12 @@ type RendererWorkerRequestType =
   | "initialize"
   | "setRenderInput"
   | "setAxisDomains"
+  | "setAxisNavigation"
   | "setSeriesEmphasis"
   | "setSeriesStyles"
   | "resize"
   | "render"
+  | "finishReveal"
   | "previewPanToPixels"
   | "axisTicks"
   | "resolvedAxisDomains"
@@ -2202,7 +2435,8 @@ function cloneRendererInputForWorker(
     seenFields.add(fieldId);
     if (field.kind === "residentNumeric") {
       const previous = snapshots.get(fieldId);
-      const unchanged = previous?.kind === "numeric" && previous.revision === field.revision;
+      const unchanged =
+        previous?.kind === "numeric" && previous.revision === field.revision;
       fields.set(fieldId, {
         kind: "numeric",
         length: field.length,
@@ -2211,7 +2445,8 @@ function cloneRendererInputForWorker(
         sync: unchanged ? "none" : "replace",
         ...(unchanged ? {} : { source: field.source, chunks: [] }),
       });
-      if (!unchanged) snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+      if (!unchanged)
+        snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
       continue;
     }
     if (field.kind !== "numeric") {
@@ -2306,6 +2541,7 @@ function cloneRendererInputForWorker(
   return {
     input: {
       definition: input.definition,
+      reveal: input.reveal,
       data: {
         fields,
         fieldUses: input.data.fieldUses,

@@ -25,6 +25,7 @@ pub enum MarkKind {
     Bar,
     Area,
     Heatmap,
+    Interval,
     Pie,
     Radar,
     Radial,
@@ -129,6 +130,7 @@ pub enum LineCurve {
     #[default]
     Linear,
     StepAfter,
+    StepBefore,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -230,6 +232,26 @@ impl ThemeSpec {
         self.axis_line.color.unwrap_or(DEFAULT_AXIS_LINE_COLOR)
     }
 
+    pub(crate) fn axis_active_color(&self) -> Color {
+        self.axis_line.active_color.unwrap_or_else(|| {
+            let background = self.background_color();
+            [
+                1.0 - background[0],
+                1.0 - background[1],
+                1.0 - background[2],
+                1.0,
+            ]
+        })
+    }
+
+    pub(crate) fn axis_hover_color(&self) -> Color {
+        self.axis_line.hover_color.unwrap_or_else(|| {
+            let normal = self.axis_line_color();
+            let active = self.axis_active_color();
+            std::array::from_fn(|index| (normal[index] + active[index]) * 0.5)
+        })
+    }
+
     pub(crate) fn axis_line_width(&self) -> f32 {
         self.axis_line.width.unwrap_or(1.0).max(0.0)
     }
@@ -259,6 +281,10 @@ pub struct GridStyle {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AxisLineStyle {
+    #[serde(default)]
+    pub hover_color: Option<Color>,
+    #[serde(default)]
+    pub active_color: Option<Color>,
     #[serde(default)]
     pub color: Option<Color>,
     #[serde(default)]

@@ -225,7 +225,7 @@ function ScalePane({
         <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-muted-foreground">
           {label}
         </span>
-        <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)] border-b border-l border-border" />
+        <Chart.Plot className="relative mt-1 h-[calc(100%-1rem)]" />
       </Chart.Pane>
       <Chart.AxisTicks
         axisId={yAxisId}

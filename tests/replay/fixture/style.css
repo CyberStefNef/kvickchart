@@ -2,13 +2,6 @@ body { margin: 0; background: white; font-family: system-ui, sans-serif; }
 .kvick-axis-tick {
   position: absolute;
 }
-
-.kvick-axis-tick-mark {
-  display: block;
-  background: currentColor;
-  opacity: 0.65;
-}
-
 .kvick-axis-tick-label {
   position: absolute;
   overflow: hidden;
@@ -20,14 +13,6 @@ body { margin: 0; background: white; font-family: system-ui, sans-serif; }
 .kvick-axis-ticks-top .kvick-axis-tick {
   transform: translateX(-50%);
 }
-
-.kvick-axis-ticks-bottom .kvick-axis-tick-mark,
-.kvick-axis-ticks-top .kvick-axis-tick-mark {
-  width: 1px;
-  height: 6px;
-  margin: 0 auto;
-}
-
 .kvick-axis-ticks-bottom .kvick-axis-tick-label,
 .kvick-axis-ticks-top .kvick-axis-tick-label {
   left: 50%;
@@ -39,13 +24,6 @@ body { margin: 0; background: white; font-family: system-ui, sans-serif; }
 .kvick-axis-ticks-bottom .kvick-axis-tick-label {
   top: 9px;
 }
-
-.kvick-axis-ticks-top .kvick-axis-tick-mark {
-  position: absolute;
-  bottom: 0;
-  left: 50%;
-}
-
 .kvick-axis-ticks-top .kvick-axis-tick-label {
   bottom: 9px;
 }
@@ -56,23 +34,6 @@ body { margin: 0; background: white; font-family: system-ui, sans-serif; }
   right: 0;
   transform: translateY(-50%);
 }
-
-.kvick-axis-ticks-left .kvick-axis-tick-mark,
-.kvick-axis-ticks-right .kvick-axis-tick-mark {
-  position: absolute;
-  top: 50%;
-  width: 6px;
-  height: 1px;
-}
-
-.kvick-axis-ticks-left .kvick-axis-tick-mark {
-  right: 0;
-}
-
-.kvick-axis-ticks-right .kvick-axis-tick-mark {
-  left: 0;
-}
-
 .kvick-axis-ticks-left .kvick-axis-tick-label,
 .kvick-axis-ticks-right .kvick-axis-tick-label {
   top: -6px;

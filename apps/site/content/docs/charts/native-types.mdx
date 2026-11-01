@@ -166,3 +166,14 @@ still differ between GPU and SVG rendering.
 
 Bars whose value equals their baseline have no visible fill or outline.
 Small nonzero bars retain their geometry without a minimum-height cutoff.
+
+## Interval timelines
+
+`type: "interval"` binds the start to `x`, the independent end to `x2`, and
+its lane to `y`. Category y axes allow repeated occurrences on the same lane.
+Use `cellHeight` for lane spacing, and `colorField` with `colors` for categorical
+per-occurrence colors. Both endpoints stay in the resident source columns.
+Missing endpoints remain gaps, overlapping intervals remain independent, and
+zooming clips only their displayed geometry. See [interval configuration](/docs/charts/series-types#interval-timelines).
+
+<ChartExample kind="interval" />

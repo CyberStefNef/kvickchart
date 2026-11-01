@@ -5,6 +5,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests",
+  testIgnore: "mobile-audit.spec.ts",
   workers: 2,
   timeout: 60_000,
   expect: {

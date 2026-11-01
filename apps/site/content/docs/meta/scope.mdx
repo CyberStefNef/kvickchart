@@ -3,17 +3,19 @@ title: Supported charts
 description: Check whether the current library fits your chart.
 ---
 
-KvickChart supports line, scatter, bar, area, heatmap, pie/donut, radar, radial, candlestick,
+KvickChart supports line, scatter, bar, area, interval, heatmap, pie/donut, radar, radial, candlestick,
 OHLC, box plot, and error-bar marks. Axes can be numeric, time, or categorical.
 See [native chart types](/docs/charts/native-types) for field bindings and limits.
 
 Server-side image/report rendering, geographic charts, and a Vue adapter are not provided. The TypeScript core can support custom adapters,
 but it does not supply their DOM or interaction lifecycle.
 
-There is no image export of a composed chart. The canvas holds only the marks; axes,
-labels, and legends are DOM. Touch supports taps and optional one-finger dragging.
-Two-finger pinch zoom is not provided; use the keyboard or your own zoom buttons
-calling `useChartInteraction()`.
+There is no image export of a composed chart. The canvas holds marks, grid lines,
+and axis baselines and ticks; tick labels, titles, and legends are DOM. Touch supports tap inspection, horizontal
+one-finger panning, and two-finger pan/pinch zoom. Vertical swipes scroll the page.
+See [pan and zoom](/docs/interaction/pan-zoom) for touch modes.
+Touch-only selection, frame actions, compact layouts, and device qualification
+still have gaps. See the [mobile compatibility audit](/docs/meta/mobile-compatibility).
 
 The React API is headless. Build your layout with `Chart.*`, or copy the
 [registry components](/docs/react/registry) and edit them in your application.

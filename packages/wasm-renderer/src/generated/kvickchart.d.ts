@@ -15,25 +15,31 @@ export class KvickChart {
      * do not coexist in the WASM address space. The completed GPU frame remains.
      */
     begin_source_replacement(): void;
-    bind_stream_column(field_id: string, source: WasmStreamSource, index: number): void;
+    bind_stream_column(field_id: string, source: WasmStreamSource, index: number, length?: number | null): void;
     last_frame_stats(): any;
+    /**
+     * One cached GPU presentation tick. Never prepares or uploads series geometry.
+     */
+    native_animate_reveal(): boolean;
     native_axis_domain_proposal(request: any): any;
     native_axis_ticks(pane_id: string, axis_id: string, tick_count?: number | null): any;
     /**
      * Commit an accepted interaction without reinstalling unchanged data and series.
      */
     native_commit_axis_domains(previews: any): void;
+    native_finish_reveal(): void;
     native_navigate_pick(request: any): any;
     native_pick(canvas_x: number, canvas_y: number, options: any): any;
     native_preview_axis_domains(previews: any): void;
     native_preview_pan_to_pixels(pane_id: string, dx_pixels: number, dy_pixels: number): void;
     native_resolved_axis_domains(): any;
+    native_set_axis_navigation(navigation: any): boolean;
     native_warm_pan_cache(): boolean;
     /**
      * Prepare without replacing the visible scene mid-refinement.
      * Returns 0 when complete, 1 to continue, or 2 while waiting for the GPU.
      */
-    prepare_native_scene_step(): number;
+    prepare_native_scene_step(preview_only?: boolean | null): number;
     register_numeric_column(field_id: string, values: Float64Array): any;
     register_range_column(field_id: string, start: number, step: number, length: number): any;
     remove_column(field_id: string): boolean;
@@ -53,6 +59,12 @@ export class WasmStreamSource {
     finish(): any;
     max_pending_bytes(): number;
     constructor(lengths: Uint32Array);
+    received_length(): number;
+    /**
+     * Metadata only. Values stay in immutable packed chunks, including while rendering.
+     */
+    snapshot(): any;
+    take_metadata(): string | undefined;
     write(bytes: Uint8Array): number;
 }
 

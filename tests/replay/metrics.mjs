@@ -72,7 +72,12 @@ export function countLiveRenders(requests, events, performanceRun, lastInputAt, 
   // Correctness may wait for refinement while the gesture remains held.
   // Performance still requires completion during the authored input window.
   const end = !performanceRun && heldButtons ? browserEnd : lastInputAt;
-  return requests.filter(request => request.type === "render" && request.end <= end && !request.error).length;
+  return requests.filter(request => {
+    const presented = request.type === "render"
+      ? request.stats?.renderer?.presented !== false
+      : request.type === "axisDomainProposal" && request.previewPresented === true;
+    return presented && request.end <= end && !request.error;
+  }).length;
 }
 
 export function checkBudgets(budget, metrics, performanceRun) {

@@ -38,7 +38,12 @@ function ComparisonPair({ kind, label }: { kind: string; label: string }) {
   const [barGap, setBarGap] = useState(4);
   const [visible, setVisible] = useState(false);
   useEffect(() => {
-    const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: "250px" });
+    const observer = new IntersectionObserver((entries) => {
+      // Rapid scrolling can deliver an exit and re-entry together. This observer
+      // owns one section, so the last record is its current visibility.
+      const entry = entries.at(-1);
+      if (entry) setVisible(entry.isIntersecting);
+    }, { rootMargin: "250px" });
     if (ref.current) observer.observe(ref.current);
     return () => observer.disconnect();
   }, []);

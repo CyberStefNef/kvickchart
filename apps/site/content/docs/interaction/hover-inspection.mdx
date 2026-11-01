@@ -115,8 +115,9 @@ frame-coalesced subscription. The callback receives canvas-local `{ x, y }`, or
 
 ## Mouse cursor
 
-The surface uses an arrow for ordinary hover, including pan-enabled plots.
-It changes to `grabbing` only while a pan gesture is held. Selection and box zoom use `crosshair` because both draw a region.
+The surface and axis lanes keep the normal cursor during hover and panning.
+Axis navigation uses a plot-facing line highlight instead. Selection and box zoom
+use `crosshair` because both draw a region.
 Disabling `dragPan` leaves the pan tool with an ordinary arrow, as in pie examples.
 Pinning a reading does not change the mouse action or its cursor.
 

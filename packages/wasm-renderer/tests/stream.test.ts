@@ -20,9 +20,9 @@ beforeAll(async () => {
   (instance.exports.__wbindgen_start as () => void)();
 });
 afterEach(() => vi.unstubAllGlobals());
-function fixture() {
+function fixture(metadata: unknown = { id: "fixture" }) {
   const header = new TextEncoder().encode(
-    JSON.stringify({ columns: [{ length: 4 }], metadata: { id: "fixture" } }),
+    JSON.stringify({ columns: [{ length: 4 }], metadata }),
   );
   const bytes = new Uint8Array(12 + header.length + 12 + 1 + 16 + 20);
   const view = new DataView(bytes.buffer);
@@ -41,6 +41,99 @@ function fixture() {
   view.setBigUint64(at + 12, 2n, true);
   return bytes;
 }
+test("large fragmented source headers and metadata updates preserve every byte", async () => {
+  const metadata = { id: "large", source: "original source tag ".repeat(80_000) };
+  const bytes = fixture(metadata);
+  const replacement = { ...metadata, id: "replacement" };
+  const json = new TextEncoder().encode(JSON.stringify(replacement));
+  const control = new Uint8Array(12 + json.length);
+  const view = new DataView(control.buffer);
+  view.setUint32(0, 0xfffffffe, true);
+  view.setUint32(4, json.length, true);
+  control.set(json, 12);
+  const chunks = [bytes.subarray(0, -20), control, bytes.subarray(-20)];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(new Blob(chunks))),
+  );
+  const loaded = await readWasmStream(
+    { id: "large-header", url: "https://fixture.test" },
+    (lengths) => new bindings.WasmStreamSource(lengths),
+    () => {},
+  );
+  try {
+    expect(loaded.result.metadata).toEqual(replacement);
+    expect(loaded.result.pointCount).toBe(2);
+    expect(loaded.result.columns).toEqual([{ length: 4, domain: [-2.25, 36704.49] }]);
+  } finally {
+    loaded.source.free();
+  }
+});
+test("fetch starts before WASM is ready and the first prefix renders before EOF", async () => {
+  let ready!: (factory: (lengths: Uint32Array) => any) => void;
+  const factory = new Promise<(lengths: Uint32Array) => any>((resolve) => {
+    ready = resolve;
+  });
+  const fetching = vi.fn(async () => new Response(fixture()));
+  vi.stubGlobal("fetch", fetching);
+  const loaded = readWasmStream(
+    { id: "overlap", url: "https://fixture.test" },
+    factory,
+    () => {},
+  );
+  expect(fetching).toHaveBeenCalledOnce();
+  ready((lengths) => new bindings.WasmStreamSource(lengths));
+  const result = await loaded;
+  try {
+    expect(result.result.pointCount).toBe(2);
+  } finally {
+    result.source.free();
+  }
+});
+
+test("WASM preparation failure aborts a pending fetch", async () => {
+  let signal!: AbortSignal;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((_url, init) => {
+      signal = init.signal;
+      return new Promise((_resolve, reject) =>
+        signal.addEventListener("abort", () => reject(new Error("aborted"))),
+      );
+    }),
+  );
+  await expect(
+    readWasmStream(
+      { id: "failed", url: "https://fixture.test" },
+      Promise.reject(new Error("compilation failed")),
+      () => {},
+    ),
+  ).rejects.toThrow("compilation failed");
+  expect(signal.aborted).toBe(true);
+});
+
+test("WASM preparation failure cancels an already received response", async () => {
+  const cancel = vi.fn();
+  let reject!: (error: Error) => void;
+  const factory = new Promise<(lengths: Uint32Array) => any>(
+    (_resolve, fail) => {
+      reject = fail;
+    },
+  );
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => new Response(new ReadableStream({ cancel }))),
+  );
+  const loaded = readWasmStream(
+    { id: "failed", url: "https://fixture.test" },
+    factory,
+    () => {},
+  );
+  await Promise.resolve();
+  reject(new Error("compilation failed"));
+  await expect(loaded).rejects.toThrow("compilation failed");
+  expect(cancel).toHaveBeenCalledOnce();
+});
 test("real WASM ingests fragmented response bytes before EOF and returns only column metadata", async () => {
   const bytes = fixture();
   let offset = 0;
@@ -175,4 +268,74 @@ test("invalid framing cancels the response reader", async () => {
     ),
   ).rejects.toThrow("Unsupported source stream format");
   expect(cancel).toHaveBeenCalledOnce();
+});
+
+test("progressive native prefixes are available before EOF and final metadata is lossless", async () => {
+  const bytes = fixture();
+  bytes.set(new TextEncoder().encode("KVICK002"));
+  const metadata = new TextEncoder().encode(JSON.stringify({ id: "final" }));
+  const control = new Uint8Array(12 + metadata.length);
+  const view = new DataView(control.buffer);
+  view.setUint32(0, 0xfffffffe, true);
+  view.setUint32(4, metadata.length, true);
+  control.set(metadata, 12);
+  let stage = 0;
+  let released!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    released = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      async () =>
+        new Response(
+          new ReadableStream(
+            {
+              async pull(controller) {
+                if (stage++ === 0) {
+                  controller.enqueue(bytes.slice(0, -20));
+                  return;
+                }
+                await gate;
+                controller.enqueue(control);
+                controller.enqueue(bytes.slice(-20));
+                controller.close();
+              },
+            },
+            { highWaterMark: 0 },
+          ),
+        ),
+    ),
+  );
+  const updates: unknown[] = [];
+  const loaded = await readWasmStream(
+    { id: "partial", url: "https://fixture.test" },
+    (lengths) => new bindings.WasmStreamSource(lengths),
+    () => {},
+    (source, value) => {
+      updates.push(value);
+      if (
+        value.pointCount === 2 &&
+        value.metadata &&
+        (value.metadata as { id: string }).id === "fixture"
+      ) {
+        expect(source.received_length()).toBe(4);
+        expect(value.columns).toEqual([
+          { length: 4, receivedLength: 4, domain: [-2.25, 36704.49] },
+        ]);
+        expect(() => source.finish()).toThrow();
+        released();
+      }
+    },
+  );
+  try {
+    expect(updates).toHaveLength(3);
+    expect(loaded.result.metadata).toEqual({ id: "final" });
+    expect(loaded.result.pointCount).toBe(2);
+    expect(loaded.result.columns).toEqual([
+      { length: 4, domain: [-2.25, 36704.49] },
+    ]);
+  } finally {
+    loaded.source.free();
+  }
 });

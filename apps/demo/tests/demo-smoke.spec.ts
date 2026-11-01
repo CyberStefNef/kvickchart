@@ -267,7 +267,7 @@ test("supports keyboard data inspection and viewport controls", async ({ page })
   await expect(page.locator(".hover-readout")).toHaveCount(0);
 });
 
-test("pins inspection, highlights a series, and supports touch taps", async ({ page }) => {
+test("pins inspection and highlights a series", async ({ page }) => {
   await page.goto("/");
   await expectRendererReady(page);
 
@@ -316,45 +316,19 @@ test("pins inspection, highlights a series, and supports touch taps", async ({ p
   await expect(page.locator('.hover-overlay[data-pinned="true"]')).toHaveCount(0);
   await expect(surface).toHaveAttribute("data-exploring", "true");
   await page.keyboard.press("Escape");
+});
 
-  const touchDispatch = await page.evaluate(
-    ({ x, y }) => {
-      const canvas = document.querySelector("canvas");
-      if (!(canvas instanceof HTMLCanvasElement)) {
-        throw new Error("Missing chart canvas");
-      }
-      const downAccepted = canvas.dispatchEvent(
-        new PointerEvent("pointerdown", {
-          bubbles: true,
-          button: 0,
-          cancelable: true,
-          clientX: x,
-          clientY: y,
-          pointerId: 41,
-          pointerType: "touch",
-        }),
-      );
-      const upAccepted = canvas.dispatchEvent(
-        new PointerEvent("pointerup", {
-          bubbles: true,
-          button: 0,
-          cancelable: true,
-          clientX: x,
-          clientY: y,
-          pointerId: 41,
-          pointerType: "touch",
-        }),
-      );
-      return { downAccepted, upAccepted };
-    },
-    {
-      x: mainPlot!.x + mainPlot!.width * 0.5,
-      y: mainPlot!.y + mainPlot!.height * 0.5,
-    },
-  );
-  expect(touchDispatch.downAccepted).toBe(true);
-  expect(touchDispatch.upAccepted).toBe(false);
-  await expect(page.locator('.hover-overlay[data-pinned="true"]')).toHaveCount(1);
+test.describe("touch inspection", () => {
+  test.use({ hasTouch: true });
+
+  test("pins a reading after a native touch tap", async ({ page }) => {
+    await page.goto("/");
+    await expectRendererReady(page);
+    const plot = await page.locator('[data-demo-pane-id="main"] .plot-area').boundingBox();
+    expect(plot).not.toBeNull();
+    await page.touchscreen.tap(plot!.x + plot!.width * 0.5, plot!.y + plot!.height * 0.5);
+    await expect(page.locator('.hover-overlay[data-pinned="true"]')).toHaveCount(1);
+  });
 });
 
 test("supports explicit box zoom and pointer interval selection tools", async ({ page }) => {

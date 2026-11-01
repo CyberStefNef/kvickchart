@@ -1,9 +1,13 @@
 mod frame_pipeline;
+mod heatmap;
+mod scatter;
 mod upload_batch;
 use std::cell::OnceCell;
 mod pan_cache;
+pub(crate) mod pane_axes;
 mod pie;
 mod presented_frame;
+mod reveal;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -22,6 +26,13 @@ use crate::timing::{elapsed_ms, now_ms};
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RendererFrameStats {
+    pub heatmap_cells: usize,
+    pub heatmap_tiles: usize,
+    pub heatmap_texture_bytes: u64,
+    pub heatmap_texture_uploads: usize,
+    pub reveal_cache_bytes: u64,
+    pub reveal_cache_built: bool,
+    pub reveal_progress: Option<f32>,
     pub path: &'static str,
     pub width: u32,
     pub height: u32,
@@ -42,6 +53,8 @@ pub struct RendererFrameStats {
     pub solid_vertices: usize,
     pub line_segments: usize,
     pub marker_instances: usize,
+    pub marker_point_bytes: usize,
+    pub marker_style_bytes: usize,
     pub raw_points: usize,
     pub palette_upload_slots: usize,
     pub raster_cache_hit: bool,
@@ -52,6 +65,13 @@ pub struct RendererFrameStats {
 impl RendererFrameStats {
     fn new(metrics: RenderMetrics) -> Self {
         Self {
+            heatmap_cells: 0,
+            heatmap_tiles: 0,
+            heatmap_texture_bytes: 0,
+            heatmap_texture_uploads: 0,
+            reveal_cache_bytes: 0,
+            reveal_cache_built: false,
+            reveal_progress: None,
             path: "unknown",
             width: metrics.width,
             height: metrics.height,
@@ -72,6 +92,8 @@ impl RendererFrameStats {
             solid_vertices: 0,
             line_segments: 0,
             marker_instances: 0,
+            marker_point_bytes: 0,
+            marker_style_bytes: 0,
             raw_points: 0,
             palette_upload_slots: 0,
             raster_cache_hit: false,
@@ -81,6 +103,11 @@ impl RendererFrameStats {
     }
 
     fn set_scene_counts(&mut self, scene: &PreparedScene) {
+        self.heatmap_cells = scene
+            .heatmaps
+            .iter()
+            .map(|strip| strip.grid.valid_count)
+            .sum();
         self.solid_vertices = scene.solid_vertices.len();
         self.line_segments = scene.line_segments.len()
             + scene.compact_line_segments.len()
@@ -91,15 +118,40 @@ impl RendererFrameStats {
                 .map(|d| d.range.len())
                 .sum::<usize>();
         self.marker_instances = scene.marker_instances.len();
+        self.marker_point_bytes = self.marker_instances
+            * if scatter::eligible(scene) {
+                8
+            } else {
+                std::mem::size_of::<MarkerInstance>()
+            };
+        self.marker_style_bytes = if scatter::eligible(scene) {
+            scene.layer_ranges.len() * 4 * std::mem::size_of::<MarkerInstance>()
+        } else {
+            0
+        };
         self.raw_points = scene.raw_points;
     }
 }
 
 pub struct ChartRenderer {
+    heatmap_pipeline: OnceCell<heatmap::Pipeline>,
+    heatmap_tiles: Vec<heatmap::Tile>,
+    heatmap_sources: Vec<Arc<crate::native_heatmap::HeatmapGrid>>,
+    heatmap_texture_uploads: usize,
+    axis_navigation: Option<crate::geometry::AxisNavigation>,
+    reveal: crate::native_reveal::RevealMotion,
+    reveal_raster: Option<reveal::RevealRaster>,
+    reveal_presentation: Option<RevealPresentation>,
+    reveal_finish_pending: bool,
+    reveal_queued: bool,
+    reveal_enabled: bool,
     pie_msaa: Option<pie::PieMsaa>,
     geometry_epoch: u64,
     presented_frame: Option<presented_frame::PresentedFrame>,
     pan_raster: Option<pan_cache::PanRaster>,
+    pane_axes_gpu: Vec<pane_axes::PaneAxisGpu>,
+    pane_axes_overlays: Option<(wgpu::Buffer, u64)>,
+    pane_axes_frame: Option<pane_axes::PaneAxisFrame>,
     last_pan_uniforms: Option<LineUniforms>,
     pub(crate) pan_raster_build: bool,
     resident_line_pipeline: OnceCell<(wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer)>,
@@ -113,6 +165,8 @@ pub struct ChartRenderer {
     line_pipeline: OnceCell<(wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer)>,
     compact_line_pipeline: OnceCell<(wgpu::RenderPipeline, wgpu::BindGroup)>,
     line_uniform_buffer: wgpu::Buffer,
+    compact_markers: Option<scatter::Buffers>,
+    compact_marker_pipeline: OnceCell<(wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer)>,
     marker_pipeline: OnceCell<(wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer)>,
     #[allow(dead_code)]
     palette_buffer: wgpu::Buffer,
@@ -131,6 +185,17 @@ pub struct ChartRenderer {
     frame_pipeline: frame_pipeline::FramePipeline,
 }
 
+// The displayed grid buffers may come from a preview whose CPU scene metadata
+// has already been restored to its preparation basis. Retain only draw ranges,
+// never another dense scene, to present the actual resident image during motion.
+struct RevealPresentation {
+    metrics: RenderMetrics,
+    clear: wgpu::Color,
+    groups: Vec<crate::geometry::SceneDrawGroup>,
+    counts: [usize; 4],
+    full_frame: Option<presented_frame::PresentedFrame>,
+}
+
 struct GeneratedSceneCache {
     path: &'static str,
     cached_path: &'static str,
@@ -144,6 +209,8 @@ struct GeneratedSceneCache {
 // Upload into unpublished buffers so preview frames keep using the resident
 // scene while bounded chunks are flushed between worker input turns.
 struct NativeSceneUpload {
+    compact_markers: Option<scatter::Upload>,
+    heatmaps: heatmap::Upload,
     submission_done: Arc<AtomicBool>,
     cache: GeneratedSceneCache,
     buffers: Vec<wgpu::Buffer>,
@@ -174,6 +241,81 @@ pub(crate) struct AxisToPixelsPreview {
 }
 
 impl ChartRenderer {
+    pub(crate) fn queue_reveal(
+        &mut self,
+        snapshot: Option<crate::native_reveal::RevealSnapshot>,
+        options: Option<crate::native_reveal::NativeRevealOptions>,
+    ) {
+        self.reveal_enabled = options.is_some();
+        self.reveal_queued = true;
+        self.reveal.queue(snapshot, options);
+    }
+
+    pub(crate) fn finish_reveal(&mut self) {
+        let moving = self.reveal.active() || self.reveal_finish_pending;
+        self.reveal_finish_pending = moving;
+        self.reveal.interrupt();
+        if moving {
+            self.presented_frame = None;
+        }
+    }
+
+    pub(crate) fn cancel_reveal_for_view(&mut self) {
+        let had_reveal =
+            self.reveal.active() || self.reveal_finish_pending || self.reveal_raster.is_some();
+        self.reveal.interrupt();
+        self.reveal_finish_pending = false;
+        self.reveal_raster = None;
+        self.reveal_presentation = None;
+        if had_reveal {
+            self.presented_frame = None;
+        }
+    }
+
+    pub(crate) fn animate_reveal(&mut self) -> Result<(bool, Option<RendererFrameStats>), JsValue> {
+        if !self.reveal.active() && !self.reveal_finish_pending {
+            return Ok((false, None));
+        }
+        // Pending uploads own separate buffers. Keep presenting the previous
+        // image and grid until publication swaps the buffers and dirties it.
+        // Both paths share the bounded two-submission pipeline.
+        if !self.frame_ready() {
+            return Ok((true, None));
+        }
+        let Some(mut presentation) = self.reveal_presentation.take() else {
+            return Ok((true, None));
+        };
+        let ready = presentation.metrics == self.scene_metrics()
+            && self
+                .reveal_raster
+                .as_ref()
+                .is_some_and(|image| !image.dirty);
+        if !ready {
+            self.reveal_presentation = Some(presentation);
+            return Ok((true, None));
+        }
+        let start = now_ms();
+        let mut stats = RendererFrameStats::new(presentation.metrics);
+        stats.path = "native-reveal-cached";
+        [
+            stats.solid_vertices,
+            stats.line_segments,
+            stats.marker_instances,
+            stats.raw_points,
+        ] = presentation.counts;
+        let result = self.draw_reveal_frame(&presentation, &mut stats);
+        if !self.reveal.active() && !self.reveal_finish_pending {
+            self.presented_frame = presentation.full_frame.take();
+        }
+        self.reveal_presentation = Some(presentation);
+        stats.total_ms = elapsed_ms(start);
+        result?;
+        Ok((
+            self.reveal.active() || self.reveal_finish_pending,
+            Some(stats),
+        ))
+    }
+
     /// Encode the next view while the preceding submission runs on the GPU.
     pub(crate) fn frame_ready(&self) -> bool {
         if !self.frame_pipeline.can_encode() {
@@ -185,6 +327,9 @@ impl ChartRenderer {
     // Warm the current scale without touching the displayed surface. This runs
     // after input is quiet, so the first drag need not rasterize all series.
     pub(crate) fn warm_pan_cache(&mut self) -> bool {
+        if self.reveal.active() || self.reveal_finish_pending {
+            return false;
+        }
         // Idle preparation must not occupy the slot reserved for live input.
         if !self.frame_pipeline.is_idle() {
             let _ = self.device.device().poll(wgpu::PollType::Poll);
@@ -302,6 +447,8 @@ impl ChartRenderer {
             }
         }
         self.native_scene_upload = Some(NativeSceneUpload {
+            compact_markers: scatter::eligible(&scene).then(|| scatter::Upload::new(self, &scene)),
+            heatmaps: heatmap::Upload::default(),
             submission_done: self.frame_pipeline.latest_fence(),
             cache: GeneratedSceneCache {
                 path: "native-scene",
@@ -344,7 +491,11 @@ impl ChartRenderer {
                 bytemuck::cast_slice(&scene.solid_vertices),
                 bytemuck::cast_slice(&scene.line_segments),
                 bytemuck::cast_slice(&scene.compact_line_segments),
-                bytemuck::cast_slice(&scene.marker_instances),
+                if upload.compact_markers.is_some() {
+                    &[]
+                } else {
+                    bytemuck::cast_slice(&scene.marker_instances)
+                },
                 bytemuck::cast_slice(&scene.resident_points),
                 bytemuck::cast_slice(&scene.resident_styles),
             ];
@@ -388,8 +539,46 @@ impl ChartRenderer {
                 return Some(1);
             }
         }
+        let mut upload = self.native_scene_upload.take().unwrap();
+        if upload
+            .compact_markers
+            .as_mut()
+            .is_some_and(|points| !points.step(self, &upload.cache.scene))
+        {
+            self.device.queue().submit(std::iter::empty());
+            let done = self.frame_pipeline.submitted();
+            upload.submission_done = done.clone();
+            self.device
+                .queue()
+                .on_submitted_work_done(move || done.store(true, Ordering::Relaxed));
+            self.native_scene_upload = Some(upload);
+            return Some(1);
+        }
+        if !self.upload_heatmap_step(&upload.cache.scene.heatmaps, &mut upload.heatmaps) {
+            self.device.queue().submit(std::iter::empty());
+            let done = self.frame_pipeline.submitted();
+            upload.submission_done = done.clone();
+            self.device
+                .queue()
+                .on_submitted_work_done(move || done.store(true, Ordering::Relaxed));
+            self.native_scene_upload = Some(upload);
+            return Some(1);
+        }
+        self.compact_markers = upload.compact_markers.map(|points| points.buffers);
+        self.heatmap_tiles = upload.heatmaps.tiles;
+        self.heatmap_sources = upload
+            .cache
+            .scene
+            .heatmaps
+            .iter()
+            .map(|strip| strip.grid.clone())
+            .collect();
+        self.pane_axes_gpu.clear();
+        self.pane_axes_frame = None;
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-        let upload = self.native_scene_upload.take().unwrap();
+        if let Some(raster) = self.reveal_raster.as_mut() {
+            raster.dirty = true;
+        }
         let mut buffers = upload.buffers.into_iter();
         self.solid_vertex_buffer = buffers.next().unwrap();
         self.line_segment_buffer = buffers.next().unwrap();
@@ -449,9 +638,23 @@ impl ChartRenderer {
         let resident_point_buffer = device.create_vertex_buffer("KvickChart Resident Points", 4);
         let resident_style_buffer = device.create_vertex_buffer("KvickChart Resident Styles", 4);
         Ok(Self {
+            heatmap_pipeline: OnceCell::new(),
+            heatmap_tiles: Vec::new(),
+            heatmap_sources: Vec::new(),
+            heatmap_texture_uploads: 0,
+            axis_navigation: None,
+            reveal: Default::default(),
+            reveal_raster: None,
+            reveal_presentation: None,
+            reveal_finish_pending: false,
+            reveal_queued: false,
+            reveal_enabled: false,
             geometry_epoch: 0,
             presented_frame: None,
             pan_raster: None,
+            pane_axes_gpu: Vec::new(),
+            pane_axes_overlays: None,
+            pane_axes_frame: None,
             last_pan_uniforms: None,
             pan_raster_build: true,
             resident_line_pipeline: OnceCell::new(),
@@ -466,6 +669,8 @@ impl ChartRenderer {
             line_pipeline: OnceCell::new(),
             compact_line_pipeline: OnceCell::new(),
             line_uniform_buffer,
+            compact_markers: None,
+            compact_marker_pipeline: OnceCell::new(),
             marker_pipeline: OnceCell::new(),
             palette_buffer,
             line_quad_buffer,
@@ -482,6 +687,60 @@ impl ChartRenderer {
             native_scene_upload: None,
             frame_pipeline: frame_pipeline::FramePipeline::default(),
         })
+    }
+
+    pub(crate) fn set_axis_navigation(
+        &mut self,
+        navigation: Option<crate::geometry::AxisNavigation>,
+    ) -> bool {
+        if self.axis_navigation != navigation {
+            self.axis_navigation = navigation;
+            self.presented_frame = None;
+            if let Some(presentation) = self.reveal_presentation.as_mut() {
+                presentation.full_frame = None;
+            }
+        }
+        self.generated_scene_cache.is_some()
+    }
+
+    fn upload_axis_colors(&self, scene: &PreparedScene) {
+        for axis in &scene.axis_ranges {
+            let color = axis.navigation_color(self.axis_navigation.as_ref());
+            let mut vertices = scene.solid_vertices[axis.vertices.clone()].to_vec();
+            for vertex in &mut vertices {
+                vertex.color = color;
+            }
+            if !vertices.is_empty() {
+                self.device.write_buffer(
+                    &self.solid_vertex_buffer,
+                    (axis.vertices.start * std::mem::size_of::<SolidVertex>()) as u64,
+                    bytemuck::cast_slice(&vertices),
+                );
+            }
+        }
+    }
+
+    fn axis_draw_ranges(
+        &self,
+        scene: &PreparedScene,
+        range: std::ops::Range<usize>,
+    ) -> [std::ops::Range<usize>; 3] {
+        let active = self.axis_navigation.as_ref().and_then(|state| {
+            scene.axis_ranges.iter().find(|axis| {
+                axis.pane_id == state.pane_id
+                    && axis.axis_id == state.axis_id
+                    && axis.vertices.start >= range.start
+                    && axis.vertices.end <= range.end
+            })
+        });
+        match active {
+            Some(axis) => [
+                range.start..axis.vertices.start,
+                axis.vertices.end..range.end,
+                axis.vertices.clone(),
+            ],
+            None => [range, 0..0, 0..0],
+        }
     }
 
     pub(crate) fn render_generated_scene(
@@ -672,6 +931,7 @@ impl ChartRenderer {
 
         let base_solids = cache.scene.solid_vertices.clone();
         let base_groups = cache.scene.draw_groups.clone();
+        let base_axes = cache.scene.axis_ranges.clone();
         refresh_overlays(metrics, &mut cache.scene);
         self.ensure_solid_capacity(cache.scene.solid_vertices.len().max(base_solids.len()));
         if !cache.scene.solid_vertices.is_empty() {
@@ -713,6 +973,7 @@ impl ChartRenderer {
         // different geometry buffers. Restore only if a committed frame needs it.
         cache.scene.solid_vertices = base_solids;
         cache.scene.draw_groups = base_groups;
+        cache.scene.axis_ranges = base_axes;
         cache.overlays_current = false;
         self.generated_scene_cache = Some(cache);
         stats.total_ms = elapsed_ms(total_start);
@@ -726,6 +987,11 @@ impl ChartRenderer {
         height: u32,
         device_pixel_ratio: f32,
     ) -> Result<(), JsValue> {
+        self.reveal.reset();
+        self.reveal_raster = None;
+        self.reveal_presentation = None;
+        self.reveal_finish_pending = false;
+        self.reveal_queued = false;
         self.gpu.resize_with_device_pixel_ratio(
             self.device.device(),
             width,
@@ -748,6 +1014,10 @@ impl ChartRenderer {
         fill_color: crate::coordinates::Color,
     ) {
         self.presented_frame = None;
+        self.pane_axes_frame = None;
+        if let Some(raster) = self.reveal_raster.as_mut() {
+            raster.dirty = true;
+        }
         if let Some(raster) = self.pan_raster.as_mut() {
             raster.invalidate(false);
         }
@@ -808,8 +1078,13 @@ impl ChartRenderer {
             }
         }
         if marker_changed {
-            for marker in &mut cache.scene.marker_instances[ranges.marker.clone()] {
-                marker.color = fill_color;
+            if let Some(compact) = self.compact_markers.as_mut() {
+                compact.set_color(device, series_index, fill_color);
+                cache.scene.marker_instances[ranges.marker.start].color = fill_color;
+            } else {
+                for marker in &mut cache.scene.marker_instances[ranges.marker.clone()] {
+                    marker.color = fill_color;
+                }
             }
         }
         if let Some(styles) = cache
@@ -852,7 +1127,7 @@ impl ChartRenderer {
                 ranges.compact_line,
             );
         }
-        if marker_changed {
+        if marker_changed && self.compact_markers.is_none() {
             write_buffer_range(
                 device,
                 marker_buffer,
@@ -872,7 +1147,7 @@ impl ChartRenderer {
             && (!scene.line_segments.is_empty()
                 || !scene.compact_line_segments.is_empty()
                 || !scene.resident_points.is_empty());
-        if !scene.solid_vertices.is_empty() {
+        if !scene.solid_vertices.is_empty() || scene.resident_full_coverage {
             self.solid_pipeline
                 .get_or_init(|| create_solid_pipeline(device, format, palette, 1));
         }
@@ -901,9 +1176,12 @@ impl ChartRenderer {
         if warm_line_family || !scene.compact_line_segments.is_empty() {
             self.ensure_compact_pipeline();
         }
-        if !scene.marker_instances.is_empty() {
+        if scatter::eligible(scene) {
+            self.compact_marker_pipeline
+                .get_or_init(|| create_marker_pipeline(device, format, palette, true));
+        } else if !scene.marker_instances.is_empty() {
             self.marker_pipeline
-                .get_or_init(|| create_marker_pipeline(device, format, palette));
+                .get_or_init(|| create_marker_pipeline(device, format, palette, false));
         }
     }
 
@@ -928,7 +1206,7 @@ impl ChartRenderer {
                 0,
                 bytemuck::bytes_of(&SolidUniforms {
                     translate: [0.0, 0.0],
-                    _padding: [0.0, 0.0],
+                    scale: [1.0, 1.0],
                 }),
             );
         }
@@ -937,14 +1215,25 @@ impl ChartRenderer {
             0,
             bytemuck::bytes_of(&scene.line_uniforms),
         );
-        if let Some((_, _, uniforms)) = self.marker_pipeline.get() {
+        for pipeline in [
+            self.marker_pipeline.get(),
+            self.compact_marker_pipeline.get(),
+        ]
+        .into_iter()
+        .flatten()
+        {
             self.device
-                .write_buffer(uniforms, 0, bytemuck::bytes_of(&scene.marker_uniforms));
+                .write_buffer(&pipeline.2, 0, bytemuck::bytes_of(&scene.marker_uniforms));
         }
     }
 
     fn upload_scene(&mut self, scene: &PreparedScene) {
+        self.pane_axes_gpu.clear();
+        self.pane_axes_frame = None;
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+        if let Some(raster) = self.reveal_raster.as_mut() {
+            raster.dirty = true;
+        }
         if let Some(raster) = self.pan_raster.as_mut() {
             raster.invalidate(true);
         }
@@ -952,7 +1241,18 @@ impl ChartRenderer {
         self.ensure_solid_capacity(scene.solid_vertices.len());
         self.ensure_line_capacity(scene.line_segments.len());
         self.ensure_reduced_capacity(scene.compact_line_segments.len());
-        self.ensure_marker_capacity(scene.marker_instances.len());
+        self.compact_markers = if scatter::eligible(scene) {
+            let mut upload = scatter::Upload::new(self, scene);
+            while !upload.step(self, scene) {}
+            Some(upload.buffers)
+        } else {
+            None
+        };
+        self.ensure_marker_capacity(if self.compact_markers.is_some() {
+            0
+        } else {
+            scene.marker_instances.len()
+        });
         let point_bytes = (scene.resident_points.len() * 8).max(4) as u64;
         if point_bytes > self.resident_point_capacity {
             self.resident_point_capacity = point_bytes;
@@ -993,7 +1293,11 @@ impl ChartRenderer {
             ),
             (
                 &self.marker_instance_buffer,
-                bytemuck::cast_slice(&scene.marker_instances),
+                if self.compact_markers.is_some() {
+                    &[]
+                } else {
+                    bytemuck::cast_slice(&scene.marker_instances)
+                },
             ),
         ] {
             if !bytes.is_empty() {
@@ -1008,10 +1312,36 @@ impl ChartRenderer {
         stats: &mut RendererFrameStats,
         reduced_segments: Option<usize>,
     ) -> Result<(), JsValue> {
+        // Keep the preceding image animated during CPU preparation. Publish the
+        // next data image only with the corresponding prepared native scene.
+        if self.reveal_queued {
+            self.reveal_queued = false;
+            if !self.reveal_enabled {
+                self.reveal_raster = None;
+                self.reveal_presentation = None;
+            } else if let Some(raster) = self.reveal_raster.as_mut() {
+                raster.dirty = true;
+            }
+        }
+        self.reveal.begin(now_ms());
+        self.render_scene_frame(scene, stats, reduced_segments)
+    }
+
+    fn render_scene_frame(
+        &mut self,
+        scene: &PreparedScene,
+        stats: &mut RendererFrameStats,
+        reduced_segments: Option<usize>,
+    ) -> Result<(), JsValue> {
+        stats.heatmap_texture_uploads = self.heatmap_texture_uploads;
+        self.pane_axes_frame = None;
+        let reveal_now = now_ms();
         if self
             .presented_frame
             .as_ref()
             .is_some_and(|frame| frame.matches(scene, self.geometry_epoch))
+            && !self.reveal.active()
+            && !self.reveal_finish_pending
         {
             stats.surface_status = "unchanged";
             crate::timing::mark_frame("kvickchart:frame-unchanged");
@@ -1020,46 +1350,14 @@ impl ChartRenderer {
         if reduced_segments.is_some_and(|count| count > 0) {
             self.ensure_compact_pipeline();
         }
-        let surface_start = now_ms();
-        let frame = match self.gpu.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(frame) => {
-                stats.surface_status = "success";
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                stats.surface_status = "suboptimal";
-                frame
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.gpu
-                    .surface
-                    .configure(self.device.device(), &self.gpu.config);
-                match self.gpu.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(frame) => {
-                        stats.surface_status = "outdated-recovered";
-                        frame
-                    }
-                    wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
-                        stats.surface_status = "outdated-suboptimal";
-                        frame
-                    }
-                    status => return Err(JsValue::from_str(&format!("{status:?}"))),
-                }
-            }
-            wgpu::CurrentSurfaceTexture::Timeout => {
-                stats.surface_status = "timeout";
-                stats.surface_ms = elapsed_ms(surface_start);
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Occluded => {
-                stats.surface_status = "occluded";
-                stats.surface_ms = elapsed_ms(surface_start);
-                return Ok(());
-            }
-            status => return Err(JsValue::from_str(&format!("{status:?}"))),
+        let Some(frame) = self.acquire_frame(stats)? else {
+            return Ok(());
         };
-        stats.surface_ms = elapsed_ms(surface_start);
 
+        self.upload_axis_colors(scene);
+        self.update_heatmap_views(&scene.heatmaps, self.scene_metrics());
+        stats.heatmap_tiles = self.heatmap_tiles.len();
+        stats.heatmap_texture_bytes = self.heatmap_texture_bytes();
         let encode_start = now_ms();
         let view = frame
             .texture
@@ -1070,6 +1368,30 @@ impl ChartRenderer {
                 .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("KvickChart Render Encoder"),
                 });
+
+        let native_reveal = (self.reveal.active() || self.reveal_finish_pending)
+            && !scene.draw_groups.is_empty()
+            && !scene.draw_groups.iter().any(|g| g.multisample);
+        let native_reveal = if native_reveal {
+            if self.reveal_raster.is_none() {
+                self.reveal_raster =
+                    reveal::RevealRaster::new(self.device.device(), &self.gpu.config);
+            }
+            if let Some(mut raster) = self.reveal_raster.take() {
+                stats.reveal_cache_built = raster.prepare(self, scene, &mut encoder);
+                stats.reveal_cache_bytes =
+                    u64::from(raster.size[0]) * u64::from(raster.size[1]) * 4;
+                self.reveal_raster = Some(raster);
+                stats.reveal_progress = self.reveal.progress(reveal_now);
+                true
+            } else {
+                self.reveal.finish();
+                self.reveal_finish_pending = false;
+                false
+            }
+        } else {
+            false
+        };
 
         self.last_pan_uniforms = Some(scene.line_uniforms);
         if self.pan_raster.is_none() && !scene.resident_points.is_empty() {
@@ -1084,7 +1406,7 @@ impl ChartRenderer {
                     .0,
             ));
         }
-        let raster_hit = if let Some(mut raster) = self.pan_raster.take() {
+        let raster_hit = if !native_reveal && let Some(mut raster) = self.pan_raster.take() {
             let hit = raster.prepare(self, scene, &mut encoder, self.pan_raster_build);
             self.pan_raster = Some(raster);
             hit
@@ -1219,13 +1541,16 @@ impl ChartRenderer {
                         &[],
                     );
                     pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
-                    pass.draw(
-                        scene.grid_solid_len as u32..scene.overlay_solid_len as u32,
-                        0..1,
-                    );
+                    for range in
+                        self.axis_draw_ranges(scene, scene.grid_solid_len..scene.overlay_solid_len)
+                    {
+                        if !range.is_empty() {
+                            pass.draw(range.start as u32..range.end as u32, 0..1);
+                        }
+                    }
                 }
             } else {
-                for group in &scene.draw_groups {
+                for (pane_index, group) in scene.draw_groups.iter().enumerate() {
                     pass.set_scissor_rect(
                         group.scissor[0],
                         group.scissor[1],
@@ -1247,67 +1572,25 @@ impl ChartRenderer {
                         );
                     }
 
-                    if !group.multisample && group.data_solid.start < group.data_solid.end {
-                        pass.set_pipeline(&self.solid_pipeline.get().expect("scene pipeline").0);
-                        pass.set_bind_group(
-                            0,
-                            &self.solid_pipeline.get().expect("scene pipeline").1,
-                            &[],
+                    if native_reveal {
+                        let clip = self.reveal.clip(
+                            pane_index,
+                            group.scissor,
+                            self.gpu.device_pixel_ratio(),
+                            reveal_now,
                         );
-                        pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
-                        pass.draw(
-                            group.data_solid.start as u32..group.data_solid.end as u32,
-                            0..1,
-                        );
-                    }
-
-                    if raster_hit {
-                        self.pan_raster.as_ref().unwrap().draw(&mut pass);
-                    } else if group.line_draws.start < group.line_draws.end {
-                        for line_draw in &scene.line_draws[group.line_draws.clone()] {
-                            self.draw_line_range(&mut pass, line_draw, scene, group.scissor);
+                        if clip[2] > 0 && clip[3] > 0 {
+                            pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
+                            self.reveal_raster.as_ref().unwrap().draw(&mut pass);
                         }
-                    } else if group.line.start < group.line.end {
-                        pass.set_pipeline(&self.line_pipeline.get().expect("scene pipeline").0);
-                        pass.set_bind_group(
-                            0,
-                            &self.line_pipeline.get().expect("scene pipeline").1,
-                            &[],
+                        pass.set_scissor_rect(
+                            group.scissor[0],
+                            group.scissor[1],
+                            group.scissor[2],
+                            group.scissor[3],
                         );
-                        pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
-                        pass.set_vertex_buffer(1, self.line_segment_buffer.slice(..));
-                        pass.draw(0..6, group.line.start as u32..group.line.end as u32);
-                    }
-
-                    if group.line_draws.is_empty()
-                        && group.compact_line.start < group.compact_line.end
-                    {
-                        pass.set_pipeline(
-                            &self.compact_line_pipeline.get().expect("scene pipeline").0,
-                        );
-                        pass.set_bind_group(
-                            0,
-                            &self.compact_line_pipeline.get().expect("scene pipeline").1,
-                            &[],
-                        );
-                        pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
-                        pass.set_vertex_buffer(1, self.reduced_segment_buffer.slice(..));
-                        pass.draw(
-                            0..6,
-                            group.compact_line.start as u32..group.compact_line.end as u32,
-                        );
-                    }
-
-                    if group.marker.start < group.marker.end {
-                        pass.set_pipeline(&self.marker_pipeline.get().expect("scene pipeline").0);
-                        pass.set_bind_group(
-                            0,
-                            &self.marker_pipeline.get().expect("scene pipeline").1,
-                            &[],
-                        );
-                        pass.set_vertex_buffer(0, self.marker_quad_buffer.slice(..));
-                        pass.set_vertex_buffer(1, self.marker_instance_buffer.slice(..));
-                        pass.draw(0..6, group.marker.start as u32..group.marker.end as u32);
+                    } else {
+                        self.draw_group_data(&mut pass, group, scene, raster_hit);
                     }
 
                     if group.overlay_solid.start < group.overlay_solid.end {
@@ -1318,10 +1601,11 @@ impl ChartRenderer {
                             &[],
                         );
                         pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
-                        pass.draw(
-                            group.overlay_solid.start as u32..group.overlay_solid.end as u32,
-                            0..1,
-                        );
+                        for range in self.axis_draw_ranges(scene, group.overlay_solid.clone()) {
+                            if !range.is_empty() {
+                                pass.draw(range.start as u32..range.end as u32, 0..1);
+                            }
+                        }
                     }
                 }
             }
@@ -1344,9 +1628,283 @@ impl ChartRenderer {
         });
         stats.submit_present_ms = elapsed_ms(submit_start);
         stats.presented = true;
-        self.presented_frame = presented_frame::PresentedFrame::capture(scene, self.geometry_epoch);
+        self.reveal.presented(reveal_now);
+        self.reveal_finish_pending = false;
+        let full_frame = presented_frame::PresentedFrame::capture(scene, self.geometry_epoch);
+        if native_reveal && self.reveal.active() {
+            self.reveal_presentation = Some(RevealPresentation {
+                metrics: self.scene_metrics(),
+                clear: scene.clear_color,
+                groups: scene.draw_groups.clone(),
+                counts: [
+                    stats.solid_vertices,
+                    stats.line_segments,
+                    stats.marker_instances,
+                    stats.raw_points,
+                ],
+                full_frame,
+            });
+            self.presented_frame = None;
+        } else {
+            self.presented_frame = full_frame;
+            self.reveal_presentation = None;
+        }
 
         Ok(())
+    }
+
+    fn acquire_frame(
+        &mut self,
+        stats: &mut RendererFrameStats,
+    ) -> Result<Option<wgpu::SurfaceTexture>, JsValue> {
+        let surface_start = now_ms();
+        let frame = match self.gpu.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(frame) => {
+                stats.surface_status = "success";
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                stats.surface_status = "suboptimal";
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Outdated => {
+                self.gpu
+                    .surface
+                    .configure(self.device.device(), &self.gpu.config);
+                match self.gpu.surface.get_current_texture() {
+                    wgpu::CurrentSurfaceTexture::Success(frame) => {
+                        stats.surface_status = "outdated-recovered";
+                        frame
+                    }
+                    wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                        stats.surface_status = "outdated-suboptimal";
+                        frame
+                    }
+                    status => return Err(JsValue::from_str(&format!("{status:?}"))),
+                }
+            }
+            wgpu::CurrentSurfaceTexture::Timeout => {
+                stats.surface_status = "timeout";
+                stats.surface_ms = elapsed_ms(surface_start);
+                return Ok(None);
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                stats.surface_status = "occluded";
+                stats.surface_ms = elapsed_ms(surface_start);
+                return Ok(None);
+            }
+            status => return Err(JsValue::from_str(&format!("{status:?}"))),
+        };
+        stats.surface_ms = elapsed_ms(surface_start);
+
+        Ok(Some(frame))
+    }
+
+    fn draw_reveal_frame(
+        &mut self,
+        presentation: &RevealPresentation,
+        stats: &mut RendererFrameStats,
+    ) -> Result<(), JsValue> {
+        let Some(frame) = self.acquire_frame(stats)? else {
+            return Ok(());
+        };
+        let now = now_ms();
+        let encode_start = now_ms();
+        let view = frame.texture.create_view(&Default::default());
+        let mut encoder =
+            self.device
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                    label: Some("Native cached reveal frame"),
+                });
+        let raster = self.reveal_raster.as_ref().unwrap();
+        stats.reveal_progress = self.reveal.progress(now);
+        stats.reveal_cache_bytes = u64::from(raster.size[0]) * u64::from(raster.size[1]) * 4;
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("Native grid and clipped data image"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    depth_slice: None,
+                    resolve_target: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(presentation.clear),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                depth_stencil_attachment: None,
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            for (pane, group) in presentation.groups.iter().enumerate() {
+                let [x, y, width, height] = group.scissor;
+                pass.set_scissor_rect(x, y, width, height);
+                if !group.grid_solid.is_empty() {
+                    pass.set_pipeline(&self.solid_pipeline.get().unwrap().0);
+                    pass.set_bind_group(0, &self.solid_pipeline.get().unwrap().1, &[]);
+                    pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
+                    pass.draw(
+                        group.grid_solid.start as u32..group.grid_solid.end as u32,
+                        0..1,
+                    );
+                }
+                let clip = self.reveal.clip(
+                    pane,
+                    group.scissor,
+                    presentation.metrics.device_pixel_ratio,
+                    now,
+                );
+                if clip[2] > 0 && clip[3] > 0 {
+                    pass.set_scissor_rect(clip[0], clip[1], clip[2], clip[3]);
+                    raster.draw(&mut pass);
+                }
+                pass.set_scissor_rect(x, y, width, height);
+                if !group.overlay_solid.is_empty() {
+                    pass.set_pipeline(&self.solid_pipeline.get().unwrap().0);
+                    pass.set_bind_group(0, &self.solid_pipeline.get().unwrap().1, &[]);
+                    pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
+                    pass.draw(
+                        group.overlay_solid.start as u32..group.overlay_solid.end as u32,
+                        0..1,
+                    );
+                }
+            }
+            pass.set_scissor_rect(0, 0, self.gpu.config.width, self.gpu.config.height);
+        }
+        stats.encode_ms = elapsed_ms(encode_start);
+        let submit_start = now_ms();
+        self.device
+            .queue()
+            .submit(std::iter::once(encoder.finish()));
+        frame.present();
+        let done = self.frame_pipeline.submitted();
+        self.device.queue().on_submitted_work_done(move || {
+            done.store(true, Ordering::Relaxed);
+        });
+        stats.submit_present_ms = elapsed_ms(submit_start);
+        stats.presented = true;
+        self.reveal.presented(now);
+        self.reveal_finish_pending = false;
+        Ok(())
+    }
+
+    fn draw_group_data<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        group: &crate::geometry::SceneDrawGroup,
+        scene: &PreparedScene,
+        raster_hit: bool,
+    ) {
+        self.draw_group_data_with_transform(pass, group, scene, raster_hit, None);
+    }
+
+    fn draw_group_data_with_transform<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        group: &crate::geometry::SceneDrawGroup,
+        scene: &PreparedScene,
+        raster_hit: bool,
+        transform: Option<&'a pane_axes::PaneAxisGpu>,
+    ) {
+        self.draw_heatmaps(pass, group, scene);
+        if !group.multisample && group.data_solid.start < group.data_solid.end {
+            pass.set_pipeline(&self.solid_pipeline.get().expect("scene pipeline").0);
+            pass.set_bind_group(
+                0,
+                transform.map_or(&self.solid_pipeline.get().expect("scene pipeline").1, |t| {
+                    &t.solid
+                }),
+                &[],
+            );
+            pass.set_vertex_buffer(0, self.solid_vertex_buffer.slice(..));
+            pass.draw(
+                group.data_solid.start as u32..group.data_solid.end as u32,
+                0..1,
+            );
+        }
+
+        if raster_hit {
+            self.pan_raster.as_ref().unwrap().draw(pass);
+        } else if group.line_draws.start < group.line_draws.end {
+            for line_draw in &scene.line_draws[group.line_draws.clone()] {
+                self.draw_line_range_with_transform(
+                    pass,
+                    line_draw,
+                    scene,
+                    group.scissor,
+                    transform,
+                );
+            }
+        } else if group.line.start < group.line.end {
+            pass.set_pipeline(&self.line_pipeline.get().expect("scene pipeline").0);
+            pass.set_bind_group(
+                0,
+                transform
+                    .and_then(|t| t.line.as_ref())
+                    .unwrap_or(&self.line_pipeline.get().expect("scene pipeline").1),
+                &[],
+            );
+            pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
+            pass.set_vertex_buffer(1, self.line_segment_buffer.slice(..));
+            pass.draw(0..6, group.line.start as u32..group.line.end as u32);
+        }
+
+        if group.line_draws.is_empty() && group.compact_line.start < group.compact_line.end {
+            pass.set_pipeline(&self.compact_line_pipeline.get().expect("scene pipeline").0);
+            pass.set_bind_group(
+                0,
+                transform
+                    .and_then(|t| t.compact.as_ref())
+                    .unwrap_or(&self.compact_line_pipeline.get().expect("scene pipeline").1),
+                &[],
+            );
+            pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
+            pass.set_vertex_buffer(1, self.reduced_segment_buffer.slice(..));
+            pass.draw(
+                0..6,
+                group.compact_line.start as u32..group.compact_line.end as u32,
+            );
+        }
+
+        if group.marker.start < group.marker.end
+            && !self.draw_compact_markers(pass, group, scene, transform)
+        {
+            pass.set_pipeline(&self.marker_pipeline.get().expect("scene pipeline").0);
+            pass.set_bind_group(
+                0,
+                transform
+                    .and_then(|t| t.marker.as_ref())
+                    .unwrap_or(&self.marker_pipeline.get().expect("scene pipeline").1),
+                &[],
+            );
+            pass.set_vertex_buffer(0, self.marker_quad_buffer.slice(..));
+            pass.set_vertex_buffer(1, self.marker_instance_buffer.slice(..));
+            if let Some(transform) = transform.filter(|_| scene.resident_full_coverage) {
+                // Search monotonic layers without touching resident buffers.
+                // Unsorted scatter keeps source paint order and GPU clipping.
+                for layer in &scene.layer_ranges {
+                    let range = layer.marker.start.max(group.marker.start)
+                        ..layer.marker.end.min(group.marker.end);
+                    if range.start >= range.end {
+                        continue;
+                    }
+                    let range = if layer.marker_monotonic {
+                        marker_visible_range(
+                            &scene.marker_instances,
+                            range,
+                            &transform.marker_uniforms,
+                            group.scissor,
+                        )
+                    } else {
+                        range
+                    };
+                    pass.draw(0..6, range.start as u32..range.end as u32);
+                }
+            } else {
+                pass.draw(0..6, group.marker.start as u32..group.marker.end as u32);
+            }
+        }
     }
 
     fn draw_line_range<'a>(
@@ -1356,17 +1914,29 @@ impl ChartRenderer {
         scene: &PreparedScene,
         scissor: [u32; 4],
     ) {
+        self.draw_line_range_with_transform(pass, line_draw, scene, scissor, None);
+    }
+
+    fn draw_line_range_with_transform<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        line_draw: &crate::geometry::LineSceneRange,
+        scene: &PreparedScene,
+        scissor: [u32; 4],
+        transform: Option<&'a pane_axes::PaneAxisGpu>,
+    ) {
+        let uniforms = transform.map_or(&scene.line_uniforms, |t| &t.line_uniforms);
         match line_draw.kind {
             crate::geometry::LineSceneKind::Resident(style) => {
                 let level = scene.resident_lods.get(style).and_then(|levels| {
                     levels
                         .iter()
-                        .find(|level| scene.line_uniforms.scale[0].abs() <= level.max_x_scale)
+                        .find(|level| uniforms.scale[0].abs() <= level.max_x_scale)
                 });
                 let range = resident_visible_range(
                     &scene.resident_points,
                     level.map_or_else(|| line_draw.range.clone(), |level| level.range.clone()),
-                    &scene.line_uniforms,
+                    uniforms,
                     scissor,
                     scene.resident_styles.get(style * 6).map_or(4.0, |style| {
                         (style.width * 0.5 * style.join[1].max(1.0) + style.antialias + 1.0)
@@ -1379,7 +1949,9 @@ impl ChartRenderer {
                 pass.set_pipeline(&self.resident_line_pipeline.get().expect("scene pipeline").0);
                 pass.set_bind_group(
                     0,
-                    &self.resident_line_pipeline.get().expect("scene pipeline").1,
+                    transform
+                        .and_then(|t| t.resident.as_ref())
+                        .unwrap_or(&self.resident_line_pipeline.get().expect("scene pipeline").1),
                     &[],
                 );
                 pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
@@ -1400,7 +1972,13 @@ impl ChartRenderer {
             }
             crate::geometry::LineSceneKind::Expanded => {
                 pass.set_pipeline(&self.line_pipeline.get().expect("scene pipeline").0);
-                pass.set_bind_group(0, &self.line_pipeline.get().expect("scene pipeline").1, &[]);
+                pass.set_bind_group(
+                    0,
+                    transform
+                        .and_then(|t| t.line.as_ref())
+                        .unwrap_or(&self.line_pipeline.get().expect("scene pipeline").1),
+                    &[],
+                );
                 pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
                 pass.set_vertex_buffer(1, self.line_segment_buffer.slice(..));
                 pass.draw(
@@ -1412,7 +1990,9 @@ impl ChartRenderer {
                 pass.set_pipeline(&self.compact_line_pipeline.get().expect("scene pipeline").0);
                 pass.set_bind_group(
                     0,
-                    &self.compact_line_pipeline.get().expect("scene pipeline").1,
+                    transform
+                        .and_then(|t| t.compact.as_ref())
+                        .unwrap_or(&self.compact_line_pipeline.get().expect("scene pipeline").1),
                     &[],
                 );
                 pass.set_vertex_buffer(0, self.line_quad_buffer.slice(..));
@@ -1530,8 +2110,16 @@ fn create_solid_pipeline(
         label: Some("KvickChart Solid Uniforms"),
         size: std::mem::size_of::<SolidUniforms>() as u64,
         usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-        mapped_at_creation: false,
+        mapped_at_creation: true,
     });
+    solid_uniform_buffer
+        .slice(..)
+        .get_mapped_range_mut()
+        .copy_from_slice(bytemuck::bytes_of(&SolidUniforms {
+            translate: [0.0; 2],
+            scale: [1.0; 2],
+        }));
+    solid_uniform_buffer.unmap();
 
     let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
         label: Some("KvickChart Solid Bind Group Layout"),
@@ -1604,6 +2192,36 @@ fn create_solid_pipeline(
     });
 
     (pipeline, bind_group, solid_uniform_buffer)
+}
+
+/// Cull offscreen marker centers, retaining their full pixel radius at edges.
+fn marker_visible_range(
+    markers: &[MarkerInstance],
+    range: std::ops::Range<usize>,
+    uniforms: &MarkerUniforms,
+    scissor: [u32; 4],
+) -> std::ops::Range<usize> {
+    if range.is_empty() || uniforms.scale[0] == 0.0 {
+        return range.start..range.start;
+    }
+    let source = &markers[range.clone()];
+    // Include the shader's antialias extent and final half-pixel center snap.
+    let padding = source[0].radius + 1.5;
+    let source_x = |pixel| {
+        ((pixel * 2.0 / uniforms.viewport[0] - 1.0) - uniforms.translate[0]) / uniforms.scale[0]
+    };
+    let a = source_x(scissor[0] as f32 - padding);
+    let b = source_x((scissor[0] + scissor[2]) as f32 + padding);
+    let direction = if source[0].center[0] <= source[source.len() - 1].center[0] {
+        1.0
+    } else {
+        -1.0
+    };
+    let lo = (a * direction).min(b * direction);
+    let hi = (a * direction).max(b * direction);
+    let start = source.partition_point(|marker| marker.center[0] * direction < lo);
+    let end = source.partition_point(|marker| marker.center[0] * direction <= hi);
+    range.start + start..range.start + end
 }
 
 /// Cull complete offscreen runs without touching GPU storage. Keep a neighbor
@@ -1929,6 +2547,7 @@ fn create_marker_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     palette_buffer: &wgpu::Buffer,
+    compact: bool,
 ) -> (wgpu::RenderPipeline, wgpu::BindGroup, wgpu::Buffer) {
     let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some("KvickChart Marker Shader"),
@@ -1982,17 +2601,26 @@ fn create_marker_pipeline(
         immediate_size: 0,
     });
 
+    let vertex_buffers = if compact {
+        [scatter::style_layout(), scatter::point_layout()]
+    } else {
+        [QuadVertex::layout(), MarkerInstance::layout()]
+    };
     let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
         label: Some("KvickChart Marker Pipeline"),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
             entry_point: Some("vs_main"),
-            buffers: &[QuadVertex::layout(), MarkerInstance::layout()],
+            buffers: &vertex_buffers,
             compilation_options: Default::default(),
         },
         primitive: wgpu::PrimitiveState {
-            topology: wgpu::PrimitiveTopology::TriangleList,
+            topology: if compact {
+                wgpu::PrimitiveTopology::TriangleStrip
+            } else {
+                wgpu::PrimitiveTopology::TriangleList
+            },
             ..Default::default()
         },
         depth_stencil: None,
@@ -2072,6 +2700,45 @@ fn grow_capacity(required: wgpu::BufferAddress) -> wgpu::BufferAddress {
 mod tests {
     use super::*;
     #[test]
+    fn marker_culling_matches_affine_projection_and_keeps_edge_radii() {
+        for direction in [-1.0, 1.0] {
+            let markers: Vec<_> = (0..101)
+                .map(|i| MarkerInstance {
+                    center: [direction * (i as f32 / 25.0 - 2.0), 0.0],
+                    radius: 4.0,
+                    shape: 0.0,
+                    color: [1.0; 4],
+                    stroke_color: [0.0; 4],
+                    stroke_width: 0.0,
+                    rectangle_half_size: [0.0; 2],
+                })
+                .collect();
+            for scale in [0.25, 1.0, 4.0] {
+                for translate in [-0.7, 0.0, 0.6] {
+                    let uniforms = MarkerUniforms {
+                        viewport: [800.0, 400.0],
+                        translate: [translate, 0.0],
+                        scale: [scale, 2.0],
+                        _padding: [0.0; 2],
+                    };
+                    let scissor = [80, 40, 500, 260];
+                    let range =
+                        marker_visible_range(&markers, 0..markers.len(), &uniforms, scissor);
+                    let actual: Vec<_> = range.collect();
+                    let expected: Vec<_> = markers
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, m)| {
+                            let x = (m.center[0] * scale + translate + 1.0) * 400.0;
+                            (x + m.radius + 1.5 >= 80.0 && x - m.radius - 1.5 <= 580.0).then_some(i)
+                        })
+                        .collect();
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+    }
+    #[test]
     fn resident_culling_keeps_crossing_segments_and_uses_preview_transform() {
         let mut points = vec![[0.0, 0.0]];
         points.extend((0..=100).map(|x| [x as f32, 0.0]));
@@ -2109,10 +2776,12 @@ mod tests {
 
     fn scene_with_plot_area(plot_area: [u32; 4]) -> PreparedScene {
         PreparedScene {
+            heatmaps: Vec::new(),
             palette: PaletteUniforms {
                 colors: [[0.0; 4]; crate::geometry::PALETTE_CAPACITY],
             },
             solid_vertices: Vec::new(),
+            axis_ranges: Vec::new(),
             grid_solid_len: 0,
             overlay_solid_len: 0,
             layer_ranges: Vec::new(),
@@ -2135,6 +2804,8 @@ mod tests {
             marker_uniforms: MarkerUniforms {
                 viewport: [800.0, 600.0],
                 translate: [0.0, 0.0],
+                scale: [1.0, 1.0],
+                _padding: [0.0; 2],
             },
             clear_color: wgpu::Color {
                 r: 0.0,
@@ -2151,6 +2822,7 @@ mod tests {
         use crate::geometry::{LineSceneKind, LineSceneRange, ResidentLineStyle, SceneDrawGroup};
         let mut scene = scene_with_plot_area([0, 0, 800, 600]);
         scene.draw_groups.push(SceneDrawGroup {
+            dynamic_data: false,
             multisample: false,
             pane_id: "main".into(),
             scissor: scene.plot_area,

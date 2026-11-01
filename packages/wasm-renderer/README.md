@@ -4,6 +4,15 @@ The worker bridge and WASM assets used by `@kvickchart/react`. React application
 normally use that package. Install this package directly when building a renderer
 integration or loading a native binary dataset.
 
+Regular heatmap lanes use a native texture renderer. Supply a `rangeField` on X,
+a constant `rangeField({ start: row, step: 0, length })` on Y, and the original
+value column. Nonoverlapping cells on linear/time/category axes retain one texel
+per source position; missing and nonfinite values remain transparent. Matching
+palettes share texture atlases. Pan and zoom change lane coordinates without
+rebuilding cell geometry or uploading the source again. Picking and keyboard
+inspection read the original f64 values and source indices. Arbitrary positions,
+overlapping cells and nonlinear scales keep the indexed rectangle path.
+
 ```bash
 npm install @kvickchart/core@alpha @kvickchart/wasm-renderer@alpha
 ```
@@ -21,9 +30,18 @@ export async function loadData(url: string, signal: AbortSignal) {
 }
 ```
 
-The endpoint must return the `KVICK001` binary protocol. The worker fetches and
+The endpoint must return the `KVICK001` or `KVICK002` binary protocol. The worker fetches and
 Rust decodes the values; returned columns are native handles. Aborting a pending
 load cancels it. Aborting after completion does not dispose the dataset.
+
+Pass `onUpdate(source)` with `signal` to render during transfer. The first snapshot
+contains the header and zero-length columns. Later snapshots expose a common
+received prefix, with `complete: false`, using the same worker and renderer.
+Skip zero-length range fields when building the initial chart definition. The
+promise resolves only after the final lengths and observed count are validated.
+Snapshots share immutable native chunks and carry metadata only across the worker
+boundary. There is no batch timer; updates publish as correlated prefixes arrive.
+The caller owns one worker lifetime, shared by all snapshots.
 
 The [stream guide](https://cyberstefnef.github.io/kvickchart/docs/data/wasm-streams) includes
 the response format and a React example with cancellation and cleanup.
@@ -40,3 +58,5 @@ and WebGL2. Bundlers must preserve module-worker and WASM asset URLs. The packag
 ships those assets; applications do not need to compile Rust.
 
 Alpha APIs may change between releases.
+
+Stream workers start the HTTP request while their generated WASM module loads. If initialization or fetch fails, the worker cancels its response. A progressive source publishes matching column prefixes as soon as they arrive; interleaving correlated column frames lets the chart draw each prefix without waiting for other columns to finish.

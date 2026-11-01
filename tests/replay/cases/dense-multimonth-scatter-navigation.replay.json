@@ -1,0 +1,999 @@
+{
+  "schema": "kvickchart-replay/2",
+  "id": "dense-multimonth-scatter-navigation",
+  "title": "Eight unsorted scatter series retain all source points across seven months",
+  "runs": [
+    "performance"
+  ],
+  "provenance": {
+    "kind": "authored",
+    "inferred": [],
+    "workload": "Eight original paired series with 301021 minute slots each and periodic gaps, matching the scale of the supplied April\u2013October scatter route."
+  },
+  "viewport": {
+    "width": 1440,
+    "height": 900,
+    "deviceScaleFactor": 1
+  },
+  "fixture": {
+    "kind": "dense",
+    "mark": "scatter",
+    "series": 8,
+    "samples": 301021,
+    "width": 1400,
+    "height": 840,
+    "nullable": true
+  },
+  "phases": [
+    {
+      "name": "zoom-in-xy",
+      "events": [
+        {
+          "type": "wheel",
+          "at": 0,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 16,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 32,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 48,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 64,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 80,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 96,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 112,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 128,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 144,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 160,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 176,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 192,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 208,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 224,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 240,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 256,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 272,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 288,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 304,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 320,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 336,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 352,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 368,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 384,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 400,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 416,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 432,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 448,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 464,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 480,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 496,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": -20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minColoredPixels": 500,
+        "domainsChanged": [
+          "time",
+          "value"
+        ],
+        "minLiveRenders": 1
+      }
+    },
+    {
+      "name": "held-pan-xy",
+      "events": [
+        {
+          "type": "down",
+          "at": 0,
+          "x": 0.5,
+          "y": 0.5,
+          "button": 0,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 16,
+          "x": 0.5,
+          "y": 0.5,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 32,
+          "x": 0.505,
+          "y": 0.503,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 48,
+          "x": 0.51,
+          "y": 0.506,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 64,
+          "x": 0.515,
+          "y": 0.509,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 80,
+          "x": 0.52,
+          "y": 0.512,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 96,
+          "x": 0.525,
+          "y": 0.515,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 112,
+          "x": 0.53,
+          "y": 0.518,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 128,
+          "x": 0.535,
+          "y": 0.521,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 144,
+          "x": 0.54,
+          "y": 0.524,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 160,
+          "x": 0.545,
+          "y": 0.527,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 176,
+          "x": 0.55,
+          "y": 0.53,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 192,
+          "x": 0.555,
+          "y": 0.533,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 208,
+          "x": 0.56,
+          "y": 0.536,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 224,
+          "x": 0.565,
+          "y": 0.539,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 240,
+          "x": 0.5700000000000001,
+          "y": 0.542,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 256,
+          "x": 0.575,
+          "y": 0.545,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 272,
+          "x": 0.58,
+          "y": 0.548,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 288,
+          "x": 0.585,
+          "y": 0.551,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 304,
+          "x": 0.59,
+          "y": 0.554,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 320,
+          "x": 0.595,
+          "y": 0.557,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 336,
+          "x": 0.6,
+          "y": 0.56,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 352,
+          "x": 0.605,
+          "y": 0.563,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 368,
+          "x": 0.61,
+          "y": 0.5660000000000001,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 384,
+          "x": 0.615,
+          "y": 0.569,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 400,
+          "x": 0.62,
+          "y": 0.5720000000000001,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 416,
+          "x": 0.625,
+          "y": 0.575,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 432,
+          "x": 0.63,
+          "y": 0.578,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 448,
+          "x": 0.635,
+          "y": 0.581,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 464,
+          "x": 0.64,
+          "y": 0.584,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 480,
+          "x": 0.645,
+          "y": 0.587,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 496,
+          "x": 0.65,
+          "y": 0.59,
+          "button": -1,
+          "buttons": 1
+        },
+        {
+          "type": "move",
+          "at": 512,
+          "x": 0.655,
+          "y": 0.593,
+          "button": -1,
+          "buttons": 1
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minColoredPixels": 500,
+        "pixelsChanged": true,
+        "minLiveRenders": 1
+      }
+    },
+    {
+      "name": "release",
+      "events": [
+        {
+          "type": "up",
+          "at": 0,
+          "x": 0.655,
+          "y": 0.593,
+          "button": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minColoredPixels": 500,
+        "pixelsUnchanged": true
+      }
+    },
+    {
+      "name": "zoom-out-xy",
+      "events": [
+        {
+          "type": "wheel",
+          "at": 0,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 16,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 32,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 48,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 64,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 80,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 96,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 112,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 128,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 144,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 160,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 176,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 192,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 208,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 224,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 240,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 256,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 272,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 288,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 304,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 320,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 336,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 352,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 368,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 384,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 400,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 416,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 432,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 448,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 464,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 480,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        },
+        {
+          "type": "wheel",
+          "at": 496,
+          "x": 0.55,
+          "y": 0.5,
+          "deltaY": 20,
+          "deltaX": 0,
+          "deltaMode": 0,
+          "buttons": 0
+        }
+      ],
+      "expect": {
+        "rendered": true,
+        "minColoredPixels": 500,
+        "domainsChanged": [
+          "time",
+          "value"
+        ]
+      }
+    }
+  ],
+  "budgets": {
+    "dispatchP95Ms": 25,
+    "workerTaskMaxMs": 50,
+    "mainTaskMaxMs": 50,
+    "requests": {
+      "axisDomainProposal": {
+        "p95Ms": 100
+      }
+    }
+  }
+}

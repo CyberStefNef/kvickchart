@@ -120,7 +120,7 @@ function MillionSampleChart({ compact }: { readonly compact: boolean }) {
           id={chart.ids.panes.main}
           className={`pointer-events-none relative z-[1] h-full ${compact ? "px-10 pb-8 pt-4" : "px-14 pb-12 pt-6"}`}
         >
-          <Chart.Plot className="relative size-full border-b border-l border-border" />
+          <Chart.Plot className="relative size-full" />
         </Chart.Pane>
         <Chart.AxisTicks
           axisId={chart.ids.axes.time}

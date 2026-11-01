@@ -161,6 +161,11 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
     keyof NativeSample
   >[];
   switch (kind) {
+    case "interval":
+      axes = [{id:"x",dimension:"x",type:"number",label:"Hours"}, {id:"y",dimension:"y",type:"category",categories:["morning","afternoon"]}];
+      data.position = [0,1,2,4]; data.other = [3,2,3,6]; data.intensity = [0,1,0,1];
+      series = [{...base,type:"interval",x:"position",x2:"other",y:"categoryY",colorField:"intensity",colors:examplePalette,cellHeight:0.7}];
+      break;
     case "radar":
       axes[0] = { ...axes[0], categories: ["Quality", "Speed", "Reliability", "Support"].map((label, i) => ({ id: data.category[i], label })) };
       series = [

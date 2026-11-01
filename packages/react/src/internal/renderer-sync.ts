@@ -5,6 +5,7 @@ import type {
   RendererInput,
   RendererPlotRect,
   RendererSeriesStyleUpdate,
+  ResolvedAxisDomain,
 } from "@kvickchart/core";
 
 import type { KvickChartReactInstance } from "../runtime.ts";
@@ -53,8 +54,11 @@ export function measuredRendererSurfaceConfig(
   };
 }
 
-export function resolvedRendererPixelRatio(pixelRatio: RendererPixelRatio): number {
-  const resolved = pixelRatio === "device" ? globalThis.devicePixelRatio : pixelRatio;
+export function resolvedRendererPixelRatio(
+  pixelRatio: RendererPixelRatio,
+): number {
+  const resolved =
+    pixelRatio === "device" ? globalThis.devicePixelRatio : pixelRatio;
   return Number.isFinite(resolved) && resolved > 0 ? resolved : 1;
 }
 
@@ -125,14 +129,19 @@ async function applyRendererInput(
   if (!chart.renderer || !input || !shouldApply()) {
     return;
   }
+  let resolvedDomains: Readonly<Record<string, ResolvedAxisDomain>> | undefined;
   if (!sameRendererInput(appliedRenderInputRef.current, input)) {
     const previous = appliedRenderInputRef.current;
-    const stylesOnly = Boolean(previous && sameRendererInputStructure(previous, input));
+    const stylesOnly = Boolean(
+      previous && sameRendererInputStructure(previous, input),
+    );
     // The worker can apply this input even if a newer task cancels the response.
     // Do not let that task skip work using the last completed input.
     appliedRenderInputRef.current = undefined;
     const inputResult = stylesOnly
-      ? await chart.renderer.setSeriesStyles(changedRendererSeriesStyles(previous!, input))
+      ? await chart.renderer.setSeriesStyles(
+          changedRendererSeriesStyles(previous!, input),
+        )
       : await chart.renderer.setRenderInput(input);
     if (!shouldApply()) {
       return;
@@ -150,7 +159,7 @@ async function applyRendererInput(
         chart.setStatus({ renderStatus: "failed", error: domainsResult.error });
         return;
       }
-      chart.setRendererAxisDomains(domainsResult.value);
+      resolvedDomains = domainsResult.value;
     }
   } else if (!forceRender) {
     return;
@@ -161,14 +170,26 @@ async function applyRendererInput(
     return;
   }
   if (renderResult.status === "ok") {
-    appliedRenderInputRef.current = input;
+    // The renderer has already applied its resolved domains. Remember that
+    // canonical input before publishing them into chart state, so the resulting
+    // state update cannot echo the same domains back into another scene build.
+    appliedRenderInputRef.current = resolvedDomains
+      ? { ...input, axisDomains: resolvedDomains }
+      : input;
     onRenderFrame?.(renderResult.value);
   }
   chart.setStatus((status) =>
     renderResult.status === "ok"
-      ? { ...status, renderStatus: "rendered", error: clearStatusError(status, "render") }
+      ? {
+          ...status,
+          renderStatus: "rendered",
+          error: clearStatusError(status, "render"),
+        }
       : { ...status, renderStatus: "failed", error: renderResult.error },
   );
+  if (renderResult.status === "ok" && resolvedDomains) {
+    chart.setRendererAxisDomains(resolvedDomains);
+  }
 }
 
 function sameRendererInput(
@@ -177,21 +198,46 @@ function sameRendererInput(
 ): previous is RendererInput {
   return Boolean(
     previous &&
-      sameRendererInputStructure(previous, next) &&
-      sameRendererSeriesStyleOverrides(
-        previous.seriesStyleOverrides,
-        next.seriesStyleOverrides,
-      ),
+    sameRendererInputStructure(previous, next) &&
+    sameRendererSeriesStyleOverrides(
+      previous.seriesStyleOverrides,
+      next.seriesStyleOverrides,
+    ),
   );
 }
 
-function sameRendererInputStructure(previous: RendererInput, next: RendererInput): boolean {
+function sameRendererInputStructure(
+  previous: RendererInput,
+  next: RendererInput,
+): boolean {
   return (
     previous.definition === next.definition &&
     previous.data === next.data &&
     sameRendererAxisDomains(previous.axisDomains, next.axisDomains) &&
-    sameRendererSeriesVisibility(previous.seriesVisibility, next.seriesVisibility) &&
-    sameRendererPlotRects(previous.plotRects, next.plotRects)
+    sameRendererSeriesVisibility(
+      previous.seriesVisibility,
+      next.seriesVisibility,
+    ) &&
+    sameRendererPlotRects(previous.plotRects, next.plotRects) &&
+    sameRendererReveal(previous.reveal, next.reveal)
+  );
+}
+
+function sameRendererReveal(
+  a: RendererInput["reveal"],
+  b: RendererInput["reveal"],
+): boolean {
+  return (
+    a === b ||
+    Boolean(
+      a &&
+      b &&
+      a.axisId === b.axisId &&
+      a.mode === b.mode &&
+      a.duration === b.duration &&
+      a.easing === b.easing &&
+      a.complete === b.complete,
+    )
   );
 }
 
@@ -199,7 +245,9 @@ function changedRendererSeriesStyles(
   previous: RendererInput,
   next: RendererInput,
 ): readonly RendererSeriesStyleUpdate[] {
-  const renderedSeries = new Set(next.definition.series.map((series) => series.id));
+  const renderedSeries = new Set(
+    next.definition.series.map((series) => series.id),
+  );
   const ids = new Set([
     ...Object.keys(previous.seriesStyleOverrides),
     ...Object.keys(next.seriesStyleOverrides),
@@ -212,7 +260,10 @@ function changedRendererSeriesStyles(
     const previousColor = previous.seriesStyleOverrides[seriesId]?.color;
     const nextColor = next.seriesStyleOverrides[seriesId]?.color;
     if (!sameRendererColor(previousColor, nextColor)) {
-      updates.push({ seriesId, ...(nextColor === undefined ? {} : { color: nextColor }) });
+      updates.push({
+        seriesId,
+        ...(nextColor === undefined ? {} : { color: nextColor }),
+      });
     }
   }
   return updates;
@@ -237,12 +288,12 @@ function sameRendererColor(
 ): boolean {
   return Boolean(
     previous === next ||
-      (previous &&
-        next &&
-        previous[0] === next[0] &&
-        previous[1] === next[1] &&
-        previous[2] === next[2] &&
-        previous[3] === next[3]),
+    (previous &&
+      next &&
+      previous[0] === next[0] &&
+      previous[1] === next[1] &&
+      previous[2] === next[2] &&
+      previous[3] === next[3]),
   );
 }
 
@@ -260,7 +311,9 @@ function sameRendererAxisDomains(
       previousAxis.source !== nextAxis.source ||
       previousAxis.domain[0] !== nextAxis.domain[0] ||
       previousAxis.domain[1] !== nextAxis.domain[1] ||
-      ("sourceDetail" in previousAxis ? previousAxis.sourceDetail : undefined) !==
+      ("sourceDetail" in previousAxis
+        ? previousAxis.sourceDetail
+        : undefined) !==
         ("sourceDetail" in nextAxis ? nextAxis.sourceDetail : undefined)
     ) {
       return false;

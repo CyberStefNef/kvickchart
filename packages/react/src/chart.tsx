@@ -1,3 +1,4 @@
+import { ChartTooltip } from "./tooltip.tsx";
 /**
  * Headless React chart composition, measurement, interaction, and DOM
  * presentation primitives.
@@ -25,7 +26,11 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useChartRevealRenderer, type ChartRevealOptions } from "./reveal.ts";
+import { ChartAnnotationOverlay } from "./annotations.tsx";
 import { slotElement } from "./internal/slot.tsx";
+import { measurePlotClip, plotClipPath, type PlotClip } from "./internal/plot-clip.ts";
+import { surfaceObjectFit } from "./internal/surface-fit.ts";
 
 import {
   createChartDataView,
@@ -38,6 +43,7 @@ import {
   residentNumericField,
   rangeField,
   type AxisId,
+  type AxisDomainState,
   type AxisSide,
   type KvickRendererBridge,
   type ChangeSource,
@@ -45,6 +51,7 @@ import {
   type NormalizedAxisDefinition,
   type PaneId,
   type RendererAxisDomainProposalRequest,
+  type RendererAxisNavigationTarget,
   type RendererAxisDomainProposalResult,
   type RendererAxisTick,
   type RendererFrameResult,
@@ -63,7 +70,7 @@ import {
   type LatestTaskController,
 } from "./controllers/latest-task-controller.ts";
 import {
-  queueWheelInteraction,
+  enqueueWheelInteraction,
   type KvickChartInteractionMode,
   type InteractionPoint,
   type WheelInteractionState,
@@ -72,10 +79,7 @@ import {
   keyboardAction,
   type KvickChartKeyboardAction,
 } from "./controllers/keyboard-controller.ts";
-import {
-  resolveChartViewStatus,
-  type KvickChartViewStatus,
-} from "./controllers/chart-status.ts";
+import { resolveChartViewStatus, type KvickChartViewStatus } from "./controllers/chart-status.ts";
 import { formatAxisDetailValue, formatAxisTickValues } from "./axis-format.ts";
 import {
   applyRendererSurfaceUpdate,
@@ -86,20 +90,20 @@ import {
   type MeasuredSurface,
   type RendererSurfaceConfig,
 } from "./internal/renderer-sync.ts";
-import {
-  clearStatusError,
-  shouldRunDevelopmentDiagnostics,
-} from "./internal/runtime-status.ts";
+import { clearStatusError, shouldRunDevelopmentDiagnostics } from "./internal/runtime-status.ts";
+import { capturePointer, releasePointerCapture } from "./internal/pointer-capture.ts";
+import { useAxisNavigation, type AxisNavigationActions } from "./internal/axis-navigation.ts";
+import { useTouchNavigation, type TouchNavigationMode, type TouchNavigationGesture } from "./internal/touch-navigation.ts";
+import { axisTickRequestKey } from "./internal/axis-tick-request.ts";
+import { fittedAxisTickLaneSize, type AxisTickMeasurement } from "./internal/axis-tick-layout.ts";
 import type { KvickChartReactInstance } from "./runtime.ts";
 export type { KvickChartInteractionMode } from "./controllers/interaction-controller.ts";
+export type { TouchNavigationMode } from "./internal/touch-navigation.ts";
 /** Active pointer behavior provided by `Chart.InteractionOverlay`. */
 export type KvickChartInteractionTool = "pan" | "zoom" | "select";
 /** Axis dimensions affected by box selection and zoom interactions. */
 export type KvickChartSelectionMode = KvickChartInteractionMode;
-export type {
-  KvickChartViewState,
-  KvickChartViewStatus,
-} from "./controllers/chart-status.ts";
+export type { KvickChartViewState, KvickChartViewStatus } from "./controllers/chart-status.ts";
 
 export {
   colorFromHex,
@@ -147,6 +151,8 @@ export type {
   RendererAxisDomainInteractionMode,
   RendererAxisDomainProposalAxis,
   RendererAxisDomainProposalRequest,
+  RendererAxisNavigationTarget,
+  RendererAxisNavigationState,
   RendererAxisDomainProposalResult,
   RendererAxisTick,
   RendererAxisTicksRequest,
@@ -172,15 +178,16 @@ type KvickChartContextValue = {
   readonly chart: KvickChartContextChart;
   readonly rootElementRef: MutableRefObject<HTMLDivElement | null>;
   readonly plotRectsRef: MutableRefObject<Map<symbol, RendererPlotRect>>;
+  readonly plotClipStore: WritableExternalStore<ReadonlyMap<symbol, PlotClip>>;
+  readonly renderedInputStore: WritableExternalStore<RendererInput | undefined>;
   readonly axisDomainPreviewStore: WritableExternalStore<AxisDomainPreviewState>;
+  readonly axisTickLayoutStore: WritableExternalStore<Map<symbol, AxisTickMeasurement>>;
   readonly inspectionStore: WritableExternalStore<KvickChartInspectionState>;
   readonly pointerStore: WritableExternalStore<ChartPointerPosition | undefined>;
   readonly interactionStore: WritableExternalStore<KvickChartInteractionState>;
   readonly interactionActionsRef: MutableRefObject<KvickChartInteractionActions>;
   readonly clearPinnedInspection: () => void;
-  readonly pinInspection: (
-    result: Extract<RendererPickResult, { readonly active: true }>,
-  ) => void;
+  readonly pinInspection: (result: Extract<RendererPickResult, { readonly active: true }>) => void;
   readonly setEmphasizedSeries: (seriesId: string | undefined) => void;
   readonly setInteractionTool: (tool: KvickChartInteractionTool) => void;
   readonly setSelectionMode: (mode: KvickChartSelectionMode) => void;
@@ -191,6 +198,7 @@ type KvickChartContextValue = {
 
 type KvickChartContextChart = Pick<
   KvickChartReactInstance<any, any>,
+  | "atoms"
   | "model"
   | "renderer"
   | "resolvedStore"
@@ -201,10 +209,7 @@ type KvickChartContextChart = Pick<
   | "status"
   | "store"
 > & {
-  readonly batch: (
-    callback: (tx: any) => void,
-    source?: ChangeSource,
-  ) => Promise<CommandResult>;
+  readonly batch: (callback: (tx: any) => void, source?: ChangeSource) => Promise<CommandResult>;
   readonly clearSelection?: (...args: any[]) => Promise<CommandResult>;
   readonly deselectSeries?: (...args: any[]) => Promise<CommandResult>;
   readonly selectSeries?: (...args: any[]) => Promise<CommandResult>;
@@ -258,19 +263,14 @@ export type KvickChartInteractionState = {
 
 /** Candidate, pinned, and emphasized-series state used by inspection UI. */
 export type KvickChartInspectionState = {
-  readonly candidateResult?: Extract<
-    RendererPickResult,
-    { readonly active: true }
-  >;
+  readonly candidateResult?: Extract<RendererPickResult, { readonly active: true }>;
   readonly emphasizedSeriesId?: string;
   readonly pinned: boolean;
-  readonly pinnedResult?: Extract<
-    RendererPickResult,
-    { readonly active: true }
-  >;
+  readonly pinnedResult?: Extract<RendererPickResult, { readonly active: true }>;
 };
 
 type KvickChartInteractionActions = {
+  readonly axis?: AxisNavigationActions;
   readonly cancel?: () => void;
   readonly enterExplore?: () => void;
   readonly exitExplore?: () => void;
@@ -372,6 +372,7 @@ type InteractionModifierEvent = {
 type DragInteractionState = {
   readonly pointerId: number;
   readonly proposalId: number;
+  readonly target?: RendererAxisNavigationTarget;
   moved: boolean;
   readonly paneId: string;
   readonly mode: KvickChartInteractionMode;
@@ -390,12 +391,6 @@ type BoxInteractionState = {
 };
 
 type BoxInteractionAnchor = Omit<BoxInteractionState, "endPoint" | "pointerId">;
-
-type TouchInspectionState = {
-  readonly pointerId: number;
-  readonly startPoint: InteractionPoint;
-  moved: boolean;
-};
 
 type AxisDomainProposalBridgeResult = Awaited<
   ReturnType<KvickRendererBridge["axisDomainProposal"]>
@@ -418,9 +413,7 @@ const VISUALLY_HIDDEN_STYLE: CSSProperties = {
   border: 0,
 };
 
-const KvickChartContext = createContext<KvickChartContextValue | undefined>(
-  undefined,
-);
+const KvickChartContext = createContext<KvickChartContextValue | undefined>(undefined);
 const KvickPaneContext = createContext<PaneId | undefined>(undefined);
 
 function inactiveAxisDomainPreviewState(): AxisDomainPreviewState {
@@ -501,9 +494,7 @@ function updateInteractionState(
   store.set(next);
 }
 
-function createWritableExternalStore<T>(
-  initialValue: T,
-): WritableExternalStore<T> {
+function createWritableExternalStore<T>(initialValue: T): WritableExternalStore<T> {
   let value = initialValue;
   const listeners = new Set<(value: T) => void>();
   return {
@@ -523,9 +514,7 @@ function createWritableExternalStore<T>(
   };
 }
 
-function clearAxisDomainPreview(
-  store: WritableExternalStore<AxisDomainPreviewState>,
-): void {
+function clearAxisDomainPreview(store: WritableExternalStore<AxisDomainPreviewState>): void {
   if (!store.get().active) {
     return;
   }
@@ -535,13 +524,14 @@ function clearAxisDomainPreview(
 function publishAxisDomainPreview(
   store: WritableExternalStore<AxisDomainPreviewState>,
   proposal: RendererAxisDomainProposalResult,
+  basis: Readonly<Record<string, readonly [number, number]>> = {},
 ): void {
   const preview = axisDomainPreviewStateFromProposal(proposal);
   if (!preview) {
     clearAxisDomainPreview(store);
     return;
   }
-  store.set(preview);
+  store.set({ ...preview, domains: { ...store.get().domains, ...basis, ...preview.domains } });
 }
 
 function axisDomainPreviewStateFromProposal(
@@ -590,21 +580,26 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
   },
   ref,
 ) {
-  const pointerStoreRef = useRef(createWritableExternalStore<ChartPointerPosition | undefined>(undefined));
+  const pointerStoreRef = useRef(
+    createWritableExternalStore<ChartPointerPosition | undefined>(undefined),
+  );
   const rootElementRef = useRef<HTMLDivElement | null>(null);
+  const renderedInputStoreRef = useRef(
+    createWritableExternalStore<RendererInput | undefined>(undefined),
+  );
   const plotRectsRef = useRef(new Map<symbol, RendererPlotRect>());
+  const plotClipStoreRef = useRef(createWritableExternalStore<ReadonlyMap<symbol, PlotClip>>(new Map()));
+  const axisTickLayoutStoreRef = useRef(
+    createWritableExternalStore(new Map<symbol, AxisTickMeasurement>()),
+  );
   const axisDomainPreviewStoreRef = useRef(
-    createWritableExternalStore<AxisDomainPreviewState>(
-      inactiveAxisDomainPreviewState(),
-    ),
+    createWritableExternalStore<AxisDomainPreviewState>(inactiveAxisDomainPreviewState()),
   );
   const keyboardCursorStoreRef = useRef(
     createWritableExternalStore<KeyboardCursorState>({ active: false }),
   );
   const inspectionStoreRef = useRef(
-    createWritableExternalStore<KvickChartInspectionState>(
-      initialInspectionState(),
-    ),
+    createWritableExternalStore<KvickChartInspectionState>(initialInspectionState()),
   );
   const interactionStoreRef = useRef(
     createWritableExternalStore<KvickChartInteractionState>(
@@ -643,9 +638,7 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
   const setEmphasizedSeries = useCallback(
     (seriesId: string | undefined) => {
       const nextSeriesId =
-        seriesId === undefined || chart.model.seriesById.has(seriesId)
-          ? seriesId
-          : undefined;
+        seriesId === undefined || chart.model.seriesById.has(seriesId) ? seriesId : undefined;
       updateInspectionState(inspectionStoreRef.current, {
         emphasizedSeriesId: nextSeriesId,
       });
@@ -679,7 +672,10 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
       chart,
       rootElementRef,
       plotRectsRef,
+      plotClipStore: plotClipStoreRef.current,
+      renderedInputStore: renderedInputStoreRef.current,
       axisDomainPreviewStore: axisDomainPreviewStoreRef.current,
+      axisTickLayoutStore: axisTickLayoutStoreRef.current,
       inspectionStore: inspectionStoreRef.current,
       pointerStore: pointerStoreRef.current,
       interactionStore: interactionStoreRef.current,
@@ -777,10 +773,7 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
  * Supply an accessible label. Renderer or controller errors are reflected through
  * chart status rather than thrown from pointer handlers.
  */
-export type ChartSurfaceProps = Omit<
-  CanvasHTMLAttributes<HTMLCanvasElement>,
-  "children"
-> & {
+export type ChartSurfaceProps = Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "children"> & {
   readonly automaticInteractions?: boolean;
   readonly automaticHover?: boolean;
   readonly automaticKeyboard?: boolean;
@@ -809,879 +802,1542 @@ export type ChartSurfaceProps = Omit<
   readonly keyboardSelectionStep?: number;
   readonly keyboardZoomDelta?: number;
   readonly onKeyboardHelpRequest?: () => void;
+  /** Native GPU reveal using a cached data layer and per-pane clipping. */
+  readonly reveal?: ChartRevealOptions;
   readonly onRenderFrame?: (frame: RendererFrameResult) => void;
   readonly onViewDataRequest?: () => void;
   /** Physical pixels rendered per CSS pixel. Defaults to 1; use `device` for native display density. */
   readonly pixelRatio?: number | "device";
-  readonly touchInteractions?: boolean;
+  /** Cooperative touch preserves vertical page scrolling; true claims every drag. */
+  readonly touchInteractions?: TouchNavigationMode;
   readonly touchInspection?: boolean;
   readonly wheelZoom?: boolean | "focused";
   readonly wheelZoomMode?: KvickChartInteractionMode;
 };
 
-const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(
-  function ChartSurface(
-    {
-      automaticInteractions = true,
-      automaticHover = true,
-      automaticKeyboard = true,
-      clickSelect = true,
-      doubleClickReset = true,
-      doubleClickResetMode = "xy",
-      dragPan = true,
-      dragPanMode = "x",
-      hoverMode = "auto",
-      hoverScope = "pane",
-      hoverTolerancePx,
-      inspectionDimOpacity = 0.18,
-      keyboardAnnouncementFormatter = defaultKeyboardAnnouncement,
-      keyboardInstructions = DEFAULT_KEYBOARD_INSTRUCTIONS,
-      keyboardPageStep = 10,
-      keyboardPanStep = 48,
-      keyboardSelectionStep = 8,
-      keyboardZoomDelta = 120,
-      onBlur,
-      onDoubleClick,
-      onFocus,
-      onKeyDown,
-      onKeyboardHelpRequest,
-      onKeyUp,
-      onPointerCancel,
-      onPointerDown,
-      onPointerLeave,
-      onLostPointerCapture,
-      onPointerMove,
-      onPointerUp,
-      onRenderFrame,
-      onViewDataRequest,
-      onWheel,
-      pixelRatio = 1,
-      style,
-      tabIndex,
-      touchInteractions = false,
-      touchInspection = true,
-      wheelZoom = "focused",
-      wheelZoomMode = "x",
-      ...props
-    },
-    forwardedRef,
-  ) {
-    const {
-      axisDomainPreviewStore,
-      chart,
-      clearPinnedInspection,
-      diagnosticsRef,
-      pointerStore,
-      inspectionStore,
-      interactionActionsRef,
-      interactionStore,
-      keyboardCursorStore,
-      notifyDiagnosticsChanged,
-      rootElementRef,
-      pinInspection,
-      setInteractionTool,
-    } = useRequiredChartContext();
-    const interactionTool = useSelector(
-      interactionStore,
-      (state) => state.tool,
-    );
-    const selectionMode = useSelector(
-      interactionStore,
-      (state) => state.selectionMode,
-    );
-    const exploring = useSelector(interactionStore, (state) => state.exploring);
-    const emphasizedSeriesId = useSelector(
-      inspectionStore,
-      (state) => state.emphasizedSeriesId,
-    );
-    const renderInput = useSelector(
-      chart.resolvedStore,
-      (state) => state.renderInput,
-    );
-    const surfaceRenderInput = useMemo(() => {
-      const presentationInput = axisPresentationRendererInput(renderInput);
-      return presentationInput;
-    }, [
-      renderInput?.definition,
-      renderInput?.data,
-      renderInput?.axisDomains,
-      renderInput?.seriesVisibility,
-      renderInput?.plotRects,
-    ]);
-    const styledSurfaceRenderInput = useMemo(
-      () =>
-        surfaceRenderInput && renderInput
-          ? {
-              ...surfaceRenderInput,
-              seriesStyleOverrides: renderInput.seriesStyleOverrides,
-            }
-          : surfaceRenderInput,
-      [renderInput?.seriesStyleOverrides, surfaceRenderInput],
-    );
-    const localRef = useRef<HTMLCanvasElement | null>(null);
-    const surfaceIdRef = useRef(Symbol("ChartSurface"));
-    // Generation whose canvas has been transferred; each canvas transfers once.
-    const transferredGeneration = useRef<number | undefined>(undefined);
-    const rendererInitialized = useRef(false);
-    const offscreenRef = useRef<OffscreenCanvas | undefined>(undefined);
-    const surfaceConfigRef = useRef<RendererSurfaceConfig | undefined>(
-      undefined,
-    );
-    const latestSurfaceSizeRef = useRef<MeasuredSurface | undefined>(undefined);
-    const [surfaceSize, setSurfaceSize] = useState<MeasuredSurface | undefined>(
-      undefined,
-    );
-    // A transferred canvas cannot be reclaimed, so restoring from the
-    // back/forward cache mounts a fresh canvas under a new generation.
-    const [surfaceGeneration, setSurfaceGeneration] = useState(0);
-    const keyboardInstructionsId = useId();
-    const [keyboardAnnouncement, setKeyboardAnnouncement] = useState({
-      message: "",
-      revision: 0,
-    });
-    const latestRenderInputRef = useRef<RendererInput | undefined>(undefined);
-    const appliedRenderInputRef = useRef<RendererInput | undefined>(undefined);
-    const hoverFrameRef = useRef<HoverFrameHandle | undefined>(undefined);
-    const hoverSequenceRef = useRef(0);
-    const hoverPickInFlightRef = useRef(false);
-    const hoverPickQueuedRef = useRef(false);
-    const latestHoverPointRef = useRef<
-      { readonly x: number; readonly y: number } | undefined
-    >(undefined);
-    const keyboardActiveRef = useRef(false);
-    const keyboardRequestSequenceRef = useRef(0);
-    const dragStateRef = useRef<DragInteractionState | undefined>(undefined);
-    const dragProposalIdRef = useRef(0);
-    const latestDragPointRef = useRef<InteractionPoint | undefined>(undefined);
-    const dragPreviewInFlightRef = useRef(false);
-    const dragPreviewQueuedRef = useRef(false);
-    const boxStateRef = useRef<BoxInteractionState | undefined>(undefined);
-    const boxAnchorRef = useRef<BoxInteractionAnchor | undefined>(undefined);
-    const keyboardBoxStateRef = useRef<
-      (BoxInteractionState & { readonly drawing: boolean }) | undefined
-    >(undefined);
-    const touchInspectionStateRef = useRef<TouchInspectionState | undefined>(
-      undefined,
-    );
-    const emphasisSequenceRef = useRef(0);
-    const appliedEmphasisRef = useRef<string | null | undefined>(undefined);
-    const pendingWheelRef = useRef<WheelInteractionState | undefined>(
-      undefined,
-    );
-    const wheelPreviewPendingCountRef = useRef(0);
-    const mountedRef = useRef(true);
-    const rendererSurfaceControllerRef = useRef<
-      LatestTaskController | undefined
-    >(undefined);
-    rendererSurfaceControllerRef.current ??= createLatestTaskController();
-    const interactionProposalSequenceRef = useRef(0);
-    const surfaceLifecycleVersionRef = useRef(0);
-    const surfaceCleanupTimeoutRef = useRef<
-      ReturnType<typeof globalThis.setTimeout> | undefined
-    >(undefined);
-    const latestOnRenderFrameRef = useRef(onRenderFrame);
-    latestRenderInputRef.current = styledSurfaceRenderInput;
-    latestOnRenderFrameRef.current = onRenderFrame;
+const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function ChartSurface(
+  {
+    automaticInteractions = true,
+    automaticHover = true,
+    automaticKeyboard = true,
+    clickSelect = true,
+    doubleClickReset = true,
+    doubleClickResetMode = "xy",
+    dragPan = true,
+    dragPanMode = "x",
+    hoverMode = "auto",
+    hoverScope = "pane",
+    hoverTolerancePx,
+    inspectionDimOpacity = 0.18,
+    keyboardAnnouncementFormatter = defaultKeyboardAnnouncement,
+    keyboardInstructions = DEFAULT_KEYBOARD_INSTRUCTIONS,
+    keyboardPageStep = 10,
+    keyboardPanStep = 48,
+    keyboardSelectionStep = 8,
+    keyboardZoomDelta = 120,
+    onBlur,
+    onDoubleClick,
+    onFocus,
+    onKeyDown,
+    onKeyboardHelpRequest,
+    onKeyUp,
+    onPointerCancel,
+    onPointerDown,
+    onPointerLeave,
+    onLostPointerCapture,
+    onPointerMove,
+    onPointerUp,
+    onRenderFrame,
+    reveal,
+    onViewDataRequest,
+    onWheel,
+    pixelRatio = 1,
+    style,
+    tabIndex,
+    touchInteractions = "cooperative",
+    touchInspection = true,
+    wheelZoom = "focused",
+    wheelZoomMode = "x",
+    ...props
+  },
+  forwardedRef,
+) {
+  const {
+    axisDomainPreviewStore,
+    renderedInputStore,
+    chart,
+    clearPinnedInspection,
+    diagnosticsRef,
+    pointerStore,
+    inspectionStore,
+    interactionActionsRef,
+    interactionStore,
+    keyboardCursorStore,
+    notifyDiagnosticsChanged,
+    rootElementRef,
+    plotClipStore,
+    pinInspection,
+    setInteractionTool,
+  } = useRequiredChartContext();
+  const plotClips = useSelector(plotClipStore, value => value);
+  const interactionTool = useSelector(interactionStore, (state) => state.tool);
+  const selectionMode = useSelector(interactionStore, (state) => state.selectionMode);
+  const exploring = useSelector(interactionStore, (state) => state.exploring);
+  const emphasizedSeriesId = useSelector(inspectionStore, (state) => state.emphasizedSeriesId);
+  const renderInput = useSelector(chart.resolvedStore, (state) => state.renderInput);
+  const surfaceRenderInput = useMemo(() => {
+    const presentationInput = axisPresentationRendererInput(renderInput);
+    return presentationInput;
+  }, [
+    renderInput?.definition,
+    renderInput?.data,
+    renderInput?.axisDomains,
+    renderInput?.seriesVisibility,
+    renderInput?.plotRects,
+  ]);
+  const styledSurfaceRenderInput = useMemo(
+    () =>
+      surfaceRenderInput && renderInput
+        ? {
+            ...surfaceRenderInput,
+            seriesStyleOverrides: renderInput.seriesStyleOverrides,
+          }
+        : surfaceRenderInput,
+    [renderInput?.seriesStyleOverrides, surfaceRenderInput],
+  );
+  const localRef = useRef<HTMLCanvasElement | null>(null);
+  const revealRenderer = useChartRevealRenderer(chart.renderer, localRef, reveal);
+  const latestRevealOptionsRef = useRef(reveal);
+  latestRevealOptionsRef.current = reveal;
+  const surfaceIdRef = useRef(Symbol("ChartSurface"));
+  // Generation whose canvas has been transferred; each canvas transfers once.
+  const transferredGeneration = useRef<number | undefined>(undefined);
+  const rendererInitialized = useRef(false);
+  const offscreenRef = useRef<OffscreenCanvas | undefined>(undefined);
+  const surfaceConfigRef = useRef<RendererSurfaceConfig | undefined>(undefined);
+  const latestSurfaceSizeRef = useRef<MeasuredSurface | undefined>(undefined);
+  const [surfaceSize, setSurfaceSize] = useState<MeasuredSurface | undefined>(undefined);
+  // A transferred canvas cannot be reclaimed, so restoring from the
+  // back/forward cache mounts a fresh canvas under a new generation.
+  const [surfaceGeneration, setSurfaceGeneration] = useState(0);
+  // Parent asChild refs attach after child layout effects. Read both refs only
+  // after that commit, before the asynchronous worker presents its first frame.
+  useEffect(() => {
+    const canvas = localRef.current;
+    const root = rootElementRef.current;
+    if (!canvas || !root || style?.clipPath !== undefined) return;
+    if (!plotClips.size) {
+      canvas.style.clipPath = "";
+      return;
+    }
+    const canvasRect = canvas.getBoundingClientRect();
+    const rootRect = root.getBoundingClientRect();
+    const clipsByPane = new Map([...plotClips.values()].map(value => [value.rect.paneId, value]));
+    const paths = (renderInput?.plotRects ?? []).map(rect =>
+      plotClipPath(clipsByPane.get(rect.paneId) ?? { rect, radii: [[0,0], [0,0], [0,0], [0,0]] },
+        rootRect.left - canvasRect.left, rootRect.top - canvasRect.top));
+    canvas.style.clipPath = paths.length ? `path("${paths.join(" ")}")` : "inset(100%)";
+  }, [plotClips, renderInput?.plotRects, rootElementRef, style?.clipPath, surfaceSize, surfaceGeneration]);
 
-    const cursorPointRef = useRef<InteractionPoint | undefined>(undefined);
-    // Presentation only: no React updates, layout reads, or renderer requests.
-    const updateMouseCursor = () => {
-      const canvas = localRef.current;
-      if (!canvas) return;
-      const point = cursorPointRef.current;
-      const input = latestRenderInputRef.current;
-      let cursor = "default";
-      if (automaticInteractions && input) {
-        if (dragPan && dragStateRef.current) {
-          cursor = "grabbing";
-        } else if (boxStateRef.current) {
-          cursor = "crosshair";
-        } else if (point && hasInteractionTarget(
-          input, point, interactionTool === "pan" ? dragPanMode : selectionMode,
-        )) {
-          cursor = interactionTool === "pan" ? "default" : "crosshair";
-        }
+  const keyboardInstructionsId = useId();
+  const [keyboardAnnouncement, setKeyboardAnnouncement] = useState({
+    message: "",
+    revision: 0,
+  });
+  const latestRenderInputRef = useRef<RendererInput | undefined>(undefined);
+  const appliedRenderInputRef = useRef<RendererInput | undefined>(undefined);
+  const hoverFrameRef = useRef<HoverFrameHandle | undefined>(undefined);
+  const hoverSequenceRef = useRef(0);
+  const hoverPickInFlightRef = useRef(false);
+  const hoverPickQueuedRef = useRef(false);
+  const latestHoverPointRef = useRef<{ readonly x: number; readonly y: number } | undefined>(
+    undefined,
+  );
+  const keyboardActiveRef = useRef(false);
+  const keyboardRequestSequenceRef = useRef(0);
+  const dragStateRef = useRef<DragInteractionState | undefined>(undefined);
+  const dragProposalIdRef = useRef(0);
+  const latestDragPointRef = useRef<InteractionPoint | undefined>(undefined);
+  const dragPreviewInFlightRef = useRef(false);
+  const dragPreviewQueuedRef = useRef(false);
+  const touchProposalQueueRef = useRef<Extract<RendererAxisDomainProposalRequest, { type: "pinch" }>[]>([]);
+  const touchProposalInFlightRef = useRef(false);
+  const touchGestureRef = useRef<{ id: number; mode: KvickChartInteractionMode; target?: RendererAxisNavigationTarget } | undefined>(undefined);
+  const touchNavigatingRef = useRef(false);
+  const touchDefaultPreventedRef = useRef(false);
+  const boxStateRef = useRef<BoxInteractionState | undefined>(undefined);
+  const boxAnchorRef = useRef<BoxInteractionAnchor | undefined>(undefined);
+  const keyboardBoxStateRef = useRef<
+    (BoxInteractionState & { readonly drawing: boolean }) | undefined
+  >(undefined);
+  const emphasisSequenceRef = useRef(0);
+  const appliedEmphasisRef = useRef<string | null | undefined>(undefined);
+  const pendingWheelRef = useRef<WheelInteractionState[]>([]);
+  const wheelPreviewPendingCountRef = useRef(0);
+  const mountedRef = useRef(true);
+  const rendererSurfaceControllerRef = useRef<LatestTaskController | undefined>(undefined);
+  rendererSurfaceControllerRef.current ??= createLatestTaskController();
+  const interactionProposalSequenceRef = useRef(0);
+  const surfaceLifecycleVersionRef = useRef(0);
+  const surfaceCleanupTimeoutRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(
+    undefined,
+  );
+  const latestOnRenderFrameRef = useRef(onRenderFrame);
+  latestRenderInputRef.current = styledSurfaceRenderInput;
+  latestOnRenderFrameRef.current = (frame) => {
+    const canvas = localRef.current;
+    const size = latestSurfaceSizeRef.current;
+    if (canvas && size) {
+      if (style?.objectFit === undefined) {
+        const fit = surfaceObjectFit(size.width, size.height,
+          frame.surface?.pixelWidth ?? canvas.width, frame.surface?.pixelHeight ?? canvas.height);
+        if (canvas.style.objectFit !== fit) canvas.style.objectFit = fit;
       }
-      const next = style?.cursor ?? cursor;
-      if (canvas.style.cursor !== next) canvas.style.cursor = next;
-    };
-    const trackMouseCursor = (event: ReactPointerEvent<HTMLCanvasElement>) => {
-      if (event.pointerType === "touch") return;
-      cursorPointRef.current = { x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY };
-      updateMouseCursor();
-    };
-    useLayoutEffect(updateMouseCursor);
+      if (style?.objectPosition === undefined && canvas.style.objectPosition !== "left top") canvas.style.objectPosition = "left top";
+    }
+    onRenderFrame?.(frame);
+  };
 
-    useEffect(() => {
-      const renderer = chart.renderer;
-      if (!renderer?.setSeriesEmphasis) {
-        appliedEmphasisRef.current = undefined;
-        return;
+  const cursorPointRef = useRef<InteractionPoint | undefined>(undefined);
+  // Presentation only: no React updates, layout reads, or renderer requests.
+  const updateMouseCursor = () => {
+    const canvas = localRef.current;
+    if (!canvas) return;
+    const point = cursorPointRef.current;
+    const input = latestRenderInputRef.current;
+    let cursor = "default";
+    if (automaticInteractions && input) {
+      if (dragPan && dragStateRef.current) {
+        cursor = "grabbing";
+      } else if (boxStateRef.current) {
+        cursor = "crosshair";
+      } else if (
+        point &&
+        hasInteractionTarget(input, point, interactionTool === "pan" ? dragPanMode : selectionMode)
+      ) {
+        cursor = interactionTool === "pan" ? "default" : "crosshair";
       }
-      const nextEmphasis = emphasizedSeriesId ?? null;
-      if (appliedEmphasisRef.current === undefined && nextEmphasis === null) {
-        return;
-      }
-      if (appliedEmphasisRef.current === nextEmphasis) {
-        return;
-      }
-      appliedEmphasisRef.current = nextEmphasis;
-      const sequence = emphasisSequenceRef.current + 1;
-      emphasisSequenceRef.current = sequence;
-      const dimOpacity = Number.isFinite(inspectionDimOpacity)
-        ? Math.max(0, Math.min(1, inspectionDimOpacity))
-        : 0.18;
-      void renderer
-        .setSeriesEmphasis({
-          ...(emphasizedSeriesId ? { seriesId: emphasizedSeriesId } : {}),
-          dimOpacity,
-        })
-        .then(async (result) => {
-          if (sequence !== emphasisSequenceRef.current) {
-            return;
-          }
-          if (result.status !== "ok") {
-            chart.setStatus({ renderStatus: "failed", error: result.error });
-            return;
-          }
-          if (!rendererInitialized.current) {
-            return;
-          }
-          const renderResult = await renderer.render();
-          if (sequence !== emphasisSequenceRef.current) {
-            return;
-          }
-          if (renderResult.status === "ok") {
-            latestOnRenderFrameRef.current?.(renderResult.value);
-          } else {
-            chart.setStatus({
-              renderStatus: "failed",
-              error: renderResult.error,
-            });
-          }
-        });
-    }, [chart, emphasizedSeriesId, inspectionDimOpacity]);
+    }
+    const next = style?.cursor ?? cursor;
+    if (canvas.style.cursor !== next) canvas.style.cursor = next;
+  };
+  const trackMouseCursor = (event: ReactPointerEvent<HTMLCanvasElement>) => {
+    if (event.pointerType === "touch") return;
+    cursorPointRef.current = { x: event.nativeEvent.offsetX, y: event.nativeEvent.offsetY };
+    updateMouseCursor();
+  };
+  useLayoutEffect(updateMouseCursor);
 
-    const scheduleRendererSurfaceUpdate = useCallback(() => {
-      rendererSurfaceControllerRef.current?.schedule(async ({ isCurrent }) => {
-        const renderer = chart.renderer;
-        const offscreen = offscreenRef.current;
-        const surfaceConfig = measuredRendererSurfaceConfig(
-          latestSurfaceSizeRef.current,
-          pixelRatio,
-        );
-        if (
-          !renderer ||
-          !rendererInitialized.current ||
-          !offscreen ||
-          !surfaceConfig ||
-          !mountedRef.current
-        ) {
+  useEffect(() => {
+    const renderer = chart.renderer;
+    if (!renderer?.setSeriesEmphasis) {
+      appliedEmphasisRef.current = undefined;
+      return;
+    }
+    const nextEmphasis = emphasizedSeriesId ?? null;
+    if (appliedEmphasisRef.current === undefined && nextEmphasis === null) {
+      return;
+    }
+    if (appliedEmphasisRef.current === nextEmphasis) {
+      return;
+    }
+    appliedEmphasisRef.current = nextEmphasis;
+    const sequence = emphasisSequenceRef.current + 1;
+    emphasisSequenceRef.current = sequence;
+    const dimOpacity = Number.isFinite(inspectionDimOpacity)
+      ? Math.max(0, Math.min(1, inspectionDimOpacity))
+      : 0.18;
+    void renderer
+      .setSeriesEmphasis({
+        ...(emphasizedSeriesId ? { seriesId: emphasizedSeriesId } : {}),
+        dimOpacity,
+      })
+      .then(async (result) => {
+        if (sequence !== emphasisSequenceRef.current) {
           return;
         }
-        const proposalSequence = interactionProposalSequenceRef.current;
-        await applyRendererSurfaceUpdate(
-          chart,
-          offscreen,
-          surfaceConfig,
-          latestRenderInputRef.current,
-          surfaceConfigRef,
-          appliedRenderInputRef,
-          () => mountedRef.current && isCurrent(),
-          (frame) => {
-            if (
-              frame.rendered &&
-              proposalSequence === interactionProposalSequenceRef.current &&
-              !pendingWheelRef.current &&
-              wheelPreviewPendingCountRef.current === 0 &&
-              !dragStateRef.current
-            ) {
-              clearAxisDomainPreview(axisDomainPreviewStore);
-            }
-            latestOnRenderFrameRef.current?.(frame);
-          },
-        );
+        if (result.status !== "ok") {
+          chart.setStatus({ renderStatus: "failed", error: result.error });
+          return;
+        }
+        if (!rendererInitialized.current) {
+          return;
+        }
+        const renderResult = await renderer.render();
+        if (sequence !== emphasisSequenceRef.current) {
+          return;
+        }
+        if (renderResult.status === "ok") {
+          latestOnRenderFrameRef.current?.(renderResult.value);
+        } else {
+          chart.setStatus({
+            renderStatus: "failed",
+            error: renderResult.error,
+          });
+        }
       });
-    }, [axisDomainPreviewStore, chart, pixelRatio]);
+  }, [chart, emphasizedSeriesId, inspectionDimOpacity]);
 
-    useEffect(() => {
-      if (pixelRatio !== "device") return;
-      let query: MediaQueryList | undefined;
-      const watch = () => {
-        query?.removeEventListener("change", changed);
-        query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
-        query.addEventListener("change", changed);
-      };
-      const changed = () => {
-        watch();
-        scheduleRendererSurfaceUpdate();
-      };
-      watch();
-      window.addEventListener("resize", changed);
-      return () => {
-        query?.removeEventListener("change", changed);
-        window.removeEventListener("resize", changed);
-      };
-    }, [pixelRatio, scheduleRendererSurfaceUpdate]);
-
-    useEffect(() => {
-      const canvas = localRef.current;
-      if (!canvas) {
+  const scheduleRendererSurfaceUpdate = useCallback(() => {
+    rendererSurfaceControllerRef.current?.schedule(async ({ isCurrent, isActive }) => {
+      const renderer = chart.renderer;
+      const offscreen = offscreenRef.current;
+      const surfaceConfig = measuredRendererSurfaceConfig(latestSurfaceSizeRef.current, pixelRatio);
+      if (
+        !renderer ||
+        !rendererInitialized.current ||
+        !offscreen ||
+        !surfaceConfig ||
+        !mountedRef.current
+      ) {
         return;
       }
-      const surfaceId = surfaceIdRef.current;
-      const updateSurfaceDiagnostics = () => {
-        const rect = canvas.getBoundingClientRect();
-        const measuredSurface = {
-          width: rect.width,
-          height: rect.height,
-        };
-        latestSurfaceSizeRef.current = measuredSurface;
-        setSurfaceSize((current) =>
-          sameMeasuredSurface(current, measuredSurface)
-            ? current
-            : measuredSurface,
-        );
-        diagnosticsRef.current.surfaces.set(surfaceId, measuredSurface);
-        notifyDiagnosticsChanged();
+      const proposalSequence = interactionProposalSequenceRef.current;
+      const input = latestRenderInputRef.current;
+      const revealOptions = latestRevealOptionsRef.current;
+      // A stream can publish faster than a frame's worker round trips. Finish
+      // the active append frame while coalescing newer inputs behind it, or no
+      // data paints until the stream stops. Interaction and disposal still win.
+      const canFinishAppend = () =>
+        revealOptions?.mode === "append" &&
+        latestRevealOptionsRef.current?.axisId === revealOptions.axisId &&
+        proposalSequence === interactionProposalSequenceRef.current &&
+        isActive();
+      await applyRendererSurfaceUpdate(
+        {
+          renderer: revealRenderer ?? undefined,
+          setStatus: chart.setStatus,
+          setRendererAxisDomains: chart.setRendererAxisDomains,
+        },
+        offscreen,
+        surfaceConfig,
+        input,
+        surfaceConfigRef,
+        appliedRenderInputRef,
+        () => mountedRef.current && (isCurrent() || canFinishAppend()),
+        (frame) => {
+          if (
+            frame.rendered &&
+            proposalSequence === interactionProposalSequenceRef.current &&
+            pendingWheelRef.current.length === 0 &&
+            wheelPreviewPendingCountRef.current === 0 &&
+            !dragStateRef.current
+          ) {
+            clearAxisDomainPreview(axisDomainPreviewStore);
+          }
+          if (frame.rendered) renderedInputStore.set(appliedRenderInputRef.current);
+          latestOnRenderFrameRef.current?.(frame);
+        },
+      );
+    });
+  }, [axisDomainPreviewStore, chart, pixelRatio, renderedInputStore, revealRenderer]);
+
+  useEffect(() => {
+    if (pixelRatio !== "device") return;
+    let query: MediaQueryList | undefined;
+    const watch = () => {
+      query?.removeEventListener("change", changed);
+      query = window.matchMedia(`(resolution: ${window.devicePixelRatio}dppx)`);
+      query.addEventListener("change", changed);
+    };
+    const changed = () => {
+      watch();
+      scheduleRendererSurfaceUpdate();
+    };
+    watch();
+    window.addEventListener("resize", changed);
+    return () => {
+      query?.removeEventListener("change", changed);
+      window.removeEventListener("resize", changed);
+    };
+  }, [pixelRatio, scheduleRendererSurfaceUpdate]);
+
+  useEffect(() => {
+    const canvas = localRef.current;
+    if (!canvas) {
+      return;
+    }
+    const surfaceId = surfaceIdRef.current;
+    const updateSurfaceDiagnostics = () => {
+      const rect = canvas.getBoundingClientRect();
+      const measuredSurface = {
+        width: rect.width,
+        height: rect.height,
       };
+      latestSurfaceSizeRef.current = measuredSurface;
+      setSurfaceSize((current) =>
+        sameMeasuredSurface(current, measuredSurface) ? current : measuredSurface,
+      );
+      diagnosticsRef.current.surfaces.set(surfaceId, measuredSurface);
+      notifyDiagnosticsChanged();
+    };
 
-      updateSurfaceDiagnostics();
-      if (typeof ResizeObserver === "undefined") {
-        return () => {
-          diagnosticsRef.current.surfaces.delete(surfaceId);
-          notifyDiagnosticsChanged();
-        };
-      }
-
-      const observer = new ResizeObserver(updateSurfaceDiagnostics);
-      observer.observe(canvas);
+    updateSurfaceDiagnostics();
+    if (typeof ResizeObserver === "undefined") {
       return () => {
-        observer.disconnect();
         diagnosticsRef.current.surfaces.delete(surfaceId);
         notifyDiagnosticsChanged();
       };
-    }, [diagnosticsRef, notifyDiagnosticsChanged, surfaceGeneration]);
+    }
 
-    useEffect(() => {
-      const canvas = localRef.current;
-      const renderer = chart.renderer;
-      if (!canvas || !renderer) {
-        return;
-      }
-      const surfaceConfig = measuredRendererSurfaceConfig(
-        surfaceSize,
-        pixelRatio,
-      );
-      if (!surfaceConfig) {
-        return;
-      }
+    const observer = new ResizeObserver(updateSurfaceDiagnostics);
+    observer.observe(canvas);
+    return () => {
+      observer.disconnect();
+      diagnosticsRef.current.surfaces.delete(surfaceId);
+      notifyDiagnosticsChanged();
+    };
+  }, [diagnosticsRef, notifyDiagnosticsChanged, surfaceGeneration]);
 
-      if (transferredGeneration.current === surfaceGeneration) {
-        if (rendererInitialized.current) {
-          scheduleRendererSurfaceUpdate();
+  useEffect(() => {
+    const canvas = localRef.current;
+    const renderer = chart.renderer;
+    if (!canvas || !renderer) {
+      return;
+    }
+    const surfaceConfig = measuredRendererSurfaceConfig(surfaceSize, pixelRatio);
+    if (!surfaceConfig) {
+      return;
+    }
+
+    if (transferredGeneration.current === surfaceGeneration) {
+      if (rendererInitialized.current) {
+        scheduleRendererSurfaceUpdate();
+      }
+      return;
+    }
+
+    if (!("transferControlToOffscreen" in canvas)) {
+      chart.setStatus({
+        surfaceStatus: "unsupported",
+        error: new Error("OffscreenCanvas transfer is not supported"),
+      });
+      return;
+    }
+    transferredGeneration.current = surfaceGeneration;
+    const offscreen = canvas.transferControlToOffscreen();
+    offscreenRef.current = offscreen;
+    surfaceConfigRef.current = surfaceConfig;
+
+    void renderer
+      .initialize({
+        canvas: offscreen,
+        ...surfaceConfig,
+      })
+      .then((result) => {
+        if (offscreenRef.current !== offscreen) {
+          // The page was hidden before initialization finished; pagehide
+          // already destroyed this surface and restoration starts a new one.
+          return;
         }
-        return;
-      }
+        if (!mountedRef.current) {
+          renderer.destroy();
+          return;
+        }
+        if (result.status !== "ok") {
+          chart.setStatus({ surfaceStatus: "failed", error: result.error });
+          return;
+        }
+        rendererInitialized.current = true;
+        chart.setStatus((status) => ({
+          ...status,
+          surfaceStatus: "ready",
+          error: clearStatusError(status, "surface"),
+        }));
+        scheduleRendererSurfaceUpdate();
+      });
+  }, [
+    chart,
+    pixelRatio,
+    scheduleRendererSurfaceUpdate,
+    styledSurfaceRenderInput,
+    surfaceGeneration,
+    surfaceSize,
+  ]);
 
-      if (!("transferControlToOffscreen" in canvas)) {
-        chart.setStatus({
-          surfaceStatus: "unsupported",
-          error: new Error("OffscreenCanvas transfer is not supported"),
-        });
-        return;
-      }
-      transferredGeneration.current = surfaceGeneration;
-      const offscreen = canvas.transferControlToOffscreen();
-      offscreenRef.current = offscreen;
-      surfaceConfigRef.current = surfaceConfig;
-
-      void renderer
-        .initialize({
-          canvas: offscreen,
-          ...surfaceConfig,
-        })
-        .then((result) => {
-          if (offscreenRef.current !== offscreen) {
-            // The page was hidden before initialization finished; pagehide
-            // already destroyed this surface and restoration starts a new one.
-            return;
-          }
-          if (!mountedRef.current) {
-            renderer.destroy();
-            return;
-          }
-          if (result.status !== "ok") {
-            chart.setStatus({ surfaceStatus: "failed", error: result.error });
-            return;
-          }
-          rendererInitialized.current = true;
-          chart.setStatus((status) => ({
-            ...status,
-            surfaceStatus: "ready",
-            error: clearStatusError(status, "surface"),
-          }));
-          scheduleRendererSurfaceUpdate();
-        });
-    }, [
-      chart,
-      pixelRatio,
-      scheduleRendererSurfaceUpdate,
-      styledSurfaceRenderInput,
-      surfaceGeneration,
-      surfaceSize,
-    ]);
-
-    useEffect(() => {
+  useEffect(() => {
+    if (surfaceCleanupTimeoutRef.current !== undefined) {
+      globalThis.clearTimeout(surfaceCleanupTimeoutRef.current);
+      surfaceCleanupTimeoutRef.current = undefined;
+    }
+    surfaceLifecycleVersionRef.current += 1;
+    mountedRef.current = true;
+    let destroyedByPageHide = false;
+    const destroyRenderer = () => {
       if (surfaceCleanupTimeoutRef.current !== undefined) {
         globalThis.clearTimeout(surfaceCleanupTimeoutRef.current);
         surfaceCleanupTimeoutRef.current = undefined;
       }
-      surfaceLifecycleVersionRef.current += 1;
-      mountedRef.current = true;
-      let destroyedByPageHide = false;
-      const destroyRenderer = () => {
-        if (surfaceCleanupTimeoutRef.current !== undefined) {
-          globalThis.clearTimeout(surfaceCleanupTimeoutRef.current);
-          surfaceCleanupTimeoutRef.current = undefined;
+      destroyedByPageHide = true;
+      rendererSurfaceControllerRef.current?.cancel();
+      interactionProposalSequenceRef.current += 1;
+      keyboardRequestSequenceRef.current += 1;
+      keyboardActiveRef.current = false;
+      keyboardCursorStore.set({ active: false });
+      chart.setHover({ active: false });
+      chart.renderer?.destroy();
+      rendererInitialized.current = false;
+      offscreenRef.current = undefined;
+      surfaceConfigRef.current = undefined;
+      appliedRenderInputRef.current = undefined;
+      chart.setStatus((status) => ({
+        ...status,
+        surfaceStatus: "unmounted",
+        renderStatus: "idle",
+        error: status.coreStatus === "failed" ? status.error : undefined,
+      }));
+    };
+    const restoreRenderer = (event: PageTransitionEvent) => {
+      if (!event.persisted || !destroyedByPageHide || !mountedRef.current) {
+        return;
+      }
+      destroyedByPageHide = false;
+      setSurfaceGeneration((generation) => generation + 1);
+    };
+    globalThis.addEventListener?.("pagehide", destroyRenderer);
+    globalThis.addEventListener?.("pageshow", restoreRenderer);
+    return () => {
+      globalThis.removeEventListener?.("pagehide", destroyRenderer);
+      globalThis.removeEventListener?.("pageshow", restoreRenderer);
+      const cleanupVersion = surfaceLifecycleVersionRef.current + 1;
+      surfaceLifecycleVersionRef.current = cleanupVersion;
+      mountedRef.current = false;
+      rendererSurfaceControllerRef.current?.cancel();
+      interactionProposalSequenceRef.current += 1;
+      keyboardRequestSequenceRef.current += 1;
+      keyboardActiveRef.current = false;
+      keyboardCursorStore.set({ active: false });
+      pointerStore.set(undefined);
+      const renderer = chart.renderer;
+      cancelHoverFrame(hoverFrameRef.current);
+      hoverFrameRef.current = undefined;
+      hoverPickInFlightRef.current = false;
+      hoverPickQueuedRef.current = false;
+      wheelPreviewPendingCountRef.current = 0;
+      dragStateRef.current = undefined;
+      latestDragPointRef.current = undefined;
+      appliedRenderInputRef.current = undefined;
+      dragPreviewInFlightRef.current = false;
+      dragPreviewQueuedRef.current = false;
+      pendingWheelRef.current = [];
+      clearAxisDomainPreview(axisDomainPreviewStore);
+      hoverSequenceRef.current += 1;
+      surfaceCleanupTimeoutRef.current = globalThis.setTimeout(() => {
+        surfaceCleanupTimeoutRef.current = undefined;
+        if (
+          mountedRef.current ||
+          surfaceLifecycleVersionRef.current !== cleanupVersion ||
+          localRef.current
+        ) {
+          return;
         }
-        destroyedByPageHide = true;
-        rendererSurfaceControllerRef.current?.cancel();
-        interactionProposalSequenceRef.current += 1;
-        keyboardRequestSequenceRef.current += 1;
-        keyboardActiveRef.current = false;
-        keyboardCursorStore.set({ active: false });
         chart.setHover({ active: false });
-        chart.renderer?.destroy();
-        rendererInitialized.current = false;
-        offscreenRef.current = undefined;
-        surfaceConfigRef.current = undefined;
-        appliedRenderInputRef.current = undefined;
+        renderer?.destroy();
         chart.setStatus((status) => ({
           ...status,
           surfaceStatus: "unmounted",
           renderStatus: "idle",
           error: status.coreStatus === "failed" ? status.error : undefined,
         }));
-      };
-      const restoreRenderer = (event: PageTransitionEvent) => {
-        if (!event.persisted || !destroyedByPageHide || !mountedRef.current) {
+      }, 0);
+    };
+  }, [axisDomainPreviewStore, chart, keyboardCursorStore]);
+
+  const clearTransientHover = useCallback(() => {
+    hoverSequenceRef.current += 1;
+    latestHoverPointRef.current = undefined;
+    hoverPickQueuedRef.current = false;
+    cancelHoverFrame(hoverFrameRef.current);
+    hoverFrameRef.current = undefined;
+    pointerStore.set(undefined);
+    chart.setHover({ active: false }, "renderer");
+  }, [chart, pointerStore]);
+
+  useEffect(() => {
+    const dismiss = (event: PointerEvent) => {
+      if (!inspectionStore.get().pinned || rootElementRef.current?.contains(event.target as Node)) return;
+      clearTransientHover();
+      clearPinnedInspection();
+    };
+    document.addEventListener("pointerdown", dismiss, true);
+    return () => document.removeEventListener("pointerdown", dismiss, true);
+  }, [clearPinnedInspection, clearTransientHover, inspectionStore, rootElementRef]);
+
+  const runHoverPick = useCallback(() => {
+    hoverFrameRef.current = undefined;
+    const renderer = chart.renderer;
+    const point = latestHoverPointRef.current;
+    if (!automaticHover || !renderer || !point || dragStateRef.current || boxStateRef.current || touchNavigatingRef.current) {
+      return;
+    }
+    if (hoverPickInFlightRef.current) {
+      hoverPickQueuedRef.current = true;
+      return;
+    }
+    hoverPickInFlightRef.current = true;
+    const requestId = hoverSequenceRef.current + 1;
+    hoverSequenceRef.current = requestId;
+    void renderer
+      .pick(hoverPickRequest(point, hoverMode, hoverScope, hoverTolerancePx))
+      .then((result) => {
+        if (requestId !== hoverSequenceRef.current || hoverPickQueuedRef.current) {
           return;
         }
-        destroyedByPageHide = false;
-        setSurfaceGeneration((generation) => generation + 1);
-      };
-      globalThis.addEventListener?.("pagehide", destroyRenderer);
-      globalThis.addEventListener?.("pageshow", restoreRenderer);
-      return () => {
-        globalThis.removeEventListener?.("pagehide", destroyRenderer);
-        globalThis.removeEventListener?.("pageshow", restoreRenderer);
-        const cleanupVersion = surfaceLifecycleVersionRef.current + 1;
-        surfaceLifecycleVersionRef.current = cleanupVersion;
-        mountedRef.current = false;
-        rendererSurfaceControllerRef.current?.cancel();
-        interactionProposalSequenceRef.current += 1;
-        keyboardRequestSequenceRef.current += 1;
-        keyboardActiveRef.current = false;
-        keyboardCursorStore.set({ active: false });
-        pointerStore.set(undefined);
-        const renderer = chart.renderer;
-        cancelHoverFrame(hoverFrameRef.current);
-        hoverFrameRef.current = undefined;
+        if (result.status === "ok") {
+          chart.setHover(
+            result.value.active
+              ? { ...result.value, pointerX: point.x, pointerY: point.y }
+              : result.value,
+            "renderer",
+          );
+          return;
+        }
+        chart.setHover({ active: false }, "renderer");
+        chart.setStatus({ renderStatus: "failed", error: result.error });
+      })
+      .finally(() => {
         hoverPickInFlightRef.current = false;
+        if (
+          !mountedRef.current ||
+          !hoverPickQueuedRef.current ||
+          !latestHoverPointRef.current
+        ) {
+          hoverPickQueuedRef.current = false;
+          return;
+        }
         hoverPickQueuedRef.current = false;
-        wheelPreviewPendingCountRef.current = 0;
-        dragStateRef.current = undefined;
-        latestDragPointRef.current = undefined;
-        appliedRenderInputRef.current = undefined;
-        dragPreviewInFlightRef.current = false;
-        dragPreviewQueuedRef.current = false;
-        pendingWheelRef.current = undefined;
-        clearAxisDomainPreview(axisDomainPreviewStore);
-        hoverSequenceRef.current += 1;
-        surfaceCleanupTimeoutRef.current = globalThis.setTimeout(() => {
-          surfaceCleanupTimeoutRef.current = undefined;
-          if (
-            mountedRef.current ||
-            surfaceLifecycleVersionRef.current !== cleanupVersion ||
-            localRef.current
-          ) {
-            return;
-          }
-          chart.setHover({ active: false });
-          renderer?.destroy();
-          chart.setStatus((status) => ({
-            ...status,
-            surfaceStatus: "unmounted",
-            renderStatus: "idle",
-            error: status.coreStatus === "failed" ? status.error : undefined,
-          }));
-        }, 0);
-      };
-    }, [axisDomainPreviewStore, chart, keyboardCursorStore]);
+        runHoverPick();
+      });
+  }, [automaticHover, chart, hoverMode, hoverScope, hoverTolerancePx]);
 
-    const runHoverPick = useCallback(() => {
-      hoverFrameRef.current = undefined;
+  const scheduleHoverPick = useCallback(() => {
+    if (hoverPickInFlightRef.current) {
+      hoverPickQueuedRef.current = true;
+      return;
+    }
+    if (hoverFrameRef.current !== undefined) {
+      return;
+    }
+    hoverFrameRef.current = requestHoverFrame(runHoverPick);
+  }, [runHoverPick]);
+
+  const nextInteractionProposalGuard = useCallback(() => {
+    const proposalSequence = interactionProposalSequenceRef.current + 1;
+    interactionProposalSequenceRef.current = proposalSequence;
+    return () => mountedRef.current && interactionProposalSequenceRef.current === proposalSequence;
+  }, []);
+
+  const runDragPan = useCallback(() => {
+    const dragState = dragStateRef.current;
+    const point = latestDragPointRef.current;
+    if (!automaticInteractions || !dragState || (!dragPan && !dragState.target) || !point) {
+      return;
+    }
+    dragState.moved ||=
+      interactionDistance(dragState.startPoint, point) >= BOX_GESTURE_THRESHOLD_PX;
+    if (!dragState.moved) return;
+    if (dragPreviewInFlightRef.current) {
+      dragPreviewQueuedRef.current = true;
+      return;
+    }
+    dragPreviewInFlightRef.current = true;
+    const shouldApply = nextInteractionProposalGuard();
+    void previewDragPanDomains(chart, dragState, point, shouldApply)
+      .then((result) => {
+        if (!shouldApply() || !result) {
+          return;
+        }
+        if (result.status === "ok") {
+          publishAxisDomainPreview(axisDomainPreviewStore, result.value);
+          applyAxisDomainProposalResult(chart, result, "drag");
+        }
+      })
+      .finally(() => {
+        dragPreviewInFlightRef.current = false;
+        if (!mountedRef.current || !dragPreviewQueuedRef.current) {
+          return;
+        }
+        dragPreviewQueuedRef.current = false;
+        // Keep one proposal in flight and immediately service the latest
+        // pointer. Native GPU submission already coalesces busy frames.
+        runDragPan();
+      });
+  }, [automaticInteractions, axisDomainPreviewStore, chart, dragPan, nextInteractionProposalGuard]);
+
+  const runWheelZoom = useCallback(() => {
+    const pendingWheel = pendingWheelRef.current[0];
+    if (!automaticInteractions || !pendingWheel || (!wheelZoom && !pendingWheel.target)) {
+      return;
+    }
+    if (wheelPreviewPendingCountRef.current > 0) {
+      return;
+    }
+    pendingWheelRef.current.shift();
+    const basis = {
+      ...Object.fromEntries(
+        Object.entries(chart.resolvedStore.state.axisDomains).map(([id, axis]) => [
+          id,
+          axis.domain,
+        ]),
+      ),
+      ...axisDomainPreviewStore.get().domains,
+    };
+    const shouldApply = nextInteractionProposalGuard();
+    wheelPreviewPendingCountRef.current += 1;
+    void requestWheelZoomProposal(
+      chart,
+      pendingWheel.point,
+      pendingWheel.deltaYPixels,
+      0,
+      pendingWheel.mode,
+      basis,
+      true,
+      shouldApply,
+      pendingWheel.target,
+    )
+      .then((result) => {
+        if (!shouldApply() || !result) {
+          return;
+        }
+        if (result.status !== "ok") {
+          chart.setStatus({ renderStatus: "failed", error: result.error });
+          return;
+        }
+        publishAxisDomainPreview(axisDomainPreviewStore, result.value, basis);
+        // Commit each accepted proposal. Refinement yields to input and the
+        // latest-task controller replaces pending work on completion.
+        applyAxisDomainProposalResult(chart, result, "wheel");
+      })
+      .finally(() => {
+        wheelPreviewPendingCountRef.current = Math.max(0, wheelPreviewPendingCountRef.current - 1);
+        if (mountedRef.current && pendingWheelRef.current.length > 0) {
+          runWheelZoom();
+        }
+      });
+  }, [
+    automaticInteractions,
+    axisDomainPreviewStore,
+    chart,
+    nextInteractionProposalGuard,
+    wheelZoom,
+  ]);
+
+  useEffect(() => {
+    const canvas = localRef.current;
+    if (!canvas) {
+      return;
+    }
+    const handleNativeWheel = (event: WheelEvent) => {
+      const wheelEnabled =
+        wheelZoom === true || (wheelZoom === "focused" && interactionStore.get().focused);
+      if (!automaticInteractions || !wheelEnabled || event.defaultPrevented) {
+        return;
+      }
+      const input = latestRenderInputRef.current;
+      if (!input) {
+        return;
+      }
+      const point = interactionPoint(rootElementRef.current, canvas, event);
+      const mode = interactionModeForEvent(event, wheelZoomMode);
+      if (!hasInteractionTarget(input, point, mode)) {
+        return;
+      }
+      const queued = enqueueWheelInteraction(
+        pendingWheelRef.current,
+        point,
+        event.deltaY,
+        event.deltaMode,
+        mode,
+      );
+      if (!queued) {
+        return;
+      }
+      event.preventDefault();
+      // One proposal in flight; accumulate wheel deltas while it completes.
+      // GPU submission already coalesces frames, so do not add an RAF delay.
+      runWheelZoom();
+    };
+    canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
+    return () => {
+      canvas.removeEventListener("wheel", handleNativeWheel);
+      wheelPreviewPendingCountRef.current = 0;
+      pendingWheelRef.current = [];
+      clearAxisDomainPreview(axisDomainPreviewStore);
+    };
+  }, [
+    automaticInteractions,
+    axisDomainPreviewStore,
+    rootElementRef,
+    runWheelZoom,
+    interactionStore,
+    surfaceGeneration,
+    wheelZoom,
+    wheelZoomMode,
+  ]);
+
+  const announceKeyboardMessage = useCallback((message: string) => {
+    setKeyboardAnnouncement((current) => ({
+      message,
+      revision: current.revision + 1,
+    }));
+  }, []);
+
+  const finishDrag = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const dragState = dragStateRef.current;
+    if (!dragState || dragState.pointerId !== event.pointerId) {
+      return false;
+    }
+    releasePointerCapture(event.currentTarget, event.pointerId);
+    dragStateRef.current = undefined;
+    latestDragPointRef.current = undefined;
+    dragPreviewQueuedRef.current = false;
+    return true;
+  }, []);
+
+  const finishBoxInteraction = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
+    const boxState = boxStateRef.current;
+    if (!boxState || boxState.pointerId !== event.pointerId) {
+      return undefined;
+    }
+    releasePointerCapture(event.currentTarget, event.pointerId);
+    boxStateRef.current = undefined;
+    return boxState;
+  }, []);
+
+  const cancelBoxInteraction = useCallback(
+    (message?: string) => {
+      boxStateRef.current = undefined;
+      boxAnchorRef.current = undefined;
+      keyboardBoxStateRef.current = undefined;
+      updateInteractionState(interactionStore, {
+        preview: { active: false },
+      });
+      if (message) {
+        setKeyboardAnnouncement((current) => ({
+          message,
+          revision: current.revision + 1,
+        }));
+      }
+    },
+    [interactionStore],
+  );
+
+  const handleDoubleClick = useCallback(
+    (event: ReactMouseEvent<HTMLCanvasElement>) => {
+      onDoubleClick?.(event);
+      if (!automaticInteractions || !doubleClickReset || event.defaultPrevented) {
+        return;
+      }
+      const input = latestRenderInputRef.current;
+      const canvas = localRef.current;
+      if (!input || !canvas) {
+        return;
+      }
+      const point = interactionPoint(rootElementRef.current, canvas, event);
+      const mode = interactionModeForEvent(event, doubleClickResetMode);
+      if (!hasInteractionTarget(input, point, mode)) {
+        return;
+      }
+      event.preventDefault();
+      clearAxisDomainPreview(axisDomainPreviewStore);
+      applyDoubleClickReset(chart, point, mode, nextInteractionProposalGuard());
+    },
+    [
+      automaticInteractions,
+      axisDomainPreviewStore,
+      chart,
+      doubleClickReset,
+      doubleClickResetMode,
+      nextInteractionProposalGuard,
+      onDoubleClick,
+      rootElementRef,
+    ],
+  );
+
+  const handlePointerCancel = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      onPointerCancel?.(event);
+      if (event.pointerType === "touch") return;
+      interactionProposalSequenceRef.current += 1;
+      finishDrag(event);
+      finishBoxInteraction(event);
+      cancelBoxInteraction("Chart interaction cancelled");
+      clearAxisDomainPreview(axisDomainPreviewStore);
+    },
+    [
+      axisDomainPreviewStore,
+      cancelBoxInteraction,
+      finishBoxInteraction,
+      finishDrag,
+      onPointerCancel,
+    ],
+  );
+
+  const pinInspectionAtPoint = useCallback(
+    (point: InteractionPoint) => {
       const renderer = chart.renderer;
-      const point = latestHoverPointRef.current;
-      if (!automaticHover || !renderer || !point) {
+      if (!renderer) {
         return;
       }
-      if (hoverPickInFlightRef.current) {
-        hoverPickQueuedRef.current = true;
-        return;
-      }
-      hoverPickInFlightRef.current = true;
       const requestId = hoverSequenceRef.current + 1;
       hoverSequenceRef.current = requestId;
       void renderer
         .pick(hoverPickRequest(point, hoverMode, hoverScope, hoverTolerancePx))
         .then((result) => {
-          if (
-            requestId !== hoverSequenceRef.current ||
-            hoverPickQueuedRef.current
-          ) {
-            return;
-          }
-          if (result.status === "ok") {
-            chart.setHover(result.value.active ? { ...result.value, pointerX: point.x, pointerY: point.y } : result.value, "renderer");
-            return;
-          }
-          chart.setHover({ active: false }, "renderer");
-          chart.setStatus({ renderStatus: "failed", error: result.error });
-        })
-        .finally(() => {
-          hoverPickInFlightRef.current = false;
-          if (
-            requestId !== hoverSequenceRef.current ||
-            !hoverPickQueuedRef.current ||
-            !latestHoverPointRef.current
-          ) {
-            hoverPickQueuedRef.current = false;
-            return;
-          }
-          hoverPickQueuedRef.current = false;
-          runHoverPick();
-        });
-    }, [automaticHover, chart, hoverMode, hoverScope, hoverTolerancePx]);
-
-    const scheduleHoverPick = useCallback(() => {
-      if (hoverPickInFlightRef.current) {
-        hoverPickQueuedRef.current = true;
-        return;
-      }
-      if (hoverFrameRef.current !== undefined) {
-        return;
-      }
-      hoverFrameRef.current = requestHoverFrame(runHoverPick);
-    }, [runHoverPick]);
-
-    const nextInteractionProposalGuard = useCallback(() => {
-      const proposalSequence = interactionProposalSequenceRef.current + 1;
-      interactionProposalSequenceRef.current = proposalSequence;
-      return () =>
-        mountedRef.current &&
-        interactionProposalSequenceRef.current === proposalSequence;
-    }, []);
-
-    const runDragPan = useCallback(() => {
-      const dragState = dragStateRef.current;
-      const point = latestDragPointRef.current;
-      if (!automaticInteractions || !dragPan || !dragState || !point) {
-        return;
-      }
-      dragState.moved ||=
-        interactionDistance(dragState.startPoint, point) >=
-        BOX_GESTURE_THRESHOLD_PX;
-      if (!dragState.moved) return;
-      if (dragPreviewInFlightRef.current) {
-        dragPreviewQueuedRef.current = true;
-        return;
-      }
-      dragPreviewInFlightRef.current = true;
-      const shouldApply = nextInteractionProposalGuard();
-      void previewDragPanDomains(chart, dragState, point, shouldApply)
-        .then((result) => {
-          if (!shouldApply() || !result) {
-            return;
-          }
-          if (result.status === "ok") {
-            publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-            applyAxisDomainProposalResult(chart, result, "drag");
-          }
-        })
-        .finally(() => {
-          dragPreviewInFlightRef.current = false;
-          if (!shouldApply()) {
-            dragPreviewQueuedRef.current = false;
-            return;
-          }
-          if (!dragPreviewQueuedRef.current) {
-            return;
-          }
-          dragPreviewQueuedRef.current = false;
-          // Keep one proposal in flight and immediately service the latest
-          // pointer. Native GPU submission already coalesces busy frames.
-          runDragPan();
-        });
-    }, [
-      automaticInteractions,
-      axisDomainPreviewStore,
-      chart,
-      dragPan,
-      nextInteractionProposalGuard,
-    ]);
-
-    const runWheelZoom = useCallback(() => {
-      const pendingWheel = pendingWheelRef.current;
-      if (!automaticInteractions || !wheelZoom || !pendingWheel) {
-        return;
-      }
-      if (wheelPreviewPendingCountRef.current > 0) {
-        return;
-      }
-      pendingWheelRef.current = undefined;
-      const shouldApply = nextInteractionProposalGuard();
-      wheelPreviewPendingCountRef.current += 1;
-      void requestWheelZoomProposal(
-        chart,
-        pendingWheel.point,
-        pendingWheel.deltaYPixels,
-        0,
-        pendingWheel.mode,
-        axisDomainPreviewStore.get().domains,
-        true,
-        shouldApply,
-      )
-        .then((result) => {
-          if (!shouldApply() || !result) {
+          if (requestId !== hoverSequenceRef.current) {
             return;
           }
           if (result.status !== "ok") {
+            chart.setHover({ active: false }, "renderer");
             chart.setStatus({ renderStatus: "failed", error: result.error });
             return;
           }
-          publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-          // Commit each accepted proposal. Refinement yields to input and the
-          // latest-task controller replaces pending work on completion.
-          applyAxisDomainProposalResult(chart, result, "wheel");
-        })
-        .finally(() => {
-          wheelPreviewPendingCountRef.current = Math.max(
-            0,
-            wheelPreviewPendingCountRef.current - 1,
+          chart.setHover(
+            result.value.active
+              ? { ...result.value, pointerX: point.x, pointerY: point.y }
+              : result.value,
+            "renderer",
           );
-          if (mountedRef.current && pendingWheelRef.current) {
-            runWheelZoom();
+          if (!result.value.active) {
+            announceKeyboardMessage("No nearby chart value to pin");
+            return;
           }
+          pinInspection(result.value);
+          const item = result.value.items[0];
+          announceKeyboardMessage(
+            item
+              ? `Pinned ${keyboardSeriesLabel(latestRenderInputRef.current, item.seriesId)} reading`
+              : "Pinned chart reading",
+          );
         });
-    }, [
-      automaticInteractions,
-      axisDomainPreviewStore,
-      chart,
-      nextInteractionProposalGuard,
-      wheelZoom,
-    ]);
+    },
+    [announceKeyboardMessage, chart, hoverMode, hoverScope, hoverTolerancePx, pinInspection],
+  );
 
-    useEffect(() => {
+  const runTouchNavigation = useCallback(function runNextTouchNavigation() {
+    const request = touchProposalQueueRef.current[0];
+    const renderer = chart.renderer;
+    if (!request || !renderer || touchProposalInFlightRef.current) return;
+    touchProposalQueueRef.current.shift();
+    touchProposalInFlightRef.current = true;
+    const sequence = interactionProposalSequenceRef.current;
+    const shouldApply = () => mountedRef.current && sequence === interactionProposalSequenceRef.current;
+    void renderer.axisDomainProposal(request).then((result) => {
+      if (!shouldApply()) return;
+      if (result.status === "ok") publishAxisDomainPreview(axisDomainPreviewStore, result.value);
+      applyAxisDomainProposalResult(chart, result, "drag");
+    }).finally(() => {
+      touchProposalInFlightRef.current = false;
+      if (mountedRef.current) runNextTouchNavigation();
+    });
+  }, [axisDomainPreviewStore, chart]);
+
+  const moveTouchNavigation = useCallback((gesture: TouchNavigationGesture) => {
+    const current = touchGestureRef.current;
+    if (!current) return;
+    const request: Extract<RendererAxisDomainProposalRequest, { type: "pinch" }> = {
+      type: "pinch", interactionId: `touch-${current.id}`,
+      ...(current.target ? { target: current.target } : {}),
+      startX: gesture.startPoint.x, startY: gesture.startPoint.y,
+      x: gesture.point.x, y: gesture.point.y, scale: gesture.scale,
+      mode: current.mode, preview: true,
+    };
+    const queue = touchProposalQueueRef.current;
+    // Coalesce only within one gesture. A one-finger pan must finish before
+    // a second finger establishes the next native scale basis.
+    if (queue[queue.length - 1]?.interactionId === request.interactionId) queue[queue.length - 1] = request;
+    else queue.push(request);
+    runTouchNavigation();
+  }, [runTouchNavigation]);
+
+  const startTouchNavigation = useCallback((gesture: TouchNavigationGesture, target?: RendererAxisNavigationTarget) => {
+    const mode = target ? axisTargetMode(latestRenderInputRef.current, target) : touchInteractions === "cooperative" && gesture.contacts === 1 ? "x" : dragPanMode;
+    const input = latestRenderInputRef.current;
+    if (!automaticInteractions || !input || !mode || (!target && (touchDefaultPreventedRef.current || !dragPan || !hasInteractionTarget(input, gesture.startPoint, mode)))) return false;
+    interactionProposalSequenceRef.current += 1;
+    pendingWheelRef.current = [];
+    clearTransientHover();
+    clearPinnedInspection();
+    touchNavigatingRef.current = true;
+    touchGestureRef.current = { id: ++dragProposalIdRef.current, mode, ...(target ? { target } : {}) };
+    moveTouchNavigation(gesture);
+    return true;
+  }, [automaticInteractions, clearPinnedInspection, clearTransientHover, dragPan, dragPanMode, moveTouchNavigation, touchInteractions]);
+
+  const endTouchNavigation = useCallback((gesture?: TouchNavigationGesture) => {
+    if (gesture) moveTouchNavigation(gesture);
+    else {
+      interactionProposalSequenceRef.current += 1;
+      touchProposalQueueRef.current = [];
+      clearAxisDomainPreview(axisDomainPreviewStore);
+    }
+    touchGestureRef.current = undefined;
+    touchNavigatingRef.current = false;
+  }, [axisDomainPreviewStore, moveTouchNavigation]);
+
+  useTouchNavigation({
+    elementRef: localRef, rootElementRef, generation: surfaceGeneration,
+    mode: automaticInteractions ? touchInteractions : false,
+    horizontalPan: dragPanMode !== "y",
+    dismissInspection: () => { clearTransientHover(); clearPinnedInspection(); },
+    inspect: automaticHover && touchInspection ? (point) => {
+      if (touchDefaultPreventedRef.current) return;
+      clearTransientHover();
+      clearPinnedInspection();
+      pinInspectionAtPoint(point);
+    } : undefined,
+    start: startTouchNavigation, move: moveTouchNavigation, end: endTouchNavigation,
+  });
+
+  const handlePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      onPointerDown?.(event);
+      if (event.pointerType === "touch") {
+        if (event.isPrimary) touchDefaultPreventedRef.current = event.defaultPrevented;
+        return;
+      }
+      if (event.defaultPrevented || event.button !== 0) {
+        return;
+      }
+      pointerStore.set(undefined);
+      const input = latestRenderInputRef.current;
+      const canvas = localRef.current;
+      if (!input || !canvas) {
+        return;
+      }
+      const point = interactionPoint(rootElementRef.current, canvas, event);
+      if (!automaticInteractions) {
+        return;
+      }
+      event.currentTarget.focus({ preventScroll: true });
+      keyboardBoxStateRef.current = undefined;
+      if (interactionTool !== "pan") {
+        const anchor = boxAnchorRef.current;
+        const mode = anchor?.mode ?? selectionMode;
+        const paneId = anchor?.paneId ?? interactionTargetPane(input, point, mode);
+        const plotRect = input.plotRects.find((rect) => rect.paneId === paneId);
+        if (!paneId || !plotRect || (anchor && !rectContainsPoint(plotRect, point))) {
+          cancelBoxInteraction();
+          return;
+        }
+        const clampedPoint = clampInteractionPoint(point, plotRect);
+        const state: BoxInteractionState = {
+          additive: anchor?.additive ?? event.shiftKey,
+          endPoint: clampedPoint,
+          kind: interactionTool,
+          mode,
+          paneId,
+          plotRect,
+          pointerId: event.pointerId,
+          startPoint: clampedPoint,
+        };
+        clearTransientHover();
+        capturePointer(event.currentTarget, event.pointerId);
+        boxStateRef.current = state;
+        publishInteractionPreview(
+          interactionStore,
+          state,
+          anchor?.startPoint ?? clampedPoint,
+          clampedPoint,
+          Boolean(anchor),
+        );
+        event.preventDefault();
+        return;
+      }
+      if (!dragPan) {
+        return;
+      }
+      const mode = dragPanMode;
+      const paneId = interactionTargetPane(input, point, mode);
+      if (!paneId) {
+        return;
+      }
+      clearTransientHover();
+      capturePointer(event.currentTarget, event.pointerId);
+      dragStateRef.current = {
+        pointerId: event.pointerId,
+        proposalId: dragProposalIdRef.current + 1,
+        moved: false,
+        paneId,
+        mode,
+        startPoint: point,
+      };
+      dragProposalIdRef.current += 1;
+      latestDragPointRef.current = point;
+      event.preventDefault();
+    },
+    [
+      automaticInteractions,
+      automaticHover,
+      cancelBoxInteraction,
+      clearTransientHover,
+      dragPan,
+      dragPanMode,
+      interactionStore,
+      interactionTool,
+      onPointerDown,
+      rootElementRef,
+      selectionMode,
+    ],
+  );
+
+  const handlePointerMove = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      onPointerMove?.(event);
+      if (event.pointerType === "touch") return;
+      if (event.defaultPrevented) {
+        return;
+      }
       const canvas = localRef.current;
       if (!canvas) {
         return;
       }
-      const handleNativeWheel = (event: WheelEvent) => {
-        const wheelEnabled =
-          wheelZoom === true ||
-          (wheelZoom === "focused" && interactionStore.get().focused);
-        if (!automaticInteractions || !wheelEnabled || event.defaultPrevented) {
-          return;
-        }
-        const input = latestRenderInputRef.current;
-        if (!input) {
-          return;
-        }
+      const dragState = dragStateRef.current;
+      if (dragState?.pointerId === event.pointerId) {
         const point = interactionPoint(rootElementRef.current, canvas, event);
-        const mode = interactionModeForEvent(event, wheelZoomMode);
-        if (!hasInteractionTarget(input, point, mode)) {
-          return;
-        }
-        const pendingWheel = queueWheelInteraction(
-          pendingWheelRef.current,
-          point,
-          event.deltaY,
-          event.deltaMode,
-          mode,
-        );
-        if (!pendingWheel) {
-          return;
-        }
+        latestDragPointRef.current = point;
+        runDragPan();
         event.preventDefault();
-        pendingWheelRef.current = pendingWheel;
-        // One proposal in flight; accumulate wheel deltas while it completes.
-        // GPU submission already coalesces frames, so do not add an RAF delay.
-        runWheelZoom();
+        return;
+      }
+      const boxState = boxStateRef.current;
+      if (boxState?.pointerId === event.pointerId) {
+        const point = clampInteractionPoint(
+          interactionPoint(rootElementRef.current, canvas, event),
+          boxState.plotRect,
+        );
+        const nextState = { ...boxState, endPoint: point };
+        boxStateRef.current = nextState;
+        publishInteractionPreview(
+          interactionStore,
+          nextState,
+          boxAnchorRef.current?.startPoint ?? nextState.startPoint,
+          point,
+          Boolean(boxAnchorRef.current),
+        );
+        event.preventDefault();
+        return;
+      }
+      if (!automaticHover) {
+        return;
+      }
+      keyboardRequestSequenceRef.current += 1;
+      keyboardActiveRef.current = false;
+      keyboardCursorStore.set({ active: false });
+      const rect = canvas.getBoundingClientRect();
+      latestHoverPointRef.current = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
       };
-      canvas.addEventListener("wheel", handleNativeWheel, { passive: false });
-      return () => {
-        canvas.removeEventListener("wheel", handleNativeWheel);
-        wheelPreviewPendingCountRef.current = 0;
-        pendingWheelRef.current = undefined;
-        clearAxisDomainPreview(axisDomainPreviewStore);
-      };
-    }, [
-      automaticInteractions,
-      axisDomainPreviewStore,
-      rootElementRef,
-      runWheelZoom,
+      pointerStore.set(latestHoverPointRef.current);
+      scheduleHoverPick();
+    },
+    [
+      automaticHover,
       interactionStore,
-      surfaceGeneration,
-      wheelZoom,
-      wheelZoomMode,
-    ]);
+      keyboardCursorStore,
+      onPointerMove,
+      rootElementRef,
+      runDragPan,
+      scheduleHoverPick,
+    ],
+  );
 
-    const announceKeyboardMessage = useCallback((message: string) => {
-      setKeyboardAnnouncement((current) => ({
-        message,
-        revision: current.revision + 1,
-      }));
-    }, []);
+  const handlePointerLeave = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      onPointerLeave?.(event);
+      if (!automaticHover || event.defaultPrevented) {
+        return;
+      }
+      if (keyboardActiveRef.current) {
+        return;
+      }
+      pointerStore.set(undefined);
+      latestHoverPointRef.current = undefined;
+      hoverSequenceRef.current += 1;
+      hoverPickQueuedRef.current = false;
+      cancelHoverFrame(hoverFrameRef.current);
+      hoverFrameRef.current = undefined;
+      chart.setHover({ active: false }, "renderer");
+    },
+    [automaticHover, chart, onPointerLeave],
+  );
 
-    const finishDrag = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        const dragState = dragStateRef.current;
-        if (!dragState || dragState.pointerId !== event.pointerId) {
-          return false;
+  const handlePointerUp = useCallback(
+    (event: ReactPointerEvent<HTMLCanvasElement>) => {
+      onPointerUp?.(event);
+      if (event.pointerType === "touch") {
+        touchDefaultPreventedRef.current ||= event.defaultPrevented;
+        return;
+      }
+      const boxState = finishBoxInteraction(event);
+      if (!event.defaultPrevented && boxState) {
+        const anchor = boxAnchorRef.current;
+        const endPoint = boxState.endPoint;
+        const dragged =
+          interactionDistance(boxState.startPoint, endPoint) >= BOX_GESTURE_THRESHOLD_PX;
+        if (anchor || dragged) {
+          boxAnchorRef.current = undefined;
+          updateInteractionState(interactionStore, {
+            preview: { active: false },
+          });
+          commitBoxInteraction(
+            chart,
+            {
+              ...boxState,
+              additive: anchor?.additive ?? boxState.additive,
+              kind: anchor?.kind ?? boxState.kind,
+              mode: anchor?.mode ?? boxState.mode,
+              paneId: anchor?.paneId ?? boxState.paneId,
+              plotRect: anchor?.plotRect ?? boxState.plotRect,
+              startPoint: anchor?.startPoint ?? boxState.startPoint,
+            },
+            endPoint,
+            nextInteractionProposalGuard(),
+            announceKeyboardMessage,
+          );
+        } else {
+          const nextAnchor: BoxInteractionAnchor = {
+            additive: boxState.additive,
+            kind: boxState.kind,
+            mode: boxState.mode,
+            paneId: boxState.paneId,
+            plotRect: boxState.plotRect,
+            startPoint: endPoint,
+          };
+          boxAnchorRef.current = nextAnchor;
+          publishInteractionPreview(interactionStore, boxState, endPoint, endPoint, true);
+          announceKeyboardMessage(
+            `${boxState.kind === "zoom" ? "Zoom" : "Selection"} start set. Click the end point or press Escape to cancel`,
+          );
         }
-        releasePointerCapture(event.currentTarget, event.pointerId);
-        dragStateRef.current = undefined;
-        latestDragPointRef.current = undefined;
+        return;
+      }
+      const dragState = dragStateRef.current;
+      const point = latestDragPointRef.current;
+      let committedDrag = false;
+      if (!event.defaultPrevented && dragState?.pointerId === event.pointerId && point) {
         dragPreviewQueuedRef.current = false;
-        return true;
-      },
-      [],
-    );
-
-    const finishBoxInteraction = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        const boxState = boxStateRef.current;
-        if (!boxState || boxState.pointerId !== event.pointerId) {
-          return undefined;
-        }
-        releasePointerCapture(event.currentTarget, event.pointerId);
-        boxStateRef.current = undefined;
-        return boxState;
-      },
-      [],
-    );
-
-    const cancelBoxInteraction = useCallback(
-      (message?: string) => {
-        boxStateRef.current = undefined;
-        boxAnchorRef.current = undefined;
-        keyboardBoxStateRef.current = undefined;
-        updateInteractionState(interactionStore, {
-          preview: { active: false },
-        });
-        if (message) {
-          setKeyboardAnnouncement((current) => ({
-            message,
-            revision: current.revision + 1,
-          }));
-        }
-      },
-      [interactionStore],
-    );
-
-    const handleDoubleClick = useCallback(
-      (event: ReactMouseEvent<HTMLCanvasElement>) => {
-        onDoubleClick?.(event);
         if (
-          !automaticInteractions ||
-          !doubleClickReset ||
-          event.defaultPrevented
+          dragState.moved ||
+          interactionDistance(dragState.startPoint, point) >= BOX_GESTURE_THRESHOLD_PX
         ) {
+          commitDragPan(
+            chart,
+            dragState,
+            point,
+            nextInteractionProposalGuard(),
+            axisDomainPreviewStore,
+          );
+          committedDrag = true;
+        } else if (clickSelect) {
+          selectSeriesAtPoint(
+            chart,
+            point,
+            hoverTolerancePx,
+            event.shiftKey,
+            event.ctrlKey || event.metaKey,
+            announceKeyboardMessage,
+          );
+        }
+      }
+      finishDrag(event);
+      if (!committedDrag) {
+        clearAxisDomainPreview(axisDomainPreviewStore);
+      }
+    },
+    [
+      announceKeyboardMessage,
+      axisDomainPreviewStore,
+      chart,
+      clickSelect,
+      finishBoxInteraction,
+      finishDrag,
+      hoverTolerancePx,
+      interactionStore,
+      nextInteractionProposalGuard,
+      onPointerUp,
+      pinInspectionAtPoint,
+      rootElementRef,
+    ],
+  );
+
+  const clearKeyboardCursor = useCallback(
+    (message?: string) => {
+      keyboardRequestSequenceRef.current += 1;
+      keyboardActiveRef.current = false;
+      keyboardCursorStore.set({ active: false });
+      chart.setHover({ active: false }, "keyboard");
+      if (message) {
+        announceKeyboardMessage(message);
+      }
+    },
+    [announceKeyboardMessage, chart, keyboardCursorStore],
+  );
+
+  const navigateKeyboardCursor = useCallback(
+    (action: Extract<KvickChartKeyboardAction, { readonly type: "navigate" }>) => {
+      const renderer = chart.renderer;
+      const input = latestRenderInputRef.current;
+      if (!renderer || !input) {
+        return;
+      }
+      const hover = chart.resolvedStore.state.hover;
+      const request = keyboardNavigationRequest(input, hover, action);
+      if (!request) {
+        return;
+      }
+      const requestSequence = keyboardRequestSequenceRef.current + 1;
+      keyboardRequestSequenceRef.current = requestSequence;
+      void renderer.navigatePick(request).then((result) => {
+        if (!mountedRef.current || keyboardRequestSequenceRef.current !== requestSequence) {
+          return;
+        }
+        if (result.status !== "ok") {
+          chart.setStatus({ renderStatus: "failed", error: result.error });
+          announceKeyboardMessage("Chart navigation failed");
+          return;
+        }
+        if (!result.value.active) {
+          announceKeyboardMessage(keyboardBoundaryAnnouncement(action.direction));
+          return;
+        }
+        pointerStore.set(undefined);
+        keyboardActiveRef.current = true;
+        keyboardCursorStore.set({ active: true, hover: result.value });
+        chart.setHover(result.value, "keyboard");
+        const item = result.value.items[0];
+        if (item) {
+          announceKeyboardMessage(
+            keyboardAnnouncementFormatter({
+              input,
+              item,
+              result: result.value,
+            }),
+          );
+        }
+      });
+    },
+    [announceKeyboardMessage, chart, keyboardAnnouncementFormatter, keyboardCursorStore],
+  );
+
+  const applyKeyboardViewportAction = useCallback(
+    (action: Extract<KvickChartKeyboardAction, { readonly type: "zoom" | "pan" | "reset" }>) => {
+      const renderer = chart.renderer;
+      const input = latestRenderInputRef.current;
+      if (!renderer || !input) {
+        return;
+      }
+      const point = keyboardInteractionPoint(input, chart.resolvedStore.state.hover);
+      if (!point || !hasInteractionTarget(input, point, action.mode)) {
+        return;
+      }
+      const request: RendererAxisDomainProposalRequest =
+        action.type === "zoom"
+          ? {
+              type: "wheel",
+              basis: Object.fromEntries(
+                Object.entries(input.axisDomains).map(([id, axis]) => [id, axis.domain]),
+              ),
+              x: point.x,
+              y: point.y,
+              deltaY: action.deltaY,
+              deltaMode: 0,
+              mode: action.mode,
+            }
+          : action.type === "pan"
+            ? {
+                type: "pan",
+                interactionId: `keyboard-${interactionProposalSequenceRef.current + 1}`,
+                startX: point.x,
+                startY: point.y,
+                x: point.x + action.dx,
+                y: point.y + action.dy,
+                mode: action.mode,
+              }
+            : {
+                type: "reset",
+                x: point.x,
+                y: point.y,
+                mode: action.mode,
+              };
+      const shouldApply = nextInteractionProposalGuard();
+      void renderer.axisDomainProposal(request).then((result) => {
+        if (!shouldApply()) {
+          return;
+        }
+        applyAxisDomainProposalResult(chart, result, "keyboard");
+        if (result.status === "ok" && result.value.active) {
+          announceKeyboardMessage(
+            action.type === "zoom"
+              ? "Chart zoom updated"
+              : action.type === "pan"
+                ? "Chart viewport moved"
+                : "Chart viewport reset",
+          );
+        }
+      });
+    },
+    [announceKeyboardMessage, chart, nextInteractionProposalGuard],
+  );
+
+  const handleKeyDown = useCallback(
+    (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+      onKeyDown?.(event);
+      if (!automaticKeyboard || event.defaultPrevented) {
+        return;
+      }
+      const keyboardBox = keyboardBoxStateRef.current;
+      const isSpace = event.code === "Space" || event.key === " " || event.key === "Spacebar";
+      if (keyboardBox) {
+        if (event.key === "Escape") {
+          event.preventDefault();
+          cancelBoxInteraction("Interval selection cancelled");
+          return;
+        }
+        if (isSpace) {
+          event.preventDefault();
+          if (!keyboardBox.drawing) {
+            const nextState = {
+              ...keyboardBox,
+              additive: event.shiftKey,
+              drawing: true,
+              startPoint: keyboardBox.endPoint,
+            };
+            keyboardBoxStateRef.current = nextState;
+            publishInteractionPreview(
+              interactionStore,
+              nextState,
+              nextState.startPoint,
+              nextState.endPoint,
+              true,
+            );
+            announceKeyboardMessage(
+              "Sizing interval selection. Keep Space held and use arrow keys",
+            );
+          }
+          return;
+        }
+        const delta = keyboardSelectionDelta(event.key, keyboardSelectionStep);
+        if (delta) {
+          event.preventDefault();
+          const nextPoint = clampInteractionPoint(
+            {
+              x: keyboardBox.endPoint.x + delta.x,
+              y: keyboardBox.endPoint.y + delta.y,
+            },
+            keyboardBox.plotRect,
+          );
+          const nextState = {
+            ...keyboardBox,
+            endPoint: nextPoint,
+            startPoint: keyboardBox.drawing ? keyboardBox.startPoint : nextPoint,
+          };
+          keyboardBoxStateRef.current = nextState;
+          publishInteractionPreview(
+            interactionStore,
+            nextState,
+            nextState.startPoint,
+            nextPoint,
+            true,
+          );
+          return;
+        }
+      }
+      if (event.key === "Escape" && inspectionStore.get().pinned) {
+        event.preventDefault();
+        clearPinnedInspection();
+        announceKeyboardMessage("Pinned chart reading cleared");
+        return;
+      }
+      if (event.key.toLowerCase() === "s" && !event.altKey && !event.ctrlKey && !event.metaKey) {
+        event.preventDefault();
+        if (event.repeat) {
           return;
         }
         const input = latestRenderInputRef.current;
-        const canvas = localRef.current;
-        if (!input || !canvas) {
+        const hover = chart.resolvedStore.state.hover;
+        const preferredPaneId = hover.active ? hover.items[0]?.paneId : undefined;
+        const plotRect = input
+          ? keyboardInteractionPlotRect(input, preferredPaneId, selectionMode)
+          : undefined;
+        if (!plotRect) {
+          announceKeyboardMessage("Interval selection is not available");
           return;
         }
-        const point = interactionPoint(rootElementRef.current, canvas, event);
-        const mode = interactionModeForEvent(event, doubleClickResetMode);
-        if (!hasInteractionTarget(input, point, mode)) {
-          return;
-        }
-        event.preventDefault();
-        clearAxisDomainPreview(axisDomainPreviewStore);
-        applyDoubleClickReset(
-          chart,
-          point,
-          mode,
-          nextInteractionProposalGuard(),
+        setInteractionTool("select");
+        updateInteractionState(interactionStore, { exploring: false });
+        clearKeyboardCursor();
+        const point = {
+          x: plotRect.x + plotRect.width / 2,
+          y: plotRect.y + plotRect.height / 2,
+        };
+        const nextState = {
+          additive: false,
+          drawing: false,
+          endPoint: point,
+          kind: "select" as const,
+          mode: selectionMode,
+          paneId: plotRect.paneId,
+          plotRect,
+          pointerId: -1,
+          startPoint: point,
+        };
+        keyboardBoxStateRef.current = nextState;
+        publishInteractionPreview(interactionStore, nextState, point, point, true);
+        announceKeyboardMessage(
+          "Interval selection started. Use arrow keys to position the start, then hold Space and use arrows to size it",
         );
-      },
-      [
-        automaticInteractions,
-        axisDomainPreviewStore,
-        chart,
-        doubleClickReset,
-        doubleClickResetMode,
-        nextInteractionProposalGuard,
-        onDoubleClick,
-        rootElementRef,
-      ],
-    );
-
-    const handlePointerCancel = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        onPointerCancel?.(event);
-        if (touchInspectionStateRef.current?.pointerId === event.pointerId) {
-          touchInspectionStateRef.current = undefined;
-          return;
-        }
-        interactionProposalSequenceRef.current += 1;
-        finishDrag(event);
-        finishBoxInteraction(event);
+        return;
+      }
+      const action = keyboardAction(event, {
+        exploring,
+        pageStep: keyboardPageStep,
+        panStep: keyboardPanStep,
+        zoomDelta: keyboardZoomDelta,
+      });
+      if (!action && event.key === "Escape" && interactionStore.get().preview.active) {
+        event.preventDefault();
         cancelBoxInteraction("Chart interaction cancelled");
-        clearAxisDomainPreview(axisDomainPreviewStore);
-      },
-      [
-        axisDomainPreviewStore,
-        cancelBoxInteraction,
-        finishBoxInteraction,
-        finishDrag,
-        onPointerCancel,
-      ],
-    );
-
-    const pinInspectionAtPoint = useCallback(
-      (point: InteractionPoint) => {
-        const renderer = chart.renderer;
-        if (!renderer) {
-          return;
+        return;
+      }
+      if (!action) {
+        return;
+      }
+      event.preventDefault();
+      if (action.type === "enter-explore") {
+        updateInteractionState(interactionStore, { exploring: true });
+        announceKeyboardMessage("Chart exploration started");
+        navigateKeyboardCursor({
+          type: "navigate",
+          direction: "first",
+        });
+      } else if (action.type === "exit-explore") {
+        updateInteractionState(interactionStore, { exploring: false });
+        clearKeyboardCursor("Chart exploration ended");
+      } else if (action.type === "view-data") {
+        if (onViewDataRequest) {
+          onViewDataRequest();
+        } else {
+          announceKeyboardMessage("Chart data view is not available");
         }
-        const requestId = hoverSequenceRef.current + 1;
-        hoverSequenceRef.current = requestId;
-        void renderer
-          .pick(
-            hoverPickRequest(point, hoverMode, hoverScope, hoverTolerancePx),
-          )
-          .then((result) => {
-            if (requestId !== hoverSequenceRef.current) {
-              return;
-            }
-            if (result.status !== "ok") {
-              chart.setHover({ active: false }, "renderer");
-              chart.setStatus({ renderStatus: "failed", error: result.error });
-              return;
-            }
-            chart.setHover(result.value.active ? { ...result.value, pointerX: point.x, pointerY: point.y } : result.value, "renderer");
-            if (!result.value.active) {
-              announceKeyboardMessage("No nearby chart value to pin");
-              return;
-            }
-            pinInspection(result.value);
-            const item = result.value.items[0];
+      } else if (action.type === "help") {
+        if (onKeyboardHelpRequest) {
+          onKeyboardHelpRequest();
+        } else {
+          announceKeyboardMessage(keyboardInstructions);
+        }
+      } else if (action.type === "toggle-pin") {
+        const inspection = inspectionStore.get();
+        if (inspection.pinned) {
+          clearPinnedInspection();
+          announceKeyboardMessage("Pinned chart reading cleared");
+        } else {
+          const hover = chart.resolvedStore.state.hover;
+          const target = hover.active ? hover : inspection.candidateResult;
+          if (target) {
+            pinInspection(target);
+            const item = target.items[0];
             announceKeyboardMessage(
               item
                 ? `Pinned ${keyboardSeriesLabel(
@@ -1690,952 +2346,399 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(
                   )} reading`
                 : "Pinned chart reading",
             );
-          });
-      },
-      [
-        announceKeyboardMessage,
-        chart,
-        hoverMode,
-        hoverScope,
-        hoverTolerancePx,
-        pinInspection,
-      ],
-    );
-
-    const handlePointerDown = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        onPointerDown?.(event);
-        if (event.defaultPrevented || event.button !== 0) {
-          return;
-        }
-        pointerStore.set(undefined);
-        const input = latestRenderInputRef.current;
-        const canvas = localRef.current;
-        if (!input || !canvas) {
-          return;
-        }
-        const point = interactionPoint(rootElementRef.current, canvas, event);
-        if (event.pointerType === "touch" && !touchInteractions) {
-          if (
-            automaticHover &&
-            touchInspection &&
-            input.plotRects.some((rect) => rectContainsPoint(rect, point))
-          ) {
-            touchInspectionStateRef.current = {
-              pointerId: event.pointerId,
-              startPoint: point,
-              moved: false,
-            };
-          }
-          return;
-        }
-        if (!automaticInteractions) {
-          return;
-        }
-        event.currentTarget.focus({ preventScroll: true });
-        keyboardBoxStateRef.current = undefined;
-        if (interactionTool !== "pan") {
-          const anchor = boxAnchorRef.current;
-          const mode = anchor?.mode ?? selectionMode;
-          const paneId =
-            anchor?.paneId ?? interactionTargetPane(input, point, mode);
-          const plotRect = input.plotRects.find(
-            (rect) => rect.paneId === paneId,
-          );
-          if (
-            !paneId ||
-            !plotRect ||
-            (anchor && !rectContainsPoint(plotRect, point))
-          ) {
-            cancelBoxInteraction();
-            return;
-          }
-          const clampedPoint = clampInteractionPoint(point, plotRect);
-          const state: BoxInteractionState = {
-            additive: anchor?.additive ?? event.shiftKey,
-            endPoint: clampedPoint,
-            kind: interactionTool,
-            mode,
-            paneId,
-            plotRect,
-            pointerId: event.pointerId,
-            startPoint: clampedPoint,
-          };
-          capturePointer(event.currentTarget, event.pointerId);
-          boxStateRef.current = state;
-          publishInteractionPreview(
-            interactionStore,
-            state,
-            anchor?.startPoint ?? clampedPoint,
-            clampedPoint,
-            Boolean(anchor),
-          );
-          event.preventDefault();
-          return;
-        }
-        if (!dragPan) {
-          return;
-        }
-        const mode = dragPanMode;
-        const paneId = interactionTargetPane(input, point, mode);
-        if (!paneId) {
-          return;
-        }
-        capturePointer(event.currentTarget, event.pointerId);
-        dragStateRef.current = {
-          pointerId: event.pointerId,
-          proposalId: dragProposalIdRef.current + 1,
-          moved: false,
-          paneId,
-          mode,
-          startPoint: point,
-        };
-        dragProposalIdRef.current += 1;
-        latestDragPointRef.current = point;
-        event.preventDefault();
-      },
-      [
-        automaticInteractions,
-        automaticHover,
-        cancelBoxInteraction,
-        dragPan,
-        dragPanMode,
-        interactionStore,
-        interactionTool,
-        onPointerDown,
-        rootElementRef,
-        selectionMode,
-        touchInteractions,
-        touchInspection,
-      ],
-    );
-
-    const handlePointerMove = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        onPointerMove?.(event);
-        if (event.defaultPrevented) {
-          return;
-        }
-        const canvas = localRef.current;
-        if (!canvas) {
-          return;
-        }
-        const touchInspectionState = touchInspectionStateRef.current;
-        if (touchInspectionState?.pointerId === event.pointerId) {
-          const point = interactionPoint(rootElementRef.current, canvas, event);
-          if (
-            interactionDistance(touchInspectionState.startPoint, point) >=
-            BOX_GESTURE_THRESHOLD_PX
-          ) {
-            touchInspectionState.moved = true;
-          }
-          return;
-        }
-        if (event.pointerType === "touch" && !touchInteractions) {
-          return;
-        }
-        const dragState = dragStateRef.current;
-        if (dragState?.pointerId === event.pointerId) {
-          const point = interactionPoint(rootElementRef.current, canvas, event);
-          latestDragPointRef.current = point;
-          runDragPan();
-          event.preventDefault();
-          return;
-        }
-        const boxState = boxStateRef.current;
-        if (boxState?.pointerId === event.pointerId) {
-          const point = clampInteractionPoint(
-            interactionPoint(rootElementRef.current, canvas, event),
-            boxState.plotRect,
-          );
-          const nextState = { ...boxState, endPoint: point };
-          boxStateRef.current = nextState;
-          publishInteractionPreview(
-            interactionStore,
-            nextState,
-            boxAnchorRef.current?.startPoint ?? nextState.startPoint,
-            point,
-            Boolean(boxAnchorRef.current),
-          );
-          event.preventDefault();
-          return;
-        }
-        if (!automaticHover) {
-          return;
-        }
-        keyboardRequestSequenceRef.current += 1;
-        keyboardActiveRef.current = false;
-        keyboardCursorStore.set({ active: false });
-        const rect = canvas.getBoundingClientRect();
-        latestHoverPointRef.current = {
-          x: event.clientX - rect.left,
-          y: event.clientY - rect.top,
-        };
-        pointerStore.set(latestHoverPointRef.current);
-        scheduleHoverPick();
-      },
-      [
-        automaticHover,
-        interactionStore,
-        keyboardCursorStore,
-        onPointerMove,
-        rootElementRef,
-        runDragPan,
-        scheduleHoverPick,
-        touchInteractions,
-      ],
-    );
-
-    const handlePointerLeave = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        onPointerLeave?.(event);
-        if (!automaticHover || event.defaultPrevented) {
-          return;
-        }
-        if (keyboardActiveRef.current) {
-          return;
-        }
-        pointerStore.set(undefined);
-        latestHoverPointRef.current = undefined;
-        hoverSequenceRef.current += 1;
-        hoverPickQueuedRef.current = false;
-        cancelHoverFrame(hoverFrameRef.current);
-        hoverFrameRef.current = undefined;
-        chart.setHover({ active: false }, "renderer");
-      },
-      [automaticHover, chart, onPointerLeave],
-    );
-
-    const handlePointerUp = useCallback(
-      (event: ReactPointerEvent<HTMLCanvasElement>) => {
-        onPointerUp?.(event);
-        const touchInspectionState = touchInspectionStateRef.current;
-        if (touchInspectionState?.pointerId === event.pointerId) {
-          touchInspectionStateRef.current = undefined;
-          if (!event.defaultPrevented && !touchInspectionState.moved) {
-            const canvas = localRef.current;
-            if (canvas) {
-              event.preventDefault();
-              pinInspectionAtPoint(
-                interactionPoint(rootElementRef.current, canvas, event),
-              );
-            }
-          }
-          return;
-        }
-        const boxState = finishBoxInteraction(event);
-        if (!event.defaultPrevented && boxState) {
-          const anchor = boxAnchorRef.current;
-          const endPoint = boxState.endPoint;
-          const dragged =
-            interactionDistance(boxState.startPoint, endPoint) >=
-            BOX_GESTURE_THRESHOLD_PX;
-          if (anchor || dragged) {
-            boxAnchorRef.current = undefined;
-            updateInteractionState(interactionStore, {
-              preview: { active: false },
-            });
-            commitBoxInteraction(
-              chart,
-              {
-                ...boxState,
-                additive: anchor?.additive ?? boxState.additive,
-                kind: anchor?.kind ?? boxState.kind,
-                mode: anchor?.mode ?? boxState.mode,
-                paneId: anchor?.paneId ?? boxState.paneId,
-                plotRect: anchor?.plotRect ?? boxState.plotRect,
-                startPoint: anchor?.startPoint ?? boxState.startPoint,
-              },
-              endPoint,
-              nextInteractionProposalGuard(),
-              announceKeyboardMessage,
-            );
           } else {
-            const nextAnchor: BoxInteractionAnchor = {
-              additive: boxState.additive,
-              kind: boxState.kind,
-              mode: boxState.mode,
-              paneId: boxState.paneId,
-              plotRect: boxState.plotRect,
-              startPoint: endPoint,
-            };
-            boxAnchorRef.current = nextAnchor;
-            publishInteractionPreview(
-              interactionStore,
-              boxState,
-              endPoint,
-              endPoint,
-              true,
-            );
-            announceKeyboardMessage(
-              `${boxState.kind === "zoom" ? "Zoom" : "Selection"} start set. Click the end point or press Escape to cancel`,
-            );
-          }
-          return;
-        }
-        const dragState = dragStateRef.current;
-        const point = latestDragPointRef.current;
-        let committedDrag = false;
-        if (
-          !event.defaultPrevented &&
-          dragState?.pointerId === event.pointerId &&
-          point
-        ) {
-          dragPreviewQueuedRef.current = false;
-          if (
-            dragState.moved ||
-            interactionDistance(dragState.startPoint, point) >=
-              BOX_GESTURE_THRESHOLD_PX
-          ) {
-            commitDragPan(
-              chart,
-              dragState,
-              point,
-              nextInteractionProposalGuard(),
-              axisDomainPreviewStore,
-            );
-            committedDrag = true;
-          } else if (clickSelect) {
-            selectSeriesAtPoint(
-              chart,
-              point,
-              hoverTolerancePx,
-              event.shiftKey,
-              event.ctrlKey || event.metaKey,
-              announceKeyboardMessage,
-            );
+            announceKeyboardMessage("No chart reading is available to pin");
           }
         }
-        finishDrag(event);
-        if (!committedDrag) {
-          clearAxisDomainPreview(axisDomainPreviewStore);
-        }
-      },
-      [
-        announceKeyboardMessage,
-        axisDomainPreviewStore,
-        chart,
-        clickSelect,
-        finishBoxInteraction,
-        finishDrag,
-        hoverTolerancePx,
-        interactionStore,
-        nextInteractionProposalGuard,
-        onPointerUp,
-        pinInspectionAtPoint,
-        rootElementRef,
-      ],
-    );
-
-    const clearKeyboardCursor = useCallback(
-      (message?: string) => {
-        keyboardRequestSequenceRef.current += 1;
-        keyboardActiveRef.current = false;
-        keyboardCursorStore.set({ active: false });
-        chart.setHover({ active: false }, "keyboard");
-        if (message) {
-          announceKeyboardMessage(message);
-        }
-      },
-      [announceKeyboardMessage, chart, keyboardCursorStore],
-    );
-
-    const navigateKeyboardCursor = useCallback(
-      (
-        action: Extract<
-          KvickChartKeyboardAction,
-          { readonly type: "navigate" }
-        >,
-      ) => {
-        const renderer = chart.renderer;
-        const input = latestRenderInputRef.current;
-        if (!renderer || !input) {
-          return;
-        }
+      } else if (action.type === "navigate") {
+        navigateKeyboardCursor(action);
+      } else if (action.type === "zoom" || action.type === "pan" || action.type === "reset") {
+        applyKeyboardViewportAction(action);
+      } else if (action.type === "select") {
         const hover = chart.resolvedStore.state.hover;
-        const request = keyboardNavigationRequest(input, hover, action);
-        if (!request) {
-          return;
+        const item = hover.active ? hover.items[0] : undefined;
+        if (item && chart.selectSeries) {
+          toggleSelectedSeries(chart, item.seriesId, "keyboard", announceKeyboardMessage);
+        } else if (item) {
+          announceKeyboardMessage("Series selection is not available");
         }
-        const requestSequence = keyboardRequestSequenceRef.current + 1;
-        keyboardRequestSequenceRef.current = requestSequence;
-        void renderer.navigatePick(request).then((result) => {
-          if (
-            !mountedRef.current ||
-            keyboardRequestSequenceRef.current !== requestSequence
-          ) {
-            return;
-          }
-          if (result.status !== "ok") {
-            chart.setStatus({ renderStatus: "failed", error: result.error });
-            announceKeyboardMessage("Chart navigation failed");
-            return;
-          }
-          if (!result.value.active) {
-            announceKeyboardMessage(
-              keyboardBoundaryAnnouncement(action.direction),
-            );
-            return;
-          }
-          pointerStore.set(undefined);
-          keyboardActiveRef.current = true;
-          keyboardCursorStore.set({ active: true, hover: result.value });
-          chart.setHover(result.value, "keyboard");
-          const item = result.value.items[0];
-          if (item) {
-            announceKeyboardMessage(
-              keyboardAnnouncementFormatter({
-                input,
-                item,
-                result: result.value,
-              }),
-            );
-          }
-        });
-      },
-      [
-        announceKeyboardMessage,
-        chart,
-        keyboardAnnouncementFormatter,
-        keyboardCursorStore,
-      ],
-    );
-
-    const applyKeyboardViewportAction = useCallback(
-      (
-        action: Extract<
-          KvickChartKeyboardAction,
-          { readonly type: "zoom" | "pan" | "reset" }
-        >,
-      ) => {
-        const renderer = chart.renderer;
-        const input = latestRenderInputRef.current;
-        if (!renderer || !input) {
-          return;
-        }
-        const point = keyboardInteractionPoint(
-          input,
-          chart.resolvedStore.state.hover,
-        );
-        if (!point || !hasInteractionTarget(input, point, action.mode)) {
-          return;
-        }
-        const request: RendererAxisDomainProposalRequest =
-          action.type === "zoom"
-            ? {
-                type: "wheel",
-                basis: Object.fromEntries(
-                  Object.entries(input.axisDomains).map(([id, axis]) => [
-                    id,
-                    axis.domain,
-                  ]),
-                ),
-                x: point.x,
-                y: point.y,
-                deltaY: action.deltaY,
-                deltaMode: 0,
-                mode: action.mode,
-              }
-            : action.type === "pan"
-              ? {
-                  type: "pan",
-                  interactionId: `keyboard-${interactionProposalSequenceRef.current + 1}`,
-                  startX: point.x,
-                  startY: point.y,
-                  x: point.x + action.dx,
-                  y: point.y + action.dy,
-                  mode: action.mode,
-                }
-              : {
-                  type: "reset",
-                  x: point.x,
-                  y: point.y,
-                  mode: action.mode,
-                };
-        const shouldApply = nextInteractionProposalGuard();
-        void renderer.axisDomainProposal(request).then((result) => {
-          if (!shouldApply()) {
-            return;
-          }
-          applyAxisDomainProposalResult(chart, result, "keyboard");
-          if (result.status === "ok" && result.value.active) {
-            announceKeyboardMessage(
-              action.type === "zoom"
-                ? "Chart zoom updated"
-                : action.type === "pan"
-                  ? "Chart viewport moved"
-                  : "Chart viewport reset",
-            );
-          }
-        });
-      },
-      [announceKeyboardMessage, chart, nextInteractionProposalGuard],
-    );
-
-    const handleKeyDown = useCallback(
-      (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
-        onKeyDown?.(event);
-        if (!automaticKeyboard || event.defaultPrevented) {
-          return;
-        }
-        const keyboardBox = keyboardBoxStateRef.current;
-        const isSpace =
-          event.code === "Space" ||
-          event.key === " " ||
-          event.key === "Spacebar";
-        if (keyboardBox) {
-          if (event.key === "Escape") {
-            event.preventDefault();
-            cancelBoxInteraction("Interval selection cancelled");
-            return;
-          }
-          if (isSpace) {
-            event.preventDefault();
-            if (!keyboardBox.drawing) {
-              const nextState = {
-                ...keyboardBox,
-                additive: event.shiftKey,
-                drawing: true,
-                startPoint: keyboardBox.endPoint,
-              };
-              keyboardBoxStateRef.current = nextState;
-              publishInteractionPreview(
-                interactionStore,
-                nextState,
-                nextState.startPoint,
-                nextState.endPoint,
-                true,
-              );
-              announceKeyboardMessage(
-                "Sizing interval selection. Keep Space held and use arrow keys",
-              );
-            }
-            return;
-          }
-          const delta = keyboardSelectionDelta(
-            event.key,
-            keyboardSelectionStep,
-          );
-          if (delta) {
-            event.preventDefault();
-            const nextPoint = clampInteractionPoint(
-              {
-                x: keyboardBox.endPoint.x + delta.x,
-                y: keyboardBox.endPoint.y + delta.y,
-              },
-              keyboardBox.plotRect,
-            );
-            const nextState = {
-              ...keyboardBox,
-              endPoint: nextPoint,
-              startPoint: keyboardBox.drawing
-                ? keyboardBox.startPoint
-                : nextPoint,
-            };
-            keyboardBoxStateRef.current = nextState;
-            publishInteractionPreview(
-              interactionStore,
-              nextState,
-              nextState.startPoint,
-              nextPoint,
-              true,
-            );
-            return;
-          }
-        }
-        if (event.key === "Escape" && inspectionStore.get().pinned) {
-          event.preventDefault();
-          clearPinnedInspection();
-          announceKeyboardMessage("Pinned chart reading cleared");
-          return;
-        }
-        if (
-          event.key.toLowerCase() === "s" &&
-          !event.altKey &&
-          !event.ctrlKey &&
-          !event.metaKey
-        ) {
-          event.preventDefault();
-          if (event.repeat) {
-            return;
-          }
-          const input = latestRenderInputRef.current;
-          const hover = chart.resolvedStore.state.hover;
-          const preferredPaneId = hover.active
-            ? hover.items[0]?.paneId
-            : undefined;
-          const plotRect = input
-            ? keyboardInteractionPlotRect(input, preferredPaneId, selectionMode)
-            : undefined;
-          if (!plotRect) {
-            announceKeyboardMessage("Interval selection is not available");
-            return;
-          }
-          setInteractionTool("select");
-          updateInteractionState(interactionStore, { exploring: false });
-          clearKeyboardCursor();
-          const point = {
-            x: plotRect.x + plotRect.width / 2,
-            y: plotRect.y + plotRect.height / 2,
-          };
-          const nextState = {
-            additive: false,
-            drawing: false,
-            endPoint: point,
-            kind: "select" as const,
-            mode: selectionMode,
-            paneId: plotRect.paneId,
-            plotRect,
-            pointerId: -1,
-            startPoint: point,
-          };
-          keyboardBoxStateRef.current = nextState;
-          publishInteractionPreview(
-            interactionStore,
-            nextState,
-            point,
-            point,
-            true,
-          );
-          announceKeyboardMessage(
-            "Interval selection started. Use arrow keys to position the start, then hold Space and use arrows to size it",
-          );
-          return;
-        }
-        const action = keyboardAction(event, {
-          exploring,
-          pageStep: keyboardPageStep,
-          panStep: keyboardPanStep,
-          zoomDelta: keyboardZoomDelta,
-        });
-        if (
-          !action &&
-          event.key === "Escape" &&
-          interactionStore.get().preview.active
-        ) {
-          event.preventDefault();
-          cancelBoxInteraction("Chart interaction cancelled");
-          return;
-        }
-        if (!action) {
-          return;
-        }
-        event.preventDefault();
-        if (action.type === "enter-explore") {
-          updateInteractionState(interactionStore, { exploring: true });
-          announceKeyboardMessage("Chart exploration started");
-          navigateKeyboardCursor({
-            type: "navigate",
-            direction: "first",
-          });
-        } else if (action.type === "exit-explore") {
-          updateInteractionState(interactionStore, { exploring: false });
-          clearKeyboardCursor("Chart exploration ended");
-        } else if (action.type === "view-data") {
-          if (onViewDataRequest) {
-            onViewDataRequest();
-          } else {
-            announceKeyboardMessage("Chart data view is not available");
-          }
-        } else if (action.type === "help") {
-          if (onKeyboardHelpRequest) {
-            onKeyboardHelpRequest();
-          } else {
-            announceKeyboardMessage(keyboardInstructions);
-          }
-        } else if (action.type === "toggle-pin") {
-          const inspection = inspectionStore.get();
-          if (inspection.pinned) {
-            clearPinnedInspection();
-            announceKeyboardMessage("Pinned chart reading cleared");
-          } else {
-            const hover = chart.resolvedStore.state.hover;
-            const target = hover.active ? hover : inspection.candidateResult;
-            if (target) {
-              pinInspection(target);
-              const item = target.items[0];
-              announceKeyboardMessage(
-                item
-                  ? `Pinned ${keyboardSeriesLabel(
-                      latestRenderInputRef.current,
-                      item.seriesId,
-                    )} reading`
-                  : "Pinned chart reading",
-              );
-            } else {
-              announceKeyboardMessage("No chart reading is available to pin");
-            }
-          }
-        } else if (action.type === "navigate") {
-          navigateKeyboardCursor(action);
-        } else if (
-          action.type === "zoom" ||
-          action.type === "pan" ||
-          action.type === "reset"
-        ) {
-          applyKeyboardViewportAction(action);
-        } else if (action.type === "select") {
-          const hover = chart.resolvedStore.state.hover;
-          const item = hover.active ? hover.items[0] : undefined;
-          if (item && chart.selectSeries) {
-            toggleSelectedSeries(
-              chart,
-              item.seriesId,
-              "keyboard",
-              announceKeyboardMessage,
-            );
-          } else if (item) {
-            announceKeyboardMessage("Series selection is not available");
-          }
-        }
-      },
-      [
-        announceKeyboardMessage,
-        applyKeyboardViewportAction,
-        automaticKeyboard,
-        cancelBoxInteraction,
-        chart,
-        clearPinnedInspection,
-        clearKeyboardCursor,
-        exploring,
-        interactionStore,
-        inspectionStore,
-        keyboardInstructions,
-        keyboardPageStep,
-        keyboardPanStep,
-        keyboardSelectionStep,
-        keyboardZoomDelta,
-        navigateKeyboardCursor,
-        onKeyboardHelpRequest,
-        onKeyDown,
-        onViewDataRequest,
-        pinInspection,
-        selectionMode,
-        setInteractionTool,
-      ],
-    );
-
-    const handleKeyUp = useCallback(
-      (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
-        onKeyUp?.(event);
-        if (!automaticKeyboard || event.defaultPrevented) {
-          return;
-        }
-        const isSpace =
-          event.code === "Space" ||
-          event.key === " " ||
-          event.key === "Spacebar";
-        const keyboardBox = keyboardBoxStateRef.current;
-        if (!isSpace || !keyboardBox?.drawing) {
-          return;
-        }
-        event.preventDefault();
-        keyboardBoxStateRef.current = undefined;
-        updateInteractionState(interactionStore, {
-          preview: { active: false },
-        });
-        commitBoxInteraction(
-          chart,
-          keyboardBox,
-          keyboardBox.endPoint,
-          nextInteractionProposalGuard(),
-          announceKeyboardMessage,
-        );
-      },
-      [
-        announceKeyboardMessage,
-        automaticKeyboard,
-        chart,
-        interactionStore,
-        nextInteractionProposalGuard,
-        onKeyUp,
-      ],
-    );
-
-    const handleBlur = useCallback(
-      (event: ReactFocusEvent<HTMLCanvasElement>) => {
-        onBlur?.(event);
-        updateInteractionState(interactionStore, {
-          exploring: false,
-          focused: false,
-        });
-        cancelBoxInteraction();
-        if (!automaticKeyboard || event.defaultPrevented) {
-          return;
-        }
-        keyboardRequestSequenceRef.current += 1;
-        keyboardActiveRef.current = false;
-        keyboardCursorStore.set({ active: false });
-        chart.setHover({ active: false }, "keyboard");
-      },
-      [
-        automaticKeyboard,
-        cancelBoxInteraction,
-        chart,
-        interactionStore,
-        keyboardCursorStore,
-        onBlur,
-      ],
-    );
-
-    const handleFocus = useCallback(
-      (event: ReactFocusEvent<HTMLCanvasElement>) => {
-        onFocus?.(event);
-        updateInteractionState(interactionStore, { focused: true });
-        if (!automaticKeyboard || event.defaultPrevented) {
-          return;
-        }
-        announceKeyboardMessage("Chart focused. Press Enter to explore data");
-      },
-      [announceKeyboardMessage, automaticKeyboard, interactionStore, onFocus],
-    );
-
-    useEffect(() => {
-      const actions: KvickChartInteractionActions = {
-        cancel: () => {
-          interactionProposalSequenceRef.current += 1;
-          cancelBoxInteraction("Chart interaction cancelled");
-          clearAxisDomainPreview(axisDomainPreviewStore);
-        },
-        enterExplore: () => {
-          updateInteractionState(interactionStore, { exploring: true });
-          localRef.current?.focus({ preventScroll: true });
-          announceKeyboardMessage("Chart exploration started");
-          navigateKeyboardCursor({ type: "navigate", direction: "first" });
-        },
-        exitExplore: () => {
-          updateInteractionState(interactionStore, { exploring: false });
-          clearKeyboardCursor("Chart exploration ended");
-        },
-        pan: (dx, dy) => {
-          applyKeyboardViewportAction({
-            type: "pan",
-            dx,
-            dy,
-            mode: dx !== 0 && dy !== 0 ? "xy" : dx !== 0 ? "x" : "y",
-          });
-        },
-        reset: () => {
-          applyKeyboardViewportAction({
-            type: "reset",
-            mode: "xy",
-          });
-        },
-        zoom: (deltaY) => {
-          applyKeyboardViewportAction({
-            type: "zoom",
-            deltaY,
-            mode: selectionMode,
-          });
-        },
-      };
-      interactionActionsRef.current = actions;
-      return () => {
-        if (interactionActionsRef.current === actions) {
-          interactionActionsRef.current = {};
-        }
-      };
-    }, [
+      }
+    },
+    [
       announceKeyboardMessage,
       applyKeyboardViewportAction,
-      axisDomainPreviewStore,
+      automaticKeyboard,
       cancelBoxInteraction,
+      chart,
+      clearPinnedInspection,
       clearKeyboardCursor,
-      interactionActionsRef,
+      exploring,
       interactionStore,
+      inspectionStore,
+      keyboardInstructions,
+      keyboardPageStep,
+      keyboardPanStep,
+      keyboardSelectionStep,
+      keyboardZoomDelta,
       navigateKeyboardCursor,
+      onKeyboardHelpRequest,
+      onKeyDown,
+      onViewDataRequest,
+      pinInspection,
       selectionMode,
-    ]);
+      setInteractionTool,
+    ],
+  );
 
-    return (
-      <>
-        <canvas
-          {...props}
-          key={surfaceGeneration}
-          aria-describedby={
-            automaticKeyboard
-              ? joinAttributeValues(
-                  props["aria-describedby"],
-                  keyboardInstructionsId,
-                )
-              : props["aria-describedby"]
-          }
-          aria-keyshortcuts={
-            automaticKeyboard
-              ? (props["aria-keyshortcuts"] ?? DEFAULT_KEYBOARD_SHORTCUTS)
-              : props["aria-keyshortcuts"]
-          }
-          aria-label={
-            props["aria-label"] ??
-            (automaticKeyboard ? "Interactive chart" : undefined)
-          }
-          data-exploring={exploring ? "true" : "false"}
-          data-interaction-tool={interactionTool}
-          onBlur={handleBlur}
-          onDoubleClick={handleDoubleClick}
-          onFocus={handleFocus}
-          onKeyDown={handleKeyDown}
-          onKeyUp={handleKeyUp}
-          onPointerCancel={(event) => {
-            handlePointerCancel(event);
-            cursorPointRef.current = undefined;
-            updateMouseCursor();
-          }}
-          onLostPointerCapture={(event) => {
-            onLostPointerCapture?.(event);
-            const endedDrag = finishDrag(event);
-            const endedBox = finishBoxInteraction(event);
-            if (endedDrag || endedBox) {
-              interactionProposalSequenceRef.current += 1;
-              if (endedBox) cancelBoxInteraction();
+  const handleKeyUp = useCallback(
+    (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
+      onKeyUp?.(event);
+      if (!automaticKeyboard || event.defaultPrevented) {
+        return;
+      }
+      const isSpace = event.code === "Space" || event.key === " " || event.key === "Spacebar";
+      const keyboardBox = keyboardBoxStateRef.current;
+      if (!isSpace || !keyboardBox?.drawing) {
+        return;
+      }
+      event.preventDefault();
+      keyboardBoxStateRef.current = undefined;
+      updateInteractionState(interactionStore, {
+        preview: { active: false },
+      });
+      commitBoxInteraction(
+        chart,
+        keyboardBox,
+        keyboardBox.endPoint,
+        nextInteractionProposalGuard(),
+        announceKeyboardMessage,
+      );
+    },
+    [
+      announceKeyboardMessage,
+      automaticKeyboard,
+      chart,
+      interactionStore,
+      nextInteractionProposalGuard,
+      onKeyUp,
+    ],
+  );
+
+  const handleBlur = useCallback(
+    (event: ReactFocusEvent<HTMLCanvasElement>) => {
+      onBlur?.(event);
+      updateInteractionState(interactionStore, {
+        exploring: false,
+        focused: false,
+      });
+      cancelBoxInteraction();
+      if (!automaticKeyboard || event.defaultPrevented) {
+        return;
+      }
+      keyboardRequestSequenceRef.current += 1;
+      keyboardActiveRef.current = false;
+      keyboardCursorStore.set({ active: false });
+      chart.setHover({ active: false }, "keyboard");
+    },
+    [automaticKeyboard, cancelBoxInteraction, chart, interactionStore, keyboardCursorStore, onBlur],
+  );
+
+  const handleFocus = useCallback(
+    (event: ReactFocusEvent<HTMLCanvasElement>) => {
+      onFocus?.(event);
+      updateInteractionState(interactionStore, { focused: true });
+      if (!automaticKeyboard || event.defaultPrevented) {
+        return;
+      }
+      announceKeyboardMessage("Chart focused. Press Enter to explore data");
+    },
+    [announceKeyboardMessage, automaticKeyboard, interactionStore, onFocus],
+  );
+
+  useEffect(() => {
+    let feedbackTarget: RendererAxisNavigationTarget | undefined;
+    const axis: AxisNavigationActions = {
+      touchStart: startTouchNavigation,
+      touchMove: moveTouchNavigation,
+      touchEnd: endTouchNavigation,
+      feedback: (target, state) => {
+        if (!automaticInteractions) return;
+        if (!state && (feedbackTarget?.axisId !== target.axisId || feedbackTarget?.paneId !== target.paneId)) return;
+        feedbackTarget = state ? target : undefined;
+        void chart.renderer?.setAxisNavigation?.(state ? { ...target, state } : null);
+      },
+      start: (target, point, pointerId) => {
+        const mode = axisTargetMode(latestRenderInputRef.current, target);
+        if (!automaticInteractions || !mode || dragStateRef.current || boxStateRef.current)
+          return false;
+        interactionProposalSequenceRef.current += 1;
+        pendingWheelRef.current = [];
+        clearTransientHover();
+        dragStateRef.current = {
+          pointerId,
+          target,
+          mode,
+          paneId: target.paneId,
+          startPoint: point,
+          proposalId: ++dragProposalIdRef.current,
+          moved: false,
+        };
+        latestDragPointRef.current = point;
+        return true;
+      },
+      move: (pointerId, point) => {
+        if (dragStateRef.current?.target && dragStateRef.current.pointerId === pointerId) {
+          latestDragPointRef.current = point;
+          runDragPan();
+        }
+      },
+      end: (pointerId, point) => {
+        const drag = dragStateRef.current;
+        if (!drag?.target || drag.pointerId !== pointerId) return;
+        dragStateRef.current = undefined;
+        latestDragPointRef.current = undefined;
+        dragPreviewQueuedRef.current = false;
+        const shouldApply = nextInteractionProposalGuard();
+        if (
+          point &&
+          (drag.moved || interactionDistance(drag.startPoint, point) >= BOX_GESTURE_THRESHOLD_PX)
+        ) {
+          commitDragPan(chart, drag, point, shouldApply, axisDomainPreviewStore);
+        } else {
+          clearAxisDomainPreview(axisDomainPreviewStore);
+        }
+      },
+      wheel: (target, point, deltaY, deltaMode) => {
+        const mode = axisTargetMode(latestRenderInputRef.current, target);
+        if (!automaticInteractions || !mode || dragStateRef.current || boxStateRef.current)
+          return false;
+        if (
+          !enqueueWheelInteraction(pendingWheelRef.current, point, deltaY, deltaMode, mode, target)
+        )
+          return false;
+        runWheelZoom();
+        return true;
+      },
+      reset: (target, point) => {
+        const mode = axisTargetMode(latestRenderInputRef.current, target);
+        if (!automaticInteractions || !mode || !chart.renderer) return false;
+        pendingWheelRef.current = [];
+        const shouldApply = nextInteractionProposalGuard();
+        void chart.renderer
+          .axisDomainProposal({ type: "reset", target, mode, x: point.x, y: point.y })
+          .then((result) => {
+            if (shouldApply()) {
               clearAxisDomainPreview(axisDomainPreviewStore);
+              applyAxisDomainProposalResult(chart, result, "doubleClick");
             }
-            updateMouseCursor();
-          }}
-          onPointerDown={(event) => { handlePointerDown(event); trackMouseCursor(event); }}
-          onPointerLeave={(event) => {
-            handlePointerLeave(event);
-            cursorPointRef.current = undefined;
-            updateMouseCursor();
-          }}
-          onPointerMove={(event) => { handlePointerMove(event); trackMouseCursor(event); }}
-          onPointerUp={(event) => { handlePointerUp(event); trackMouseCursor(event); }}
-          onWheel={onWheel}
-          ref={(node) => {
-            localRef.current = node;
-            assignRef(forwardedRef, node);
-          }}
-          style={{
-            cursor: "default",
-            // Device-resolution output is already antialiased by the GPU. Avoid a
-            // second bilinear pass when CSS layout lands between physical pixels.
-            imageRendering: pixelRatio === "device" ? "pixelated" : undefined,
-            touchAction:
-              automaticInteractions && touchInteractions ? "none" : undefined,
-            ...style,
-          }}
-          tabIndex={tabIndex ?? (automaticKeyboard ? 0 : undefined)}
-        />
-        {automaticKeyboard ? (
-          <>
-            <span id={keyboardInstructionsId} style={VISUALLY_HIDDEN_STYLE}>
-              {keyboardInstructions}
-            </span>
-            <span
-              aria-atomic="true"
-              aria-live="polite"
-              key={keyboardAnnouncement.revision}
-              role="status"
-              style={VISUALLY_HIDDEN_STYLE}
-            >
-              {keyboardAnnouncement.message}
-            </span>
-          </>
-        ) : null}
-      </>
-    );
-  },
-);
+          });
+        return true;
+      },
+      key: (target, key) => {
+        const input = latestRenderInputRef.current;
+        const mode = axisTargetMode(input, target);
+        const rect = input?.plotRects.find((rect) => rect.paneId === target.paneId);
+        if (!automaticInteractions || !mode || !rect || dragStateRef.current) return false;
+        const point = { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 };
+        if (key === "0") return axis.reset(target, point);
+        if (key === "+" || key === "=" || key === "-")
+          return axis.wheel(target, point, key === "-" ? keyboardZoomDelta : -keyboardZoomDelta, 0);
+        const delta =
+          mode === "x"
+            ? key === "ArrowLeft"
+              ? keyboardPanStep
+              : key === "ArrowRight"
+                ? -keyboardPanStep
+                : 0
+            : key === "ArrowUp"
+              ? keyboardPanStep
+              : key === "ArrowDown"
+                ? -keyboardPanStep
+                : 0;
+        if (!delta || !chart.renderer) return false;
+        pendingWheelRef.current = [];
+        const shouldApply = nextInteractionProposalGuard();
+        void chart.renderer
+          .axisDomainProposal({
+            type: "pan",
+            target,
+            mode,
+            interactionId: ++dragProposalIdRef.current,
+            startX: point.x,
+            startY: point.y,
+            x: point.x + (mode === "x" ? delta : 0),
+            y: point.y + (mode === "y" ? delta : 0),
+            preview: true,
+          })
+          .then((result) => {
+            if (shouldApply()) {
+              if (result.status === "ok")
+                publishAxisDomainPreview(axisDomainPreviewStore, result.value);
+              applyAxisDomainProposalResult(chart, result, "keyboard");
+            }
+          });
+        return true;
+      },
+    };
+    const actions: KvickChartInteractionActions = {
+      axis,
+      cancel: () => {
+        interactionProposalSequenceRef.current += 1;
+        cancelBoxInteraction("Chart interaction cancelled");
+        clearAxisDomainPreview(axisDomainPreviewStore);
+      },
+      enterExplore: () => {
+        updateInteractionState(interactionStore, { exploring: true });
+        localRef.current?.focus({ preventScroll: true });
+        announceKeyboardMessage("Chart exploration started");
+        navigateKeyboardCursor({ type: "navigate", direction: "first" });
+      },
+      exitExplore: () => {
+        updateInteractionState(interactionStore, { exploring: false });
+        clearKeyboardCursor("Chart exploration ended");
+      },
+      pan: (dx, dy) => {
+        applyKeyboardViewportAction({
+          type: "pan",
+          dx,
+          dy,
+          mode: dx !== 0 && dy !== 0 ? "xy" : dx !== 0 ? "x" : "y",
+        });
+      },
+      reset: () => {
+        applyKeyboardViewportAction({
+          type: "reset",
+          mode: "xy",
+        });
+      },
+      zoom: (deltaY) => {
+        applyKeyboardViewportAction({
+          type: "zoom",
+          deltaY,
+          mode: selectionMode,
+        });
+      },
+    };
+    interactionActionsRef.current = actions;
+    return () => {
+      if (interactionActionsRef.current === actions) {
+        interactionActionsRef.current = {};
+      }
+    };
+  }, [
+    announceKeyboardMessage,
+    applyKeyboardViewportAction,
+    automaticInteractions,
+    axisDomainPreviewStore,
+    cancelBoxInteraction,
+    chart,
+    keyboardPanStep,
+    keyboardZoomDelta,
+    nextInteractionProposalGuard,
+    pointerStore,
+    runDragPan,
+    runWheelZoom,
+    clearTransientHover,
+    startTouchNavigation,
+    moveTouchNavigation,
+    endTouchNavigation,
+    clearKeyboardCursor,
+    interactionActionsRef,
+    interactionStore,
+    navigateKeyboardCursor,
+    selectionMode,
+  ]);
+
+  return (
+    <>
+      <canvas
+        {...props}
+        key={surfaceGeneration}
+        aria-describedby={
+          automaticKeyboard
+            ? joinAttributeValues(props["aria-describedby"], keyboardInstructionsId)
+            : props["aria-describedby"]
+        }
+        aria-keyshortcuts={
+          automaticKeyboard
+            ? (props["aria-keyshortcuts"] ?? DEFAULT_KEYBOARD_SHORTCUTS)
+            : props["aria-keyshortcuts"]
+        }
+        aria-label={props["aria-label"] ?? (automaticKeyboard ? "Interactive chart" : undefined)}
+        data-exploring={exploring ? "true" : "false"}
+        data-interaction-tool={interactionTool}
+        onBlur={handleBlur}
+        onDoubleClick={handleDoubleClick}
+        onFocus={handleFocus}
+        onKeyDown={handleKeyDown}
+        onKeyUp={handleKeyUp}
+        onPointerCancel={(event) => {
+          handlePointerCancel(event);
+          cursorPointRef.current = undefined;
+          updateMouseCursor();
+        }}
+        onLostPointerCapture={(event) => {
+          onLostPointerCapture?.(event);
+          const endedDrag = finishDrag(event);
+          const endedBox = finishBoxInteraction(event);
+          if (endedDrag || endedBox) {
+            interactionProposalSequenceRef.current += 1;
+            if (endedBox) cancelBoxInteraction();
+            clearAxisDomainPreview(axisDomainPreviewStore);
+          }
+          updateMouseCursor();
+        }}
+        onPointerDown={(event) => {
+          handlePointerDown(event);
+          trackMouseCursor(event);
+        }}
+        onPointerLeave={(event) => {
+          handlePointerLeave(event);
+          cursorPointRef.current = undefined;
+          updateMouseCursor();
+        }}
+        onPointerMove={(event) => {
+          handlePointerMove(event);
+          trackMouseCursor(event);
+        }}
+        onPointerUp={(event) => {
+          handlePointerUp(event);
+          trackMouseCursor(event);
+        }}
+        onWheel={onWheel}
+        ref={(node) => {
+          localRef.current = node;
+          assignRef(forwardedRef, node);
+        }}
+        style={{
+          cursor: "default",
+          // Device-resolution output is already antialiased by the GPU. Avoid a
+          // second bilinear pass when CSS layout lands between physical pixels.
+          imageRendering: pixelRatio === "device" ? "pixelated" : undefined,
+          touchAction: automaticInteractions && touchInteractions === true ? "none" : undefined,
+          ...style,
+        }}
+        tabIndex={tabIndex ?? (automaticKeyboard ? 0 : undefined)}
+      />
+      {automaticKeyboard ? (
+        <>
+          <span id={keyboardInstructionsId} style={VISUALLY_HIDDEN_STYLE}>
+            {keyboardInstructions}
+          </span>
+          <span
+            aria-atomic="true"
+            aria-live="polite"
+            key={keyboardAnnouncement.revision}
+            role="status"
+            style={VISUALLY_HIDDEN_STYLE}
+          >
+            {keyboardAnnouncement.message}
+          </span>
+        </>
+      ) : null}
+    </>
+  );
+});
 
 /** Props for `Chart.Pane`, a measured region associated with one definition pane. */
 export type ChartPaneProps = AsChildDivProps & {
@@ -2654,19 +2757,20 @@ const ChartPane = forwardRef<HTMLDivElement, ChartPaneProps>(function ChartPane(
 });
 
 /** Props for `Chart.Plot`, the measured drawable rectangle inside the current pane. */
-export type ChartPlotProps = AsChildDivProps;
+export type ChartPlotProps = AsChildDivProps & {
+  /** Clip the shared canvas to this plot's padding box and computed CSS corner radii.
+   * The browser compositor clips every mark type, including the worker-owned GPU canvas.
+   * Geometry is measured inside the border so native marks cannot paint over it.
+   */
+  readonly clip?: boolean;
+};
 
 const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
-  { asChild, children, ...props },
+  { asChild, children, clip = false, ...props },
   ref,
 ) {
-  const {
-    chart,
-    diagnosticsRef,
-    notifyDiagnosticsChanged,
-    rootElementRef,
-    plotRectsRef,
-  } = useRequiredChartContext();
+  const { chart, diagnosticsRef, notifyDiagnosticsChanged, rootElementRef, plotRectsRef, plotClipStore } =
+    useRequiredChartContext();
   const paneId = useRequiredPane();
   const localRef = useRef<HTMLDivElement | null>(null);
   const plotIdRef = useRef(Symbol("ChartPlot"));
@@ -2689,22 +2793,24 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
       width: rect.width,
       height: rect.height,
     };
-    if (sameRendererPlotRect(lastPlotRectRef.current, plotRect)) {
+    const clipShape = clip ? measurePlotClip(plotRect, getComputedStyle(node)) : undefined;
+    const measuredRect = clipShape?.rect ?? plotRect;
+    const previousClip = plotClipStore.get().get(plotIdRef.current);
+    if (JSON.stringify(previousClip) !== JSON.stringify(clipShape)) {
+      const nextClips = new Map(plotClipStore.get());
+      if (clipShape) nextClips.set(plotIdRef.current, clipShape);
+      else nextClips.delete(plotIdRef.current);
+      plotClipStore.set(nextClips);
+    }
+    if (sameRendererPlotRect(lastPlotRectRef.current, measuredRect)) {
       return;
     }
-    lastPlotRectRef.current = plotRect;
-    plotRectsRef.current.set(plotIdRef.current, plotRect);
-    diagnosticsRef.current.plots.set(plotIdRef.current, plotRect);
+    lastPlotRectRef.current = measuredRect;
+    plotRectsRef.current.set(plotIdRef.current, measuredRect);
+    diagnosticsRef.current.plots.set(plotIdRef.current, measuredRect);
     chart.setPlotRects([...plotRectsRef.current.values()]);
     notifyDiagnosticsChanged();
-  }, [
-    chart,
-    diagnosticsRef,
-    notifyDiagnosticsChanged,
-    paneId,
-    plotRectsRef,
-    rootElementRef,
-  ]);
+  }, [chart, clip, diagnosticsRef, notifyDiagnosticsChanged, paneId, plotRectsRef, plotClipStore, rootElementRef]);
 
   const scheduleRectUpdate = useCallback(() => {
     if (plotMeasureFrameRef.current !== undefined) {
@@ -2721,6 +2827,15 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
   });
 
   useEffect(() => {
+    if (!clip) return;
+    const observer = new MutationObserver(scheduleRectUpdate);
+    for (let element: Element | null = localRef.current; element; element = element.parentElement) {
+      observer.observe(element, { attributes: true, attributeFilter: ["class", "style"] });
+    }
+    return () => observer.disconnect();
+  }, [clip, scheduleRectUpdate]);
+
+  useEffect(() => {
     updateRect();
     const node = localRef.current;
     const root = rootElementRef.current;
@@ -2728,6 +2843,9 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
       return () => {
         lastPlotRectRef.current = undefined;
         plotRectsRef.current.delete(plotIdRef.current);
+        const nextClips = new Map(plotClipStore.get());
+        nextClips.delete(plotIdRef.current);
+        plotClipStore.set(nextClips);
         diagnosticsRef.current.plots.delete(plotIdRef.current);
         chart.setPlotRects([...plotRectsRef.current.values()]);
         notifyDiagnosticsChanged();
@@ -2744,18 +2862,14 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
       observer.disconnect();
       lastPlotRectRef.current = undefined;
       plotRectsRef.current.delete(plotIdRef.current);
+      const nextClips = new Map(plotClipStore.get());
+      nextClips.delete(plotIdRef.current);
+      plotClipStore.set(nextClips);
       diagnosticsRef.current.plots.delete(plotIdRef.current);
       chart.setPlotRects([...plotRectsRef.current.values()]);
       notifyDiagnosticsChanged();
     };
-  }, [
-    chart,
-    diagnosticsRef,
-    notifyDiagnosticsChanged,
-    plotRectsRef,
-    rootElementRef,
-    updateRect,
-  ]);
+  }, [chart, diagnosticsRef, notifyDiagnosticsChanged, plotRectsRef, plotClipStore, rootElementRef, updateRect]);
 
   useEffect(() => {
     const root = rootElementRef.current;
@@ -2794,11 +2908,10 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
 });
 
 /** Props for renderer-derived, DOM-rendered ticks for an axis in a measured pane. */
-export type ChartAxisTicksProps = Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "children"
-> & {
+export type ChartAxisTicksProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
   readonly axisId: AxisId;
+  /** Drag to pan, scroll to zoom, and double-click to reset this axis. Defaults to true. */
+  readonly navigation?: boolean;
   readonly labelLaneSize?: number;
   /**
    * Regenerate and reposition ticks during pan and zoom previews.
@@ -2810,105 +2923,138 @@ export type ChartAxisTicksProps = Omit<
   readonly liveDuringInteraction?: boolean;
   readonly paneId?: PaneId;
   readonly side?: AxisSide;
-  readonly tickLaneSize?: number;
-  readonly tickCount?: number;
-  /** Show the small tick marks beside labels. Defaults to true. */
-  readonly tickMarks?: boolean;
+  /** Use "auto" to fit the rendered tick text and leave space before the axis title. */
+  readonly tickLaneSize?: number | "auto";
+  /** Share fitted tick widths across panes on the same side of this chart. */
+  readonly tickLaneGroup?: string;
   readonly format?: KvickChartAxisTickFormatter;
 };
 
-const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(
-  function ChartAxisTicks(
-    {
-      axisId,
-      className,
-      format,
-      labelLaneSize = 0,
-      liveDuringInteraction = true,
-      paneId,
-      side,
-      style,
-      tickLaneSize,
-      tickCount,
-      tickMarks = true,
-      ...props
-    },
-    ref,
-  ) {
-    const { axisDomainPreviewStore, chart } = useRequiredChartContext();
-    const contextPaneId = useContext(KvickPaneContext);
-    const targetPaneId = paneId ?? contextPaneId;
-    const [rendererTicks, setRendererTicks] = useState<
-      readonly RendererAxisTick[] | undefined
-    >(undefined);
-    if (!targetPaneId) {
-      throw new Error("ChartAxisTicks requires paneId or a parent ChartPane");
+const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function ChartAxisTicks(
+  {
+    axisId,
+    className,
+    format,
+    labelLaneSize = 0,
+    liveDuringInteraction = true,
+    navigation = true,
+    paneId,
+    side,
+    style,
+    tickLaneSize,
+    tickLaneGroup,
+    ...props
+  },
+  ref,
+) {
+  const {
+    axisDomainPreviewStore,
+    axisTickLayoutStore,
+    chart,
+    interactionActionsRef,
+    rootElementRef,
+    renderedInputStore,
+  } = useRequiredChartContext();
+  const contextPaneId = useContext(KvickPaneContext);
+  const targetPaneId = paneId ?? contextPaneId;
+  const [rendererTicks, setRendererTicks] = useState<readonly RendererAxisTick[] | undefined>(
+    undefined,
+  );
+  if (!targetPaneId) {
+    throw new Error("ChartAxisTicks requires paneId or a parent ChartPane");
+  }
+  const renderInput = useSelector(chart.resolvedStore, (state) => state.renderInput);
+  const status = useSelector(chart.resolvedStore, (state) => state.status);
+  const previewDomain = useSelector(axisDomainPreviewStore, (state) => {
+    if (!liveDuringInteraction || !state.active) {
+      return undefined;
     }
-    const renderInput = useSelector(
-      chart.resolvedStore,
-      (state) => state.renderInput,
-    );
-    const status = useSelector(chart.resolvedStore, (state) => state.status);
-    const previewDomain = useSelector(axisDomainPreviewStore, (state) => {
-      if (!liveDuringInteraction || !state.active) {
-        return undefined;
-      }
-      return state.domains[axisId];
-    });
-    const snapshot = useMemo(
-      () => axisTickSnapshot(renderInput, targetPaneId, axisId, side),
-      [axisId, renderInput, side, targetPaneId],
-    );
-    const displaySnapshot =
-      snapshot && previewDomain && isValidDomain(previewDomain)
-        ? { ...snapshot, domain: previewDomain }
-        : snapshot;
-    useEffect(() => {
-      let cancelled = false;
-      if (!snapshot || status?.surfaceStatus !== "ready") {
-        setRendererTicks(undefined);
-        return () => {
-          cancelled = true;
-        };
-      }
-      void chart.renderer
-        ?.axisTicks({ paneId: targetPaneId, axisId, tickCount })
-        .then((result) => {
-          if (cancelled) {
-            return;
-          }
-          setRendererTicks(
-            result.status === "ok" && result.value.active
-              ? result.value.ticks
-              : undefined,
-          );
-        });
-      return () => {
-        cancelled = true;
-      };
-    }, [
-      axisId,
-      chart.renderer,
-      snapshot,
-      status?.renderStatus,
-      status?.surfaceStatus,
-      targetPaneId,
-      tickCount,
-      previewDomain,
-    ]);
+    return state.domains[axisId];
+  });
+  const snapshot = useMemo(
+    () => axisTickSnapshot(renderInput, targetPaneId, axisId, side),
+    [axisId, renderInput, side, targetPaneId],
+  );
+  const axisNavigation = useAxisNavigation({
+    enabled: navigation && !!snapshot,
+    side: snapshot?.side,
+    label: snapshot?.axis.label ?? axisId,
+    target: { axisId, paneId: targetPaneId },
+    rootElementRef,
+    actionsRef: interactionActionsRef,
+    props,
+  });
+  const renderedTickRequestKey = useSelector(renderedInputStore, (input) => {
+    const rendered = axisTickSnapshot(input, targetPaneId, axisId, side);
+    return rendered
+      ? axisTickRequestKey(rendered.axis, rendered.domain, rendered.plotRect, undefined)
+      : undefined;
+  });
+  const displaySnapshot =
+    snapshot && previewDomain && isValidDomain(previewDomain)
+      ? { ...snapshot, domain: previewDomain }
+      : snapshot;
+  const tickRequestKey = snapshot
+    ? axisTickRequestKey(snapshot.axis, snapshot.domain, snapshot.plotRect, undefined)
+    : undefined;
+  const displayTickRequestKey = displaySnapshot
+    ? axisTickRequestKey(displaySnapshot.axis, displaySnapshot.domain, displaySnapshot.plotRect, undefined)
+    : undefined;
+  // Preview, commit and presentation share one native request. An external
+  // domain update waits until native has installed it. Initial ticks can arrive
+  // during scene preparation, before the first GPU frame completes.
+  const tickRequest = useRef<{
+    key: string;
+    renderer: typeof chart.renderer;
+    ready: boolean;
+    pending: boolean;
+    active: boolean;
+    requestedReady: boolean;
+  } | undefined>(undefined);
+  useEffect(() => () => { tickRequest.current = undefined; }, []);
+  useEffect(() => {
+    const renderer = chart.renderer;
+    if (!displayTickRequestKey || !renderer || status?.surfaceStatus !== "ready") {
+      tickRequest.current = undefined;
+      setRendererTicks(undefined);
+      return;
+    }
+    const ready = Boolean(previewDomain || renderedTickRequestKey === tickRequestKey);
+    let current = tickRequest.current;
+    if (current?.key !== displayTickRequestKey || current.renderer !== renderer) {
+      current = { key: displayTickRequestKey, renderer, ready, pending: false, active: false, requestedReady: false };
+      tickRequest.current = current;
+    }
+    current.ready = ready;
+    if (current.pending || current.active || current.requestedReady || (!ready && renderedTickRequestKey)) return;
+    const request = current;
+    const refresh = () => {
+      request.pending = true;
+      request.requestedReady ||= request.ready;
+      void renderer.axisTicks({ paneId: targetPaneId, axisId }).then((result) => {
+        if (tickRequest.current !== request) return;
+        request.pending = false;
+        request.active = result.status === "ok" && result.value.active;
+        setRendererTicks(result.status === "ok" && result.value.active ? result.value.ticks : undefined);
+        // An early request may finish after input installation. Retry it once
+        // using that known installation rather than losing the native tick set.
+        if (!request.active && !request.requestedReady && request.ready) refresh();
+      });
+    };
+    refresh();
+  }, [axisId, chart.renderer, displayTickRequestKey, renderedTickRequestKey, tickRequestKey, status?.surfaceStatus, targetPaneId, previewDomain?.[0], previewDomain?.[1]]);
 
-    const resolvedTickValues =
-      snapshot && rendererTicks
-        ? rendererTicks.map((tick) => tick.value)
-        : snapshot
-          ? axisTicks(
-              snapshot.domain,
-              tickCount ?? snapshot.axis.tickCount ?? 5,
-            )
-          : [];
-    const tickItems = displaySnapshot
-      ? previewDomain
-        ? resolvedTickValues.map((value) => ({
+  const resolvedTickValues =
+    snapshot && rendererTicks
+      ? rendererTicks.map((tick) => tick.value)
+      : snapshot
+        ? axisTicks(snapshot.domain, snapshot.axis.tickCount ?? 5)
+        : [];
+  const tickItems = displaySnapshot
+    ? previewDomain
+      ? resolvedTickValues
+          .filter((value) => value >= previewDomain[0] && value <= previewDomain[1])
+          .map((value) => ({
             value,
             style: axisTickStyle(
               value,
@@ -2917,279 +3063,309 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(
               displaySnapshot.axis,
             ),
           }))
-        : rendererTicks
-          ? rendererTicks.map((tick) => ({
-              value: tick.value,
-              style: axisTickStyleFromGeometry(tick, displaySnapshot),
-            }))
-          : resolvedTickValues.map((value) => ({
+      : rendererTicks
+        ? rendererTicks.map((tick) => ({
+            value: tick.value,
+            style: axisTickStyleFromGeometry(tick, displaySnapshot),
+          }))
+        : resolvedTickValues.map((value) => ({
+            value,
+            style: axisTickStyle(
               value,
-              style: axisTickStyle(
-                value,
-                displaySnapshot.domain,
-                displaySnapshot.side,
-                displaySnapshot.axis,
-              ),
-            }))
-      : [];
-    const tickValues = tickItems.map((tick) => tick.value);
-    const defaultTickLabels =
-      displaySnapshot && !format
-        ? formatAxisTickValues(tickValues, displaySnapshot.axis, {
-            domain: displaySnapshot.domain,
-          })
-        : undefined;
+              displaySnapshot.domain,
+              displaySnapshot.side,
+              displaySnapshot.axis,
+            ),
+          }))
+    : [];
+  const tickValues = tickItems.map((tick) => tick.value);
+  const defaultTickLabels =
+    displaySnapshot && !format
+      ? formatAxisTickValues(tickValues, displaySnapshot.axis, {
+          domain: displaySnapshot.domain,
+        })
+      : undefined;
 
-    return (
-      <div
-        {...props}
-        ref={ref}
-        className={joinClassNames(
-          "kvick-axis-ticks",
-          displaySnapshot
-            ? `kvick-axis-ticks-${displaySnapshot.side}`
-            : undefined,
-          className,
-        )}
-        data-axis-id={axisId}
-        data-pane-id={targetPaneId}
-        data-side={displaySnapshot?.side}
-        style={{
-          ...(displaySnapshot
-            ? axisTickContainerStyle(
-                displaySnapshot,
-                labelLaneSize,
-                tickLaneSize,
-              )
-            : hiddenStyle()),
-          ...style,
-        }}
-      >
-        {displaySnapshot
-          ? tickItems.map((tick, index) => (
-              <div
-                className="kvick-axis-tick"
-                key={`${axisId}:${targetPaneId}:${tick.value}:${index}`}
-                style={tick.style}
-              >
-                {tickMarks && <span className="kvick-axis-tick-mark" />}
-                <span className="kvick-axis-tick-label">
-                  {format
-                    ? format(tick.value, {
-                        axis: displaySnapshot.axis,
-                        axisId,
-                        domain: displaySnapshot.domain,
-                        index,
-                        paneId: targetPaneId,
-                        ticks: tickValues,
-                      })
-                    : (defaultTickLabels?.[index] ?? "—")}
-                </span>
-              </div>
-            ))
-          : null}
-      </div>
-    );
-  },
-);
+  const tickLabels = tickItems.map((tick, index) =>
+    format && displaySnapshot
+      ? format(tick.value, {
+          axis: displaySnapshot.axis,
+          axisId,
+          domain: displaySnapshot.domain,
+          index,
+          paneId: targetPaneId,
+          ticks: tickValues,
+        })
+      : (defaultTickLabels?.[index] ?? "—"),
+  );
+  // Moving ticks with unchanged text needs no text-layout read. Rich custom
+  // content remains measured after each render because its metrics may change.
+  const layoutContent = tickLaneSize !== "auto"
+    ? undefined
+    : tickLabels.every((label) => typeof label === "string" || typeof label === "number")
+      ? JSON.stringify(tickLabels)
+      : tickLabels;
+
+  const measuredTickLaneSize = useAxisTickLayout(
+    axisTickLayoutStore,
+    targetPaneId,
+    axisId,
+    displaySnapshot?.side,
+    tickLaneSize,
+    tickLaneGroup,
+    axisNavigation.ref,
+    layoutContent,
+    className,
+    style,
+  );
+  const resolvedTickLaneSize = tickLaneSize === "auto" ? measuredTickLaneSize : tickLaneSize;
+
+  return (
+    <div
+      {...axisNavigation.props}
+      ref={(node) => {
+        axisNavigation.ref.current = node;
+        assignRef(ref, node);
+      }}
+      className={joinClassNames(
+        "kvick-axis-ticks",
+        displaySnapshot ? `kvick-axis-ticks-${displaySnapshot.side}` : undefined,
+        className,
+      )}
+      data-axis-navigation={navigation ? "" : undefined}
+      data-navigation-state={axisNavigation.state}
+      data-axis-id={axisId}
+      data-pane-id={targetPaneId}
+      data-side={displaySnapshot?.side}
+      style={{
+        ...(displaySnapshot
+          ? axisTickContainerStyle(displaySnapshot, labelLaneSize, resolvedTickLaneSize)
+          : hiddenStyle()),
+        ...axisNavigation.style,
+        ...style,
+      }}
+    >
+      {displaySnapshot
+        ? tickItems.map((tick, index) => (
+            <div
+              className="kvick-axis-tick"
+              key={`${axisId}:${targetPaneId}:${tick.value}:${index}`}
+              style={{
+                ...tick.style,
+                position: "absolute",
+                ...(displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
+                  ? { transform: "translateX(-50%)" }
+                  : { left: 0, right: 0, transform: "translateY(-50%)" }),
+              }}
+            >
+              <span className="kvick-axis-tick-label" style={{
+                position: "absolute", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
+                ...(displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
+                  ? { left: "50%", width: 116, transform: index === tickItems.length - 1 ? "translateX(-100%)" : "translateX(-50%)", textAlign: index === tickItems.length - 1 ? "right" : "center", ...(displaySnapshot.side === "bottom" ? { top: 8 } : { bottom: 8 }) }
+                  : { top: 0, transform: "translateY(-50%)", width: "calc(100% - 5px)", fontVariantNumeric: "tabular-nums", ...(displaySnapshot.side === "left" ? { right: 5, textAlign: "right" } : { left: 5 }) }),
+              }}>
+                {tickLabels[index]}
+              </span>
+            </div>
+          ))
+        : null}
+    </div>
+  );
+});
 
 /** Props for a product-styled DOM label positioned for one pane axis. */
 export type ChartAxisLabelProps = HTMLAttributes<HTMLDivElement> & {
   readonly axisId: AxisId;
+  /** Drag to pan, scroll to zoom, and double-click to reset this axis. Defaults to true. */
+  readonly navigation?: boolean;
   readonly labelLaneSize?: number;
   readonly paneId?: PaneId;
   readonly side?: AxisSide;
-  readonly tickLaneSize?: number;
+  /** Use "auto" to fit the rendered tick text and leave space before the axis title. */
+  readonly tickLaneSize?: number | "auto";
+  /** Share fitted tick widths across panes on the same side of this chart. */
+  readonly tickLaneGroup?: string;
 };
 
-const ChartAxisLabel = forwardRef<HTMLDivElement, ChartAxisLabelProps>(
-  function ChartAxisLabel(
-    {
-      axisId,
-      children,
-      className,
-      labelLaneSize = 24,
-      paneId,
-      side,
-      style,
-      tickLaneSize,
-      ...props
-    },
+const ChartAxisLabel = forwardRef<HTMLDivElement, ChartAxisLabelProps>(function ChartAxisLabel(
+  {
+    axisId,
+    children,
+    className,
+    labelLaneSize = 24,
+    navigation = true,
+    paneId,
+    side,
+    style,
+    tickLaneSize,
+    tickLaneGroup,
+    ...props
+  },
+  ref,
+) {
+  const { chart, interactionActionsRef, rootElementRef, axisTickLayoutStore } = useRequiredChartContext();
+  const contextPaneId = useContext(KvickPaneContext);
+  const targetPaneId = paneId ?? contextPaneId;
+  if (!targetPaneId) {
+    throw new Error("ChartAxisLabel requires paneId or a parent ChartPane");
+  }
+  const renderInput = useSelector(chart.resolvedStore, (state) => state.renderInput);
+  const snapshot = useMemo(
+    () => axisTickSnapshot(renderInput, targetPaneId, axisId, side),
+    [axisId, renderInput, side, targetPaneId],
+  );
+
+  const measuredTickLaneSize = useSelector(axisTickLayoutStore, (measurements) =>
+    fittedAxisTickLaneSize(measurements, targetPaneId, snapshot?.side, tickLaneGroup),
+  );
+  const resolvedTickLaneSize = tickLaneSize === "auto" ? measuredTickLaneSize : tickLaneSize;
+
+  const axisNavigation = useAxisNavigation({
+    enabled: navigation && !!snapshot,
+    side: snapshot?.side,
+    label: snapshot?.axis.label ?? axisId,
+    target: { axisId, paneId: targetPaneId },
+    rootElementRef,
+    actionsRef: interactionActionsRef,
+    props,
+  });
+  return (
+    <div
+      {...axisNavigation.props}
+      ref={(node) => {
+        axisNavigation.ref.current = node;
+        assignRef(ref, node);
+      }}
+      className={joinClassNames(
+        "kvick-axis-label",
+        snapshot ? `kvick-axis-label-${snapshot.side}` : undefined,
+        className,
+      )}
+      data-axis-navigation={navigation ? "" : undefined}
+      data-navigation-state={axisNavigation.state}
+      data-axis-id={axisId}
+      data-pane-id={targetPaneId}
+      data-side={snapshot?.side}
+      style={{
+        ...(snapshot
+          ? axisLabelContainerStyle(snapshot, labelLaneSize, resolvedTickLaneSize)
+          : hiddenStyle()),
+        ...axisNavigation.style,
+        ...style,
+      }}
+    >
+      {children ?? snapshot?.axis.label}
+    </div>
+  );
+});
+
+/** Props for presenting committed and preview interval selections over a plot. */
+export type ChartSelectionOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
+  readonly axisId: AxisId;
+  readonly paneId?: PaneId;
+  readonly renderInterval?: (context: KvickChartSelectionIntervalContext) => ReactNode;
+};
+
+const ChartSelectionOverlay = forwardRef<HTMLDivElement, ChartSelectionOverlayProps>(
+  function ChartSelectionOverlay(
+    { axisId, className, paneId, renderInterval, style, ...props },
     ref,
   ) {
     const { chart } = useRequiredChartContext();
     const contextPaneId = useContext(KvickPaneContext);
     const targetPaneId = paneId ?? contextPaneId;
     if (!targetPaneId) {
-      throw new Error("ChartAxisLabel requires paneId or a parent ChartPane");
+      throw new Error("ChartSelectionOverlay requires paneId or a parent ChartPane");
     }
-    const renderInput = useSelector(
-      chart.resolvedStore,
-      (state) => state.renderInput,
-    );
+    const intervals = useSelector(chart.store, (state) => state.selection?.intervals ?? []);
+    const renderInput = useSelector(chart.resolvedStore, (state) => state.renderInput);
     const snapshot = useMemo(
-      () => axisTickSnapshot(renderInput, targetPaneId, axisId, side),
-      [axisId, renderInput, side, targetPaneId],
+      () => selectionOverlaySnapshot(renderInput, targetPaneId, axisId),
+      [axisId, renderInput, targetPaneId],
+    );
+    const intervalContexts = useMemo(
+      () =>
+        snapshot
+          ? intervals
+              .filter((interval) => interval.axisId === axisId)
+              .map((interval, index) => selectionIntervalContext(interval, index, snapshot))
+              .filter(
+                (context): context is KvickChartSelectionIntervalContext => context !== undefined,
+              )
+          : [],
+      [axisId, intervals, snapshot],
     );
 
     return (
       <div
         {...props}
         ref={ref}
-        className={joinClassNames(
-          "kvick-axis-label",
-          snapshot ? `kvick-axis-label-${snapshot.side}` : undefined,
-          className,
-        )}
+        className={joinClassNames("kvick-selection-overlay", className)}
         data-axis-id={axisId}
+        data-orientation={snapshot?.orientation}
         data-pane-id={targetPaneId}
-        data-side={snapshot?.side}
         style={{
-          ...(snapshot
-            ? axisLabelContainerStyle(snapshot, labelLaneSize, tickLaneSize)
-            : hiddenStyle()),
+          ...(snapshot ? selectionOverlayContainerStyle() : hiddenStyle()),
           ...style,
         }}
       >
-        {children ?? snapshot?.axis.label}
+        {snapshot
+          ? intervalContexts.map((context) =>
+              renderInterval ? (
+                renderInterval(context)
+              ) : (
+                <div
+                  className="kvick-selection-interval"
+                  data-selection-id={context.interval.id}
+                  key={context.interval.id}
+                  style={context.style}
+                />
+              ),
+            )
+          : null}
       </div>
     );
   },
 );
 
-/** Props for presenting committed and preview interval selections over a plot. */
-export type ChartSelectionOverlayProps = Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "children"
-> & {
-  readonly axisId: AxisId;
-  readonly paneId?: PaneId;
-  readonly renderInterval?: (
-    context: KvickChartSelectionIntervalContext,
-  ) => ReactNode;
-};
-
-const ChartSelectionOverlay = forwardRef<
-  HTMLDivElement,
-  ChartSelectionOverlayProps
->(function ChartSelectionOverlay(
-  { axisId, className, paneId, renderInterval, style, ...props },
-  ref,
-) {
-  const { chart } = useRequiredChartContext();
-  const contextPaneId = useContext(KvickPaneContext);
-  const targetPaneId = paneId ?? contextPaneId;
-  if (!targetPaneId) {
-    throw new Error(
-      "ChartSelectionOverlay requires paneId or a parent ChartPane",
-    );
-  }
-  const intervals = useSelector(
-    chart.store,
-    (state) => state.selection?.intervals ?? [],
-  );
-  const renderInput = useSelector(
-    chart.resolvedStore,
-    (state) => state.renderInput,
-  );
-  const snapshot = useMemo(
-    () => selectionOverlaySnapshot(renderInput, targetPaneId, axisId),
-    [axisId, renderInput, targetPaneId],
-  );
-  const intervalContexts = useMemo(
-    () =>
-      snapshot
-        ? intervals
-            .filter((interval) => interval.axisId === axisId)
-            .map((interval, index) =>
-              selectionIntervalContext(interval, index, snapshot),
-            )
-            .filter(
-              (context): context is KvickChartSelectionIntervalContext =>
-                context !== undefined,
-            )
-        : [],
-    [axisId, intervals, snapshot],
-  );
-
-  return (
-    <div
-      {...props}
-      ref={ref}
-      className={joinClassNames("kvick-selection-overlay", className)}
-      data-axis-id={axisId}
-      data-orientation={snapshot?.orientation}
-      data-pane-id={targetPaneId}
-      style={{
-        ...(snapshot ? selectionOverlayContainerStyle() : hiddenStyle()),
-        ...style,
-      }}
-    >
-      {snapshot
-        ? intervalContexts.map((context) =>
-            renderInterval ? (
-              renderInterval(context)
-            ) : (
-              <div
-                className="kvick-selection-interval"
-                data-selection-id={context.interval.id}
-                key={context.interval.id}
-                style={context.style}
-              />
-            ),
-          )
-        : null}
-    </div>
-  );
-});
-
 /** Props for presenting the active pan, zoom, or selection gesture preview. */
-export type ChartInteractionOverlayProps = Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "children"
-> & {
-  readonly renderPreview?: (
-    context: KvickChartInteractionPreviewContext,
-  ) => ReactNode;
+export type ChartInteractionOverlayProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
+  readonly renderPreview?: (context: KvickChartInteractionPreviewContext) => ReactNode;
 };
 
-const ChartInteractionOverlay = forwardRef<
-  HTMLDivElement,
-  ChartInteractionOverlayProps
->(function ChartInteractionOverlay(
-  { className, renderPreview, style, ...props },
-  ref,
-) {
-  const { interactionStore } = useRequiredChartContext();
-  const preview = useSelector(interactionStore, (state) => state.preview);
-  if (!preview.active) {
-    return null;
-  }
-  const context: KvickChartInteractionPreviewContext = {
-    ...preview,
-    style: interactionPreviewStyle(preview),
-  };
-  return renderPreview ? (
-    renderPreview(context)
-  ) : (
-    <div
-      {...props}
-      aria-hidden="true"
-      className={joinClassNames("kvick-interaction-preview", className)}
-      data-anchored={preview.anchored ? "true" : "false"}
-      data-kind={preview.kind}
-      data-mode={preview.mode}
-      data-pane-id={preview.paneId}
-      ref={ref}
-      style={{
-        border: "1px dashed currentColor",
-        pointerEvents: "none",
-        ...context.style,
-        ...style,
-      }}
-    />
-  );
-});
+const ChartInteractionOverlay = forwardRef<HTMLDivElement, ChartInteractionOverlayProps>(
+  function ChartInteractionOverlay({ className, renderPreview, style, ...props }, ref) {
+    const { interactionStore } = useRequiredChartContext();
+    const preview = useSelector(interactionStore, (state) => state.preview);
+    if (!preview.active) {
+      return null;
+    }
+    const context: KvickChartInteractionPreviewContext = {
+      ...preview,
+      style: interactionPreviewStyle(preview),
+    };
+    return renderPreview ? (
+      renderPreview(context)
+    ) : (
+      <div
+        {...props}
+        aria-hidden="true"
+        className={joinClassNames("kvick-interaction-preview", className)}
+        data-anchored={preview.anchored ? "true" : "false"}
+        data-kind={preview.kind}
+        data-mode={preview.mode}
+        data-pane-id={preview.paneId}
+        ref={ref}
+        style={{
+          border: "1px dashed currentColor",
+          pointerEvents: "none",
+          ...context.style,
+          ...style,
+        }}
+      />
+    );
+  },
+);
 
 /** Props for a selector-backed render subscription to chart state. */
 export type ChartSubscribeProps<TSource, TSelected> = {
@@ -3278,7 +3454,7 @@ export function useChartPointerPosition(
   const { pointerStore } = useRequiredChartContext();
   const callback = useRef(update);
   useLayoutEffect(() => {
-    callback.current = position => update(enabled ? position : undefined);
+    callback.current = (position) => update(enabled ? position : undefined);
     callback.current(pointerStore.get());
   });
   useEffect(() => {
@@ -3299,10 +3475,7 @@ export function useChartPointerPosition(
 }
 
 /** Props for a DOM cursor positioned from inspection or keyboard pick state. */
-export type ChartCursorProps = Omit<
-  HTMLAttributes<HTMLDivElement>,
-  "children"
-> & {
+export type ChartCursorProps = Omit<HTMLAttributes<HTMLDivElement>, "children"> & {
   readonly children?: (context: KvickChartInspectionCursorContext) => ReactNode;
   /** Guide lines are opt-in. Defaults to "none"; "auto" chooses by mark type. */
   readonly guide?: "auto" | "x" | "y" | "crosshair" | "none";
@@ -3313,57 +3486,172 @@ export type ChartCursorProps = Omit<
   readonly maxPoints?: number;
 };
 
-const ChartCursor = forwardRef<HTMLDivElement, ChartCursorProps>(
-  function ChartCursor({ children, className, style, guide = "none", smooth = true, showPoints = true, maxPoints = 16, ...props }, ref) {
-    const inspection = useChartInspection();
-    const input = useChartRendererInput();
-    const series = useChartSeries();
-    const hover = inspection.result;
-    const xGuide = useRef<HTMLSpanElement>(null);
-    const yGuide = useRef<HTMLSpanElement>(null);
-    useChartPointerPosition(position => {
+const ChartCursor = forwardRef<HTMLDivElement, ChartCursorProps>(function ChartCursor(
+  {
+    children,
+    className,
+    style,
+    guide = "none",
+    smooth = true,
+    showPoints = true,
+    maxPoints = 16,
+    ...props
+  },
+  ref,
+) {
+  const inspection = useChartInspection();
+  const input = useChartRendererInput();
+  const series = useChartSeries();
+  const hover = inspection.result;
+  const xGuide = useRef<HTMLSpanElement>(null);
+  const yGuide = useRef<HTMLSpanElement>(null);
+  useChartPointerPosition(
+    (position) => {
       if (!hover.active) return;
-      const plot = input?.plotRects.find(rect => rect.paneId === hover.paneId);
+      const plot = input?.plotRects.find((rect) => rect.paneId === hover.paneId);
       if (!plot) return;
-      const followsPointer = smooth && !inspection.pinned && position && ["line", "area"].includes(hover.items[0]?.mark ?? "");
+      const followsPointer =
+        smooth &&
+        !inspection.pinned &&
+        position &&
+        ["line", "area"].includes(hover.items[0]?.mark ?? "");
       const x = followsPointer ? position.x : hover.canvasX;
       const y = followsPointer ? position.y : hover.canvasY;
-      if (xGuide.current) xGuide.current.style.transform = `translateX(${Math.max(0, Math.min(plot.width, x - plot.x))}px)`;
-      if (yGuide.current) yGuide.current.style.transform = `translateY(${Math.max(0, Math.min(plot.height, y - plot.y))}px)`;
-    }, smooth && guide !== "none" && !children && !inspection.pinned && hover.active);
-    if (!hover.active) return null;
-    const item = hover.items[0];
-    const plot = input?.plotRects.find(rect => rect.paneId === hover.paneId);
-    if (!item || !plot) return null;
-    const definition = input?.definition.series.find(s => s.id === item.seriesId);
-    const direction = guide === "auto"
-      ? definition?.type === "bar" && definition.orientation === "horizontal" ? "y"
-        : ["line", "area", "bar"].includes(item.mark) ? "x" : "none"
+      if (xGuide.current)
+        xGuide.current.style.transform = `translateX(${Math.max(0, Math.min(plot.width, x - plot.x))}px)`;
+      if (yGuide.current)
+        yGuide.current.style.transform = `translateY(${Math.max(0, Math.min(plot.height, y - plot.y))}px)`;
+    },
+    smooth && guide !== "none" && !children && !inspection.pinned && hover.active,
+  );
+  if (!hover.active) return null;
+  const item = hover.items[0];
+  const plot = input?.plotRects.find((rect) => rect.paneId === hover.paneId);
+  if (!item || !plot) return null;
+  const definition = input?.definition.series.find((s) => s.id === item.seriesId);
+  const direction =
+    guide === "auto"
+      ? definition?.type === "bar" && definition.orientation === "horizontal"
+        ? "y"
+        : ["line", "area", "bar"].includes(item.mark)
+          ? "x"
+          : "none"
       : guide;
-    const context = { hover, inspection: hover, item, pinned: inspection.pinned };
-    let points = showPoints && maxPoints > 0 ? hover.items.filter(point => point.paneId === hover.paneId && ["line", "area", "scatter", "radar"].includes(point.mark)) : [];
-    if (points.length > maxPoints) {
-      const pointerY = hover.pointerY ?? hover.canvasY;
-      points = [points.reduce((nearest, point) => Math.abs((point.canvasY ?? hover.canvasY) - pointerY) < Math.abs((nearest.canvasY ?? hover.canvasY) - pointerY) ? point : nearest)];
-    }
-    return <div {...props} ref={ref} className={joinClassNames("kvick-inspection-cursor kvick-keyboard-cursor", className)}
-      data-pane-id={hover.paneId} data-pinned={inspection.pinned ? "true" : "false"} data-series-id={item.seriesId}
-      style={{ position: "absolute", left: children ? 0 : plot.x, top: children ? 0 : plot.y, width: children ? "100%" : plot.width, height: children ? "100%" : plot.height, overflow: children ? undefined : "hidden", pointerEvents: "none", ...style }}>
-      {children ? children(context) : <>
-        {(direction === "x" || direction === "crosshair") && <span ref={xGuide} className="kvick-keyboard-cursor-x" style={{ position: "absolute", left: 0, transform: `translateX(${hover.canvasX - plot.x}px)`, top: 0, bottom: 0, width: 1, background: "currentColor", opacity: 0.25 }} />}
-        {(direction === "y" || direction === "crosshair") && <span ref={yGuide} className="kvick-keyboard-cursor-y" style={{ position: "absolute", top: 0, transform: `translateY(${hover.canvasY - plot.y}px)`, left: 0, right: 0, height: 1, background: "currentColor", opacity: 0.25 }} />}
-        {points.map(point => <span key={`${point.seriesId}:${point.index}`} className="kvick-keyboard-cursor-point" data-series-id={point.seriesId} style={{ position: "absolute", left: (point.canvasX ?? hover.canvasX) - plot.x, top: (point.canvasY ?? hover.canvasY) - plot.y, width: 8, height: 8, border: point.mark === "radar" || point.mark === "scatter" ? "1px solid CanvasText" : "2px solid Canvas", boxSizing: point.mark === "radar" || point.mark === "scatter" ? "border-box" : undefined, borderRadius: "50%", background: point.color ? colorToHex(point.color) : series[point.seriesId]?.color ? colorToHex(series[point.seriesId].color!) : "currentColor", boxShadow: point.mark === "radar" || point.mark === "scatter" ? "0 0 0 1px Canvas" : "0 0 0 1px currentColor", transform: "translate(-50%, -50%)" }} />)}
-      </>}
-    </div>;
-  },
-);
+  const context = { hover, inspection: hover, item, pinned: inspection.pinned };
+  let points =
+    showPoints && maxPoints > 0
+      ? hover.items.filter(
+          (point) =>
+            point.paneId === hover.paneId &&
+            ["line", "area", "scatter", "radar"].includes(point.mark),
+        )
+      : [];
+  if (points.length > maxPoints) {
+    const pointerY = hover.pointerY ?? hover.canvasY;
+    points = [
+      points.reduce((nearest, point) =>
+        Math.abs((point.canvasY ?? hover.canvasY) - pointerY) <
+        Math.abs((nearest.canvasY ?? hover.canvasY) - pointerY)
+          ? point
+          : nearest,
+      ),
+    ];
+  }
+  return (
+    <div
+      {...props}
+      ref={ref}
+      className={joinClassNames("kvick-inspection-cursor kvick-keyboard-cursor", className)}
+      data-pane-id={hover.paneId}
+      data-pinned={inspection.pinned ? "true" : "false"}
+      data-series-id={item.seriesId}
+      style={{
+        position: "absolute",
+        left: children ? 0 : plot.x,
+        top: children ? 0 : plot.y,
+        width: children ? "100%" : plot.width,
+        height: children ? "100%" : plot.height,
+        overflow: children ? undefined : "hidden",
+        pointerEvents: "none",
+        ...style,
+      }}
+    >
+      {children ? (
+        children(context)
+      ) : (
+        <>
+          {(direction === "x" || direction === "crosshair") && (
+            <span
+              ref={xGuide}
+              className="kvick-keyboard-cursor-x"
+              style={{
+                position: "absolute",
+                left: 0,
+                transform: `translateX(${hover.canvasX - plot.x}px)`,
+                top: 0,
+                bottom: 0,
+                width: 1,
+                background: "currentColor",
+                opacity: 0.25,
+              }}
+            />
+          )}
+          {(direction === "y" || direction === "crosshair") && (
+            <span
+              ref={yGuide}
+              className="kvick-keyboard-cursor-y"
+              style={{
+                position: "absolute",
+                top: 0,
+                transform: `translateY(${hover.canvasY - plot.y}px)`,
+                left: 0,
+                right: 0,
+                height: 1,
+                background: "currentColor",
+                opacity: 0.25,
+              }}
+            />
+          )}
+          {points.map((point) => (
+            <span
+              key={`${point.seriesId}:${point.index}`}
+              className="kvick-keyboard-cursor-point"
+              data-series-id={point.seriesId}
+              style={{
+                position: "absolute",
+                left: (point.canvasX ?? hover.canvasX) - plot.x,
+                top: (point.canvasY ?? hover.canvasY) - plot.y,
+                width: 8,
+                height: 8,
+                border:
+                  point.mark === "radar" || point.mark === "scatter"
+                    ? "1px solid CanvasText"
+                    : "2px solid Canvas",
+                boxSizing:
+                  point.mark === "radar" || point.mark === "scatter" ? "border-box" : undefined,
+                borderRadius: "50%",
+                background: point.color
+                  ? colorToHex(point.color)
+                  : series[point.seriesId]?.color
+                    ? colorToHex(series[point.seriesId].color!)
+                    : "currentColor",
+                boxShadow:
+                  point.mark === "radar" || point.mark === "scatter"
+                    ? "0 0 0 1px Canvas"
+                    : "0 0 0 1px currentColor",
+                transform: "translate(-50%, -50%)",
+              }}
+            />
+          ))}
+        </>
+      )}
+    </div>
+  );
+});
 
 /** Returns the chart instance from the nearest `Chart.Root`. */
-export function useKvickChartInstance<
-  Row = unknown,
->(): KvickChartReactInstance<Row> {
-  return useRequiredChartContext()
-    .chart as unknown as KvickChartReactInstance<Row>;
+export function useKvickChartInstance<Row = unknown>(): KvickChartReactInstance<Row> {
+  return useRequiredChartContext().chart as unknown as KvickChartReactInstance<Row>;
 }
 
 /** Interaction state plus imperative controls exposed by `useChartInteraction`. */
@@ -3387,11 +3675,9 @@ export function useChartInteraction(): KvickChartInteractionController {
     () => ({
       ...state,
       cancel: () => context.interactionActionsRef.current.cancel?.(),
-      enterExplore: () =>
-        context.interactionActionsRef.current.enterExplore?.(),
+      enterExplore: () => context.interactionActionsRef.current.enterExplore?.(),
       exitExplore: () => context.interactionActionsRef.current.exitExplore?.(),
-      panBy: (dx: number, dy: number) =>
-        context.interactionActionsRef.current.pan?.(dx, dy),
+      panBy: (dx: number, dy: number) => context.interactionActionsRef.current.pan?.(dx, dy),
       reset: () => context.interactionActionsRef.current.reset?.(),
       setSelectionMode: context.setSelectionMode,
       setTool: context.setInteractionTool,
@@ -3419,10 +3705,7 @@ export function useChartData() {
 export function useChartStatus(): KvickChartViewStatus {
   const chart = useRequiredChartContext().chart;
   const runtime = useSelector(chart.resolvedStore, (state) => state.status);
-  const rowCount = useSelector(
-    chart.resolvedStore,
-    (state) => state.renderInput?.data.rowCount,
-  );
+  const rowCount = useSelector(chart.resolvedStore, (state) => state.renderInput?.data.rowCount);
   const seriesCount = useSelector(
     chart.resolvedStore,
     (state) => state.renderInput?.definition.series.length,
@@ -3433,10 +3716,7 @@ export function useChartStatus(): KvickChartViewStatus {
 /** Subscribes to transient hover picks for the nearest chart. */
 export function useChartHover(): RendererPickResult {
   const chart = useRequiredChartContext().chart;
-  return useSelector(
-    chart.resolvedStore,
-    (state) => state.hover ?? ({ active: false } as const),
-  );
+  return useSelector(chart.resolvedStore, (state) => state.hover ?? ({ active: false } as const));
 }
 
 /** Inspection state plus pinning and emphasis controls exposed by `useChartInspection`. */
@@ -3509,27 +3789,18 @@ function interactionPoint(
   };
 }
 
-function clampInteractionPoint(
-  point: InteractionPoint,
-  rect: RendererPlotRect,
-): InteractionPoint {
+function clampInteractionPoint(point: InteractionPoint, rect: RendererPlotRect): InteractionPoint {
   return {
     x: Math.max(rect.x, Math.min(rect.x + rect.width, point.x)),
     y: Math.max(rect.y, Math.min(rect.y + rect.height, point.y)),
   };
 }
 
-function interactionDistance(
-  left: InteractionPoint,
-  right: InteractionPoint,
-): number {
+function interactionDistance(left: InteractionPoint, right: InteractionPoint): number {
   return Math.hypot(right.x - left.x, right.y - left.y);
 }
 
-function keyboardSelectionDelta(
-  key: string,
-  step: number,
-): InteractionPoint | undefined {
+function keyboardSelectionDelta(key: string, step: number): InteractionPoint | undefined {
   const distance = Math.max(1, Math.floor(step));
   switch (key) {
     case "ArrowLeft":
@@ -3592,15 +3863,11 @@ function commitBoxInteraction(
       }
       if (result.status !== "ok") {
         chart.setStatus({ renderStatus: "failed", error: result.error });
-        announce(
-          `${interaction.kind === "zoom" ? "Zoom" : "Selection"} failed`,
-        );
+        announce(`${interaction.kind === "zoom" ? "Zoom" : "Selection"} failed`);
         return;
       }
       if (!result.value.active) {
-        announce(
-          `${interaction.kind === "zoom" ? "Zoom" : "Selection"} area is too small`,
-        );
+        announce(`${interaction.kind === "zoom" ? "Zoom" : "Selection"} area is too small`);
         return;
       }
       if (interaction.kind === "zoom") {
@@ -3609,9 +3876,7 @@ function commitBoxInteraction(
         return;
       }
       const intervals = result.value.axes.flatMap((axis) =>
-        axis.next.source === "fixed"
-          ? [{ axisId: axis.axisId, domain: axis.next.domain }]
-          : [],
+        axis.next.source === "fixed" ? [{ axisId: axis.axisId, domain: axis.next.domain }] : [],
       );
       if (intervals.length === 0) {
         announce("Selection area is too small");
@@ -3676,9 +3941,7 @@ function selectSeriesAtPoint(
       if (additive) {
         if (chart.selectSeries) {
           void chart.selectSeries(item.seriesId, "selection");
-          announce(
-            `Added ${keyboardSeriesLabel(undefined, item.seriesId)} to selection`,
-          );
+          announce(`Added ${keyboardSeriesLabel(undefined, item.seriesId)} to selection`);
         }
         return;
       }
@@ -3701,10 +3964,7 @@ function toggleSelectedSeries(
 ): void {
   const selection = chart.store.state.selection as SelectionState | undefined;
   const selected = selection?.series.includes(seriesId) ?? false;
-  const label = keyboardSeriesLabel(
-    chart.resolvedStore.state.renderInput,
-    seriesId,
-  );
+  const label = keyboardSeriesLabel(chart.resolvedStore.state.renderInput, seriesId);
   if (selected && chart.deselectSeries) {
     void chart.deselectSeries(seriesId, source);
     announce(`Deselected ${label}`);
@@ -3712,6 +3972,18 @@ function toggleSelectedSeries(
     void chart.selectSeries(seriesId, source);
     announce(`Selected ${label}`);
   }
+}
+
+function axisTargetMode(
+  input: RendererInput | undefined,
+  target: RendererAxisNavigationTarget,
+): "x" | "y" | undefined {
+  const axis = input?.definition.axes.find((axis) => axis.id === target.axisId);
+  const pane = input?.definition.panes.find((pane) => pane.id === target.paneId);
+  if (!axis || !pane || !input?.axisDomains[axis.id]) return undefined;
+  return (axis.dimension === "x" ? pane.xAxes : pane.yAxes).includes(axis.id)
+    ? axis.dimension
+    : undefined;
 }
 
 function interactionModeForEvent(
@@ -3750,9 +4022,8 @@ function keyboardInteractionPlotRect(
       mode,
     ) === rect.paneId;
   return (
-    input.plotRects.find(
-      (rect) => rect.paneId === preferredPaneId && supportsMode(rect),
-    ) ?? input.plotRects.find(supportsMode)
+    input.plotRects.find((rect) => rect.paneId === preferredPaneId && supportsMode(rect)) ??
+    input.plotRects.find(supportsMode)
   );
 }
 
@@ -3761,15 +4032,11 @@ function interactionTargetPane(
   point: InteractionPoint,
   mode: KvickChartInteractionMode,
 ): string | undefined {
-  const plotRect = input.plotRects.find((rect) =>
-    rectContainsPoint(rect, point),
-  );
+  const plotRect = input.plotRects.find((rect) => rectContainsPoint(rect, point));
   if (!plotRect) {
     return undefined;
   }
-  const pane = input.definition.panes.find(
-    (item) => item.id === plotRect.paneId,
-  );
+  const pane = input.definition.panes.find((item) => item.id === plotRect.paneId);
   if (!pane) {
     return undefined;
   }
@@ -3782,20 +4049,13 @@ function interactionTargetPane(
     : undefined;
 }
 
-function hasInteractionAxis(
-  input: RendererInput,
-  axisId: string,
-  dimension: "x" | "y",
-): boolean {
+function hasInteractionAxis(input: RendererInput, axisId: string, dimension: "x" | "y"): boolean {
   const axis = input.definition.axes.find((item) => item.id === axisId);
   const domain = input.axisDomains[axisId]?.domain;
   return Boolean(axis && axis.dimension === dimension && isValidDomain(domain));
 }
 
-function rectContainsPoint(
-  rect: RendererPlotRect,
-  point: InteractionPoint,
-): boolean {
+function rectContainsPoint(rect: RendererPlotRect, point: InteractionPoint): boolean {
   return (
     rect.width > 0 &&
     rect.height > 0 &&
@@ -3852,11 +4112,7 @@ function keyboardInteractionPoint(
   input: RendererInput,
   hover: RendererPickResult,
 ): InteractionPoint | undefined {
-  if (
-    hover.active &&
-    Number.isFinite(hover.canvasX) &&
-    Number.isFinite(hover.canvasY)
-  ) {
+  if (hover.active && Number.isFinite(hover.canvasX) && Number.isFinite(hover.canvasY)) {
     return { x: hover.canvasX, y: hover.canvasY };
   }
   const rect = input.plotRects[0];
@@ -3869,10 +4125,7 @@ function keyboardInteractionPoint(
 }
 
 function keyboardBoundaryAnnouncement(
-  direction: Extract<
-    KvickChartKeyboardAction,
-    { readonly type: "navigate" }
-  >["direction"],
+  direction: Extract<KvickChartKeyboardAction, { readonly type: "navigate" }>["direction"],
 ): string {
   switch (direction) {
     case "previous-x":
@@ -3892,15 +4145,9 @@ function defaultKeyboardAnnouncement({
   input,
   item,
 }: KvickChartKeyboardAnnouncementContext): string {
-  const series = input.definition.series.find(
-    (candidate) => candidate.id === item.seriesId,
-  );
-  const xAxis = input.definition.axes.find(
-    (candidate) => candidate.id === item.xAxisId,
-  );
-  const yAxis = input.definition.axes.find(
-    (candidate) => candidate.id === item.yAxisId,
-  );
+  const series = input.definition.series.find((candidate) => candidate.id === item.seriesId);
+  const xAxis = input.definition.axes.find((candidate) => candidate.id === item.xAxisId);
+  const yAxis = input.definition.axes.find((candidate) => candidate.id === item.yAxisId);
   const xValue = formatAxisDetailValue(item.x, xAxis, {
     domain: input.axisDomains[item.xAxisId]?.domain,
   });
@@ -3914,14 +4161,8 @@ function defaultKeyboardAnnouncement({
   ].join(", ");
 }
 
-function keyboardSeriesLabel(
-  input: RendererInput | undefined,
-  seriesId: string,
-): string {
-  return (
-    input?.definition.series.find((series) => series.id === seriesId)?.label ??
-    seriesId
-  );
+function keyboardSeriesLabel(input: RendererInput | undefined, seriesId: string): string {
+  return input?.definition.series.find((series) => series.id === seriesId)?.label ?? seriesId;
 }
 
 function joinAttributeValues(left: string | undefined, right: string): string {
@@ -3937,6 +4178,7 @@ function requestWheelZoomProposal(
   previewDomains: Readonly<Record<string, readonly [number, number]>>,
   preview: boolean,
   shouldApply: () => boolean,
+  target?: RendererAxisNavigationTarget,
 ): Promise<AxisDomainProposalBridgeResult | undefined> {
   const renderer = chart.renderer;
   if (!renderer || !shouldApply()) {
@@ -3945,11 +4187,13 @@ function requestWheelZoomProposal(
   return renderer
     .axisDomainProposal({
       type: "wheel",
+      ...(target ? { target } : {}),
       basis: {
         ...Object.fromEntries(
-          Object.entries(chart.resolvedStore.state.axisDomains).map(
-            ([id, axis]) => [id, axis.domain],
-          ),
+          Object.entries(chart.resolvedStore.state.axisDomains).map(([id, axis]) => [
+            id,
+            axis.domain,
+          ]),
         ),
         ...previewDomains,
       },
@@ -4007,8 +4251,7 @@ function commitDragPan(
     .axisDomainProposal(dragPanProposalRequest(dragState, point, true))
     .then((result) => {
       if (shouldApply()) {
-        if (result.status === "ok")
-          publishAxisDomainPreview(axisDomainPreviewStore, result.value);
+        if (result.status === "ok") publishAxisDomainPreview(axisDomainPreviewStore, result.value);
         applyAxisDomainProposalResult(chart, result, "drag");
       }
     });
@@ -4021,6 +4264,7 @@ function dragPanProposalRequest(
 ): RendererAxisDomainProposalRequest {
   return {
     type: "pan",
+    ...(dragState.target ? { target: dragState.target } : {}),
     interactionId: dragState.proposalId,
     startX: dragState.startPoint.x,
     startY: dragState.startPoint.y,
@@ -4088,12 +4332,14 @@ function applyAxisDomainProposal(
 
 function axisDomainProposalChangesState(
   chart: KvickChartContextChart,
-  proposal: Extract<
-    RendererAxisDomainProposalResult,
-    { readonly active: true }
-  >,
+  proposal: Extract<RendererAxisDomainProposalResult, { readonly active: true }>,
 ): boolean {
-  const current = chart.resolvedStore.state.renderInput?.axisDomains;
+  // A rendered preview can already show the proposed domain while committed
+  // axis intent still holds the previous drag frame. Compare committed intent
+  // so the final preview is committed and reaches synchronized charts.
+  const current = chart.atoms.axisDomains?.get() as
+    | Readonly<Record<string, AxisDomainState>>
+    | undefined;
   if (!current) {
     return true;
   }
@@ -4123,10 +4369,7 @@ function sameInteractionAxisDomain(
   next: readonly [number, number],
 ): boolean {
   const epsilon = interactionAxisDomainEpsilon(current, next);
-  return (
-    Math.abs(current[0] - next[0]) <= epsilon &&
-    Math.abs(current[1] - next[1]) <= epsilon
-  );
+  return Math.abs(current[0] - next[0]) <= epsilon && Math.abs(current[1] - next[1]) <= epsilon;
 }
 
 function interactionAxisDomainEpsilon(
@@ -4141,25 +4384,6 @@ function interactionAxisDomainEpsilon(
     1,
   );
   return Math.max(magnitude * Number.EPSILON * 1024, Number.EPSILON * 1024);
-}
-
-function capturePointer(canvas: HTMLCanvasElement, pointerId: number): void {
-  try {
-    canvas.setPointerCapture(pointerId);
-  } catch {
-    // Pointer capture can fail if the browser has already released this pointer.
-  }
-}
-
-function releasePointerCapture(
-  canvas: HTMLCanvasElement,
-  pointerId: number,
-): void {
-  try {
-    canvas.releasePointerCapture(pointerId);
-  } catch {
-    // Pointer capture can fail if the pointer was never captured or is already gone.
-  }
 }
 
 function selectionOverlaySnapshot(
@@ -4224,17 +4448,13 @@ function interactionPreviewStyle(
   preview: Extract<KvickChartInteractionPreview, { readonly active: true }>,
 ): CSSProperties {
   const horizontalStart =
-    preview.mode === "y"
-      ? preview.plotRect.x
-      : Math.min(preview.start.x, preview.end.x);
+    preview.mode === "y" ? preview.plotRect.x : Math.min(preview.start.x, preview.end.x);
   const horizontalEnd =
     preview.mode === "y"
       ? preview.plotRect.x + preview.plotRect.width
       : Math.max(preview.start.x, preview.end.x);
   const verticalStart =
-    preview.mode === "x"
-      ? preview.plotRect.y
-      : Math.min(preview.start.y, preview.end.y);
+    preview.mode === "x" ? preview.plotRect.y : Math.min(preview.start.y, preview.end.y);
   const verticalEnd =
     preview.mode === "x"
       ? preview.plotRect.y + preview.plotRect.height
@@ -4300,9 +4520,7 @@ function axisTickSnapshot(
     return undefined;
   }
   const side =
-    sideOverride && sideMatchesAxisDimension(sideOverride, axis)
-      ? sideOverride
-      : axis.side;
+    sideOverride && sideMatchesAxisDimension(sideOverride, axis) ? sideOverride : axis.side;
   return {
     axis,
     domain: resolvedDomain,
@@ -4316,10 +4534,7 @@ function axisTickSnapshot(
 function axisPresentationRendererInput(
   input: RendererInput | undefined,
 ): RendererInput | undefined {
-  if (
-    !input ||
-    !input.definition.axes.some((axis) => axis.emptyVisibility === "hide")
-  ) {
+  if (!input || !input.definition.axes.some((axis) => axis.emptyVisibility === "hide")) {
     return input;
   }
 
@@ -4332,16 +4547,9 @@ function axisPresentationRendererInput(
     changed = true;
   }
   const panes = input.definition.panes.map((pane) => {
-    const xAxes = pane.xAxes.filter((axisId) =>
-      axisVisibleForPresentation(input, axisId),
-    );
-    const yAxes = pane.yAxes.filter((axisId) =>
-      axisVisibleForPresentation(input, axisId),
-    );
-    if (
-      xAxes.length === pane.xAxes.length &&
-      yAxes.length === pane.yAxes.length
-    ) {
+    const xAxes = pane.xAxes.filter((axisId) => axisVisibleForPresentation(input, axisId));
+    const yAxes = pane.yAxes.filter((axisId) => axisVisibleForPresentation(input, axisId));
+    if (xAxes.length === pane.xAxes.length && yAxes.length === pane.yAxes.length) {
       return pane;
     }
     changed = true;
@@ -4378,23 +4586,15 @@ function axisVisibleForPresentation(
       ? input.definition.axes.find((candidate) => candidate.id === axisOrId)
       : axisOrId;
   return Boolean(
-    axis &&
-    (axis.emptyVisibility !== "hide" ||
-      axisHasVisibleContributors(input, axis.id)),
+    axis && (axis.emptyVisibility !== "hide" || axisHasVisibleContributors(input, axis.id)),
   );
 }
 
-function axisHasVisibleContributors(
-  input: RendererInput,
-  axisId: string,
-): boolean {
+function axisHasVisibleContributors(input: RendererInput, axisId: string): boolean {
   return (input.axisDomains[axisId]?.contributors.length ?? 0) > 0;
 }
 
-function axisTicks(
-  domain: readonly [number, number],
-  tickCount: number,
-): number[] {
+function axisTicks(domain: readonly [number, number], tickCount: number): number[] {
   const count = Math.max(2, Math.min(10, Math.floor(tickCount)));
   const step = (domain[1] - domain[0]) / (count - 1);
   const ticks: number[] = [];
@@ -4415,14 +4615,93 @@ function axisOffsetIndex(
     if (currentAxisId === axisId) {
       return offset;
     }
-    const axis = input.definition.axes.find(
-      (item) => item.id === currentAxisId,
-    );
+    const axis = input.definition.axes.find((item) => item.id === currentAxisId);
     if (axis?.side === side) {
       offset += 1;
     }
   }
   return offset;
+}
+
+/** Keep axis titles and tick hit regions fitted to actual DOM text, including loaded fonts. */
+function useAxisTickLayout(
+  store: WritableExternalStore<Map<symbol, AxisTickMeasurement>>,
+  paneId: string,
+  axisId: string,
+  side: AxisSide | undefined,
+  requested: number | "auto" | undefined,
+  group: string | undefined,
+  laneRef: MutableRefObject<HTMLDivElement | null>,
+  layoutContent: unknown,
+  className: string | undefined,
+  style: CSSProperties | undefined,
+): number | undefined {
+  const key = useRef(Symbol(axisId)).current;
+  const size = useSelector(store, (measurements) =>
+    fittedAxisTickLaneSize(measurements, paneId, side, group),
+  );
+  const measure = () => {
+    const lane = laneRef.current;
+    if (!lane || !side) return;
+    const vertical = side === "left" || side === "right";
+    let nextSize = typeof requested === "number" ? requested : vertical ? 64 : 28;
+    if (requested === "auto") {
+      const bounds = lane.getBoundingClientRect();
+      let extent = 0;
+      for (const label of Array.from(lane.querySelectorAll(".kvick-axis-tick-label"))) {
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        const text = range.getBoundingClientRect();
+        if (!text.width || !text.height) continue;
+        const distances = {
+          left: bounds.right - text.left,
+          right: text.right - bounds.left,
+          top: bounds.bottom - text.top,
+          bottom: text.bottom - bounds.top,
+        };
+        extent = Math.max(extent, distances[side]);
+      }
+      if (!extent) return;
+      nextSize = Math.ceil(extent + 8);
+    }
+    const current = store.get();
+    const previous = current.get(key);
+    if (
+      previous?.size === nextSize &&
+      previous.paneId === paneId &&
+      previous.side === side &&
+      previous.group === group
+    ) return;
+    const next = new Map(current);
+    next.set(key, { paneId, side, group, size: nextSize });
+    store.set(next);
+  };
+  const latestMeasure = useRef(measure);
+  latestMeasure.current = measure;
+  useLayoutEffect(measure, [layoutContent, className, style, paneId, side, group, requested]);
+  useLayoutEffect(() => {
+    const lane = laneRef.current;
+    if (!lane) return;
+    let disposed = false;
+    const update = () => {
+      if (!disposed) latestMeasure.current();
+    };
+    const resize = new ResizeObserver(update);
+    resize.observe(lane);
+    document.fonts?.addEventListener("loadingdone", update);
+    void document.fonts?.ready.then(update);
+    return () => {
+      disposed = true;
+      resize.disconnect();
+      document.fonts?.removeEventListener("loadingdone", update);
+      if (store.get().has(key)) {
+        const next = new Map(store.get());
+        next.delete(key);
+        store.set(next);
+      }
+    };
+  }, [key, paneId, side, group, laneRef, store]);
+  return size;
 }
 
 function axisTickContainerStyle(
@@ -4493,8 +4772,7 @@ function axisLabelContainerStyle(
       return {
         ...common,
         left: rect.x,
-        top:
-          rect.y - xAxisHeight * (snapshot.offsetIndex + 1) - xAxisLaneHeight,
+        top: rect.y - xAxisHeight * (snapshot.offsetIndex + 1) - xAxisLaneHeight,
         width: rect.width,
         height: xAxisLaneHeight,
       };
@@ -4509,11 +4787,7 @@ function axisLabelContainerStyle(
     case "left":
       return {
         ...common,
-        left:
-          rect.x -
-          yAxisLaneWidth * snapshot.offsetIndex -
-          yAxisWidth -
-          labelLaneSize,
+        left: rect.x - yAxisLaneWidth * snapshot.offsetIndex - yAxisWidth - labelLaneSize,
         top: rect.y,
         width: labelLaneSize,
         height: rect.height,
@@ -4521,11 +4795,7 @@ function axisLabelContainerStyle(
     case "right":
       return {
         ...common,
-        left:
-          rect.x +
-          rect.width +
-          yAxisLaneWidth * snapshot.offsetIndex +
-          yAxisWidth,
+        left: rect.x + rect.width + yAxisLaneWidth * snapshot.offsetIndex + yAxisWidth,
         top: rect.y,
         width: labelLaneSize,
         height: rect.height,
@@ -4566,9 +4836,7 @@ function relativePercent(
   const fraction = axisValueFraction(axis.scale, domain, value);
   if (Number.isNaN(fraction)) {
     // A log-axis interval may extend to or below zero; pin it to the low edge.
-    return axis.scale.type === "log" && value <= 0
-      ? (axis.scale.reverse ? 100 : 0)
-      : Number.NaN;
+    return axis.scale.type === "log" && value <= 0 ? (axis.scale.reverse ? 100 : 0) : Number.NaN;
   }
   return Math.max(0, Math.min(100, fraction * 100));
 }
@@ -4577,17 +4845,11 @@ function isValidDomain(
   domain: readonly [number, number] | undefined,
 ): domain is readonly [number, number] {
   return Boolean(
-    domain &&
-    Number.isFinite(domain[0]) &&
-    Number.isFinite(domain[1]) &&
-    domain[0] < domain[1],
+    domain && Number.isFinite(domain[0]) && Number.isFinite(domain[1]) && domain[0] < domain[1],
   );
 }
 
-function sideMatchesAxisDimension(
-  side: AxisSide,
-  axis: NormalizedAxisDefinition,
-): boolean {
+function sideMatchesAxisDimension(side: AxisSide, axis: NormalizedAxisDefinition): boolean {
   return axis.dimension === "x"
     ? side === "top" || side === "bottom"
     : side === "left" || side === "right";
@@ -4597,9 +4859,7 @@ function hiddenStyle(): CSSProperties {
   return { display: "none" };
 }
 
-function joinClassNames(
-  ...classNames: readonly (string | undefined)[]
-): string | undefined {
+function joinClassNames(...classNames: readonly (string | undefined)[]): string | undefined {
   const joined = classNames.filter(Boolean).join(" ");
   return joined || undefined;
 }
@@ -4654,9 +4914,7 @@ function runReactDiagnostics(
     messages.push("ChartRoot is missing a ChartSurface.");
   }
   if (surfaces.length > 1) {
-    messages.push(
-      `ChartRoot has ${surfaces.length} ChartSurface components; expected one.`,
-    );
+    messages.push(`ChartRoot has ${surfaces.length} ChartSurface components; expected one.`);
   }
   for (const surface of surfaces) {
     if (surface.width <= 0 || surface.height <= 0) {
@@ -4683,16 +4941,12 @@ function runReactDiagnostics(
 
   for (const [paneId, plots] of plotsByPane) {
     if (plots.length > 1) {
-      messages.push(
-        `Pane "${paneId}" has ${plots.length} ChartPlot components; expected one.`,
-      );
+      messages.push(`Pane "${paneId}" has ${plots.length} ChartPlot components; expected one.`);
     }
   }
   for (const paneId of chart.model.paneOrder) {
     if (!plotsByPane.has(paneId)) {
-      messages.push(
-        `Pane "${paneId}" has no measured ChartPlot and will be skipped.`,
-      );
+      messages.push(`Pane "${paneId}" has no measured ChartPlot and will be skipped.`);
     }
   }
 
@@ -4717,10 +4971,7 @@ function cancelHoverFrame(handle: HoverFrameHandle | undefined): void {
   if (!handle) {
     return;
   }
-  if (
-    handle.kind === "animationFrame" &&
-    typeof cancelAnimationFrame === "function"
-  ) {
+  if (handle.kind === "animationFrame" && typeof cancelAnimationFrame === "function") {
     cancelAnimationFrame(handle.id);
     return;
   }
@@ -4747,9 +4998,11 @@ export const Chart = Object.freeze({
   Pane: ChartPane,
   Plot: ChartPlot,
   AxisTicks: ChartAxisTicks,
+  Tooltip: ChartTooltip,
   AxisLabel: ChartAxisLabel,
   InteractionOverlay: ChartInteractionOverlay,
   SelectionOverlay: ChartSelectionOverlay,
+  Annotations: ChartAnnotationOverlay,
   Cursor: ChartCursor,
   Inspection: ChartInspection,
   Subscribe: ChartSubscribe,
@@ -4763,15 +5016,13 @@ export function createChartContext<Instance extends ChartRootProps["chart"]>() {
   const Root = forwardRef<
     HTMLDivElement,
     Omit<ChartRootProps, "chart"> & { readonly chart: Instance }
-  >(
-    function TypedChartRoot({ chart, ...props }, ref) {
-      return (
-        <Context.Provider value={chart}>
-          <Chart.Root chart={chart} {...props} ref={ref} />
-        </Context.Provider>
-      );
-    },
-  );
+  >(function TypedChartRoot({ chart, ...props }, ref) {
+    return (
+      <Context.Provider value={chart}>
+        <Chart.Root chart={chart} {...props} ref={ref} />
+      </Context.Provider>
+    );
+  });
   function useChart(): Instance {
     const chart = useContext(Context);
     if (!chart) {

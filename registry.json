@@ -196,6 +196,22 @@
       ]
     },
     {
+      "name": "kvick-chart-interval",
+      "type": "registry:block",
+      "title": "Interval timeline",
+      "description": "Independent start/end intervals, repeated lanes, overlaps and native inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-interval.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-interval.tsx"
+        }
+      ]
+    },
+    {
       "name": "kvick-chart-heatmap",
       "type": "registry:block",
       "title": "Heatmap",

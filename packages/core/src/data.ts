@@ -981,11 +981,24 @@ function normalizeColumnData<Row>(
     }
 
     if (isRangeField(input)) {
-      if (uses.has("y")) {
+      // A constant range represents a heatmap lane without allocating one
+      // repeated row coordinate per observation. Other Y channels keep their
+      // existing validation and numeric-column contract.
+      const constantHeatmapLane =
+        "step" in input &&
+        input.step === 0 &&
+        definition.series.some((series) => series.type === "heatmap" && series.y === field) &&
+        definition.series.every(
+          (series) =>
+            (series.y !== field || series.type === "heatmap") &&
+            !numericMarkFields(series).includes(field) &&
+            !(series.type === "area" && series.baselineField === field),
+        );
+      if (uses.has("y") && !constantHeatmapLane) {
         errors.push({
           code: "invalid_range_field",
           field,
-          reason: "rangeField is only valid for x accessors",
+          reason: "rangeField is only valid for x accessors or constant heatmap lanes",
         });
         continue;
       }

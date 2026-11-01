@@ -14,7 +14,7 @@ const install = "npm install @kvickchart/react@alpha";
  */
 const specification = [
   ["Renderer", "Rust → WebAssembly worker → WebGL2 canvas"],
-  ["Marks", "line · area · scatter · bar · heatmap · pie · donut · radar · radial · candlestick · OHLC · box plot · error bars"],
+  ["Marks", "line · area · scatter · bar · interval · heatmap · pie · donut · radar · radial · candlestick · OHLC · box plot · error bars"],
   ["Axes", "numeric, time, and categorical · linear, log, and symlog scales · shared axes and panes"],
   ["React", "headless Chart.* primitives, or copy a finished block out of the registry"],
   ["Data", "row objects, column arrays, typed arrays, and direct WASM streams"],
