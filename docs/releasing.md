@@ -35,8 +35,22 @@ Use GitHub Actions as the Pages build source. The source repository, licence,
 and issue tracker must be publicly reachable for the open-source launch.
 Set the repository homepage to the documentation URL above.
 
-`RELEASE_PLEASE_TOKEN` needs Contents and Pull requests read/write access so
-checks run on its pull requests. Each npm package must trust `release.yml` in
+Install the private `KvickChart Releases` GitHub App on this repository only,
+with Contents, Issues, and Pull requests read/write access. Store its App ID in
+the Actions variable `RELEASE_APP_ID` and its PEM private key in the Actions
+secret `RELEASE_APP_PRIVATE_KEY`. Disable webhooks and user authorization for
+this App. The workflow generates a short-lived installation token for each run
+and revokes it when the job finishes. App-created release pull requests trigger
+CI checks without a personal access token to renew. The old
+`RELEASE_PLEASE_TOKEN` secret is no longer used and can be removed.
+
+The App private key has no scheduled expiration. If it is revoked or replaced,
+update `RELEASE_APP_PRIVATE_KEY` before removing the old key. Test authentication
+by manually running the Release workflow with both recovery inputs empty; it
+should create or update the release pull request. Review that pull request
+before merging to publish packages and deploy documentation.
+
+Each npm package must trust `release.yml` in
 `CyberStefNef/kvickchart`, environment `npm`, for OIDC publication. No persistent
 npm token is used. The `github-pages` environment deploys from `main`.
 
