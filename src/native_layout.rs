@@ -198,6 +198,7 @@ pub(super) fn prepare_native_layout_with_previous(
                 kind: axis.kind,
                 side: axis.side.clone(),
                 tick_count: axis.tick_count,
+                tick_values: axis.tick_values.clone(),
                 zero_line: axis.zero_line,
                 scale: axis.scale,
                 time_zone: axis.time_zone.as_deref().map(Arc::from),
@@ -230,6 +231,7 @@ pub(super) fn prepare_native_layout_with_previous(
                 kind: axis.kind,
                 side: axis.side.clone(),
                 tick_count: axis.tick_count,
+                tick_values: axis.tick_values.clone(),
                 zero_line: axis.zero_line,
                 scale: axis.scale,
                 time_zone: axis.time_zone.as_deref().map(Arc::from),
@@ -384,8 +386,35 @@ pub(super) fn prepare_native_layout_with_previous(
                 .or_insert_with(|| NativeAxisBoundsBuilder::new("y"))
                 .include_series(&series.id, bounds);
         }
+        if !series.point_styles.is_empty() {
+            if series.mark != MarkKind::Scatter && !series.show_markers {
+                return Err(KvickError::message(
+                    "pointStyles requires scatter or line markers",
+                ));
+            }
+            if series.point_styles.len() != series.length {
+                return Err(KvickError::message(
+                    "pointStyles must match the source row count",
+                ));
+            }
+            for style in &series.point_styles {
+                if style
+                    .radius
+                    .is_some_and(|v| !v.is_finite() || !(0.0..=4096.0).contains(&v))
+                    || style
+                        .opacity
+                        .is_some_and(|v| !v.is_finite() || !(0.0..=1.0).contains(&v))
+                    || style.color.is_some_and(|c| {
+                        c.iter().any(|v| !v.is_finite() || !(0.0..=1.0).contains(v))
+                    })
+                {
+                    return Err(KvickError::message("Invalid per-point marker style"));
+                }
+            }
+        }
         let resolved_style = native_resolve_series_style(&input.theme, series);
         prepared_series.push(NativePreparedSeries {
+            point_styles: Arc::new(series.point_styles.clone()),
             series_id: series.id.clone(),
             pane_id: series.pane.clone(),
             x_axis_id: series.x_axis.clone(),
@@ -465,7 +494,15 @@ pub(super) fn prepare_native_layout_with_previous(
                     axis.id.as_str(),
                     extent.domain,
                 );
-                if pixel_mark_padding {
+                if let Some(fraction) = axis.range_padding {
+                    native_marks::padded_axis_domain(
+                        &prepared_scales,
+                        &prepared_series,
+                        &axis.id,
+                        fraction,
+                    )
+                    .unwrap_or(display_domain)
+                } else if pixel_mark_padding {
                     native_mark_axis_domain(
                         mark_data.as_deref(),
                         &prepared_scales,
@@ -651,7 +688,7 @@ pub(super) fn native_axis_ticks(
         axis_id: Some(scale.axis_id.clone()),
         dimension: Some(scale.dimension.clone()),
         side: Some(scale.side.clone()),
-        ticks,
+        ticks: super::native_polar::polar_bar_ticks(layout, pane_id, axis_id).unwrap_or(ticks),
     }
 }
 
@@ -680,6 +717,7 @@ pub(super) fn native_axis_tick_position(value: f64, scale: &NativePreparedScale)
         (x, position)
     };
     NativeAxisTick {
+        polar: false,
         value,
         position,
         x,

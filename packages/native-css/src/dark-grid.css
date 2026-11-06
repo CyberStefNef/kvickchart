@@ -1,0 +1,9 @@
+:root { --kvick-background:#101827; --kvick-foreground:#e5edf6; --title-size:24px; --tick-size:14px; --legend-size:14px; --space:20px; }
+body { font-family:'IBM Plex Mono','Noto Sans',sans-serif; }
+.chart { display:grid; grid-template-columns:1fr 200px; grid-template-rows:auto 1fr; grid-template-areas:'header header' 'plot legend'; gap:20px; }
+.header { grid-area:header; }
+.legend { grid-area:legend; flex-direction:column; background:#1e293b; padding:16px; border-radius:12px; }
+.plot { grid-area:plot; }
+:root { --kvick-grid-color:#334155; --kvick-axis-color:#94a3b8; }
+:root { --kvick-series-0:#38bdf8; }
+:root { --kvick-series-1:#fb923c; }

@@ -18,6 +18,8 @@ mod geometry;
 mod gpu;
 mod line_envelope;
 mod line_reduction;
+#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+pub mod native;
 mod renderer;
 mod scale;
 mod time_zone;
@@ -146,6 +148,10 @@ struct NativeRenderAxis {
     #[serde(default)]
     tick_count: Option<usize>,
     #[serde(default)]
+    tick_values: Option<Vec<f64>>,
+    #[serde(default)]
+    range_padding: Option<f64>,
+    #[serde(default)]
     zero_line: Option<StrokeStyle>,
     #[serde(default)]
     scale: NativeScaleSpec,
@@ -201,9 +207,20 @@ struct NativeRenderPane {
     y_axes: Vec<String>,
 }
 
+/// Optional source-row marker styles; indices survive culling and invalid observations.
+#[derive(Clone, Debug, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct NativePointStyle {
+    color: Option<Color>,
+    radius: Option<f32>,
+    opacity: Option<f32>,
+}
+
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeRenderSeries {
+    #[serde(default)]
+    point_styles: Vec<NativePointStyle>,
     #[serde(default)]
     options: Option<NativeMarkOptions>,
     id: String,
@@ -327,6 +344,7 @@ struct NativePreparedScale {
     kind: crate::axis_ticks::AxisKind,
     side: String,
     tick_count: Option<usize>,
+    tick_values: Option<Vec<f64>>,
     zero_line: Option<StrokeStyle>,
     scale: NativeScaleSpec,
     time_zone: Option<std::sync::Arc<str>>,
@@ -338,6 +356,7 @@ struct NativePreparedScale {
 #[derive(Clone, Debug)]
 #[allow(dead_code)]
 struct NativePreparedSeries {
+    point_styles: Arc<Vec<NativePointStyle>>,
     series_id: String,
     pane_id: String,
     x_axis_id: String,
@@ -442,6 +461,7 @@ fn native_resolve_series_style(
         | MarkKind::Heatmap
         | MarkKind::Pie
         | MarkKind::Radial
+        | MarkKind::PolarBar
         | MarkKind::Candlestick
         | MarkKind::Ohlc
         | MarkKind::Boxplot
@@ -697,6 +717,8 @@ struct NativeAxisTicksResult {
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeAxisTick {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    polar: bool,
     value: f64,
     position: f64,
     x: f64,

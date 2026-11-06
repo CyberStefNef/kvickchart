@@ -33,3 +33,10 @@ test("stream snapshots with unchanged axes reuse the native tick request", () =>
     ),
   ).not.toBe(key);
 });
+
+
+test("polar frame rotation and units invalidate ticks without changing data domains", () => {
+ const {definition}=normalizeChartDefinition({axes:[{id:"angle",dimension:"x"}],panes:[],series:[]});
+ const axis=definition.axes[0]!;const rect={paneId:"main",x:0,y:0,width:400,height:400};
+ expect(axisTickRequestKey(axis,[0,360],rect,undefined,["degrees",0])).not.toBe(axisTickRequestKey(axis,[0,360],rect,undefined,["degrees",Math.PI/2]));
+});

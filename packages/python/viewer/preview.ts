@@ -1,0 +1,82 @@
+import {colorsFromCss} from '@kvickchart/wasm-renderer';
+import {colorToHex, DEFAULT_SERIES_PALETTE} from '@kvickchart/core';
+import type {Color,RendererBridgeResult,RendererFrameResult} from '@kvickchart/core';
+type ReadyFrame = Promise<RendererBridgeResult<RendererFrameResult>>;
+
+declare global {
+  interface Window { KvickChartHost?: {copyPng: (dataUrl: string) => Promise<void>}; }
+}
+
+const background = 'var(--kvick-background, var(--kvickchart-preview-background, var(--vscode-editor-background, var(--jp-layout-color0, Canvas))))';
+const foreground = 'var(--kvick-foreground, var(--kvickchart-preview-foreground, var(--vscode-editor-foreground, var(--jp-ui-font-color1, CanvasText))))';
+const values = [background, foreground,
+  `var(--kvick-grid-color, color-mix(in srgb, ${foreground} 18%, ${background}))`,
+  `var(--kvick-axis-color, color-mix(in srgb, ${foreground} 55%, ${background}))`];
+
+export function cssColor(color: Color): string {
+  return `${colorToHex(color)}${Math.round(color[3]*255).toString(16).padStart(2,'0')}`;
+}
+
+function resolveColors(element: HTMLElement, paletteSize: number): readonly Color[] {
+  return colorsFromCss([...values, ...Array.from({length:paletteSize},(_,i)=>
+    `var(--kvick-series-${i},${cssColor(DEFAULT_SERIES_PALETTE[i % DEFAULT_SERIES_PALETTE.length])})`)],element);
+}
+
+export function observePreviewColors(element: HTMLElement, update: (colors: readonly Color[]) => void, paletteSize = 0): () => void {
+  let previous: readonly Color[] = [];
+  const resolve = () => {
+    const next = resolveColors(element,paletteSize);
+    if (previous.length === next.length && previous.every((c,i)=>c.every((v,j)=>v===next[i][j]))) return;
+    previous = next;
+    update(next);
+  };
+  resolve();
+  const observer = new MutationObserver(resolve);
+  // Editor themes inherit across notebook shadow roots too.
+  for (let ancestor: Element | null = element; ancestor;) {
+    observer.observe(ancestor,{attributes:true,attributeFilter:['class','style','data-jp-theme-light','data-jp-theme-name']});
+    const root = ancestor.getRootNode();
+    ancestor = ancestor.parentElement ?? (root instanceof ShadowRoot ? root.host : null);
+  }
+  const media = matchMedia('(prefers-color-scheme: dark)');
+  media.addEventListener('change',resolve);
+  window.addEventListener('kvickchart-theme-change',resolve);
+  return () => {observer.disconnect();media.removeEventListener('change',resolve);window.removeEventListener('kvickchart-theme-change',resolve);};
+}
+
+async function pngBlob(element: HTMLElement, ready: ReadyFrame): Promise<Blob> {
+  const frame = await ready;
+  if (frame.status === 'error') throw new Error(frame.error.message);
+  await document.fonts.ready;
+  await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+  // This dependency belongs only to the optional Python viewer, never the web library.
+  const {toBlob} = await import('html-to-image');
+  const rect = element.getBoundingClientRect();
+  if (!rect.width || !rect.height) throw new Error('Chart is not visible');
+  const pixelRatio = Math.min(devicePixelRatio || 1,2,Math.sqrt(16_000_000/(rect.width*rect.height)));
+  const blob = await toBlob(element,{pixelRatio,skipFonts:true,filter:node => !(node instanceof Element && node.hasAttribute('data-export-exclude'))});
+  if (!blob) throw new Error('PNG capture failed');
+  return blob;
+}
+
+export async function copyChartPng(element: HTMLElement, ready: ReadyFrame): Promise<void> {
+  const pending = pngBlob(element,ready);
+  if (window.KvickChartHost?.copyPng) {
+    const blob = await pending;
+    const dataUrl = await new Promise<string>((resolve,reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = () => reject(new Error('PNG encoding failed'));
+      reader.readAsDataURL(blob);
+    });
+    await window.KvickChartHost.copyPng(dataUrl);
+  } else {
+    if (!navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+      // Consume a rejected export too when the clipboard API is unavailable.
+      await pending;
+      throw new Error('Image clipboard access is unavailable in this frontend');
+    }
+    // Start the write during the click's user activation; browsers may await the PNG.
+    await navigator.clipboard.write([new ClipboardItem({'image/png':pending})]);
+  }
+}

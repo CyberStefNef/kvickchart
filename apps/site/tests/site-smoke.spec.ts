@@ -229,9 +229,10 @@ test("the documented quick-start renders and receives canvas input", async ({
   const example = page.locator('[data-live-example="first-chart"]');
   const canvas = example.getByLabel("Value over time", { exact: true });
   const chart = canvas.locator("..");
+  const ticks = chart.getByRole("group", { name: "Time axis", exact: true });
   await chart.scrollIntoViewIfNeeded();
   await expect(
-    chart.locator('[data-axis-id="time"] .kvick-axis-tick-label').first(),
+    ticks.locator(".kvick-axis-tick-label").first(),
   ).toBeVisible();
   await expect(
     chart.getByText(/^(Loading chart…|No data|Chart unavailable)$/),
@@ -252,7 +253,6 @@ test("the documented quick-start renders and receives canvas input", async ({
   await page.keyboard.press("Enter");
   await page.keyboard.press("ArrowRight");
   await expect(chart.getByRole("status")).not.toBeEmpty();
-  const ticks = chart.locator('[data-axis-id="time"]');
   const before = await ticks.innerText();
   await page.mouse.wheel(0, -240);
   await expect(ticks).not.toHaveText(before);

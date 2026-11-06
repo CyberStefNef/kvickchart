@@ -1,0 +1,44 @@
+{
+  "folders": [
+    {
+      "name": "KvickChart Python examples",
+      "path": "python"
+    }
+  ],
+  "extensions": {
+    "recommendations": [
+      "ms-python.python",
+      "ms-python.debugpy",
+      "ms-toolsai.jupyter"
+    ]
+  },
+  "settings": {
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv",
+    "python.terminal.executeInFileDir": true,
+    "files.exclude": {
+      "**/__pycache__": true,
+      "**/.venv": true
+    },
+    "python.analysis.typeCheckingMode": "strict",
+    "python.analysis.diagnosticSeverityOverrides": {
+      "reportUnusedCallResult": "error"
+    }
+  },
+  "tasks": {
+    "version": "2.0.0",
+    "tasks": [
+      {
+        "label": "Set up Python examples",
+        "type": "process",
+        "command": "python",
+        "args": [
+          "scripts/setup-python.py"
+        ],
+        "options": {
+          "cwd": "${workspaceFolder}/../.."
+        },
+        "problemMatcher": []
+      }
+    ]
+  }
+}

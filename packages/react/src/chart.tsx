@@ -224,6 +224,7 @@ type ReactDiagnosticsRegistry = {
 type MeasuredPlot = RendererPlotRect;
 
 type AxisTickSnapshot = {
+  readonly polarFrame?: readonly unknown[];
   readonly axis: NormalizedAxisDefinition;
   readonly domain: readonly [number, number];
   readonly paneId: string;
@@ -757,7 +758,7 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
       {renderDiv({
         asChild,
         children,
-        props,
+        props: { ...props, className: joinClassNames("kvick-chart", props.className) },
         ref: (node) => {
           rootElementRef.current = node;
           assignRef(ref, node);
@@ -2899,7 +2900,7 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
   return renderDiv({
     asChild,
     children,
-    props,
+    props: { ...props, className: joinClassNames("kvick-plot", props.className) },
     ref: (node) => {
       localRef.current = node;
       assignRef(ref, node);
@@ -2976,7 +2977,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
     [axisId, renderInput, side, targetPaneId],
   );
   const axisNavigation = useAxisNavigation({
-    enabled: navigation && !!snapshot,
+    enabled: navigation && !!snapshot && !snapshot.polarFrame?.length,
     side: snapshot?.side,
     label: snapshot?.axis.label ?? axisId,
     target: { axisId, paneId: targetPaneId },
@@ -2987,7 +2988,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
   const renderedTickRequestKey = useSelector(renderedInputStore, (input) => {
     const rendered = axisTickSnapshot(input, targetPaneId, axisId, side);
     return rendered
-      ? axisTickRequestKey(rendered.axis, rendered.domain, rendered.plotRect, undefined)
+      ? axisTickRequestKey(rendered.axis, rendered.domain, rendered.plotRect, undefined, rendered.polarFrame)
       : undefined;
   });
   const displaySnapshot =
@@ -2995,10 +2996,10 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
       ? { ...snapshot, domain: previewDomain }
       : snapshot;
   const tickRequestKey = snapshot
-    ? axisTickRequestKey(snapshot.axis, snapshot.domain, snapshot.plotRect, undefined)
+    ? axisTickRequestKey(snapshot.axis, snapshot.domain, snapshot.plotRect, undefined, snapshot.polarFrame)
     : undefined;
   const displayTickRequestKey = displaySnapshot
-    ? axisTickRequestKey(displaySnapshot.axis, displaySnapshot.domain, displaySnapshot.plotRect, undefined)
+    ? axisTickRequestKey(displaySnapshot.axis, displaySnapshot.domain, displaySnapshot.plotRect, undefined, displaySnapshot.polarFrame)
     : undefined;
   // Preview, commit and presentation share one native request. An external
   // domain update waits until native has installed it. Initial ticks can arrive
@@ -3050,6 +3051,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
       : snapshot
         ? axisTicks(snapshot.domain, snapshot.axis.tickCount ?? 5)
         : [];
+  const polarTicks = rendererTicks?.some((tick) => tick.polar) ?? false;
   const tickItems = displaySnapshot
     ? previewDomain
       ? resolvedTickValues
@@ -3111,7 +3113,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
     targetPaneId,
     axisId,
     displaySnapshot?.side,
-    tickLaneSize,
+    polarTicks ? 0 : tickLaneSize,
     tickLaneGroup,
     axisNavigation.ref,
     layoutContent,
@@ -3136,10 +3138,11 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
       data-navigation-state={axisNavigation.state}
       data-axis-id={axisId}
       data-pane-id={targetPaneId}
+      data-polar={polarTicks ? "" : undefined}
       data-side={displaySnapshot?.side}
       style={{
         ...(displaySnapshot
-          ? axisTickContainerStyle(displaySnapshot, labelLaneSize, resolvedTickLaneSize)
+          ? polarTicks ? {position:"absolute",pointerEvents:"none",left:displaySnapshot.plotRect.x,top:displaySnapshot.plotRect.y,width:displaySnapshot.plotRect.width,height:displaySnapshot.plotRect.height} : axisTickContainerStyle(displaySnapshot, labelLaneSize, resolvedTickLaneSize)
           : hiddenStyle()),
         ...axisNavigation.style,
         ...style,
@@ -3153,15 +3156,15 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
               style={{
                 ...tick.style,
                 position: "absolute",
-                ...(displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
+                ...(polarTicks ? {transform:"translate(-50%, -50%)"} : displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
                   ? { transform: "translateX(-50%)" }
                   : { left: 0, right: 0, transform: "translateY(-50%)" }),
               }}
             >
-              <span className="kvick-axis-tick-label" style={{
+              <span className="kvick-axis-tick-label" data-axis-id={axisId} data-pane-id={targetPaneId} data-side={displaySnapshot.side} style={{
                 position: "absolute", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                ...(displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
-                  ? { left: "50%", width: 116, transform: index === tickItems.length - 1 ? "translateX(-100%)" : "translateX(-50%)", textAlign: index === tickItems.length - 1 ? "right" : "center", ...(displaySnapshot.side === "bottom" ? { top: 8 } : { bottom: 8 }) }
+                ...(polarTicks ? {transform:"translate(-50%, -50%)",textAlign:"center",width:"max-content"} : displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
+                  ? { left: "50%", width: 116, transform: index === tickItems.length - 1 ? "translateX(-100%) rotate(var(--kvick-tick-angle, 0deg))" : "translateX(-50%) rotate(var(--kvick-tick-angle, 0deg))", textAlign: index === tickItems.length - 1 ? "right" : "center", ...(displaySnapshot.side === "bottom" ? { top: 8 } : { bottom: 8 }) }
                   : { top: 0, transform: "translateY(-50%)", width: "calc(100% - 5px)", fontVariantNumeric: "tabular-nums", ...(displaySnapshot.side === "left" ? { right: 5, textAlign: "right" } : { left: 5 }) }),
               }}>
                 {tickLabels[index]}
@@ -4528,6 +4531,7 @@ function axisTickSnapshot(
     plotRect,
     side,
     offsetIndex: axisOffsetIndex(input, paneAxisIds, axisId, side),
+    polarFrame: input.definition.series.filter(s=>s.pane===paneId && s.type==="polar-bar").map(s=>s.type==="polar-bar" ? [s.angleUnit,s.zeroAngle,s.clockwise,s.outerRadius,s.gridLevels,s.angularTicks] : []),
   };
 }
 
@@ -4822,6 +4826,7 @@ function axisTickStyleFromGeometry(
   tick: RendererAxisTick,
   snapshot: AxisTickSnapshot,
 ): CSSProperties {
+  if (tick.polar) return {left:tick.x-snapshot.plotRect.x,top:tick.y-snapshot.plotRect.y};
   return snapshot.axis.dimension === "x"
     ? { left: tick.x - snapshot.plotRect.x }
     : { top: tick.y - snapshot.plotRect.y };

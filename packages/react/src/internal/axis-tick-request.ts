@@ -9,6 +9,7 @@ export function axisTickRequestKey(
   domain: readonly [number, number],
   plotRect: RendererPlotRect,
   tickCount: number | undefined,
+  polarFrame?: unknown,
 ): string {
-  return JSON.stringify([axis, domain, plotRect, tickCount]);
+  return JSON.stringify([axis, domain, plotRect, tickCount, polarFrame]);
 }

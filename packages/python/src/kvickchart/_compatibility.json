@@ -1,0 +1,8 @@
+{
+  "pythonVersion": "0.4.0",
+  "adapterVersion": "0.4.0",
+  "protocol": 1,
+  "chartVersion": 2,
+  "viewerApi": 1,
+  "nativeApi": 3
+}

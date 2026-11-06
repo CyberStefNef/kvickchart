@@ -128,6 +128,16 @@ pub(super) fn validate_native_data_field(
 }
 
 pub(super) fn validate_native_axis(axis: &NativeRenderAxis) -> KvickResult<()> {
+    if axis
+        .range_padding
+        .is_some_and(|v| !v.is_finite() || !(0.0..=0.25).contains(&v))
+        || axis
+            .tick_values
+            .as_ref()
+            .is_some_and(|v| v.iter().any(|v| !v.is_finite()))
+    {
+        return Err(KvickError::message("Invalid axis padding or tick values"));
+    }
     if axis.id.is_empty() {
         return Err(KvickError::message(
             "Native render input axis ID must not be empty",
@@ -336,9 +346,9 @@ pub(super) fn validate_native_series(
         ))
     })?;
     let baseline_len = if let Some(baseline_field) = series.baseline_field.as_deref() {
-        if series.mark != MarkKind::Area {
+        if !matches!(series.mark, MarkKind::Area | MarkKind::Bar) {
             return Err(KvickError::message(format!(
-                "Native render input series {} uses baselineField but is not an area",
+                "Native render input series {} uses baselineField but is not an area or bar",
                 series.id
             )));
         }

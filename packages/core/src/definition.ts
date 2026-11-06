@@ -435,7 +435,7 @@ export function validateChartDefinition<Row>(
   const stacks = new Map<string, string>();
   for (const series of definition.series) {
     const valueAxis = series.type === "bar" && series.orientation === "horizontal" ? series.xAxis : series.yAxis;
-    if (["bar", "pie", "radar", "radial", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type) && axesById.get(valueAxis)?.type === "category") {
+    if (["bar", "pie", "radar", "radial", "polar-bar", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type) && axesById.get(valueAxis)?.type === "category") {
       errors.push({ code: "invalid_definition_options", reason: `series ${series.id} requires a continuous value axis` });
     }
     if (series.type === "bar" && series.stack) {
@@ -444,6 +444,15 @@ export function validateChartDefinition<Row>(
       if (stacks.has(key) && stacks.get(key) !== mode) errors.push({ code: "invalid_definition_options", reason: `stack ${series.stack} mixes sum and percent modes` });
       stacks.set(key, mode);
       if (series.baseline !== undefined && series.baseline !== 0) errors.push({ code: "invalid_definition_options", reason: `stacked bar ${series.id} requires a zero baseline` });
+    }
+    if (series.type === "polar-bar") {
+      for (const axisId of [series.xAxis, series.yAxis]) {
+        const axis=axesById.get(axisId);
+        if ((axis?.type ?? "number") !== "number" || (axis?.scale?.type ?? "linear") !== "linear") errors.push({code:"invalid_definition_options",reason:`${series.id} polar bars require linear numeric axes`});
+      }
+      for (const other of definition.series.filter(other=>other.pane===series.pane && other.id!==series.id)) {
+        if (other.type!=="polar-bar" || other.xAxis!==series.xAxis || other.yAxis!==series.yAxis || JSON.stringify([other.angleUnit,other.zeroAngle,other.clockwise,other.outerRadius,other.gridLevels,other.angularTicks])!==JSON.stringify([series.angleUnit,series.zeroAngle,series.clockwise,series.outerRadius,series.gridLevels,series.angularTicks])) errors.push({code:"invalid_definition_options",reason:`${series.id} polar bars must share axes and frame settings`});
+      }
     }
     if (series.type === "radar" || series.type === "radial") {
       const category = axesById.get(series.xAxis);
@@ -747,7 +756,7 @@ function validateSeriesOptions(
   errors: ChartValidationError[],
   series: SeriesDefinitionInput,
 ): void {
-  if (!["line", "scatter", "bar", "area", "interval", "heatmap", "pie", "radar", "radial", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type)) {
+  if (!["line", "scatter", "bar", "area", "interval", "heatmap", "pie", "radar", "radial", "polar-bar", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type)) {
     errors.push({
       code: "invalid_definition_options",
       reason: `series ${series.id} has invalid type ${String(series.type)}`,
@@ -758,6 +767,26 @@ function validateSeriesOptions(
     if (typeof field !== "string" || !field.length) errors.push({ code: "invalid_definition_options", reason: `${subject} requires all numeric field bindings` });
   }
   if (numericMarkFields(series).length && series.transforms?.length) errors.push({ code: "invalid_definition_options", reason: `${subject} multi-field marks do not accept x/y-only transforms` });
+  if (series.type === "polar-bar") {
+    const turn=series.angleUnit==="radians" ? Math.PI*2 : 360;
+    if (series.angleUnit!==undefined && !["degrees","radians"].includes(series.angleUnit)) errors.push({code:"invalid_definition_options",reason:`${subject} invalid angleUnit`});
+    if (series.zeroAngle!==undefined && !Number.isFinite(series.zeroAngle)) errors.push({code:"invalid_definition_options",reason:`${subject} zeroAngle must be finite`});
+    if (series.clockwise!==undefined && typeof series.clockwise!=="boolean") errors.push({code:"invalid_definition_options",reason:`${subject} clockwise must be boolean`});
+    if (series.angularWidth!==undefined && (!Number.isFinite(series.angularWidth) || series.angularWidth<=0 || series.angularWidth>turn)) errors.push({code:"invalid_definition_options",reason:`${subject} angularWidth must be within one revolution`});
+    if (series.baseline!==undefined && !Number.isFinite(series.baseline)) errors.push({code:"invalid_definition_options",reason:`${subject} baseline must be finite`});
+    if (series.outerRadius!==undefined && (!Number.isFinite(series.outerRadius)||series.outerRadius<=0||series.outerRadius>1)) errors.push({code:"invalid_definition_options",reason:`${subject} outerRadius must be in (0,1]`});
+    if (series.gridLevels!==undefined && (!Number.isInteger(series.gridLevels)||series.gridLevels<0||series.gridLevels>20)) errors.push({code:"invalid_definition_options",reason:`${subject} gridLevels must be an integer in [0,20]`});
+    if (series.angularTicks && (series.angularTicks.length>360 || !series.angularTicks.every(Number.isFinite))) errors.push({code:"invalid_definition_options",reason:`${subject} invalid angularTicks`});
+    if ((series.sectors?.length ?? 0)>10000) errors.push({code:"invalid_definition_options",reason:`${subject} has too many sectors`});
+    for (const sector of series.sectors ?? []) {
+      if (![sector.startAngle,sector.endAngle,sector.innerRadius??0,sector.outerRadius].every(Number.isFinite) || (sector.innerRadius??0)>sector.outerRadius || Math.abs(sector.endAngle-sector.startAngle)>turn+1e-10) errors.push({code:"invalid_definition_options",reason:`${subject} invalid sector angles or radii`});
+      validateFill(errors,subject,sector.fill);validateStroke(errors,subject,sector.stroke);
+    }
+    validateFill(errors,subject,series.fill);validateStroke(errors,subject,series.stroke);
+    const domain=series.colorScale?.domain;
+    if (domain && (!domain.every(Number.isFinite)||domain[0]>=domain[1])) errors.push({code:"invalid_definition_options",reason:`${subject} invalid color scale domain`});
+    for (const color of series.colorScale?.colors ?? []) validateColor(errors,subject,"colors",color);
+  }
   if (series.type === "radar" || series.type === "radial") {
     if (series.startAngle !== undefined && !Number.isFinite(series.startAngle)) errors.push({ code: "invalid_definition_options", reason: `${subject} startAngle must be finite` });
     if (series.outerRadius !== undefined && (!Number.isFinite(series.outerRadius) || series.outerRadius <= 0 || series.outerRadius > 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} outerRadius must be in (0, 1]` });

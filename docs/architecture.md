@@ -35,6 +35,8 @@ responsible for DOM measurement, input forwarding, and presentation.
 | `registry` | Copy-owned, shadcn-compatible React presentation components |
 | `apps/demo` | Interactive development workspace and browser performance cases |
 | `apps/site` | Documentation and focused examples |
+| `packages/python` | Optional Python API, packaged notebook/browser viewer and Python tests |
+| `extensions/vscode`, `extensions/jetbrains` | Optional display discovery and IDE-owned figure panels |
 
 ## Ownership boundaries
 
@@ -184,3 +186,16 @@ in copy-owned registry source built from those same public primitives.
 Cross-boundary changes should update the relevant tests at every affected
 layer. See [CONTRIBUTING.md](../CONTRIBUTING.md) for the local verification
 workflow.
+
+## Optional Python and IDE presentation
+
+`packages/python` provides typed, immutable chart definitions and optional data
+adapters. Its browser-native DOM viewer uses the public core APIs and worker/WASM
+engine; the same bundle ships in the wheel and VS Code companion. PyCharm uses
+that HTML inside its bundled JCEF browser. Editor hosts own figure lifetime after
+Python exits. React is not bundled in Python previews. No separate rendering
+engine is maintained.
+
+Only bound columns are serialized, with explicit replacement and snapshotting.
+Navigation uses resident worker data. Python and IDE build/runtime dependencies
+stay outside the shipping web path. See [Python integration](python.md).

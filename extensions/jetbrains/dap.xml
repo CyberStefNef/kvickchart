@@ -1,0 +1,5 @@
+<idea-plugin>
+  <extensions defaultExtensionNs="com.intellij">
+    <python.dap.run.debugpyConfigProvider implementation="com.kvickchart.jetbrains.ChartDebugpyConfig" order="first"/>
+  </extensions>
+</idea-plugin>

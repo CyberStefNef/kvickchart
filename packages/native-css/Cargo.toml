@@ -1,0 +1,43 @@
+[package]
+name = "kvickchart-native-css"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Headless HTML/CSS presentation and CPU rendering for Kvickchart"
+publish = false
+repository = "https://github.com/CyberStefNef/kvickchart"
+homepage = "https://cyberstefnef.github.io/kvickchart/"
+include = ["/src/**", "/assets/**", "/Cargo.toml", "/Cargo.lock", "/README.md"]
+
+[lib]
+name = "kvickchart_native_css"
+crate-type = ["rlib", "cdylib"]
+[features]
+profile-render = ["anyrender_vello_cpu/log_frame_times"]
+[dependencies]
+rayon = "1.12"
+kvickchart = { path = "../..", default-features = false, features = ["native"] }
+blitz-dom = { version = "=0.3.0-beta.4", default-features = false, features = ["custom-widget"] }
+blitz-html = { version = "=0.3.0-beta.4", default-features = false }
+blitz-paint = { version = "=0.3.0-beta.4", default-features = false, features = ["custom-widget"] }
+blitz-traits = { version = "=0.3.0-beta.4", default-features = false }
+anyrender = "=0.14.0"
+anyrender_vello_cpu = { version = "=0.18.0", path = "vendor/anyrender_vello_cpu" }
+peniko = "0.6"
+serde_json = "1"
+png = "0.17"
+base64 = "0.22"
+skrifa = "0.44"
+minifb = "0.29"
+[profile.release]
+opt-level = 3
+
+[dependencies.kurbo]
+version = "0.13"
+[dependencies.csscolorparser]
+version = "0.8"
+
+[dependencies.parley]
+version = "0.12"
+default-features = false
+features = ["std"]

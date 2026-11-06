@@ -31,6 +31,11 @@ The engine supports number and time axes, linear/log/symlog scales, shared axes
 and panes, transforms, pointer and keyboard inspection, pan/zoom, and selection.
 See [supported charts and limits](apps/site/content/docs/meta/scope.mdx).
 
+## Python (alpha)
+
+The optional [Python integration](docs/python.md) supports scripts, notebooks and
+VS Code/PyCharm previews using the same renderer. Local artifacts are unpublished.
+
 ## Contributor quick start
 
 You need Node.js 24 or newer, npm, and the stable Rust toolchain. Rebuilding WASM
@@ -66,6 +71,8 @@ development workspace, run `npm run dev:demo` and open
 | `packages/core`          | Chart definitions, normalized data, state, commands, and events          |
 | `packages/react`         | React lifecycle integration and headless `Chart.*` primitives            |
 | `packages/wasm-renderer` | Worker bridge and WASM runtime integration                               |
+| `packages/python`        | Optional Python API and shared notebook/browser viewer                  |
+| `extensions/vscode`      | Optional IDE discovery and figure editors                                |
 | `src`                    | Rust layout, transforms, picking, scene construction, and wgpu rendering |
 | `registry`               | Copy-owned React presentation components                                 |
 | `apps/demo`              | Integrated development and performance workspace                         |

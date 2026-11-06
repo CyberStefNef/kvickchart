@@ -151,7 +151,7 @@ export type PaneDefinitionInput<Id extends string = string> = {
 };
 
 /** Mark kinds supported by the chart definition. */
-export type SeriesType = "line" | "scatter" | "bar" | "area" | "interval" | "heatmap" | "pie" | "radar" | "radial" | "candlestick" | "ohlc" | "boxplot" | "errorbar";
+export type SeriesType = "line" | "scatter" | "bar" | "area" | "interval" | "heatmap" | "pie" | "radar" | "radial" | "polar-bar" | "candlestick" | "ohlc" | "boxplot" | "errorbar";
 
 /** Linear RGBA input, with channels from zero to one. Use colorFromHex for CSS swatches. Rendering composites opacity in sRGB to match CSS/SVG. */
 export type Color = readonly [number, number, number, number];
@@ -396,6 +396,36 @@ export type RadialSeriesDefinitionInput<Field extends string = string, Id extend
   /** Optional background track; defaults to the theme grid color. */
   readonly trackColor?: Color;
 };
+/** Filled angular interval, in the owning polar series angle units and radial data units.
+ * Equal start/end angles draw a radial reference stroke. Angles may cross zero.
+ */
+export type PolarSectorAnnotation = {
+  readonly startAngle: number;
+  readonly endAngle: number;
+  readonly innerRadius?: number;
+  readonly outerRadius: number;
+  readonly fill?: FillStyleInput;
+  readonly stroke?: StrokeStyleInput;
+};
+/** Polar bars: x is a continuous direction, y is the radial endpoint. */
+export type PolarBarSeriesDefinitionInput<Field extends string = string, Id extends string = string> = SeriesDefinitionCommon<Field, Id> & {
+  readonly type: "polar-bar";
+  readonly angleUnit?: "degrees" | "radians";
+  /** Screen-space clockwise radians from right for input angle zero. Default -pi/2 (north). */
+  readonly zeroAngle?: number;
+  readonly clockwise?: boolean;
+  /** Angular width in angleUnit. Default one revolution divided by the row count. */
+  readonly angularWidth?: number;
+  readonly baseline?: number;
+  /** Fraction of the pane radius, leaving room for angular labels. Default 0.8. */
+  readonly outerRadius?: number;
+  readonly gridLevels?: number;
+  readonly angularTicks?: readonly number[];
+  readonly colorScale?: ColorScaleInput;
+  readonly fill?: FillStyleInput;
+  readonly stroke?: StrokeStyleInput;
+  readonly sectors?: readonly PolarSectorAnnotation[];
+};
 /** Financial observations. x is time/position and y is the close field. */
 export type FinancialSeriesDefinitionInput<Field extends string = string, Id extends string = string> = SeriesDefinitionCommon<Field, Id> & {
   readonly type: "candlestick" | "ohlc";
@@ -437,6 +467,7 @@ export type SeriesDefinitionInput<
   | PieSeriesDefinitionInput<Field, Id>
   | RadarSeriesDefinitionInput<Field, Id>
   | RadialSeriesDefinitionInput<Field, Id>
+  | PolarBarSeriesDefinitionInput<Field, Id>
   | FinancialSeriesDefinitionInput<Field, Id>
   | BoxPlotSeriesDefinitionInput<Field, Id>
   | ErrorBarSeriesDefinitionInput<Field, Id>;

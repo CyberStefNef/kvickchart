@@ -7,6 +7,7 @@ export default defineConfig({
       "**/dist/**",
       "**/dist-types/**",
       "**/test-results/**",
+      "output/**",
       "apps/demo/tests/**",
       "tests/replay/**",
       "apps/site/tests/**",

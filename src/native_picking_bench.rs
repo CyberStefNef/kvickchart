@@ -100,6 +100,7 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
             step: None,
         });
         series.push(NativeRenderSeries {
+            point_styles: Vec::new(),
             options: None,
             id: series_id.clone(),
             mark: MarkKind::Line,
@@ -148,6 +149,8 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
                 side: "bottom".to_string(),
                 label: Some("Time".to_string()),
                 tick_count: None,
+                tick_values: None,
+                range_padding: None,
                 zero_line: None,
                 time_zone: None,
                 scale: NativeScaleSpec {
@@ -165,6 +168,8 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
                 side: "left".to_string(),
                 label: None,
                 tick_count: None,
+                tick_values: None,
+                range_padding: None,
                 zero_line: None,
                 scale: NativeScaleSpec::default(),
                 time_zone: None,

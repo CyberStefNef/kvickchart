@@ -8,6 +8,18 @@ pub(super) struct NativeMarkOptions {
     #[serde(default)]
     pub corner_radius: Option<f32>,
     #[serde(default)]
+    pub angle_unit: Option<String>,
+    #[serde(default)]
+    pub zero_angle: Option<f64>,
+    #[serde(default)]
+    pub clockwise: Option<bool>,
+    #[serde(default)]
+    pub angular_width: Option<f64>,
+    #[serde(default)]
+    pub angular_ticks: Option<Vec<f64>>,
+    #[serde(default)]
+    pub sectors: Vec<PolarSector>,
+    #[serde(default)]
     pub start_angle: Option<f64>,
     #[serde(default)]
     pub end_angle: Option<f64>,
@@ -58,6 +70,8 @@ pub(super) struct NativeMarkOptions {
     #[serde(default)]
     pub width: Option<f64>,
     #[serde(default)]
+    pub band_width: Option<f64>,
+    #[serde(default)]
     pub baseline: Option<f64>,
     #[serde(default)]
     pub inner_radius: Option<f64>,
@@ -71,6 +85,17 @@ pub(super) struct NativeMarkOptions {
     pub rising_color: Option<Color>,
     #[serde(default)]
     pub falling_color: Option<Color>,
+}
+#[derive(Clone, Debug, serde::Deserialize, serde::Serialize, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct PolarSector {
+    pub start_angle: f64,
+    pub end_angle: f64,
+    #[serde(default)]
+    pub inner_radius: f64,
+    pub outer_radius: f64,
+    pub fill: Option<FillStyle>,
+    pub stroke: Option<StrokeStyle>,
 }
 #[derive(Clone, Debug, Default, serde::Deserialize, serde::Serialize, PartialEq)]
 pub(super) struct NativeColorScale {
@@ -206,7 +231,11 @@ fn extended(series: &NativeRenderSeries, input: &NativeRenderInput) -> bool {
         MarkKind::Line | MarkKind::Scatter | MarkKind::Area => false,
         MarkKind::Bar => {
             series.options.as_ref().is_some_and(|o| {
-                o.stack.is_some() || o.orientation.as_deref() == Some("horizontal")
+                o.stack.is_some()
+                    || o.color_field.is_some()
+                    || o.band_width.is_some()
+                    || series.baseline_field.is_some()
+                    || o.orientation.as_deref() == Some("horizontal")
             }) || input.axes.iter().any(|a| {
                 (a.id == series.x_axis || a.id == series.y_axis)
                     && a.kind == crate::axis_ticks::AxisKind::Category
@@ -283,6 +312,44 @@ pub(super) fn prepare_native_marks(
             }
         }
     }
+    for s in sources.iter().filter(|s| s.mark == MarkKind::PolarBar) {
+        let o = s.options.clone().unwrap_or_default();
+        validate_polar_bar_options(&o)?;
+        if input
+            .axes
+            .iter()
+            .filter(|a| a.id == s.x_axis || a.id == s.y_axis)
+            .any(|a| {
+                a.kind != crate::axis_ticks::AxisKind::Number
+                    || a.scale.kind != NativeScaleType::Linear
+            })
+        {
+            return Err(KvickError::message(
+                "Polar bars require numeric, linear angle and radius axes",
+            ));
+        }
+        for other in input
+            .series
+            .iter()
+            .filter(|other| other.pane == s.pane && other.id != s.id)
+        {
+            let b = other.options.clone().unwrap_or_default();
+            if other.mark != MarkKind::PolarBar
+                || other.x_axis != s.x_axis
+                || other.y_axis != s.y_axis
+                || o.angle_unit != b.angle_unit
+                || o.zero_angle != b.zero_angle
+                || o.clockwise != b.clockwise
+                || o.outer_radius != b.outer_radius
+                || o.grid_levels != b.grid_levels
+                || o.angular_ticks != b.angular_ticks
+            {
+                return Err(KvickError::message(
+                    "Polar bars in a pane must share axes and polar frame settings",
+                ));
+            }
+        }
+    }
     let mut signature = String::new();
     for s in &sources {
         let options = s.options.clone().unwrap_or_default();
@@ -292,7 +359,11 @@ pub(super) fn prepare_native_marks(
                 s.mark, &s.id, &s.pane, &s.x_axis, &s.y_axis, s.visible, &options
             )
         ));
-        for name in [&s.x, &s.y].into_iter().chain(channel_names(&options)) {
+        for name in [&s.x, &s.y]
+            .into_iter()
+            .chain(channel_names(&options))
+            .chain(s.baseline_field.iter())
+        {
             signature.push_str(&format!(
                 "/{name}:{}",
                 store
@@ -419,7 +490,11 @@ pub(super) fn prepare_native_marks(
     let mut retained = HashSet::new();
     for s in &sources {
         let options = s.options.clone().unwrap_or_default();
-        for name in [&s.x, &s.y].into_iter().chain(channel_names(&options)) {
+        for name in [&s.x, &s.y]
+            .into_iter()
+            .chain(channel_names(&options))
+            .chain(s.baseline_field.iter())
+        {
             if retained.insert(name.clone()) {
                 columns.push((name.clone(), store.columns[name].clone()));
             }
@@ -585,6 +660,20 @@ pub(super) fn prepare_native_marks(
                 rect: [px, py, px, py],
                 values: [0.0; 5],
             };
+            if o.color_field.is_some() {
+                let color = read(&o.color_field, i);
+                if !color.is_finite()
+                    || color < 0.0
+                    || color.fract() != 0.0
+                    || color >= o.colors.len() as f64
+                {
+                    return Err(KvickError::message(format!(
+                        "Invalid palette index in {} row {i}",
+                        s.id
+                    )));
+                }
+                row.values[4] = color;
+            }
             match s.mark {
                 MarkKind::Bar => {
                     let (category, mut value) = if horizontal { (py, px) } else { (px, py) };
@@ -595,9 +684,30 @@ pub(super) fn prepare_native_marks(
                         )));
                     }
                     let (slot, count, group) = slots.unwrap();
-                    let width = 0.8 / count as f64;
-                    let left = category - 0.4 + slot as f64 * width;
-                    let mut baseline = o.baseline.unwrap_or(0.0);
+                    let width = o.band_width.unwrap_or(0.8 / count as f64);
+                    if !width.is_finite() || width <= 0.0 {
+                        return Err(KvickError::message(
+                            "Bar bandWidth must be finite and positive",
+                        ));
+                    }
+                    let left = if o.band_width.is_some() {
+                        category - width * 0.5
+                    } else {
+                        category - 0.4 + slot as f64 * width
+                    };
+                    let mut baseline = s
+                        .baseline_field
+                        .as_ref()
+                        .map(|field| store.columns[field].value_at(i))
+                        .unwrap_or(o.baseline.or(s.baseline).unwrap_or(0.0));
+                    if !baseline.is_finite() {
+                        continue;
+                    }
+                    if s.baseline_field.is_some() && o.stack.is_some() {
+                        return Err(KvickError::message(
+                            "Cannot combine baselineField and stacking",
+                        ));
+                    }
                     if o.stack.is_some() {
                         let key = (group, category.to_bits());
                         let sign = usize::from(value < 0.0);
@@ -644,7 +754,7 @@ pub(super) fn prepare_native_marks(
                         } else {
                             0.0
                         },
-                        0.0,
+                        row.values[4],
                     ];
                 }
                 MarkKind::Interval => {
@@ -699,6 +809,13 @@ pub(super) fn prepare_native_marks(
                     row.values[0] = value;
                     color_domain[0] = color_domain[0].min(value);
                     color_domain[1] = color_domain[1].max(value);
+                }
+                MarkKind::PolarBar => {
+                    let baseline = o.baseline.unwrap_or(0.0);
+                    row.rect = [px, baseline.min(py), px, baseline.max(py)];
+                    row.values[0] = py;
+                    color_domain[0] = color_domain[0].min(py);
+                    color_domain[1] = color_domain[1].max(py);
                 }
                 MarkKind::Radar | MarkKind::Radial => {
                     if py < 0.0 {
@@ -875,6 +992,7 @@ fn mark_rect(
         b[0] += width;
     }
     if series.mark == MarkKind::Bar
+        && data.options.band_width.is_none()
         && let Some([offset, width]) = series.bar_band
     {
         let dimension = usize::from(data.horizontal);
@@ -903,7 +1021,7 @@ fn pie_frame(pane: &NativePreparedPane, options: &NativeMarkOptions) -> (f64, f6
         radius * options.inner_radius.unwrap_or(0.0),
     )
 }
-fn color_at(colors: &[Color], fraction: f64) -> Color {
+pub(super) fn color_at(colors: &[Color], fraction: f64) -> Color {
     if colors.is_empty() {
         return [0.1, 0.5, 0.8, 1.0];
     }
@@ -925,7 +1043,10 @@ pub(super) fn render_native_mark(
     cells: &mut Vec<MarkerInstance>,
     series_index: usize,
 ) {
-    if matches!(series.mark, MarkKind::Radar | MarkKind::Radial) {
+    if matches!(
+        series.mark,
+        MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+    ) {
         render_polar_mark(
             layout,
             series,
@@ -1008,7 +1129,11 @@ pub(super) fn render_native_mark(
             series.mark,
             MarkKind::Heatmap | MarkKind::Bar | MarkKind::Interval
         ) {
-            let color = if series.mark == MarkKind::Heatmap {
+            let color = if data.options.color_field.is_some() {
+                let mut color = data.options.colors[row.values[4] as usize];
+                color[3] *= series.opacity.unwrap_or(1.0);
+                color
+            } else if series.mark == MarkKind::Heatmap {
                 let scale = data.options.color_scale.as_ref();
                 let colors = scale
                     .map(|s| s.colors.as_slice())
@@ -1234,6 +1359,15 @@ pub(super) fn native_extended_point(
             values.value = Some(row.y);
             NativePickGeometry::Point
         }
+        MarkKind::PolarBar => {
+            values.value = Some(row.y);
+            let (a, b, start, sweep) = polar_bar_geometry(layout, series, data, row);
+            NativePickGeometry::Arc {
+                start_angle: start,
+                end_angle: start + sweep,
+                inner_radius: a.min(b),
+            }
+        }
         MarkKind::Radial => {
             values.value = Some(row.y);
             values.fraction = Some(polar_fraction(layout, series, row.y));
@@ -1311,15 +1445,20 @@ pub(super) fn native_extended_point(
         native_index_provenance(series, row.index),
     );
     item.color = match series.mark {
-        MarkKind::Interval if data.options.color_field.is_some() => {
-            Some(data.options.colors[row.values[0] as usize])
+        MarkKind::Interval | MarkKind::Bar | MarkKind::Heatmap
+            if data.options.color_field.is_some() =>
+        {
+            Some(data.options.colors[row.values[4] as usize])
         }
         MarkKind::Pie | MarkKind::Radial => Some(if data.options.colors.is_empty() {
             layout.theme.palette_color(row.x as usize)
         } else {
             data.options.colors[row.x as usize % data.options.colors.len()]
         }),
-        MarkKind::Heatmap => {
+        MarkKind::PolarBar if data.options.color_scale.is_none() => {
+            Some(native_series_fill_color(&layout.theme, series, 0, 1.0))
+        }
+        MarkKind::Heatmap | MarkKind::PolarBar => {
             let colors = data
                 .options
                 .color_scale
@@ -1345,7 +1484,10 @@ pub(super) fn native_extended_point(
         _ => None,
     };
     item.values = Some(Box::new(values));
-    let (canvas_x, canvas_y) = if matches!(series.mark, MarkKind::Radar | MarkKind::Radial) {
+    let (canvas_x, canvas_y) = if matches!(
+        series.mark,
+        MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+    ) {
         let pane = layout
             .panes
             .iter()
@@ -1401,7 +1543,10 @@ pub(super) fn native_extended_pick(
         let Some(data) = native_mark_series(layout, series) else {
             continue;
         };
-        if matches!(series.mark, MarkKind::Radar | MarkKind::Radial) {
+        if matches!(
+            series.mark,
+            MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+        ) {
             if let Some(candidate) = pick_polar_mark(layout, series, data, pane, x, y, tolerance)
                 && best
                     .as_ref()
@@ -1737,6 +1882,86 @@ pub(super) fn native_value_axis_domain(
         }
     }
     result
+}
+
+/// Fit trace bounds and their pixel padding together. A marker trace's 5%
+/// whitespace and radius share a single budget; a longer line can still own
+/// either endpoint. Horizontal lines and time axes retain tight X domains.
+pub(super) fn padded_axis_domain(
+    scales: &[NativePreparedScale],
+    series: &[NativePreparedSeries],
+    axis_id: &str,
+    fraction: f64,
+) -> Option<[f64; 2]> {
+    let axis_scale = scales.iter().find(|s| s.axis_id == axis_id)?.scale;
+    let mut bounds = Vec::new();
+    for s in series {
+        if s.x_axis_id != axis_id && s.y_axis_id != axis_id {
+            continue;
+        }
+        if !matches!(s.mark, MarkKind::Line | MarkKind::Scatter) {
+            continue;
+        }
+        let Some(scale) = scales
+            .iter()
+            .find(|v| v.axis_id == axis_id && v.pane_id == s.pane_id)
+        else {
+            continue;
+        };
+        let Some(b) = s.bounds else {
+            continue;
+        };
+        let horizontal = scale.dimension == "x";
+        let has_markers = s.mark == MarkKind::Scatter || s.show_markers;
+        let pixels = (scale.range[1] - scale.range[0]).abs();
+        let extra = if has_markers && pixels > 0.0 {
+            let radius = if s.point_styles.is_empty() {
+                s.marker_radius
+            } else {
+                s.point_styles
+                    .iter()
+                    .map(|p| p.radius.unwrap_or(s.marker_radius))
+                    .fold(0.0_f32, f32::max)
+            };
+            f64::from(radius + 1.0) / pixels
+        } else {
+            0.0
+        };
+        let pad = if horizontal && !has_markers {
+            0.0
+        } else {
+            fraction + extra
+        };
+        if pad >= 0.49 {
+            return None;
+        }
+        let lo = scale::transform(axis_scale, if horizontal { b.x_min } else { b.y_min });
+        let hi = scale::transform(axis_scale, if horizontal { b.x_max } else { b.y_max });
+        if !lo.is_finite() || !hi.is_finite() {
+            return None;
+        }
+        bounds.push((lo, hi, pad));
+    }
+    let mut span = 0.0_f64;
+    for &(lo, _, lp) in &bounds {
+        for &(_, hi, hp) in &bounds {
+            span = span.max((hi - lo) / (1.0 - lp - hp));
+        }
+    }
+    if span <= 0.0 || !span.is_finite() {
+        return None;
+    }
+    let domain = [
+        bounds
+            .iter()
+            .map(|(lo, _, p)| lo - p * span)
+            .fold(f64::INFINITY, f64::min),
+        bounds
+            .iter()
+            .map(|(_, hi, p)| hi + p * span)
+            .fold(f64::NEG_INFINITY, f64::max),
+    ];
+    Some(domain.map(|v| scale::untransform(axis_scale, v)))
 }
 
 pub(super) fn native_mark_axis_domain(

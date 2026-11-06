@@ -101,7 +101,10 @@ pub(crate) fn snapshot(
         let mut found = false;
         for s in layout.series.iter().filter(|s| s.pane_id == pane.pane_id) {
             if s.x_axis_id != scale.axis_id
-                || matches!(s.mark, MarkKind::Pie | MarkKind::Radar | MarkKind::Radial)
+                || matches!(
+                    s.mark,
+                    MarkKind::Pie | MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+                )
             {
                 return None;
             }

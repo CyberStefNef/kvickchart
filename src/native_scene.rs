@@ -719,6 +719,7 @@ impl NativeSceneBuilder {
                         &mut scene.marker_instances,
                         self.metrics,
                         &points,
+                        &series.point_styles,
                         series.marker_radius * self.metrics.device_pixel_ratio,
                         native_marker_shape_code(series.marker_shape),
                         native_series_fill_color(&layout.theme, series, series_index, 1.0),
@@ -733,7 +734,7 @@ impl NativeSceneBuilder {
                                 ..scene.compact_line_segments.len(),
                             marker: scatter.marker_start..scene.marker_instances.len(),
                             marker_monotonic: matches!(series.x_direction, Some(1) | Some(-1)),
-                            marker_uniform: true,
+                            marker_uniform: series.point_styles.is_empty(),
                         };
                         self.scatter = None;
                         self.series_index += 1;
@@ -950,6 +951,7 @@ fn native_append_series_scene(
                                                 .into_iter()
                                                 .map(|p| {
                                                     Some(NativeSeriesPixelPoint {
+                                                        source_index: 0,
                                                         pixel: [p[0] / max_x_scale, p[1]],
                                                     })
                                                 }),
@@ -983,6 +985,7 @@ fn native_append_series_scene(
                         marker_instances,
                         metrics,
                         &points,
+                        &series.point_styles,
                         (f64::from(series.marker_radius) * device_pixel_ratio) as f32,
                         native_marker_shape_code(series.marker_shape),
                         native_series_fill_color(theme, series, series_index, 1.0),
@@ -998,6 +1001,7 @@ fn native_append_series_scene(
                     marker_instances,
                     metrics,
                     &points,
+                    &series.point_styles,
                     (f64::from(series.marker_radius) * device_pixel_ratio) as f32,
                     native_marker_shape_code(series.marker_shape),
                     native_series_fill_color(theme, series, series_index, 1.0),
@@ -1083,7 +1087,8 @@ fn native_append_series_scene(
         compact_line: series_compact_line_start..compact_line_segments.len(),
         marker: series_marker_start..marker_instances.len(),
         marker_monotonic: matches!(series.x_direction, Some(1) | Some(-1)),
-        marker_uniform: matches!(series.mark, MarkKind::Scatter | MarkKind::Line),
+        marker_uniform: series.point_styles.is_empty()
+            && matches!(series.mark, MarkKind::Scatter | MarkKind::Line),
     };
     if !series_has_line_draw {
         debug_assert_eq!(series_line_start, line_segments.len());
@@ -1159,6 +1164,7 @@ pub(super) fn native_apply_line_curve(
             && let (Some(previous), Some(current)) = (points[index - 1], point)
         {
             output.push(Some(NativeSeriesPixelPoint {
+                source_index: 0,
                 pixel: if curve == LineCurve::StepBefore {
                     [previous.pixel[0], current.pixel[1]]
                 } else {
@@ -1375,7 +1381,12 @@ fn native_finish_stable_line_run(
     points.extend(
         crate::line_reduction::simplify_monotonic_line(run, 0.125)
             .into_iter()
-            .map(|pixel| Some(NativeSeriesPixelPoint { pixel })),
+            .map(|pixel| {
+                Some(NativeSeriesPixelPoint {
+                    source_index: 0,
+                    pixel,
+                })
+            }),
     );
     run.clear();
 }
@@ -1499,6 +1510,7 @@ pub(super) fn native_push_reduced_line_index(
         return;
     };
     let point = NativeSeriesPixelPoint {
+        source_index: 0,
         pixel: [
             (candidate.canvas_x * device_pixel_ratio) as f32,
             (candidate.canvas_y * device_pixel_ratio) as f32,
@@ -1540,12 +1552,9 @@ pub(super) fn native_add_pane_grid_overlay(
     }
     let color = theme.grid_color();
     let width = theme.grid_width() * metrics.device_pixel_ratio;
-    if width <= f32::EPSILON || color[3] <= 0.0 {
-        return;
-    }
     let rect = native_device_rect(pane.rect, metrics.device_pixel_ratio);
     if let Some(scale) = native_scale_for_dimension(layout, &pane.pane_id, "x")
-        .filter(|_| theme.grid.vertical.unwrap_or(true))
+        .filter(|_| width > f32::EPSILON && color[3] > 0.0 && theme.grid.vertical.unwrap_or(true))
     {
         for value in native_grid_tick_values(scale) {
             let x =
@@ -1562,7 +1571,7 @@ pub(super) fn native_add_pane_grid_overlay(
         }
     }
     if let Some(scale) = native_scale_for_dimension(layout, &pane.pane_id, "y")
-        .filter(|_| theme.grid.horizontal.unwrap_or(true))
+        .filter(|_| width > f32::EPSILON && color[3] > 0.0 && theme.grid.horizontal.unwrap_or(true))
     {
         for value in native_grid_tick_values(scale) {
             let y =
@@ -1817,6 +1826,7 @@ pub(super) fn native_add_solid_triangle_pixels(
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NativeSeriesPixelPoint {
+    pub(super) source_index: usize,
     pub(super) pixel: [f32; 2],
 }
 
@@ -1924,7 +1934,10 @@ fn native_series_stable_area_pixel_path(
         output.extend(indices.into_iter().map(|i| {
             let [x, top, bottom] = run[i];
             Some(NativeAreaPixelPoint {
-                top: NativeSeriesPixelPoint { pixel: [x, top] },
+                top: NativeSeriesPixelPoint {
+                    source_index: 0,
+                    pixel: [x, top],
+                },
                 bottom: [x, bottom],
             })
         }));
@@ -2043,6 +2056,7 @@ fn native_area_pixel_point_at(
 ) -> Option<NativeAreaPixelPoint> {
     let candidate = native_series_coordinate(layout, data_store, series, index)?;
     let top = NativeSeriesPixelPoint {
+        source_index: 0,
         pixel: [
             (candidate.canvas_x * device_pixel_ratio) as f32,
             (candidate.canvas_y * device_pixel_ratio) as f32,
@@ -2252,6 +2266,7 @@ fn native_marker_pixel_points_range(
             continue;
         }
         points.push(NativeSeriesPixelPoint {
+            source_index: index,
             pixel: [
                 (candidate.canvas_x * device_pixel_ratio) as f32,
                 (candidate.canvas_y * device_pixel_ratio) as f32,
@@ -2347,6 +2362,7 @@ pub(super) fn native_series_pixel_path_range(
             continue;
         };
         points.push(Some(NativeSeriesPixelPoint {
+            source_index: 0,
             pixel: [
                 (candidate.canvas_x * device_pixel_ratio) as f32,
                 (candidate.canvas_y * device_pixel_ratio) as f32,
@@ -2732,6 +2748,7 @@ pub(super) fn native_add_scatter_markers(
     marker_instances: &mut Vec<MarkerInstance>,
     metrics: RenderMetrics,
     points: &[NativeSeriesPixelPoint],
+    styles: &[NativePointStyle],
     radius: f32,
     shape: f32,
     color: Color,
@@ -2740,12 +2757,26 @@ pub(super) fn native_add_scatter_markers(
 ) {
     for point in points {
         let center = point.pixel;
+        let style = styles.get(point.source_index);
+        let opacity = style.and_then(|s| s.opacity).unwrap_or(1.0);
+        let mut paint = style.and_then(|s| s.color).unwrap_or(color);
+        if style.is_some_and(|s| s.color.is_some()) {
+            paint[3] *= color[3];
+        }
+        paint[3] *= opacity;
+        let mut outline = stroke_color;
+        outline[3] *= opacity;
+        // radius is already in device pixels, while explicit styles use logical pixels.
+        let radius = style
+            .and_then(|s| s.radius)
+            .map(|r| r * metrics.device_pixel_ratio)
+            .unwrap_or(radius);
         marker_instances.push(MarkerInstance {
             center: native_pixel_to_clip(center, metrics),
             radius,
             shape,
-            color,
-            stroke_color,
+            color: paint,
+            stroke_color: outline,
             stroke_width,
             rectangle_half_size: [0.0; 2],
         });

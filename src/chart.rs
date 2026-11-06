@@ -29,6 +29,8 @@ pub enum MarkKind {
     Pie,
     Radar,
     Radial,
+    #[serde(rename = "polar-bar")]
+    PolarBar,
     Candlestick,
     Ohlc,
     Boxplot,
@@ -37,7 +39,10 @@ pub enum MarkKind {
 
 impl MarkKind {
     pub(crate) fn is_polar(self) -> bool {
-        matches!(self, Self::Pie | Self::Radar | Self::Radial)
+        matches!(
+            self,
+            Self::Pie | Self::Radar | Self::Radial | Self::PolarBar
+        )
     }
 }
 
@@ -261,7 +266,7 @@ impl ThemeSpec {
     }
 
     pub(crate) fn axis_inset(&self) -> f32 {
-        self.axis_line.inset.unwrap_or(4.0).max(0.0)
+        self.axis_line.inset.unwrap_or(0.0).max(0.0)
     }
 }
 
@@ -292,5 +297,6 @@ pub struct AxisLineStyle {
     #[serde(default)]
     pub tick_length: Option<f32>,
     #[serde(default)]
+    /// Trim each end of an axis line. Zero by default so adjacent axes join.
     pub inset: Option<f32>,
 }

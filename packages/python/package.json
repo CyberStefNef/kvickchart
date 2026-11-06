@@ -1,0 +1,7 @@
+{
+  "name": "@kvickchart/python-viewer",
+  "version": "0.4.0",
+  "private": true,
+  "description": "Optional assets for Python chart frontends",
+  "dependencies": {"@kvickchart/core": "0.1.0-alpha.1", "@kvickchart/wasm-renderer": "0.1.0-alpha.1", "html-to-image": "1.11.13"}
+}

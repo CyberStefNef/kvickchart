@@ -1,0 +1,18 @@
+[package]
+name = "kvickchart-python-native"
+version = "0.4.0"
+edition = "2024"
+publish = false
+repository = "https://github.com/CyberStefNef/kvickchart"
+homepage = "https://cyberstefnef.github.io/kvickchart/"
+license = "MIT"
+description = "Private native extension for the Kvickchart Python distribution"
+include = ["/src/**", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE*", "/OFL*", "/THIRD_PARTY_NOTICES.txt"]
+
+[lib]
+name = "_kvickchart_native"
+crate-type = ["cdylib"]
+[dependencies]
+kvickchart-native-css = { path = "../native-css" }
+kvickchart = { path = "../..", default-features = false, features = ["native-window"] }
+pyo3 = { version = "0.28.3", features = ["extension-module", "abi3-py310"] }

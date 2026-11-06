@@ -1,0 +1,168 @@
+//! Deterministic native tick formatting shared by raster and vector presentation.
+//! Explicit tick labels bypass automatic formatting; unsupported options fail.
+use super::*;
+
+pub(super) fn format_tick(
+    axis: &Value,
+    value: f64,
+    layout: &NativePreparedLayout,
+) -> Result<String> {
+    if let (Some(values), Some(labels)) =
+        (axis["tickValues"].as_array(), axis["tickLabels"].as_array())
+    {
+        if let Some(i) = values.iter().position(|v| v.as_f64() == Some(value)) {
+            return Ok(labels
+                .get(i)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .to_owned());
+        }
+    }
+    if axis["type"] == "category" {
+        return Ok(axis["categories"]
+            .as_array()
+            .and_then(|a| a.get(value.round() as usize))
+            .map(|v| {
+                v.as_str()
+                    .or_else(|| v["label"].as_str())
+                    .or_else(|| v["id"].as_str())
+                    .unwrap_or("")
+                    .to_owned()
+            })
+            .unwrap_or_default());
+    }
+    let format = &axis["format"];
+    let locale = format["locale"]
+        .as_str()
+        .or_else(|| {
+            format["locale"]
+                .as_array()
+                .and_then(|a| a.first())
+                .and_then(Value::as_str)
+        })
+        .unwrap_or("en");
+    let language = locale.split('-').next().unwrap_or("").to_ascii_lowercase();
+    if !["en", "de", "sv", "da", "nb", "fr", "es", "it", "nl"].contains(&language.as_str())
+        || locale.contains("-u-")
+    {
+        return Err(format!(
+            "Native automatic formatting does not support locale {locale}; provide explicit tick labels"
+        ));
+    }
+    if axis["type"] == "time" {
+        if language != "en" {
+            return Err("Native automatic date labels currently require an English locale; provide explicit tick labels for other languages".into());
+        }
+        let time = chrono::DateTime::from_timestamp_millis(value.round() as i64)
+            .ok_or("Time-axis timestamp out of range")?;
+        let zone = axis
+            .pointer("/format/timeZone")
+            .and_then(Value::as_str)
+            .unwrap_or("UTC")
+            .parse::<chrono_tz::Tz>()
+            .map_err(|e| e.to_string())?;
+        let time = time.with_timezone(&zone);
+        let scale = layout
+            .scales
+            .iter()
+            .find(|s| s.axis_id == axis["id"].as_str().unwrap());
+        let span = scale
+            .map(|s| s.domain[1] - s.domain[0])
+            .unwrap_or(86_400_000.0 * 31.0);
+        return Ok(time
+            .format(if span < 86_400_000.0 {
+                "%H:%M"
+            } else if span > 86_400_000.0 * 180.0 {
+                "%b %Y"
+            } else {
+                "%d %b %Y"
+            })
+            .to_string());
+    }
+    let notation = format["notation"].as_str().unwrap_or("standard");
+    if !["standard", "si", "percent"].contains(&notation) {
+        return Err("Invalid numeric notation".into());
+    }
+    let decimals = if format["maximumFractionDigits"].is_null() {
+        3
+    } else {
+        format["maximumFractionDigits"]
+            .as_u64()
+            .filter(|n| *n <= 20)
+            .ok_or("maximumFractionDigits must be an integer from 0 to 20")? as usize
+    };
+    let percent = notation == "percent";
+    let value = if percent { value * 100.0 } else { value };
+    let (value, suffix) = if notation == "si" {
+        let prefix = format["siPrefix"].as_str().unwrap_or("auto");
+        let exponent = if prefix == "auto" {
+            let domain = layout
+                .scales
+                .iter()
+                .find(|s| s.axis_id == axis["id"].as_str().unwrap_or(""))
+                .map(|s| s.domain)
+                .unwrap_or([value, value]);
+            let magnitude = domain[0].abs().max(domain[1].abs());
+            if magnitude == 0.0 {
+                0
+            } else {
+                ((magnitude.log10() / 3.0).floor() as i32 * 3).clamp(-24, 24)
+            }
+        } else {
+            SI_PREFIXES
+                .iter()
+                .find(|(_, p)| *p == prefix)
+                .map(|(e, _)| *e)
+                .ok_or("Invalid SI prefix")?
+        };
+        let suffix = SI_PREFIXES
+            .iter()
+            .find(|(e, _)| *e == exponent)
+            .map(|(_, p)| *p)
+            .unwrap_or("");
+        (
+            value / 10_f64.powi(exponent),
+            if value == 0.0 { "" } else { suffix },
+        )
+    } else {
+        if !format["siPrefix"].is_null() {
+            return Err("siPrefix requires SI notation".into());
+        }
+        (value, "")
+    };
+    let mut label = format!("{value:.decimals$}");
+    if label.contains('.') {
+        label = label.trim_end_matches('0').trim_end_matches('.').to_owned();
+    }
+    if label == "-0" {
+        label = "0".into();
+    }
+    if language != "en" {
+        label = label.replace('.', ",");
+    }
+    if percent {
+        label.push('%')
+    }
+    label.push_str(suffix);
+    Ok(label)
+}
+
+const SI_PREFIXES: [(i32, &str); 17] = [
+    (-24, "y"),
+    (-21, "z"),
+    (-18, "a"),
+    (-15, "f"),
+    (-12, "p"),
+    (-9, "n"),
+    (-6, "µ"),
+    (-3, "m"),
+    (0, ""),
+    (3, "k"),
+    (6, "M"),
+    (9, "G"),
+    (12, "T"),
+    (15, "P"),
+    (18, "E"),
+    (21, "Z"),
+    (24, "Y"),
+];

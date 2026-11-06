@@ -10,7 +10,8 @@ See [native chart types](/docs/charts/native-types) for field bindings and limit
 Server-side image/report rendering, geographic charts, and a Vue adapter are not provided. The TypeScript core can support custom adapters,
 but it does not supply their DOM or interaction lifecycle.
 
-There is no image export of a composed chart. The canvas holds marks, grid lines,
+There is no image export of a composed chart in the web packages. The optional
+[Python integration](/docs/meta/python) has a separate explicit PNG exporter. The canvas holds marks, grid lines,
 and axis baselines and ticks; tick labels, titles, and legends are DOM. Touch supports tap inspection, horizontal
 one-finger panning, and two-finger pan/pinch zoom. Vertical swipes scroll the page.
 See [pan and zoom](/docs/interaction/pan-zoom) for touch modes.

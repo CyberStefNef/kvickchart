@@ -1,0 +1,6 @@
+:root { --title-size:26px; --tick-size:14px; --space:20px; }
+h1 { color:#0057b8; }
+.chart { border-top:6px solid #0057b8; }
+:root { --kvick-series-0:#0057b8; }
+:root { --kvick-series-1:#e57200; }
+:root { --kvick-grid-color:#dce5ef; --kvick-axis-color:#64748b; }
