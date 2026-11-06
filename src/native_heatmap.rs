@@ -29,7 +29,7 @@ impl HeatmapGrid {
         input: &NativeRenderInput,
         store: &DataStore,
     ) -> KvickResult<Option<(Arc<Self>, Option<DataBounds>)>> {
-        if source.mark != MarkKind::Heatmap || source.length == 0 {
+        if source.mark != MarkKind::Heatmap || source.length == 0 || options.color_field.is_some() {
             return Ok(None);
         }
         // Preserve the established draw order in mixed-mark panes.

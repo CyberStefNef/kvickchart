@@ -746,7 +746,7 @@ function KvickChartLegend({
       {(visibility) => (
         <div
           aria-label="Chart legend"
-          className={cn("flex flex-wrap items-center gap-3 text-xs", className)}
+          className={cn("kvick-legend flex flex-wrap items-center gap-3 text-xs", className)}
           data-slot="kvick-chart-legend"
           {...props}
         >
@@ -758,7 +758,7 @@ function KvickChartLegend({
               <button
                 aria-pressed={visible}
                 className={cn(
-                  "flex items-center gap-1.5 rounded-md outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring",
+                  "kvick-legend-item flex items-center gap-1.5 rounded-md outline-none transition-opacity focus-visible:ring-2 focus-visible:ring-ring",
                   !visible && "opacity-45",
                   inspection.emphasizedSeriesId &&
                     inspection.emphasizedSeriesId !== seriesId &&
@@ -766,6 +766,7 @@ function KvickChartLegend({
                   inspection.emphasizedSeriesId === seriesId && "font-medium",
                   interactive ? "cursor-pointer" : "pointer-events-none cursor-default"
                 )}
+                data-series={seriesId}
                 data-emphasized={
                   inspection.emphasizedSeriesId === seriesId ? "true" : "false"
                 }
@@ -790,7 +791,7 @@ function KvickChartLegend({
                     }}
                   />
                 )}
-                <span>{itemSeries?.label ?? seriesId}</span>
+                <span className="kvick-legend-label">{itemSeries?.label ?? seriesId}</span>
               </button>
             )
           })}

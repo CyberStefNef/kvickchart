@@ -1,0 +1,954 @@
+//! Browser-free presentation shared by Python export and the native window.
+//! Uses the same domain resolution, tick generation, reduction and mark geometry as WASM.
+use super::*;
+use resvg::{tiny_skia, usvg};
+use serde_json::{Value, json};
+use std::fmt::Write as _;
+use std::sync::OnceLock;
+mod annotations;
+mod format;
+mod presentation;
+mod svg;
+pub use presentation::{
+    AxisLabelContext, LabelKind, PathElement, Presentation, PresentationJoin, PresentationLabel,
+    PresentationPane, PresentationPath, PresentationShape, PresentationStroke, TextAnchor,
+};
+#[cfg(feature = "native-window")]
+mod window;
+#[cfg(feature = "native-window")]
+pub use window::run_window;
+
+pub type Result<T> = std::result::Result<T, String>;
+const MAX_PIXELS: u64 = 64_000_000;
+
+/// Rust-owned chart. All data, layout, interaction and rendering stay in this process.
+pub struct NativeChart {
+    metadata: Value,
+    store: DataStore,
+    fields: Vec<NativeRenderDataField>,
+    pub title: String,
+    pub width: u32,
+    pub height: u32,
+    domains: HashMap<String, [f64; 2]>,
+    hidden: HashSet<String>,
+    text_margins: HashMap<String, [f64; 4]>,
+    layout: Option<NativePreparedLayout>,
+}
+
+/// Complete presentation, including typography, not just a marks canvas.
+pub struct Frame {
+    pub svg: String,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl Frame {
+    pub fn rasterize(&self, scale: f32) -> Result<tiny_skia::Pixmap> {
+        dimensions(self.width, self.height, scale)?;
+        let tree = usvg::Tree::from_str(&self.svg, font_options()).map_err(|e| e.to_string())?;
+        let width = (self.width as f32 * scale).round() as u32;
+        let height = (self.height as f32 * scale).round() as u32;
+        let mut pixels =
+            tiny_skia::Pixmap::new(width, height).ok_or("Cannot allocate export image")?;
+        resvg::render(
+            &tree,
+            tiny_skia::Transform::from_scale(scale, scale),
+            &mut pixels.as_mut(),
+        );
+        Ok(pixels)
+    }
+    pub fn png(&self, scale: f32) -> Result<Vec<u8>> {
+        self.rasterize(scale)?
+            .encode_png()
+            .map_err(|e| e.to_string())
+    }
+}
+
+fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
+    if width < 200
+        || height < 80
+        || width > 8192
+        || height > 8192
+        || !scale.is_finite()
+        || scale <= 0.0
+        || scale > 8.0
+        || f64::from(width) * f64::from(height) * f64::from(scale).powi(2) > MAX_PIXELS as f64
+    {
+        return Err("Export requires width 200..8192, height 80..8192, scale (0,8], and at most 64 million pixels".into());
+    }
+    Ok(())
+}
+fn font_options() -> &'static usvg::Options<'static> {
+    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
+    OPTIONS.get_or_init(|| {
+        let mut options = usvg::Options::default();
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
+        fonts.set_sans_serif_family("Atkinson Hyperlegible");
+        options.font_family = "Atkinson Hyperlegible".into();
+        options.fontdb = Arc::new(fonts);
+        options
+    })
+}
+fn array<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
+    v.get(key)
+        .and_then(Value::as_array)
+        .ok_or_else(|| format!("Missing array {key}"))
+}
+fn string(v: &Value, key: &str) -> Result<String> {
+    v.get(key)
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .ok_or_else(|| format!("Missing string {key}"))
+}
+fn number(v: &Value, key: &str, fallback: f64) -> f64 {
+    v.get(key).and_then(Value::as_f64).unwrap_or(fallback)
+}
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value).map_err(|e| e.to_string())
+}
+
+impl NativeChart {
+    /// Accept the versioned Python snapshot directly: metadata JSON and packed LE column bytes.
+    /// No JS, JSON numeric arrays, base64, subprocess or browser is involved.
+    pub fn from_snapshot(metadata: &str, bytes: &[u8], width: u32, height: u32) -> Result<Self> {
+        dimensions(width, height, 1.0)?;
+        if bytes.len() > 160_000_000 {
+            return Err("Source exceeds 160 MB".into());
+        }
+        let mut metadata: Value = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
+        if metadata["version"] != 2 {
+            return Err("Unsupported native snapshot version".into());
+        }
+        let definition = &metadata["definition"];
+        if array(definition, "axes")?.len() > 64
+            || array(definition, "panes")?.len() > 16
+            || array(definition, "series")?.len() > 256
+        {
+            return Err("Chart definition exceeds native limits".into());
+        }
+        for axis in array(definition, "axes")? {
+            if ["tickSize", "titleSize", "tickAngle"]
+                .iter()
+                .any(|key| axis.get(*key).is_some())
+            {
+                return Err("Axis text styling belongs in CSS; tickSize/titleSize/tickAngle are unsupported chart fields".into());
+            }
+        }
+        // Do not silently drop web-only transforms or style effects.
+        for series in array(definition, "series")? {
+            if series.pointer("/fill/gradient").is_some() {
+                return Err("Native presentation does not yet support gradient fills".into());
+            }
+        }
+        let mut store = DataStore::default();
+        let mut fields = Vec::new();
+        let mut offset = 0;
+        let mut count = 0;
+        for col in array(&metadata, "columns")? {
+            let name = string(col, "name")?;
+            if store.columns.contains_key(&name) {
+                return Err("Duplicate source column".into());
+            }
+            let len = col["length"].as_u64().ok_or("Invalid column length")? as usize;
+            if len > 20_000_000 {
+                return Err("Column exceeds 20 million values".into());
+            }
+            let kind = string(col, "kind")?;
+            let (column, kind, start, step) = if kind == "range" {
+                let start = number(col, "start", f64::NAN);
+                let step = number(col, "step", f64::NAN);
+                if !start.is_finite()
+                    || !step.is_finite()
+                    || !(start + step * len.saturating_sub(1) as f64).is_finite()
+                {
+                    return Err("Invalid range".into());
+                }
+                (
+                    StoredColumn::Range {
+                        start,
+                        step,
+                        length: len,
+                        revision: 1,
+                    },
+                    "range",
+                    Some(start),
+                    Some(step),
+                )
+            } else {
+                count += len;
+                if count > 20_000_000 {
+                    return Err("Chart exceeds 20 million stored values".into());
+                }
+                let at = col["offset"].as_u64().ok_or("Invalid column offset")? as usize;
+                let length = col["byteLength"].as_u64().ok_or("Invalid byte length")? as usize;
+                if at != offset {
+                    return Err("Noncontiguous source columns".into());
+                }
+                let end = at.checked_add(length).ok_or("Column length overflow")?;
+                let data = bytes.get(at..end).ok_or("Truncated column data")?;
+                offset = end;
+                let values = if kind == "numeric" {
+                    if length != len.checked_mul(8).ok_or("Column length overflow")? {
+                        return Err("Invalid numeric byte length".into());
+                    }
+                    let values: Vec<f64> = data
+                        .chunks_exact(8)
+                        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+                        .collect();
+                    if values.iter().any(|v| v.is_infinite()) {
+                        return Err("Infinite source values are not supported".into());
+                    }
+                    values
+                } else if kind == "text" {
+                    let labels: Vec<Option<String>> =
+                        serde_json::from_slice(data).map_err(|e| e.to_string())?;
+                    if labels.len() != len {
+                        return Err("Invalid categorical byte count".into());
+                    }
+                    let mut dictionary = Vec::new();
+                    let mut index = HashMap::new();
+                    // Preserve the explicit axis dictionary rather than sorting observations.
+                    if let Some(axis) = array(definition, "axes")?.iter().find(|axis| {
+                        axis["type"] == "category"
+                            && array(definition, "series").unwrap().iter().any(|s| {
+                                (s["x"] == name && s["xAxis"] == axis["id"])
+                                    || (s["y"] == name && s["yAxis"] == axis["id"])
+                            })
+                    }) {
+                        for category in array(axis, "categories")? {
+                            let label = category
+                                .as_str()
+                                .or_else(|| category["id"].as_str())
+                                .ok_or("Invalid category identity")?
+                                .to_owned();
+                            index.insert(label.clone(), dictionary.len());
+                            dictionary.push(label)
+                        }
+                    }
+                    let mut values = Vec::with_capacity(len);
+                    for label in labels {
+                        values.push(match label {
+                            None => f64::NAN,
+                            Some(label) => {
+                                let next = index.len();
+                                let i = *index.entry(label.clone()).or_insert_with(|| {
+                                    dictionary.push(label);
+                                    next
+                                });
+                                i as f64
+                            }
+                        })
+                    }
+                    values
+                } else {
+                    return Err(format!("Unsupported column kind {kind}"));
+                };
+                (
+                    StoredColumn::Numeric {
+                        values: Arc::new(values),
+                        revision: 1,
+                    },
+                    "numeric",
+                    None,
+                    None,
+                )
+            };
+            fields.push(NativeRenderDataField {
+                field_id: name.clone(),
+                kind: kind.into(),
+                length: len,
+                start,
+                step,
+            });
+            store.columns.insert(name, column);
+        }
+        if offset != bytes.len() {
+            return Err("Unexpected trailing source bytes".into());
+        }
+        for series in metadata["definition"]["series"].as_array_mut().unwrap() {
+            let transforms: Vec<NativeDataTransform> =
+                decode(series.get("transforms").cloned().unwrap_or(json!([])))?;
+            if transforms.is_empty() {
+                continue;
+            }
+            if !["line", "scatter", "bar", "area"].contains(&series["type"].as_str().unwrap_or(""))
+                || series.get("baselineField").is_some()
+                || series.get("colorField").is_some()
+                || series.get("pointStyleField").is_some()
+                || series["pointStyles"]
+                    .as_array()
+                    .is_some_and(|styles| !styles.is_empty())
+            {
+                return Err(
+                    "Transforms on auxiliary mark channels require materialized source columns"
+                        .into(),
+                );
+            }
+            let pair = store
+                .transform_pair(&string(series, "x")?, &string(series, "y")?, &transforms)
+                .map_err(|e| e.to_string())?;
+            count += pair.x.len() + pair.y.len();
+            if count > 20_000_000 {
+                return Err("Transformed chart exceeds 20 million stored values".into());
+            }
+            let provenance = Arc::new(pair.provenance);
+            for (channel, values) in [("x", pair.x), ("y", pair.y)] {
+                let mut name = format!("__native_{}_{}", string(series, "id")?, channel);
+                while store.columns.contains_key(&name) {
+                    name.push('_');
+                }
+                fields.push(NativeRenderDataField {
+                    field_id: name.clone(),
+                    kind: "numeric".into(),
+                    length: values.len(),
+                    start: None,
+                    step: None,
+                });
+                store.columns.insert(
+                    name.clone(),
+                    StoredColumn::Numeric {
+                        values: Arc::new(values),
+                        revision: 1,
+                    },
+                );
+                store.provenance.insert(name.clone(), provenance.clone());
+                series[channel] = json!(name);
+            }
+        }
+        let title = metadata["title"].as_str().unwrap_or("").to_owned();
+        let mut domains = HashMap::new();
+        let mut hidden = HashSet::new();
+        if let Some(states) = metadata
+            .pointer("/initialState/axisDomains")
+            .and_then(Value::as_object)
+        {
+            for (id, state) in states {
+                if state["source"] == "fixed" {
+                    domains.insert(id.clone(), decode(state["domain"].clone())?);
+                }
+            }
+        }
+        if let Some(states) = metadata
+            .pointer("/initialState/seriesVisibility")
+            .and_then(Value::as_object)
+        {
+            for (id, state) in states {
+                if state == false {
+                    hidden.insert(id.clone());
+                }
+            }
+        }
+        Ok(Self {
+            metadata,
+            store,
+            fields,
+            title,
+            width,
+            height,
+            domains,
+            hidden,
+            text_margins: HashMap::new(),
+            layout: None,
+        })
+    }
+
+    /// Build from ordinary Rust numeric columns and the shared chart definition.
+    pub fn from_columns(
+        definition: &str,
+        columns: Vec<(String, Vec<f64>)>,
+        title: &str,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
+        let definition: Value = serde_json::from_str(definition).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        let mut descriptors = Vec::new();
+        for (name, values) in columns {
+            let offset = bytes.len();
+            let length = values.len();
+            if length > 20_000_000
+                || bytes.len().saturating_add(length.saturating_mul(8)) > 160_000_000
+            {
+                return Err("Native source exceeds size limits".into());
+            }
+            for value in values {
+                bytes.extend_from_slice(&value.to_le_bytes());
+            }
+            descriptors.push(json!({"name":name,"kind":"numeric","length":length,"offset":offset,"byteLength":length*8}));
+        }
+        Self::from_snapshot(
+            &json!({"version":2,"definition":definition,"columns":descriptors,"title":title})
+                .to_string(),
+            &bytes,
+            width,
+            height,
+        )
+    }
+
+    pub fn reset(&mut self) {
+        self.domains.clear();
+        if let Some(axes) = self.metadata["definition"]["axes"].as_array() {
+            for axis in axes {
+                if let (Some(id), Ok(domain)) = (
+                    axis["id"].as_str(),
+                    decode::<[f64; 2]>(axis["resetDomain"].clone()),
+                ) {
+                    self.domains.insert(id.to_owned(), domain);
+                }
+            }
+        }
+    }
+    pub fn series(&self) -> Vec<(String, String, bool)> {
+        self.metadata["definition"]["series"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| {
+                let id = s["id"].as_str().unwrap().to_owned();
+                (
+                    id.clone(),
+                    s["label"].as_str().unwrap_or(&id).to_owned(),
+                    !self.hidden.contains(&id),
+                )
+            })
+            .collect()
+    }
+    pub fn toggle(&mut self, id: &str) {
+        if !self.hidden.remove(id) {
+            self.hidden.insert(id.into());
+        }
+    }
+
+    fn pane_margins(
+        &self,
+        pane: &NativeRenderPane,
+        axes: &[NativeRenderAxis],
+        font: f64,
+    ) -> Result<[f64; 4]> {
+        let layout = &self.metadata["layout"];
+        let ids: HashSet<_> = pane.x_axes.iter().chain(pane.y_axes.iter()).collect();
+        let margin = |side: &str, fallback: f64| -> Result<f64> {
+            let v = layout["paneMargins"][&pane.id][side]
+                .as_f64()
+                .or_else(|| layout["margin"][side].as_f64())
+                .unwrap_or(fallback);
+            if !v.is_finite() || !(0.0..=500.0).contains(&v) {
+                Err("Invalid pane margin".into())
+            } else {
+                Ok(v)
+            }
+        };
+        let lane = |side: &str| {
+            axes.iter()
+                .filter(|a| ids.contains(&a.id) && a.side == side)
+                .count() as f64
+        };
+        let minimum = self.text_margins.get(&pane.id).copied().unwrap_or([0.0; 4]);
+        let left = margin("left", 10.0 + lane("left") * font * 4.5)?.max(minimum[0]);
+        let right = margin("right", 12.0 + lane("right") * font * 4.5)?.max(minimum[1]);
+        let top = margin("top", 12.0 + lane("top") * font * 3.0)?.max(minimum[2]);
+        let bottom = margin("bottom", 10.0 + lane("bottom") * font * 3.0)?.max(minimum[3]);
+        Ok([left, right, top, bottom])
+    }
+
+    fn input(&self) -> Result<NativeRenderInput> {
+        let definition = &self.metadata["definition"];
+        let mut axes = Vec::new();
+        let mut domains = HashMap::new();
+        let mut known = HashSet::new();
+        for raw in array(definition, "axes")? {
+            let id = string(raw, "id")?;
+            if !known.insert(id.clone()) {
+                return Err("Duplicate axis ID".into());
+            }
+            let dimension = string(raw, "dimension")?;
+            let kind = raw["type"].as_str().unwrap_or("number");
+            let category_count = raw["categories"].as_array().map(Vec::len);
+            let zone = raw.pointer("/format/timeZone").and_then(Value::as_str);
+            if let Some(zone) = zone {
+                if zone.parse::<chrono_tz::Tz>().is_err() {
+                    return Err(format!("Unknown IANA time zone {zone}"));
+                }
+            }
+            let scale = raw
+                .get("scale")
+                .cloned()
+                .unwrap_or_else(|| json!({"type":if kind=="time" {"time"}else{"linear"}}));
+            let axis: NativeRenderAxis = decode(
+                json!({"id":id,"dimension":dimension,"type":kind,"side":raw["side"].as_str().unwrap_or(if dimension=="x" {"bottom"}else{"left"}),"label":raw["label"],"tickCount":raw["tickCount"],"tickValues":raw["tickValues"],"rangePadding":raw["rangePadding"],"categoryCount":category_count,"scale":scale,"timeZone":zone,"zeroLine":if raw["zeroLine"]==false {Value::Null}else{raw["zeroLine"].clone()},"constrainToData":raw["constrainToData"].as_bool().unwrap_or(false),"resetDomain":raw["resetDomain"]}),
+            )?;
+            let fixed = self.domains.get(&id).copied();
+            domains.insert(
+                id,
+                NativeResolvedAxisDomain {
+                    source: if fixed.is_some() { "fixed" } else { "data" }.into(),
+                    domain: fixed.unwrap_or_else(|| {
+                        if kind == "category" {
+                            [-0.5, category_count.unwrap_or(1).max(1) as f64 - 0.5]
+                        } else {
+                            [0.0, 1.0]
+                        }
+                    }),
+                    source_detail: None,
+                    contributors: Vec::new(),
+                    data_domain: None,
+                },
+            );
+            axes.push(axis);
+        }
+        let panes: Vec<NativeRenderPane> = array(definition, "panes")?
+            .iter()
+            .map(|p| decode(p.clone()))
+            .collect::<Result<_>>()?;
+        if panes.is_empty() {
+            return Err("Native presentation requires at least one pane".into());
+        }
+        let layout = &self.metadata["layout"];
+        let horizontal = layout["direction"] == "horizontal";
+        let gap = number(layout, "gap", 20.0);
+        if !gap.is_finite() || !(0.0..=200.0).contains(&gap) {
+            return Err("Invalid pane gap".into());
+        }
+        let weights: Vec<f64> = panes
+            .iter()
+            .map(|p| layout["paneWeights"][&p.id].as_f64().unwrap_or(1.0))
+            .collect();
+        if weights.iter().any(|w| !w.is_finite() || *w <= 0.0) {
+            return Err("Invalid pane weight".into());
+        }
+        let font = self.font_size()?;
+        let header = self
+            .legend_entries()
+            .last()
+            .map(|e| e.4 + font * 0.7)
+            .unwrap_or_else(|| {
+                if self.title.is_empty() {
+                    0.0
+                } else {
+                    font * 1.8
+                }
+            });
+        let total: f64 = weights.iter().sum();
+        let margins = panes
+            .iter()
+            .map(|pane| self.pane_margins(pane, &axes, font))
+            .collect::<Result<Vec<_>>>()?;
+        let shared = layout["sharedMargins"] == true;
+        let mut shared_edges = [0.0_f64; 4];
+        let gaps: Vec<f64> = if shared {
+            for m in &margins {
+                shared_edges[0] = shared_edges[0].max(m[0]);
+                shared_edges[1] = shared_edges[1].max(m[1]);
+            }
+            shared_edges[2] = margins[0][2];
+            shared_edges[3] = margins.last().unwrap()[3];
+            margins
+                .windows(2)
+                .map(|m| gap.max(m[0][3] + m[1][2]))
+                .collect()
+        } else {
+            vec![gap; panes.len() - 1]
+        };
+        let shared_available = f64::from(self.height)
+            - header
+            - shared_edges[2]
+            - shared_edges[3]
+            - gaps.iter().sum::<f64>();
+        let mut consumed = 0.0;
+        let mut gap_offset = 0.0;
+        let mut rects = Vec::new();
+        for (index, pane) in panes.iter().enumerate() {
+            let [left, right, top, bottom] = margins[index];
+            let available = if horizontal {
+                f64::from(self.width)
+            } else {
+                f64::from(self.height) - header
+            } - gap * (panes.len() - 1) as f64;
+            let position = available * consumed / total + gap * index as f64;
+            let extent = available * weights[index] / total;
+            consumed += weights[index];
+            let rect = if shared && !horizontal {
+                NativeRenderPlotRect {
+                    pane_id: pane.id.clone(),
+                    x: shared_edges[0],
+                    y: header
+                        + shared_edges[2]
+                        + shared_available * (consumed - weights[index]) / total
+                        + gap_offset,
+                    width: f64::from(self.width) - shared_edges[0] - shared_edges[1],
+                    height: shared_available * weights[index] / total,
+                }
+            } else {
+                NativeRenderPlotRect {
+                    pane_id: pane.id.clone(),
+                    x: left + if horizontal { position } else { 0.0 },
+                    y: header + top + if horizontal { 0.0 } else { position },
+                    width: if horizontal {
+                        extent
+                    } else {
+                        f64::from(self.width)
+                    } - left
+                        - right,
+                    height: if horizontal {
+                        f64::from(self.height) - header
+                    } else {
+                        extent
+                    } - top
+                        - bottom,
+                }
+            };
+            gap_offset += gaps.get(index).copied().unwrap_or(0.0);
+            if rect.width < 10.0 || rect.height < 10.0 {
+                return Err("Chart is too small for its panes, margins and font size".into());
+            }
+            rects.push(rect);
+        }
+        let mut series = Vec::new();
+        let mut ids = HashSet::new();
+        for s in array(definition, "series")? {
+            let id = string(s, "id")?;
+            if !ids.insert(id.clone()) {
+                return Err("Duplicate series ID".into());
+            }
+            let x = string(s, "x")?;
+            let y = string(s, "y")?;
+            let length = self
+                .store
+                .columns
+                .get(&x)
+                .ok_or("Missing x column")?
+                .length();
+            if self
+                .store
+                .columns
+                .get(&y)
+                .ok_or("Missing y column")?
+                .length()
+                != length
+            {
+                return Err("Series columns have different lengths".into());
+            }
+            let mut value = json!({"id":id,"type":s["type"],"pane":s["pane"],"x":x,"y":y,"xAxis":s["xAxis"],"yAxis":s["yAxis"],"length":length,"visible":!self.hidden.contains(&id),"color":s["color"],"opacity":s["opacity"],"stroke":s.get("stroke").cloned().unwrap_or(json!({})),"fill":s.get("fill").cloned().unwrap_or(json!({})),"marker":if s["type"]=="line" {s.get("markers").filter(|m|m.is_object()).cloned().unwrap_or(json!({}))}else{s.get("marker").cloned().unwrap_or(json!({}))},"showMarkers":s["type"]=="line" && s["markers"].is_object(),"width":s["width"],"baseline":s["baseline"],"baselineField":s["baselineField"],"curve":s["curve"].as_str().unwrap_or("linear"),"options":if ["line","scatter","area"].contains(&s["type"].as_str().unwrap_or("")){Value::Null}else{s.clone()}});
+            if s["type"] == "radar" {
+                if value["fill"]["opacity"].is_null() {
+                    value["fill"]["opacity"] = json!(0.2);
+                }
+                if value["stroke"]["width"].is_null() {
+                    value["stroke"]["width"] = json!(1.5);
+                }
+            }
+            value["pointStyles"] = s.get("pointStyles").cloned().unwrap_or(json!([]));
+            let mut decoded: NativeRenderSeries = decode(value)?;
+            if let Some(field) = s["pointStyleField"].as_str() {
+                if !decoded.point_styles.is_empty() {
+                    return Err("Use pointStyles or pointStyleField, not both".into());
+                }
+                let codes = self
+                    .store
+                    .columns
+                    .get(field)
+                    .ok_or("Missing point-style index column")?;
+                if codes.length() != length {
+                    return Err("Point-style indices must match source rows".into());
+                }
+                let palette: Vec<NativePointStyle> = decode(s["pointStylePalette"].clone())?;
+                decoded.point_styles = (0..length)
+                    .map(|i| {
+                        let code = codes.value_at(i);
+                        if !code.is_finite()
+                            || code < 0.0
+                            || code.fract() != 0.0
+                            || code >= palette.len() as f64
+                        {
+                            return Err("Invalid point-style palette index".to_owned());
+                        }
+                        Ok(palette[code as usize].clone())
+                    })
+                    .collect::<Result<_>>()?;
+            }
+            series.push(decoded);
+        }
+        Ok(NativeRenderInput {
+            reveal: None,
+            surface: Some(NativeRenderSurface {
+                width: self.width as f64,
+                height: self.height as f64,
+                device_pixel_ratio: 1.0,
+            }),
+            data: NativeRenderData {
+                row_count: self.fields.iter().map(|f| f.length).max().unwrap_or(0),
+                fields: self.fields.clone(),
+            },
+            axes,
+            panes,
+            series,
+            plot_rects: rects,
+            axis_domains: domains,
+            series_visibility: ids
+                .into_iter()
+                .map(|id| {
+                    let visible = !self.hidden.contains(&id);
+                    (id, visible)
+                })
+                .collect(),
+            theme: decode(definition.get("theme").cloned().unwrap_or(json!({})))?,
+        })
+    }
+    fn legend_entries(&self) -> Vec<(String, String, bool, f64, f64, f64)> {
+        if !self.legend() {
+            return Vec::new();
+        }
+        let font = self.font_size().unwrap_or(14.0);
+        let mut x = 16.0;
+        let mut y = if self.title.is_empty() {
+            font * 1.2
+        } else {
+            font * 3.0
+        };
+        let mut result = Vec::new();
+        for (id, label, visible) in self.series() {
+            if self.metadata["definition"]["series"]
+                .as_array()
+                .is_some_and(|series| {
+                    series
+                        .iter()
+                        .any(|s| s["id"] == id && s["showLegend"] == false)
+                })
+            {
+                continue;
+            }
+            let width = font * (label.chars().count() as f64 * 0.6 + 3.0);
+            if x + width > self.width as f64 - 16.0 && x > 16.0 {
+                x = 16.0;
+                y += font * 1.4;
+            }
+            result.push((id, label, visible, x, y, width));
+            x += width;
+        }
+        result
+    }
+    #[cfg(feature = "native-window")]
+    fn legend_hit(&self, x: f64, y: f64) -> Option<String> {
+        self.legend_entries()
+            .into_iter()
+            .find(|(_, _, _, left, baseline, width)| {
+                x >= *left
+                    && x <= left + width
+                    && y >= baseline - self.font_size().unwrap_or(14.0)
+                    && y <= baseline + 4.0
+            })
+            .map(|entry| entry.0)
+    }
+    fn legend(&self) -> bool {
+        self.metadata
+            .pointer("/layout/legend")
+            .and_then(Value::as_bool)
+            .unwrap_or(
+                self.metadata["definition"]["series"]
+                    .as_array()
+                    .unwrap()
+                    .len()
+                    > 1,
+            )
+    }
+    fn font_size(&self) -> Result<f64> {
+        let size = number(&self.metadata["layout"], "fontSize", 14.0);
+        if !(8.0..=64.0).contains(&size) {
+            return Err("fontSize must be 8..64".into());
+        }
+        Ok(size)
+    }
+
+    fn prepare_scene(
+        &mut self,
+    ) -> Result<(NativeRenderInput, NativePreparedLayout, PreparedScene)> {
+        dimensions(self.width, self.height, 1.0)?;
+        let input = self.input()?;
+        let (_, layout) = native_layout::validate_and_prepare_native_render_input(
+            &input,
+            &self.store,
+            self.layout.as_ref(),
+        )
+        .map_err(|e| e.to_string())?;
+        if layout
+            .series
+            .iter()
+            .any(|series| series.area_gradient.is_some())
+        {
+            return Err("Native presentation does not yet support gradient fills".into());
+        }
+        let metrics = RenderMetrics::new(self.width, self.height, 1.0);
+        let mut builder = NativeSceneBuilder::for_viewport(&layout, metrics);
+        while !builder
+            .step(&layout, &self.store)
+            .map_err(|e| e.to_string())?
+        {}
+        Ok((input, layout, builder.scene))
+    }
+
+    /// Minimum measured text margins per pane, in logical pixels, ordered
+    /// left/right/top/bottom. These augment configured margins without changing
+    /// data domains or navigation state. An empty list clears the measurements.
+    pub fn set_minimum_axis_margins(&mut self, margins: &[(String, [f64; 4])]) -> Result<()> {
+        if margins.iter().any(|(_, sides)| {
+            sides
+                .iter()
+                .any(|v| !v.is_finite() || !(0.0..=500.0).contains(v))
+        }) {
+            return Err("Axis text requires invalid or excessive margins".into());
+        }
+        let next: HashMap<_, _> = margins.iter().cloned().collect();
+        if self.text_margins != next {
+            self.text_margins = next;
+            self.layout = None;
+        }
+        Ok(())
+    }
+
+    /// Update presentation-owned layout after CSS reflow, preserving the data,
+    /// visibility and navigation state (e.g. when a bottom legend wraps).
+    /// Use the renderer's fallback palette for presentation UI as well as marks.
+    pub fn default_series_color(index: usize) -> [f32; 4] {
+        crate::chart::ThemeSpec::default().palette_color(index)
+    }
+
+    /// Update resolved paint without decoding data or resetting navigation/visibility.
+    pub fn set_presentation_paint(&mut self, definition: &Value) {
+        self.metadata["definition"]["theme"] = definition["theme"].clone();
+    }
+
+    pub fn set_presentation_layout(&mut self, layout: &Value) {
+        if self.metadata["layout"] != *layout {
+            self.metadata["layout"] = layout.clone();
+            self.layout = None;
+        }
+    }
+
+    /// Typed geometry and axis labels for native presentation backends, without SVG.
+    pub fn presentation(&mut self) -> Result<Presentation> {
+        let (input, layout, scene) = self.prepare_scene()?;
+        let output = presentation::present(self, &input, &layout, &scene)?;
+        self.layout = Some(layout);
+        Ok(output)
+    }
+
+    pub fn frame(&mut self) -> Result<Frame> {
+        let (input, layout, scene) = self.prepare_scene()?;
+        let output = svg::present(self, &input, &layout, &scene)?;
+        self.layout = Some(layout);
+        Ok(Frame {
+            svg: output,
+            width: self.width,
+            height: self.height,
+        })
+    }
+
+    fn navigate(&mut self, request: NativeAxisDomainProposalRequest) {
+        let Some(layout) = &self.layout else { return };
+        let result = native_layout::native_axis_domain_proposal(layout, &mut None, &request);
+        for axis in result.axes {
+            match axis.next {
+                NativeAxisDomainProposalNext::Fixed { domain } => {
+                    self.domains.insert(axis.axis_id, domain);
+                }
+                NativeAxisDomainProposalNext::Data => {
+                    self.domains.remove(&axis.axis_id);
+                }
+            }
+        }
+    }
+    /// Same cursor anchoring, scale transforms and constraints as the browser renderer.
+    pub fn zoom(&mut self, x: f64, y: f64, factor: f64) -> Result<()> {
+        if !factor.is_finite() || factor <= 0.0 {
+            return Err("Invalid zoom factor".into());
+        }
+        let basis = self
+            .layout
+            .as_ref()
+            .map(|l| {
+                l.scales
+                    .iter()
+                    .map(|a| (a.axis_id.clone(), a.domain))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mode = self
+            .metadata
+            .pointer("/interaction/wheelZoomMode")
+            .and_then(Value::as_str)
+            .unwrap_or("xy")
+            .to_owned();
+        self.navigate(NativeAxisDomainProposalRequest::Wheel {
+            basis,
+            x,
+            y,
+            delta_y: factor.ln() * 1000.0,
+            delta_mode: Some(0.0),
+            mode: Some(mode),
+            target: None,
+        });
+        Ok(())
+    }
+    pub fn pan_at(&mut self, x: f64, y: f64, dx: f64, dy: f64) {
+        let mode = self
+            .metadata
+            .pointer("/interaction/dragPanMode")
+            .and_then(Value::as_str)
+            .unwrap_or("xy")
+            .to_owned();
+        self.navigate(NativeAxisDomainProposalRequest::Pan {
+            interaction_id: None,
+            start_x: x - dx,
+            start_y: y - dy,
+            x,
+            y,
+            mode: Some(mode),
+            target: None,
+        });
+    }
+    pub fn pan(&mut self, dx: f64, dy: f64) {
+        if let Some(pane) = self.layout.as_ref().and_then(|l| l.panes.first()) {
+            let x = pane.rect[0] + pane.rect[2] * 0.5;
+            let y = pane.rect[1] + pane.rect[3] * 0.5;
+            self.pan_at(x, y, dx, dy);
+        }
+    }
+    /// Indexed source observations under a native pointer; render before querying.
+    pub fn hover(&self, x: f64, y: f64) -> Vec<(String, f64, f64)> {
+        let Some(layout) = &self.layout else {
+            return Vec::new();
+        };
+        crate::native_picking::native_pick(
+            layout,
+            &self.store,
+            x,
+            y,
+            NativePickOptions {
+                mode: "auto".into(),
+                scope: crate::native_picking::default_native_pick_scope(),
+                tolerance_px: Some(12.0),
+            },
+        )
+        .items
+        .into_iter()
+        .take(6)
+        .map(|item| (item.series_id, item.x, item.y))
+        .collect()
+    }
+
+    pub fn select(&mut self, start: [f64; 2], end: [f64; 2]) {
+        self.navigate(NativeAxisDomainProposalRequest::Select {
+            start_x: start[0],
+            start_y: start[1],
+            x: end[0],
+            y: end[1],
+            mode: Some("xy".into()),
+            target: None,
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests;

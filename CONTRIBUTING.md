@@ -61,6 +61,7 @@ The documentation site uses port `59608`; the development demo uses port
   `src`.
 - Change copy-owned styled components in `registry`.
 - Add focused user documentation and examples in `apps/site`.
+- Change Python API/resources in `packages/python`; IDE display discovery and panels in `extensions/vscode` and `extensions/jetbrains`.
 - Add integrated behavior and performance coverage in `apps/demo`.
 
 Read [docs/architecture.md](docs/architecture.md) before changing a boundary
@@ -131,6 +132,13 @@ shared-library dependencies with their system package manager.
 Browser, worker, GPU, CSP, asset-path, and WASM MIME behavior can differ from
 unit-test environments. Changes to rendering or interaction should include
 real-browser coverage.
+
+The browser checks run headless Chromium. If `DISPLAY` names an X server that
+the shell cannot reach (sandboxed shells, Wayland sessions without Xwayland),
+Chromium's GPU process exits, `chrome://gpu` reports "Could not open the default
+X display", WebGL is disabled, and charts report "Failed to initialize the WASM
+renderer". Unset `DISPLAY` for such runs, for example
+`env -u DISPLAY node packages/python/tests/check_wheel_render.mjs`.
 
 ## Documentation checks
 
@@ -229,3 +237,9 @@ query strings or shared URLs without designing an appropriate isolation model.
 Sucrase strips TypeScript syntax; `test:docs` supplies the actual type checking
 for authored snippets. Browser coverage in `playground.spec.ts` verifies edits,
 error recovery, manual runs, themes, and the guided-example transition.
+
+## Optional Python integration
+
+See [docs/python.md](docs/python.md) for build/test commands. Keep runtime code,
+shipped stubs and `_compatibility.json` aligned. Python and IDE dependencies must
+stay outside the shipping web path.

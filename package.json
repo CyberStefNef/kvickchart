@@ -47,7 +47,14 @@
     "build:registry": "node scripts/build-registry.mjs",
     "test:pages": "node scripts/verify-pages.mjs",
     "test:mobile:audit": "playwright test --config apps/site/playwright.mobile.config.ts --project=android-phone --project=small-phone --project=tablet && playwright test --config apps/demo/playwright.mobile.config.ts",
-    "test:mobile:webkit": "playwright test --config apps/site/playwright.mobile.config.ts --project=webkit-phone"
+    "test:mobile:webkit": "playwright test --config apps/site/playwright.mobile.config.ts --project=webkit-phone",
+    "build:python": "node scripts/build-python.mjs",
+    "build:jetbrains": "python3 extensions/jetbrains/build.py",
+    "setup:python": "python3 scripts/setup-python.py",
+    "test:python": "node scripts/test-python.mjs",
+    "pack:python": "node scripts/pack-python.mjs",
+    "build:vscode": "node extensions/vscode/build.mjs",
+    "pack:vscode": "node scripts/pack-vscode.mjs"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

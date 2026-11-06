@@ -15,6 +15,71 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  python:
+    # One kvickchart distribution: Python API, web viewer and private native
+    # extension. Build the sdist, rebuild the wheel from it, and test that wheel.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Set up Rust
+        # Default toolchain for the out-of-tree sdist build (no rust-toolchain.toml there).
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          toolchain: 1.95.0
+      - name: Build viewer assets and the separate VS Code extension
+        run: |
+          npm ci
+          npm run build:python
+          npm run build:vscode
+      - name: Build sdist, then the wheel from that sdist
+        run: |
+          python3 -m venv .venv-python-ci
+          .venv-python-ci/bin/python -m pip install build
+          .venv-python-ci/bin/python -m build --outdir dist/python packages/python
+          wheel=$(echo dist/python/kvickchart-*.whl)
+          .venv-python-ci/bin/python -m pip install "${wheel}[dev,data,interop-test]"
+      - name: Test Python API and IDE protocol
+        run: KVICKCHART_PYTHON=.venv-python-ci/bin/python npm run test:python
+      - name: Test native export against the installed wheel
+        run: |
+          for suite in test_native_freeze test_native_export test_native_batch test_plotly_bridge; do
+            .venv-python-ci/bin/python -m unittest discover -s packages/python/tests -p "${suite}.py"
+          done
+      - name: Verify wheel contents and packaged rendering
+        run: |
+          # check-native-wheel.py installs offline; Python < 3.13 needs the typing backport.
+          .venv-python-ci/bin/python -m pip download --only-binary=:all: --no-deps --dest dist/python typing-extensions
+          .venv-python-ci/bin/python scripts/check-native-wheel.py dist/python/kvickchart-*.whl
+          .venv-python-ci/bin/python packages/python/tests/check_wheel.py dist/python/kvickchart-*.whl
+          npx playwright install --with-deps chromium
+          .venv-python-ci/bin/python packages/python/tests/composition_cases.py
+          node packages/python/tests/check_composition.mjs
+          KVICKCHART_PYTHON=.venv-python-ci/bin/python node packages/python/tests/check_preview.mjs
+          node packages/python/tests/check_wheel_render.mjs
+
+  native:
+    # Rust presentation, formatter and native CSS layout; no Node or display server.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test Rust presentation and geometry
+        run: cargo test --locked --features native --lib
+      - name: Test native CSS layout and DPI
+        run: cargo test --release --locked --manifest-path packages/native-css/Cargo.toml
+
   test:
     runs-on: ubuntu-24.04
     timeout-minutes: 45

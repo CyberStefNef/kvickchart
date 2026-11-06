@@ -57,3 +57,28 @@ __pycache__/
 # Local render diagnostics
 /output/
 /test-results/
+
+# Optional Python / IDE integrations
+/examples/python/.venv/
+/.venv-python-ci/
+/dist/
+*.egg-info/
+/packages/python/src/kvickchart/viewer.js
+/packages/python/src/kvickchart/assets/
+/extensions/vscode/assets/
+/extensions/vscode/*.vsix
+/extensions/vscode/compatibility.json
+/packages/python/THIRD_PARTY_NOTICES.txt
+
+# Optional native Rust/Python build artifacts
+/packages/python-native/target/
+/.venv-native-ci/
+/kvickchart-native.png
+
+/packages/native-css/target/
+
+/packages/python-native/target-manylinux/
+
+# Local development extension; release wheels are built by maturin.
+/packages/python/src/kvickchart/*.so
+/packages/python/src/kvickchart/*.pyd

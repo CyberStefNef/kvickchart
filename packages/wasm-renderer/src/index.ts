@@ -1672,6 +1672,12 @@ function nativeSeriesStyle(
         fill: { ...series.fill, opacity: series.fill?.opacity ?? 0.2 },
         stroke: { ...series.stroke, width: series.stroke?.width ?? 1.5 },
       };
+    case "polar-bar":
+      return {
+        ...(series.fill === undefined ? {} : {fill:series.fill}),
+        ...(series.stroke === undefined ? {} : {stroke:series.stroke}),
+        ...(series.baseline === undefined ? {} : {baseline:series.baseline}),
+      };
     case "radial":
       return {};
     case "scatter":
@@ -2587,3 +2593,5 @@ function error<T>(
 ): RendererBridgeResult<T> {
   return { status: "error", error: { code, message, cause } };
 }
+
+export { colorsFromCss, themeFromCss } from "./css-theme.ts";

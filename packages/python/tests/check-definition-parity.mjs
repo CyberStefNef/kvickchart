@@ -1,0 +1,47 @@
+// Compare real helpers across runtimes, including deferred validation semantics.
+import * as core from '@kvickchart/core';
+import {spawnSync} from 'node:child_process';
+import assert from 'node:assert/strict';
+import {resolve} from 'node:path';
+const root=resolve(import.meta.dirname,'../../..');
+const steps=[];
+const step=(op,...args)=>steps.push({op,args});
+step('addAxis','x',{dimension:'x',label:'Time'});
+step('addAxis','y',{dimension:'y',label:'Value'});
+step('addAxis','y2',{dimension:'y'});
+step('addPane','main',{xAxes:['x'],yAxes:['y','y2']});
+step('addPane','detail',{xAxes:['x'],yAxes:['y']});
+for(const id of ['a','b','c'])step('addSeries',id,{type:'line',x:'x',y:'y',xAxis:'x',yAxis:'y',pane:'main'});
+step('setPaneXAxes','main',['x']);
+step('setPaneYAxes','main',['y2','y']);
+step('setPaneYAxes','missing',['y']);
+step('setSeriesPane','a','detail');
+step('setSeriesX','a','other');
+step('setSeriesY','a','other');
+step('setSeriesXAxis','a','x');
+step('setSeriesYAxis','a','y2');
+step('setSeriesY','missing','other');
+step('moveSeriesBefore','c','a');
+step('moveSeriesAfter','c','b');
+step('moveSeriesBefore','missing','a');
+step('moveSeriesAfter','a','a');
+step('removeSeries','b');
+step('removePane','detail');
+step('removeAxis','x');
+step('removeAxis','missing');
+step('addAxis','y',{dimension:'y',label:'Duplicate appended'});
+step('addSeries','invalid',{type:'unknown',x:'x',y:'y',xAxis:'x',yAxis:'y',pane:'main'});
+const fixture={definition:{axes:[],panes:[],series:[]},steps};
+let definition=core.defineChart()(fixture.definition);
+const expected=[];
+for(const {op,args} of steps){
+ const before=JSON.stringify(definition);
+ const previous=definition;
+ definition=core[op](definition,...args);
+ assert.equal(JSON.stringify(previous),before,op+' must not mutate its input');
+ expected.push(structuredClone(definition));
+}
+const result=spawnSync(process.env.KVICKCHART_PYTHON || resolve(root,'examples/python/.venv/bin/python'),['packages/python/tests/parity_definitions.py'],{cwd:root,input:JSON.stringify(fixture),encoding:'utf8',env:process.env});
+assert.equal(result.status,0,result.stderr);
+assert.deepEqual(JSON.parse(result.stdout),expected);
+console.log(`PASS: Python matches actual TypeScript defineChart and ${steps.length} definition edits across all ${new Set(steps.map(s=>s.op)).size} edit helpers`);

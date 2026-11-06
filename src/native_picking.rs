@@ -1274,6 +1274,7 @@ pub(super) fn native_mark_distance_px(
         | MarkKind::Pie
         | MarkKind::Radar
         | MarkKind::Radial
+        | MarkKind::PolarBar
         | MarkKind::Candlestick
         | MarkKind::Ohlc
         | MarkKind::Boxplot

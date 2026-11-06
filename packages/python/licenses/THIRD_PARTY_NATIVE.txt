@@ -1,0 +1,10 @@
+This distribution includes a locally modified anyrender_vello_cpu 0.18.0.
+Original authors: the AnyRender/Dioxus contributors.
+Upstream source: https://github.com/dioxuslabs/anyrender
+Original crate: https://crates.io/crates/anyrender_vello_cpu/0.18.0
+The included copy is distributed under Apache-2.0; see LICENSE-APACHE-AnyRender.txt.
+Kvickchart changes rectangle command dispatch to recover exact recorded
+rectangles and call Vello's fill_rect fast path. Other commands are unchanged.
+
+Bundled font licenses are provided in the OFL files in this directory.
+Kvickchart's own code is licensed under the included MIT LICENSE.

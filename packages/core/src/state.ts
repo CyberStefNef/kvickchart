@@ -5703,7 +5703,8 @@ function sameRendererInput(
   );
 }
 
-const DEFAULT_SERIES_PALETTE: readonly Color[] = [
+/** Built-in linear RGBA colors used when a series and its theme omit a color. */
+export const DEFAULT_SERIES_PALETTE: readonly Color[] = [
   [0.102, 0.278, 0.725, 1],
   [0.859, 0.196, 0.271, 1],
   [0.063, 0.557, 0.349, 1],
@@ -5767,6 +5768,7 @@ function primarySeriesColor(
       );
     case "radar":
       return series.stroke?.color ?? series.color ?? series.fill?.color;
+    case "polar-bar":
     case "radial":
       return series.color;
     case "scatter":
@@ -6304,6 +6306,10 @@ function dataDomainForAxis(
         : series.yAxis;
     if (axisId !== valueAxis || !dataField?.domain) {
       continue;
+    }
+    if (series.type === "polar-bar") {
+      min = Math.min(min, series.baseline ?? 0);
+      max = Math.max(max, series.baseline ?? 0);
     }
     if (series.type === "radar" || series.type === "radial") {
       min = Math.min(min, 0);

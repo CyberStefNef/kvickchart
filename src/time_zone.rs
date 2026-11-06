@@ -99,7 +99,19 @@ fn zone_offset_ms(zone: &str, utc_ms: f64) -> f64 {
 }
 
 // Native builds (tests and benchmarks) have no time zone database.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), not(feature = "native")))]
 fn zone_offset_ms(_zone: &str, _utc_ms: f64) -> f64 {
     0.0
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "native"))]
+fn zone_offset_ms(zone: &str, utc_ms: f64) -> f64 {
+    use chrono::{Offset, TimeZone};
+    let Ok(zone) = zone.parse::<chrono_tz::Tz>() else {
+        return 0.0;
+    };
+    zone.timestamp_millis_opt(utc_ms as i64)
+        .single()
+        .map(|time| f64::from(time.offset().fix().local_minus_utc()) * 1000.0)
+        .unwrap_or(0.0)
 }

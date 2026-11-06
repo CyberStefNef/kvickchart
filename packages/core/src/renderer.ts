@@ -98,6 +98,8 @@ export type RendererAxisTicksRequest = {
 
 /** One renderer-positioned axis tick. */
 export type RendererAxisTick = {
+  /** Position lies in the polar pane rather than an outer Cartesian tick lane. */
+  readonly polar?: boolean;
   readonly value: number;
   readonly position: number;
   readonly x: number;

@@ -1,3 +1,4 @@
+export * from "./axis-format.ts";
 export {
   addAxis,
   addPane,
@@ -229,6 +230,8 @@ export type { AppendDataInput } from "./data.ts";
 export type {
   RadarSeriesDefinitionInput,
   RadialSeriesDefinitionInput,
+  PolarBarSeriesDefinitionInput,
+  PolarSectorAnnotation,
   AxisCategory,
   CategoryFieldKey,
   ColorScaleInput,
@@ -241,3 +244,5 @@ export type {
 } from "./types.ts";
 
 export type { CategoryColumnInput } from "./data.ts";
+
+export { DEFAULT_SERIES_PALETTE } from "./state.ts";

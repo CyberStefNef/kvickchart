@@ -2,6 +2,15 @@ use crate::axis_ticks::{AxisKind, build_axis_tick_values, build_time_tick_values
 use crate::{NativePreparedScale, NativeScaleSpec, NativeScaleType};
 
 pub(super) fn tick_values(scale: &NativePreparedScale, tick_count: usize) -> Vec<f64> {
+    if let Some(values) = &scale.tick_values {
+        let lo = scale.domain[0].min(scale.domain[1]);
+        let hi = scale.domain[0].max(scale.domain[1]);
+        return values
+            .iter()
+            .copied()
+            .filter(|v| v.is_finite() && *v >= lo && *v <= hi)
+            .collect();
+    }
     if let Some(count) = scale.category_count {
         return build_axis_tick_values(
             scale.domain[0],

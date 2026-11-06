@@ -607,6 +607,7 @@ fn native_symlog_scale_round_trips_and_honors_reverse() {
         range: [10.0, 410.0],
         orthogonal_range: [0.0, 200.0],
         tick_count: None,
+        tick_values: None,
         zero_line: None,
         time_zone: None,
         scale: NativeScaleSpec {
@@ -1103,6 +1104,7 @@ fn native_prepared_scene_groups_geometry_by_measured_pane_scissor() {
         height: 100.0,
     });
     input.series.push(NativeRenderSeries {
+        point_styles: Vec::new(),
         options: None,
         id: "diagnosticTemperature".to_string(),
         mark: MarkKind::Line,
@@ -1263,11 +1265,15 @@ fn native_prepared_scene_renders_scatter_markers_from_registered_columns() {
 fn native_marker_centers_keep_subpixel_positions_for_zoom() {
     let mut markers = Vec::new();
     let metrics = RenderMetrics::new(800, 400, 1.0);
-    let points = [100.1, 100.2].map(|x| NativeSeriesPixelPoint { pixel: [x, 120.25] });
+    let points = [100.1, 100.2].map(|x| NativeSeriesPixelPoint {
+        source_index: 0,
+        pixel: [x, 120.25],
+    });
     native_add_scatter_markers(
         &mut markers,
         metrics,
         &points,
+        &[],
         2.0,
         0.0,
         [1.0; 4],
@@ -2014,6 +2020,7 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
         step: None,
     });
     input.series.push(NativeRenderSeries {
+        point_styles: Vec::new(),
         options: None,
         id: "pressure".to_string(),
         mark: MarkKind::Line,
@@ -2487,6 +2494,7 @@ fn benchmark_native_pick_nearest_many_series() {
             step: None,
         });
         input.series.push(NativeRenderSeries {
+            point_styles: Vec::new(),
             options: None,
             id: format!("series-{series_index}"),
             mark: MarkKind::Line,
@@ -2652,6 +2660,8 @@ pub(super) fn native_render_input() -> NativeRenderInput {
                 side: "bottom".to_string(),
                 label: Some("Time".to_string()),
                 tick_count: None,
+                tick_values: None,
+                range_padding: None,
                 zero_line: None,
                 time_zone: None,
                 scale: NativeScaleSpec {
@@ -2669,6 +2679,8 @@ pub(super) fn native_render_input() -> NativeRenderInput {
                 side: "left".to_string(),
                 label: None,
                 tick_count: None,
+                tick_values: None,
+                range_padding: None,
                 zero_line: None,
                 scale: NativeScaleSpec::default(),
                 time_zone: None,
@@ -2680,6 +2692,7 @@ pub(super) fn native_render_input() -> NativeRenderInput {
             y_axes: vec!["temperatureAxis".to_string()],
         }],
         series: vec![NativeRenderSeries {
+            point_styles: Vec::new(),
             options: None,
             id: "temperature".to_string(),
             mark: MarkKind::Line,
@@ -5918,4 +5931,116 @@ fn native_reset_domain_preserves_requested_window_with_older_shared_intervals() 
     axis.scale.kind = NativeScaleType::Log;
     axis.reset_domain = Some([-1.0, 3.0]);
     assert!(validate_native_axis(&axis).is_err());
+}
+
+fn polar_bar_input() -> NativeRenderInput {
+    let mut input = native_render_input();
+    input.axes[0].kind = AxisKind::Number;
+    input.axes[0].scale.kind = NativeScaleType::Linear;
+    input.series[0].mark = MarkKind::PolarBar;
+    input.series[0].options = Some(NativeMarkOptions {
+        angular_width: Some(40.0),
+        ..Default::default()
+    });
+    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 40.0]);
+    input
+}
+#[test]
+fn native_polar_bars_share_angles_picking_axes_and_cached_preparation() {
+    for clockwise in [true, false] {
+        for radians in [false, true] {
+            let mut input = polar_bar_input();
+            let mut store = native_render_data_store();
+            store
+                .register_numeric(
+                    "time".into(),
+                    if radians {
+                        vec![0.0, std::f64::consts::FRAC_PI_2, std::f64::consts::PI]
+                    } else {
+                        vec![0.0, 90.0, 180.0]
+                    },
+                )
+                .unwrap();
+            let o = input.series[0].options.as_mut().unwrap();
+            o.clockwise = Some(clockwise);
+            if radians {
+                o.angle_unit = Some("radians".into());
+                o.angular_width = Some(40.0_f64.to_radians());
+            }
+            let layout = prepare_native_layout(&input, &store).unwrap();
+            let reused =
+                prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
+            assert!(Arc::ptr_eq(
+                layout.mark_data.as_ref().unwrap(),
+                reused.mark_data.as_ref().unwrap()
+            ));
+            let s = &layout.series[0];
+            let pane = &layout.panes[0];
+            let data = native_mark_series(&layout, s).unwrap();
+            for row in &data.rows {
+                let p = super::native_polar::polar_anchor(&layout, s, data, pane, row);
+                let hit = native_extended_pick(&layout, pane, p[0], p[1], 0.0).unwrap();
+                assert_eq!(hit.item.index, row.index);
+            }
+            let ticks = native_axis_ticks(&layout, &pane.pane_id, &s.x_axis_id, None);
+            assert_eq!(ticks.ticks.len(), 4);
+            assert!(ticks.ticks.iter().all(|t| t.polar));
+            let first = &ticks.ticks[0];
+            assert!((first.x - (pane.rect[0] + pane.rect[2] / 2.0)).abs() < 1e-6);
+            assert!(first.y < pane.rect[1] + pane.rect[3] / 2.0);
+            for dpr in [1.0, 2.0] {
+                let scene =
+                    native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, dpr))
+                        .unwrap();
+                assert!(!scene.solid_vertices.is_empty());
+                assert!(
+                    scene
+                        .solid_vertices
+                        .iter()
+                        .all(|v| v.position.iter().all(|v| v.is_finite()))
+                );
+            }
+        }
+    }
+}
+#[test]
+fn native_polar_bars_preserve_negative_radius_baselines_and_reject_invalid_frames() {
+    let mut input = polar_bar_input();
+    let mut store = native_render_data_store();
+    store
+        .register_numeric("time".into(), vec![350.0, 90.0, 180.0])
+        .unwrap();
+    store
+        .register_numeric("temperature".into(), vec![-10.0, -20.0, -30.0])
+        .unwrap();
+    set_fixed_axis_domain(&mut input, "temperatureAxis", [-40.0, 0.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let s = &layout.series[0];
+    let data = native_mark_series(&layout, s).unwrap();
+    let (a, b, _, _) = super::native_polar::polar_bar_geometry(&layout, s, data, &data.rows[0]);
+    assert_eq!(a, 1.0);
+    assert_eq!(b, 0.75);
+    for width in [0.0, -1.0, 361.0, f64::NAN] {
+        input.series[0].options.as_mut().unwrap().angular_width = Some(width);
+        assert!(prepare_native_layout(&input, &store).is_err());
+    }
+    input.series[0].options.as_mut().unwrap().angular_width = Some(40.0);
+    input.axes[0].kind = AxisKind::Category;
+    input.axes[0].category_count = Some(3);
+    assert!(prepare_native_layout(&input, &store).is_err());
+}
+
+#[test]
+fn native_polar_bar_dynamic_series_color_keeps_gpu_geometry() {
+    let mut input = polar_bar_input();
+    input.series[0].color_override = Some([1.0, 0.0, 0.0, 1.0]);
+    let store = native_render_data_store();
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
+    assert!(
+        scene
+            .solid_vertices
+            .iter()
+            .any(|v| v.color[0] < 0.0 && v.color[2] < 0.0)
+    );
 }

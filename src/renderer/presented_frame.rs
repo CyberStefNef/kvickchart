@@ -44,8 +44,8 @@ impl PresentedFrame {
             && self.epoch == epoch
             && self.uniforms == bytemuck::bytes_of(&scene.line_uniforms)
             && self.palette == bytemuck::bytes_of(&scene.palette)
-            && self.solids == bytemuck::cast_slice(&scene.solid_vertices)
-            && self.styles == bytemuck::cast_slice(&scene.resident_styles)
+            && self.solids == bytemuck::cast_slice::<_, u8>(&scene.solid_vertices)
+            && self.styles == bytemuck::cast_slice::<_, u8>(&scene.resident_styles)
             && self.clear == scene.clear_color
             && self.plot == scene.plot_area
             && self.groups == scene.draw_groups

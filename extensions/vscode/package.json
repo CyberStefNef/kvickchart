@@ -1,0 +1,48 @@
+{
+  "name": "kvickchart-viewer",
+  "displayName": "KvickChart Viewer",
+  "description": "Interactive KvickChart figures from Python scripts, using the existing Python Run and Debug workflows.",
+  "version": "0.4.0",
+  "publisher": "kvickchart",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Visualization"
+  ],
+  "activationEvents": [
+    "onStartupFinished",
+    "onLanguage:python",
+    "onDebugResolve:debugpy",
+    "onDebugResolve:python"
+  ],
+  "extensionKind": [
+    "workspace"
+  ],
+  "main": "./extension.cjs",
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": false
+  },
+  "contributes": {
+    "commands": [
+      {
+        "command": "kvickchart.closeFigures",
+        "title": "KvickChart: Close All Figures"
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CyberStefNef/kvickchart.git",
+    "directory": "extensions/vscode"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/check-protocol.mjs",
+    "test:editor": "node tests/check-ui.mjs"
+  }
+}

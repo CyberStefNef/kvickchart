@@ -1,0 +1,12 @@
+{
+  "include": [
+    "valid.py",
+    "../../../../examples/python/main.py"
+  ],
+  "extraPaths": [
+    "../../src"
+  ],
+  "pythonVersion": "3.10",
+  "typeCheckingMode": "strict",
+  "reportUnusedCallResult": "error"
+}

@@ -1,0 +1,434 @@
+use super::*;
+fn fixture(kind: &str) -> (String, Vec<u8>) {
+    let columns = vec![
+        ("x", vec![0.0, 1.0, 2.0, 3.0]),
+        ("y", vec![1.0, 2.0, 1.5, 3.0]),
+        ("x2", vec![0.5, 1.5, 2.5, 3.5]),
+        ("value", vec![1.0, 3.0, 2.0, 4.0]),
+        ("open", vec![1.2, 1.8, 1.6, 2.9]),
+        ("low", vec![0.5, 1.0, 0.7, 1.0]),
+        ("high", vec![2.0, 3.0, 2.5, 4.0]),
+        ("q1", vec![0.8, 1.5, 1.0, 2.0]),
+        ("q3", vec![1.5, 2.5, 2.0, 3.5]),
+    ];
+    let mut bytes = Vec::new();
+    let mut descriptors = Vec::new();
+    for (name, values) in columns {
+        let offset = bytes.len();
+        for v in values {
+            bytes.extend_from_slice(&f64::to_le_bytes(v))
+        }
+        descriptors
+            .push(json!({"name":name,"kind":"numeric","length":4,"offset":offset,"byteLength":32}));
+    }
+    let mut definition = json!({"axes":[{"id":"x","dimension":"x","label":"Time & <x>"},{"id":"y","dimension":"y","label":"Value"}],"panes":[{"id":"main","xAxes":["x"],"yAxes":["y"]}],"series":[{"id":"s","type":kind,"x":"x","y":"y","xAxis":"x","yAxis":"y","pane":"main","x2":"x2","value":"value","open":"open","low":"low","high":"high","q1":"q1","q3":"q3","cellWidth":0.8,"cellHeight":0.8}]});
+    if ["radar", "radial"].contains(&kind) {
+        definition["axes"][0]["type"] = json!("category");
+        definition["axes"][0]["categories"] = json!(["A", "B", "C", "D"]);
+    }
+    (json!({"version":2,"definition":definition,"columns":descriptors,"title":"Native <chart>","layout":{"legend":true,"fontSize":14}}).to_string(),bytes)
+}
+#[test]
+fn all_thirteen_marks_produce_complete_native_images() {
+    for kind in [
+        "line",
+        "scatter",
+        "bar",
+        "area",
+        "interval",
+        "heatmap",
+        "pie",
+        "radar",
+        "radial",
+        "candlestick",
+        "ohlc",
+        "boxplot",
+        "errorbar",
+    ] {
+        let (metadata, bytes) = fixture(kind);
+        let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
+        let frame = chart.frame().unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert!(frame.svg.contains("Native &lt;chart&gt;"));
+        assert!(frame.svg.contains("Time &amp; &lt;x&gt;"));
+        let raster = frame.rasterize(1.0).unwrap();
+        let colored = raster
+            .pixels()
+            .iter()
+            .filter(|p| p.red() != p.green() && p.alpha() > 0)
+            .count();
+        assert!(
+            colored > 10,
+            "{kind} must contain colored mark geometry, not only labels/grid"
+        );
+        let png = frame.png(1.0).unwrap();
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+}
+
+#[test]
+fn typed_presentation_keeps_labels_marks_and_navigation() {
+    for kind in [
+        "line",
+        "scatter",
+        "bar",
+        "area",
+        "interval",
+        "heatmap",
+        "pie",
+        "radar",
+        "radial",
+        "candlestick",
+        "ohlc",
+        "boxplot",
+        "errorbar",
+    ] {
+        let (metadata, bytes) = fixture(kind);
+        let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
+        let view = chart
+            .presentation()
+            .unwrap_or_else(|e| panic!("{kind}: {e}"));
+        assert_eq!((view.width, view.height), (800, 440));
+        assert!(
+            view.panes.iter().any(|pane| !pane.shapes.is_empty()),
+            "{kind}"
+        );
+        assert!(
+            view.labels
+                .iter()
+                .any(|label| label.text == "Time & <x>" && label.kind == LabelKind::Axis)
+        );
+        assert!(
+            view.labels
+                .iter()
+                .any(|label| label.text == "Value" && label.rotate)
+        );
+        // SVG and direct backends must agree on escaped labels and coordinates.
+        let svg = chart.frame().unwrap().svg;
+        for label in &view.labels {
+            assert!(
+                svg.contains(&format!("x=\"{:.2}\" y=\"{:.2}\"", label.x, label.y)),
+                "{kind}"
+            );
+            assert!(
+                svg.contains(&format!(">{}</text>", super::svg::escape(&label.text))),
+                "{kind}"
+            );
+        }
+    }
+    let (metadata, bytes) = fixture("line");
+    let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
+    let labels = |p: Presentation| p.labels.into_iter().map(|l| l.text).collect::<Vec<_>>();
+    let original = labels(chart.presentation().unwrap());
+    chart.zoom(400.0, 220.0, 0.5).unwrap();
+    assert_ne!(original, labels(chart.presentation().unwrap()));
+    chart.reset();
+    assert_eq!(original, labels(chart.presentation().unwrap()));
+}
+#[test]
+fn scale_and_pixel_limits_are_enforced() {
+    let (m, b) = fixture("line");
+    let frame = NativeChart::from_snapshot(&m, &b, 800, 440)
+        .unwrap()
+        .frame()
+        .unwrap();
+    let pixels = frame.rasterize(2.0).unwrap();
+    assert_eq!((pixels.width(), pixels.height()), (1600, 880));
+    assert!(frame.rasterize(f32::NAN).is_err());
+    assert!(frame.rasterize(100.0).is_err());
+}
+#[test]
+fn zoom_pan_reset_and_visibility_share_presentation() {
+    let (m, b) = fixture("line");
+    let mut chart = NativeChart::from_snapshot(&m, &b, 800, 440).unwrap();
+    let original = chart.frame().unwrap().svg;
+    chart.zoom(400.0, 220.0, 0.5).unwrap();
+    let zoom = chart.frame().unwrap().svg;
+    assert_ne!(original, zoom);
+    chart.pan(40.0, 10.0);
+    assert_ne!(chart.frame().unwrap().svg, zoom);
+    chart.reset();
+    assert_eq!(chart.frame().unwrap().svg, original);
+    chart.toggle("s");
+    assert_ne!(chart.frame().unwrap().svg, original);
+    chart.toggle("s");
+    assert_eq!(chart.frame().unwrap().svg, original);
+}
+#[test]
+fn invalid_snapshots_are_errors_not_wasm_panics() {
+    let (m, b) = fixture("line");
+    assert!(NativeChart::from_snapshot(&m, &b[..5], 800, 440).is_err());
+    let mut v: Value = serde_json::from_str(&m).unwrap();
+    v["definition"]["series"][0]["x"] = json!("missing");
+    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
+    assert!(chart.frame().is_err());
+    v["definition"]["axes"][0]["format"] = json!({"timeZone":"Not/AZone"});
+    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
+    assert!(chart.frame().is_err());
+}
+#[test]
+fn native_timezone_has_dst() {
+    let winter = 1767225600000.0;
+    let summer = 1782864000000.0;
+    assert_eq!(
+        crate::time_zone::utc_offset_ms(Some("Europe/Stockholm"), winter),
+        3_600_000.0
+    );
+    assert_eq!(
+        crate::time_zone::utc_offset_ms(Some("Europe/Stockholm"), summer),
+        7_200_000.0
+    );
+}
+#[test]
+fn transforms_are_not_silently_lost() {
+    let (m, b) = fixture("line");
+    let mut v: Value = serde_json::from_str(&m).unwrap();
+    v["definition"]["series"][0]["transforms"] = json!([{"type":"filter"}]);
+    assert!(NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).is_err());
+}
+
+#[test]
+fn dark_theme_keeps_native_title_readable() {
+    let (m, b) = fixture("line");
+    let mut metadata: Value = serde_json::from_str(&m).unwrap();
+    metadata["definition"]["theme"] = json!({"background":[0.01,0.01,0.01,1.0]});
+    let mut chart = NativeChart::from_snapshot(&metadata.to_string(), &b, 800, 440).unwrap();
+    let pixels = chart.frame().unwrap().rasterize(1.0).unwrap();
+    // The title area contains no chart geometry: bright pixels here must be text.
+    let bright = pixels.pixels()[..800 * 25]
+        .iter()
+        .filter(|p| p.red() > 200 && p.green() > 200 && p.blue() > 200)
+        .count();
+    assert!(bright > 40, "Title must contrast with the dark background");
+}
+
+#[test]
+fn point_styles_keep_original_indices_through_gaps_and_zoom() {
+    let (metadata, mut bytes) = fixture("scatter");
+    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    // A missing second observation must not shift styles onto the following row.
+    bytes[40..48].copy_from_slice(&f64::NAN.to_le_bytes());
+    meta["definition"]["series"][0]["pointStyles"] = json!([
+        {"color":[1,0,0,1],"radius":2},
+        {"color":[0,1,0,1],"radius":4},
+        {"color":[0,0,1,1],"radius":6,"opacity":0.25},
+        {"color":[1,1,0,1],"radius":8}
+    ]);
+    let mut c = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    let (_, _, scene) = c.prepare_scene().unwrap();
+    assert_eq!(scene.marker_instances.len(), 3);
+    assert_eq!(
+        scene
+            .marker_instances
+            .iter()
+            .map(|m| m.radius)
+            .collect::<Vec<_>>(),
+        vec![2.0, 6.0, 8.0]
+    );
+    assert_eq!(scene.marker_instances[1].color, [0.0, 0.0, 1.0, 0.25]);
+    c.domains.insert("x".into(), [1.5, 3.5]);
+    let (_, _, scene) = c.prepare_scene().unwrap();
+    assert_eq!(
+        scene
+            .marker_instances
+            .iter()
+            .map(|m| m.radius)
+            .collect::<Vec<_>>(),
+        vec![6.0, 8.0]
+    );
+    assert!(!scene.layer_ranges[0].marker_uniform);
+    meta["definition"]["series"][0]["pointStyles"] = json!([{"radius":2}]);
+    assert!(
+        NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440)
+            .unwrap()
+            .presentation()
+            .err()
+            .unwrap()
+            .contains("source row count")
+    );
+}
+
+#[test]
+fn floating_bars_use_per_row_bases_and_palette_for_geometry_and_picking() {
+    let (metadata, bytes) = fixture("bar");
+    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let s = &mut meta["definition"]["series"][0];
+    s["baselineField"] = json!("value");
+    s["bandWidth"] = json!(0.64);
+    s["colorField"] = json!("x");
+    s["colors"] = json!([[1, 0, 0, 1], [0, 1, 0, 1], [0, 0, 1, 1], [1, 1, 0, 1]]);
+    let mut c = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    let (_, layout, _) = c.prepare_scene().unwrap();
+    let mark = native_marks::native_mark_series(&layout, &layout.series[0]).unwrap();
+    let row = &mark.rows[1];
+    assert_eq!(row.rect[1], 3.0);
+    assert_eq!(row.rect[3], 5.0);
+    assert_eq!(row.values[4], 1.0);
+    assert!((row.rect[2] - row.rect[0] - 0.64).abs() < 1e-10);
+    let svg = c.frame().unwrap().svg;
+    assert!(svg.contains("#00ff00"));
+    assert!(svg.contains("#0000ff"));
+}
+
+#[test]
+fn explicit_ticks_annotations_and_connectors_share_native_projection() {
+    let (metadata, bytes) = fixture("line");
+    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    meta["definition"]["axes"][0]["tickValues"] = json!([0, 2]);
+    meta["definition"]["axes"][0]["tickLabels"] = json!(["Start", "End"]);
+    meta["presentation"] = json!({"labels":[{"position":{"x":2,"y":2,"xRef":"x","yRef":"y"},"text":"A < B & C","color":[1,0,0,1],"size":18}],"lines":[{"start":{"x":0,"y":1,"xRef":"x","yRef":"y"},"end":{"x":2,"y":2,"xRef":"x","yRef":"y"}}]});
+    let mut c = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    let p = c.presentation().unwrap();
+    assert!(p.labels.iter().any(|l| l.text == "End" && l.angle == 0.0));
+    let a = p.labels.iter().find(|l| l.text == "A < B & C").unwrap();
+    assert_eq!(a.color, [1.0, 0.0, 0.0, 1.0]);
+    assert!(p.panes.last().unwrap().shapes.len() == 1);
+    let svg = c.frame().unwrap().svg;
+    assert!(svg.contains("A &lt; B &amp; C"));
+    meta["presentation"]["labels"][0]["position"]["xRef"] = json!("missing");
+    assert!(
+        NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440)
+            .unwrap()
+            .presentation()
+            .err()
+            .unwrap()
+            .contains("Unknown presentation axis")
+    );
+}
+
+#[test]
+fn legend_visibility_and_hover_survive_native_presentation() {
+    let (metadata, bytes) = fixture("scatter");
+    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    meta["definition"]["series"][0]["showLegend"] = json!(false);
+    let mut chart = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    let (_, layout, scene) = chart.prepare_scene().unwrap();
+    let center = scene.marker_instances[0].center;
+    chart.layout = Some(layout);
+    assert!(chart.legend_entries().is_empty());
+    let values = chart.hover(
+        (center[0] as f64 + 1.0) * 400.0,
+        (1.0 - center[1] as f64) * 220.0,
+    );
+    assert_eq!(values[0], ("s".into(), 0.0, 1.0));
+}
+
+#[test]
+fn compact_point_style_palette_matches_explicit_styles() {
+    let (metadata, bytes) = fixture("scatter");
+    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let styles = json!([{"color":[1,0,0,1],"radius":2},{"color":[0,1,0,1],"radius":4},{"color":[0,0,1,1],"radius":6,"opacity":0.3},{"color":[1,1,0,1],"radius":8}]);
+    meta["definition"]["series"][0]["pointStyles"] = styles.clone();
+    let mut explicit = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    let expected = explicit.frame().unwrap().svg;
+    meta["definition"]["series"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("pointStyles");
+    meta["definition"]["series"][0]["pointStyleField"] = json!("x");
+    meta["definition"]["series"][0]["pointStylePalette"] = styles;
+    let mut compact = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
+    assert_eq!(compact.frame().unwrap().svg, expected);
+    meta["definition"]["series"][0]["pointStylePalette"] = json!([{"radius":2}]);
+    assert!(
+        NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440)
+            .unwrap()
+            .presentation()
+            .err()
+            .unwrap()
+            .contains("palette index")
+    );
+}
+
+#[test]
+fn numeric_format_options_validate_and_fixed_si_prefixes_cover_small_units() {
+    let (metadata, data) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    m["definition"]["axes"][1]["format"] =
+        json!({"notation":"si","siPrefix":"m","maximumFractionDigits":1});
+    let mut chart = NativeChart::from_snapshot(&m.to_string(), &data, 640, 360).unwrap();
+    let labels = chart.presentation().unwrap().labels;
+    assert!(labels.iter().any(|l| l.text.ends_with('m')));
+    for format in [
+        json!({"notation":"unknown"}),
+        json!({"maximumFractionDigits":21}),
+        json!({"maximumFractionDigits":-1}),
+        json!({"locale":"depot"}),
+        json!({"siPrefix":"k"}),
+    ] {
+        m["definition"]["axes"][1]["format"] = format;
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &data, 640, 360).unwrap();
+        assert!(chart.presentation().is_err());
+    }
+}
+
+#[test]
+fn chart_axes_reject_presentation_styles_instead_of_creating_another_style_api() {
+    let (metadata, data) = fixture("line");
+    for key in ["tickSize", "titleSize", "tickAngle"] {
+        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        m["definition"]["axes"][0][key] = json!(12);
+        assert!(NativeChart::from_snapshot(&m.to_string(), &data, 640, 360).is_err());
+    }
+}
+
+#[test]
+fn polar_bars_export_native_paths_polar_ticks_and_sector_annotations() {
+    let (metadata, bytes) = fixture("polar-bar");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    m["definition"]["series"][0]["angularWidth"] = json!(30);
+    m["definition"]["series"][0]["sectors"] = json!([
+        {"startAngle":350,"endAngle":10,"outerRadius":4,"fill":{"color":[0,0,1,1],"opacity":0.2}},
+        {"startAngle":0,"endAngle":0,"outerRadius":4,"stroke":{"color":[1,0,0,1],"width":3,"dash":"dash"}}
+    ]);
+    m["initialState"] = json!({"axisDomains":{"y":{"source":"fixed","domain":[0,4]}}});
+    let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 640, 420).unwrap();
+    let p = chart.presentation().unwrap();
+    assert!(
+        p.labels
+            .iter()
+            .filter(|l| l.kind == presentation::LabelKind::Tick)
+            .all(|l| l.axis.as_ref().is_some_and(|a| a.polar))
+    );
+    assert!(p.panes.iter().any(|pane| !pane.shapes.is_empty()));
+    let frame = chart.frame().unwrap();
+    assert!(frame.svg.contains("<path"));
+    assert!(
+        frame
+            .rasterize(2.0)
+            .unwrap()
+            .pixels()
+            .iter()
+            .any(|p| p.red() < 200 && p.green() < 200)
+    );
+    m["definition"]["series"][0]["sectors"][0]["outerRadius"] = json!(-1);
+    assert!(
+        NativeChart::from_snapshot(&m.to_string(), &bytes, 640, 420)
+            .unwrap()
+            .frame()
+            .is_err()
+    );
+}
+
+#[test]
+fn dashed_native_reference_annotations_share_the_series_stroke_pattern() {
+    let (metadata, data) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    m["presentation"] = json!({"lines":[{"start":{"x":0.5,"y":0,"xRef":"paper","yRef":"paper"},"end":{"x":0.5,"y":1,"xRef":"paper","yRef":"paper"},"dash":"dash","width":2,"color":[1,0,0,1]}]});
+    let mut chart = NativeChart::from_snapshot(&m.to_string(), &data, 640, 360).unwrap();
+    let p = chart.presentation().unwrap();
+    let PresentationShape::Path(path) = &p.panes.last().unwrap().shapes[0] else {
+        panic!("reference path missing")
+    };
+    assert!(
+        path.elements.len() > 4,
+        "dash gaps must be real native path geometry"
+    );
+    assert!(
+        chart
+            .frame()
+            .unwrap()
+            .png(1.0)
+            .unwrap()
+            .starts_with(b"\x89PNG")
+    );
+}
