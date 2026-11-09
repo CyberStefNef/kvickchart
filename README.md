@@ -102,6 +102,14 @@ Please use GitHub Issues in this repository for reproducible bugs and focused
 feature proposals. Security reports must follow [SECURITY.md](SECURITY.md) and
 must not be filed as public issues.
 
+GitHub CI selects the affected web, native or Python suites with
+`dorny/paths-filter`. Rust dependency builds use `Swatinem/rust-cache`; Python's
+sdist and wheel share a Cargo target directory. Publisher-only workflow changes
+run workflow validation. A main-branch CI run uploads the qualified npm packages
+and documentation once; publishing consumes those artifacts after all applicable
+checks pass, rather than launching another CI run. Local `npm run ci` retains
+its complete Rust and web checks.
+
 Maintainers can find the alpha release and one-time npm bootstrap process in
 [docs/releasing.md](docs/releasing.md). Release automation deploys the validated
 documentation site after package publication succeeds.

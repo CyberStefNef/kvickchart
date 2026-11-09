@@ -3,6 +3,10 @@ name: Release
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       recovery_run_id:
@@ -15,14 +19,14 @@ on:
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.release_sha || github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
   release_please:
     name: Prepare release
     runs-on: ubuntu-24.04
-    if: ${{ !inputs.recovery_run_id }}
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.recovery_run_id)
     permissions: {}
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
@@ -44,17 +48,85 @@ jobs:
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
 
-  validate:
-    needs: release_please
-    if: ${{ needs.release_please.outputs.releases_created == 'true' }}
-    uses: ./.github/workflows/ci.yml
+  candidate:
+    name: Select the validated release
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.head_repository.full_name == github.repository) ||
+      (github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' && inputs.release_sha != '')
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
+    outputs:
+      publish: ${{ steps.source.outputs.publish }}
+      sha: ${{ steps.source.outputs.sha }}
+      run_id: ${{ steps.source.outputs.run_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.release_sha || github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the release tags and successful CI artifact
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.recovery_run_id || github.event.workflow_run.id }}
+          RELEASE_SHA: ${{ inputs.release_sha || github.event.workflow_run.head_sha }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync, readFileSync } from 'node:fs';
+          const sha = process.env.RELEASE_SHA;
+          const runId = process.env.SOURCE_RUN_ID;
+          assert.match(sha, /^[a-f0-9]{40}$/);
+          assert.match(runId, /^\d+$/);
+          assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), sha);
+          let version;
+          for (const name of ['core', 'wasm-renderer', 'react']) {
+            const pkg = JSON.parse(readFileSync(`packages/${name}/package.json`, 'utf8'));
+            version ??= pkg.version;
+            assert.equal(pkg.version, version);
+            let tagged;
+            try {
+              tagged = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${name}-v${version}^{commit}`],
+                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+            } catch { tagged = ''; }
+            // Ordinary main commits have no matching release tags and do not publish.
+            if (tagged !== sha) {
+              appendFileSync(process.env.GITHUB_OUTPUT, 'publish=false\n');
+              process.exit(0);
+            }
+          }
+          const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
+          const api = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
+          const run = api(endpoint);
+          assert.equal(run.head_sha, sha);
+          assert.equal(run.head_branch, 'main');
+          assert(['push', 'workflow_dispatch'].includes(run.event));
+          assert(['.github/workflows/ci.yml', '.github/workflows/release.yml'].includes(run.path));
+          const { jobs } = api(`${endpoint}/jobs?per_page=100`);
+          if (run.path === '.github/workflows/ci.yml') {
+            assert.equal(run.conclusion, 'success');
+          } else {
+            // Recovery also accepts an earlier release whose validation passed
+            // but whose subsequent publishing step failed.
+            const validation = jobs.filter(job => job.name.startsWith('validate / '));
+            assert(validation.length > 0 && validation.every(job => job.conclusion === 'success'));
+          }
+          assert(jobs.some(job => ['Run CI', 'Upload validated release artifacts'].every(name =>
+            job.steps.some(step => step.name === name && step.conclusion === 'success'))),
+            'Publication requires successful validation and artifact upload');
+          appendFileSync(process.env.GITHUB_OUTPUT, `publish=true\nsha=${sha}\nrun_id=${runId}\n`);
+          JS
 
   publish:
     name: Publish npm packages
-    needs: [release_please, validate]
-    if: ${{ always() && ((needs.release_please.outputs.releases_created == 'true' && needs.validate.result == 'success') || (github.event_name == 'workflow_dispatch' && inputs.recovery_run_id != '' && inputs.release_sha != '')) }}
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     environment: npm
@@ -66,49 +138,29 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_sha || github.sha }}
+          ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
           package-manager-cache: false
-          registry-url: https://registry.npmjs.org
-      - name: Verify recovery source
-        if: ${{ inputs.recovery_run_id != '' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RECOVERY_RUN_ID: ${{ inputs.recovery_run_id }}
-          RELEASE_SHA: ${{ inputs.release_sha }}
-        run: |
-          node --input-type=module <<'JS'
-          import assert from 'node:assert/strict';
-          import { execFileSync } from 'node:child_process';
-          const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.RECOVERY_RUN_ID}`;
-          const api = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
-          const run = api(endpoint);
-          assert.equal(run.head_sha, process.env.RELEASE_SHA);
-          assert.equal(run.head_branch, 'main');
-          assert(['push', 'workflow_dispatch'].includes(run.event));
-          assert(['.github/workflows/ci.yml', '.github/workflows/release.yml'].includes(run.path));
-          const { jobs } = api(`${endpoint}/jobs?per_page=100`);
-          assert(jobs.some(job => ['Run CI', 'Upload validated release artifacts'].every(name =>
-            job.steps.some(step => step.name === name && step.conclusion === 'success'))),
-            'Recovery requires a successful full validation and artifact upload');
-          JS
+      - name: Use the npm trusted-publishing client
+        # Leave token configuration unset so npm can exchange GitHub's OIDC token.
+        run: npm install --global npm@11.19.0 --ignore-scripts --no-audit --no-fund
       - name: Download validated artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: release-${{ inputs.release_sha || github.sha }}
+          name: release-${{ needs.candidate.outputs.sha }}
           path: .release/
-          run-id: ${{ inputs.recovery_run_id || github.run_id }}
+          run-id: ${{ needs.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
       - name: Publish validated tarballs
         run: node scripts/release.mjs publish
 
   deploy_docs:
     name: Deploy matching documentation
-    needs: publish
+    needs: [candidate, publish]
     if: ${{ always() && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     environment:
@@ -122,16 +174,16 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ inputs.release_sha || github.sha }}
+          ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version-file: .nvmrc
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
-          name: release-${{ inputs.release_sha || github.sha }}
+          name: release-${{ needs.candidate.outputs.sha }}
           path: .release/
-          run-id: ${{ inputs.recovery_run_id || github.run_id }}
+          run-id: ${{ needs.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
       - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
       - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3

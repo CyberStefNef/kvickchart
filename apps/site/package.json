@@ -14,7 +14,8 @@
     "test:browser": "playwright test",
     "typecheck": "npm run generate && tsc --noEmit",
     "prebuild": "node ../../scripts/build-registry.mjs && node ../../scripts/build-chart-docs.mjs",
-    "predev": "node ../../scripts/build-registry.mjs && node ../../scripts/build-chart-docs.mjs"
+    "predev": "node ../../scripts/build-registry.mjs && node ../../scripts/build-chart-docs.mjs",
+    "test:browser:ci": "playwright test"
   },
   "dependencies": {
     "@codemirror/lang-javascript": "^6.2.5",

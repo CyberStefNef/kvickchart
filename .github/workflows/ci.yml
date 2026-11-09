@@ -3,6 +3,11 @@ name: CI
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      scope:
+        description: Limit a Python release to its native and Python checks
+        type: string
+        default: all
   pull_request:
   push:
     branches: [main]
@@ -15,11 +20,51 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      web: ${{ inputs.scope != 'python' && (github.event_name == 'workflow_dispatch' || steps.paths.outputs.web == 'true') }}
+      native: ${{ inputs.scope == 'python' || github.event_name == 'workflow_dispatch' || steps.paths.outputs.native == 'true' }}
+      python: ${{ inputs.scope == 'python' || github.event_name == 'workflow_dispatch' || steps.paths.outputs.python == 'true' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: paths
+        if: inputs.scope != 'python' && github.event_name != 'workflow_dispatch'
+        with:
+          base: ${{ github.event.before || 'main' }}
+          filters: .github/ci-paths.yml
+
+  workflow:
+    name: Workflow validation
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Validate GitHub Actions configuration
+        run: |
+          curl -fsSL https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz -o /tmp/actionlint.tar.gz
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  /tmp/actionlint.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
+          /tmp/actionlint -color
+
   python:
+    needs: changes
+    if: needs.changes.outputs.python == 'true'
     # One kvickchart distribution: Python API, web viewer and private native
     # extension. Build the sdist, rebuild the wheel from it, and test that wheel.
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    env:
+      # Reuse compiled dependencies when the wheel is rebuilt from its sdist.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/python
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -37,6 +82,11 @@ jobs:
           toolchain: 1.95.0
           components: clippy,rustfmt
           targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: packages/python-native -> ../../target/python
+          cache-bin: false
+          cache-on-failure: true
       - name: Build viewer assets and the separate VS Code extension
         run: |
           npm ci
@@ -69,7 +119,9 @@ jobs:
           node packages/python/tests/check_wheel_render.mjs
 
   native:
-    # Rust presentation, formatter and native CSS layout; no Node or display server.
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    # Rust geometry, native CSS and reproducible WASM; no display server.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -77,12 +129,46 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+          components: clippy,rustfmt,rust-src
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            . -> target
+            packages/native-css -> target
+          cache-bin: false
+          cache-on-failure: true
+      - name: Verify generated WASM matches its source
+        run: bash scripts/check-wasm.sh
+      - name: Check Rust formatting and lint
+        run: cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings
+      - name: Test default Rust features
+        run: cargo test --locked
       - name: Test Rust presentation and geometry
         run: cargo test --locked --features native --lib
       - name: Test native CSS layout and DPI
         run: cargo test --release --locked --manifest-path packages/native-css/Cargo.toml
+      - name: Upload WASM mismatch diagnostics
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: wasm-mismatch
+          path: .release/wasm-mismatch
+          include-hidden-files: true
+          retention-days: 7
 
   test:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -99,8 +185,6 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: 1.95.0
-          components: clippy,rustfmt,rust-src
-          targets: wasm32-unknown-unknown
       - name: Install dependencies
         run: npm ci
       - name: Install browsers
@@ -109,15 +193,19 @@ jobs:
         run: npm run ci
         env:
           # Only the Firefox compat test runs headed on a virtual display.
+          # The native job owns Rust/WASM verification; web changes reuse its
+          # checked-in WASM and still run all JavaScript/browser/package checks.
+          KVICKCHART_SKIP_RUST: '1'
           KVICKCHART_COMPAT_DISPLAY: xvfb-run -a
           KVICKCHART_COMPAT_HEADED: "1"
       - name: Upload validated release artifacts
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: release-${{ github.sha }}
           path: .release/
           include-hidden-files: true
-          retention-days: 30
+          retention-days: 7
       - name: Upload failure diagnostics
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         if: ${{ failure() }}
@@ -135,6 +223,8 @@ jobs:
           retention-days: 7
 
   webkit:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
     # Linux WebKit builds get no WebGL2 for worker-owned canvases on GPU-less
     # runners. macOS runs the engine Safari ships with a working graphics stack.
     runs-on: macos-latest
@@ -168,3 +258,17 @@ jobs:
           path: |
             apps/demo/playwright-report
             apps/demo/test-results
+
+  checks:
+    name: CI checks
+    if: always()
+    needs: [changes, workflow, python, native, test, webkit]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Require every applicable check to pass
+        env:
+          RESULTS: ${{ join(needs.*.result, ',') }}
+        run: |
+          case ",$RESULTS," in
+            *,failure,*|*,cancelled,*) exit 1 ;;
+          esac
