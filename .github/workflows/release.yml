@@ -147,7 +147,9 @@ jobs:
           package-manager-cache: false
       - name: Use the npm trusted-publishing client
         # Leave token configuration unset so npm can exchange GitHub's OIDC token.
-        run: npm install --global npm@11.19.0 --ignore-scripts --no-audit --no-fund
+        run: |
+          npm install --global npm@11.19.0 --ignore-scripts --no-audit --no-fund
+          npm --version
       - name: Download validated artifacts
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
@@ -156,6 +158,9 @@ jobs:
           run-id: ${{ needs.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
       - name: Publish validated tarballs
+        env:
+          # npm otherwise replaces a rejected OIDC exchange with ENEEDAUTH.
+          NPM_CONFIG_LOGLEVEL: verbose
         run: node scripts/release.mjs publish
 
   deploy_docs:
