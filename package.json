@@ -54,7 +54,8 @@
     "test:python": "node scripts/test-python.mjs",
     "pack:python": "node scripts/pack-python.mjs",
     "build:vscode": "node extensions/vscode/build.mjs",
-    "pack:vscode": "node scripts/pack-vscode.mjs"
+    "pack:vscode": "node scripts/pack-vscode.mjs",
+    "test:site:ci": "npm --workspace @kvickchart/site run test:browser:ci"
   },
   "devDependencies": {
     "@playwright/test": "^1.60.0",

@@ -44,6 +44,7 @@ test("623 signals have bounded controls, reversible isolation, and paged reading
   await page.getByRole("button", { name: "Copy playground code" }).click();
   const source = await page.evaluate(() => navigator.clipboard.readText());
   await page.locator(".cm-content").fill(source.replace("seriesCount = 64", "seriesCount = 623"));
+  await page.locator('[data-chart-example="signals"] iframe').scrollIntoViewIfNeeded();
   await expect(page.locator("[data-live-playground]")).toHaveAttribute("data-phase", "Live");
   const example = page.locator('[data-chart-example="signals"]').frameLocator('iframe');
   await expect(example.locator(".kvick-axis-tick-label").first()).toBeVisible();
@@ -67,7 +68,10 @@ test("623 signals have bounded controls, reversible isolation, and paged reading
   expect(plot).not.toBeNull();
   await page.mouse.move(plot!.x + plot!.width / 2, plot!.y + plot!.height / 2);
   await expect(example.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("of 623");
-  await page.keyboard.press("p");
+  // Editing the live example can replace its iframe/canvas. Resolve and focus
+  // the current canvas when sending the shortcut, rather than the outer page.
+  await canvas.press("p");
+  await expect(example.getByRole("group", { name: "Pinned chart reading" })).toBeVisible();
   await expect(example.getByRole("button", { name: "Next readings" })).toBeVisible();
   await expect(example.getByRole("button", { name: /^Highlight signal-/ })).toHaveCount(12);
   await example.getByRole("button", { name: "Next readings" }).click();

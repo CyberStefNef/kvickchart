@@ -10,12 +10,17 @@ deploying the documentation that uses them.
 
 ## Validation and publication
 
-Merging a release pull request runs the full CI gate on that commit: package
-types, unit and Rust tests, browser correctness, package lint, isolated registry
-installation, and a static GitHub Pages check. CI packs once and retains the
-tested tarballs, SHA-512 hashes, source revision, tool versions, and site in the
-`release-<sha>` artifact for 30 days. Publication rejects dirty or mismatched
-revisions and uploads those tarballs in dependency order.
+Pull requests and main CI select the affected web, Rust and Python checks.
+Publisher-only workflow changes run static workflow validation. Rust dependency
+builds are cached, and Rust/WASM checks have one job owner. Python releases call
+only the native and Python suites, not the documentation/browser release suite.
+
+For a release commit, main CI packs once and retains the tested npm tarballs,
+SHA-512 hashes, source revision, tool versions and site in `release-<sha>` for
+7 days. The Release workflow responds to successful main CI, verifies that all
+three version tags name that exact commit, and consumes the artifact from that
+run. It does not launch another CI run. Publication rejects dirty or mismatched
+revisions and uploads the validated tarballs in dependency order.
 
 The WASM build uses Rust 1.95.0, locked Cargo dependencies, wasm-bindgen 0.2.122,
 and the Rust release profile with default features disabled. CI reproduces and
@@ -56,8 +61,10 @@ npm token is used. The `github-pages` environment deploys from `main`.
 
 ## Partial-publish recovery
 
-Rerun the Release workflow with `recovery_run_id` set to the successful validated
-run and `release_sha` set to its full commit SHA. Keep both empty for normal
+Rerun the Release workflow with `recovery_run_id` set to the main CI run that
+retained the validated artifact and `release_sha` set to its full commit SHA.
+Recovery also accepts an earlier Release run whose validation and artifact upload
+passed before publication failed. Keep both empty for normal
 Release Please operation. Recovery checks all three published versions against
 the retained tarball hashes before publishing only missing packages. A version
 with different contents stops recovery; never replace or unpublish it.

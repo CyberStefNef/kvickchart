@@ -8,7 +8,7 @@ const cargoCommand = process.platform === "win32" ? "cargo.exe" : "cargo";
 const browserTestPort = String(await availablePort());
 
 const steps = [
-  { label: "Verify generated WASM", command: npmCommand, args: ["run", "check:wasm"] },
+  { rust: true, label: "Verify generated WASM", command: npmCommand, args: ["run", "check:wasm"] },
   {
     label: "Build workspace",
     command: npmCommand,
@@ -34,16 +34,19 @@ const steps = [
     args: ["run", "lint:packages"],
   },
   {
+    rust: true,
     label: "Check Rust formatting",
     command: cargoCommand,
     args: ["fmt", "--check"],
   },
   {
+    rust: true,
     label: "Lint Rust",
     command: cargoCommand,
     args: ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"],
   },
   {
+    rust: true,
     label: "Test Rust",
     command: cargoCommand,
     args: ["test", "--locked"],
@@ -83,7 +86,7 @@ const steps = [
   {
     label: "Test documentation site",
     command: npmCommand,
-    args: ["run", "test:site"],
+    args: ["run", "test:site:ci"],
     env: {
       KVICKCHART_SITE_TEST_PORT: browserTestPort,
     },
@@ -92,6 +95,7 @@ const steps = [
 ];
 
 for (const step of steps) {
+  if (step.rust && process.env.KVICKCHART_SKIP_RUST === "1") continue;
   process.stdout.write(`\n=== ${step.label} ===\n`);
   const exitCode = await run(step);
   if (exitCode !== 0) {
