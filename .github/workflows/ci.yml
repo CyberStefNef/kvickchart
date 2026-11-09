@@ -35,6 +35,8 @@ jobs:
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
           toolchain: 1.95.0
+          components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
       - name: Build viewer assets and the separate VS Code extension
         run: |
           npm ci
