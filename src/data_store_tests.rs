@@ -4709,6 +4709,62 @@ fn mixed_pan_layout() -> (NativePreparedLayout, DataStore) {
 }
 
 #[test]
+fn same_pane_independent_value_axes_keep_resident_preview_groups() {
+    let (mut layout, store) = mixed_pan_layout();
+    layout.panes.truncate(1);
+    let pane = layout.panes[0].pane_id.clone();
+    layout.scales[3].pane_id = pane.clone();
+    layout.scales[3].range = layout.scales[1].range;
+    layout.scales.remove(2);
+    let series = Arc::make_mut(&mut layout.series);
+    series[1].pane_id = pane;
+    series[1].x_scale_index = 0;
+    series[1].y_scale_index = 2;
+    let basis = layout.scales.clone();
+    let domain = basis[1].domain;
+    for scale in [1.0, 2.0, 0.5] {
+        let span = domain[1] - domain[0];
+        let domains = HashMap::from([(
+            "temperatureAxis".into(),
+            [
+                domain[0] + span * 0.1,
+                domain[0] + span * (0.1 + 1.0 / scale),
+            ],
+        )]);
+        let previews = native_pane_axis_previews(&layout, &basis, &domains)
+            .expect("independent Y axes must not fall back to synchronous scene construction");
+        assert_eq!(previews.len(), 2);
+        assert_eq!(previews[0].scale, [1.0, scale as f32]);
+        assert_eq!(previews[1].scale, [1.0, 1.0]);
+        assert_eq!(previews[1].translate_pixels, [0.0, 0.0]);
+    }
+    for density in [1.0, 2.0] {
+        let scene =
+            native_prepared_scene(&layout, &store, RenderMetrics::new(800, 700, density)).unwrap();
+        assert!(scene.resident_full_coverage);
+        assert_eq!(scene.draw_groups.len(), 2);
+        assert_eq!(scene.draw_groups[0].pane_id, scene.draw_groups[1].pane_id);
+        assert!(!scene.draw_groups[0].grid_solid.is_empty());
+        assert!(scene.draw_groups[1].grid_solid.is_empty());
+        assert!(scene.draw_groups[0].overlay_solid.is_empty());
+        assert!(!scene.draw_groups[1].overlay_solid.is_empty());
+        assert_eq!(
+            scene.draw_groups[0].line_draws.end,
+            scene.draw_groups[1].line_draws.start
+        );
+        let mut overlays = native_empty_prepared_scene(RenderMetrics::new(800, 700, density));
+        overlays.draw_groups = scene.draw_groups.clone();
+        native_refresh_preview_overlays(
+            &layout,
+            RenderMetrics::new(800, 700, density),
+            &mut overlays,
+        );
+        assert!(overlays.draw_groups[1].grid_solid.is_empty());
+        assert!(overlays.draw_groups[0].overlay_solid.is_empty());
+    }
+}
+
+#[test]
 fn pane_axes_translates_shared_time_and_independent_values_from_resident_basis() {
     let (layout, _) = mixed_pan_layout();
     let basis = layout.scales.clone();

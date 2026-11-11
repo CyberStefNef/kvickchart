@@ -642,6 +642,7 @@ impl NativeSceneBuilder {
                     &mut scene.axis_ranges,
                 );
                 self.group = Some(SceneDrawGroup {
+                    axes: None,
                     dynamic_data: layout
                         .series
                         .iter()
@@ -662,11 +663,49 @@ impl NativeSceneBuilder {
                     marker: scene.marker_instances.len()..scene.marker_instances.len(),
                 });
             }
+            let independent_axes = layout
+                .series
+                .iter()
+                .filter(|s| s.pane_id == pane.pane_id)
+                .all(|s| matches!(s.mark, MarkKind::Line | MarkKind::Area | MarkKind::Scatter));
             while let Some(series) = layout.series.get(self.series_index) {
                 let series_index = self.series_index;
                 if series.pane_id != pane.pane_id {
                     self.series_index += 1;
                     continue;
+                }
+                // A shared pane can contain independent value axes. Keep paint
+                // order, but split its resident draws where the axis pair changes.
+                // Intervals and polar/mixed marks retain their conservative path.
+                if independent_axes {
+                    let axes = (series.x_axis_id.clone(), series.y_axis_id.clone());
+                    if self
+                        .group
+                        .as_ref()
+                        .unwrap()
+                        .axes
+                        .as_ref()
+                        .is_some_and(|old| *old != axes)
+                    {
+                        let mut previous = self.group.take().unwrap();
+                        previous.data_solid.end = scene.solid_vertices.len();
+                        previous.line.end = scene.line_segments.len();
+                        previous.compact_line.end = scene.compact_line_segments.len();
+                        previous.line_draws.end = scene.line_draws.len();
+                        previous.marker.end = scene.marker_instances.len();
+                        let mut next = previous.clone();
+                        next.grid_solid = 0..0;
+                        next.data_solid = scene.solid_vertices.len()..scene.solid_vertices.len();
+                        next.line = scene.line_segments.len()..scene.line_segments.len();
+                        next.compact_line =
+                            scene.compact_line_segments.len()..scene.compact_line_segments.len();
+                        next.line_draws = scene.line_draws.len()..scene.line_draws.len();
+                        next.marker = scene.marker_instances.len()..scene.marker_instances.len();
+                        previous.overlay_solid = 0..0;
+                        scene.draw_groups.push(previous);
+                        self.group = Some(next);
+                    }
+                    self.group.as_mut().unwrap().axes = Some(axes);
                 }
                 let maximum_bytes = native_scene_geometry_bytes(scene)
                     .saturating_add(native_full_series_geometry_bytes(series));
@@ -3247,23 +3286,27 @@ pub(super) fn native_refresh_preview_overlays(
             continue;
         };
         let start = scene.solid_vertices.len();
-        native_add_pane_grid_overlay(
-            layout,
-            pane,
-            metrics,
-            &layout.theme,
-            &mut scene.solid_vertices,
-        );
+        if !group.grid_solid.is_empty() {
+            native_add_pane_grid_overlay(
+                layout,
+                pane,
+                metrics,
+                &layout.theme,
+                &mut scene.solid_vertices,
+            );
+        }
         group.grid_solid = start..scene.solid_vertices.len();
         let start = scene.solid_vertices.len();
-        native_add_pane_axis_overlay(
-            layout,
-            pane,
-            metrics,
-            &layout.theme,
-            &mut scene.solid_vertices,
-            &mut scene.axis_ranges,
-        );
+        if !group.overlay_solid.is_empty() {
+            native_add_pane_axis_overlay(
+                layout,
+                pane,
+                metrics,
+                &layout.theme,
+                &mut scene.solid_vertices,
+                &mut scene.axis_ranges,
+            );
+        }
         group.overlay_solid = start..scene.solid_vertices.len();
         let start = scene.solid_vertices.len();
         if group.dynamic_data {

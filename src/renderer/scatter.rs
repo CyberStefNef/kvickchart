@@ -206,6 +206,7 @@ mod tests {
             marker_uniform: true,
         });
         scene.draw_groups.push(crate::geometry::SceneDrawGroup {
+            axes: None,
             dynamic_data: false,
             pane_id: "main".into(),
             scissor: [0, 0, 800, 400],
