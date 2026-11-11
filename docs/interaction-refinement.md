@@ -415,3 +415,14 @@ including direct-axis targets. Unconfigured axes retain their data-following res
 This does not constrain wheel/pan or change source extents. Held intervals can keep
 their original starts outside a display period without expanding its reset window.
 Core and native validation require a finite increasing domain valid for the scale.
+
+## Independent axes in a shared pane
+
+Consecutive line, area and scatter series are grouped by their X/Y axis pair,
+retaining source paint order. Native previews bind each group to its own affine
+transform. A Y gesture therefore moves only the series assigned to that axis,
+even when other value axes share the plot. Grid geometry is emitted once before
+the pane's data and axis overlays once afterwards. Vertical magnification still
+receives the existing error-bounded cooperative refinement; it no longer forces
+a synchronous scene rebuild simply because another value axis stays stationary.
+Mixed interval/polar panes retain their conservative preparation rules.

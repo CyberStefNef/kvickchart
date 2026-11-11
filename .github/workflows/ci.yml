@@ -112,10 +112,55 @@ jobs:
           .venv-python-ci/bin/python -m pip download --only-binary=:all: --no-deps --dest dist/python typing-extensions
           .venv-python-ci/bin/python scripts/check-native-wheel.py dist/python/kvickchart-*.whl
           .venv-python-ci/bin/python packages/python/tests/check_wheel.py dist/python/kvickchart-*.whl
-          npx playwright install --with-deps chromium
-          .venv-python-ci/bin/python packages/python/tests/composition_cases.py
+      - name: Upload the installed-wheel browser fixtures
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: python-browser-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            dist/python/*.whl
+            output/python-native/wheel-output.html
+          retention-days: 1
+
+  python-browser:
+    needs: [changes, python]
+    if: needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    # Match package-lock.json. Browser libraries/fonts are already installed;
+    # downloading them from the runner's apt mirrors repeatedly stalled CI.
+    container:
+      image: mcr.microsoft.com/playwright/python:v1.60.0-noble@sha256:8ff591d613b01c884cc488339ed4318b4513eaf0c57a164a878ba49e70e3f384
+      options: --ipc=host --init
+    env:
+      # Firefox requires HOME to belong to the user running the browser.
+      HOME: /root
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the container workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - name: Download the tested wheel and isolated viewer fixture
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        with:
+          name: python-browser-${{ github.sha }}
+      - name: Install browser test dependencies
+        run: |
+          npm ci
+          wheel=$(echo dist/python/kvickchart-*.whl)
+          python -m pip install "${wheel}[data]"
+      - name: Verify packaged browser rendering
+        run: |
+          python packages/python/tests/composition_cases.py
           node packages/python/tests/check_composition.mjs
-          KVICKCHART_PYTHON=.venv-python-ci/bin/python node packages/python/tests/check_preview.mjs
+          KVICKCHART_PYTHON=python node packages/python/tests/check_preview.mjs
           node packages/python/tests/check_wheel_render.mjs
 
   native:
@@ -171,11 +216,20 @@ jobs:
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # Match package-lock.json; the official image contains all browser deps.
+    container:
+      image: mcr.microsoft.com/playwright:v1.60.0-noble@sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948
+      options: --ipc=host --init
+    env:
+      # Firefox requires HOME to belong to the user running the browser.
+      HOME: /root
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Trust the container workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Set up Node.js
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
@@ -187,8 +241,6 @@ jobs:
           toolchain: 1.95.0
       - name: Install dependencies
         run: npm ci
-      - name: Install browsers
-        run: npx playwright install --with-deps chromium firefox
       - name: Run CI
         run: npm run ci
         env:
@@ -262,7 +314,7 @@ jobs:
   checks:
     name: CI checks
     if: always()
-    needs: [changes, workflow, python, native, test, webkit]
+    needs: [changes, workflow, python, python-browser, native, test, webkit]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass

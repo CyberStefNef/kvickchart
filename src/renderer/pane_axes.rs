@@ -3,6 +3,7 @@ use super::*;
 #[derive(Clone, Debug)]
 pub(crate) struct PaneAxisPreview {
     pub pane_id: String,
+    pub axes: Option<(String, String)>,
     pub scale: [f32; 2],
     pub translate_pixels: [f32; 2],
 }
@@ -292,7 +293,10 @@ impl ChartRenderer {
             for (index, group) in cache.scene.draw_groups.iter().enumerate() {
                 let preview = previews
                     .iter()
-                    .find(|preview| preview.pane_id == group.pane_id)
+                    .find(|preview| {
+                        preview.pane_id == group.pane_id
+                            && (group.axes.is_none() || preview.axes == group.axes)
+                    })
                     .ok_or_else(|| JsValue::from_str("Missing pane pan transform"))?;
                 self.pane_axes_gpu[index].update(
                     &self.device,

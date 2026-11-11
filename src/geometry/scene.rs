@@ -352,6 +352,8 @@ pub struct LineSceneRange {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct SceneDrawGroup {
+    /// Independent transforms for consecutive series sharing this axis pair.
+    pub axes: Option<(String, String)>,
     /// Rebuild indexed interval rectangles in the same preview frame as resident data.
     pub dynamic_data: bool,
     pub multisample: bool,

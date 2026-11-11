@@ -2086,50 +2086,72 @@ fn native_pane_axis_previews(
     basis: &[NativePreparedScale],
     domains: &HashMap<String, [f64; 2]>,
 ) -> Option<Vec<renderer::pane_axes::PaneAxisPreview>> {
-    layout
-        .panes
-        .iter()
-        .map(|pane| {
-            let mut transform: Option<([f32; 2], [f32; 2])> = None;
-            for series in layout.series.iter().filter(|s| s.pane_id == pane.pane_id) {
-                if !matches!(
-                    series.mark,
-                    MarkKind::Line
-                        | MarkKind::Area
-                        | MarkKind::Scatter
-                        | MarkKind::Heatmap
-                        | MarkKind::Interval
-                ) {
-                    return None;
-                }
-                let x = native_axis_basis_preview(
-                    layout,
-                    basis,
-                    domains,
-                    &pane.pane_id,
-                    &series.x_axis_id,
-                )?;
-                let y = native_axis_basis_preview(
-                    layout,
-                    basis,
-                    domains,
-                    &pane.pane_id,
-                    &series.y_axis_id,
-                )?;
-                let next = ([x.0 as f32, y.0 as f32], [x.1 as f32, y.1 as f32]);
-                if transform.is_some_and(|previous| previous != next) {
-                    return None;
-                }
-                transform = Some(next);
+    let mut previews = Vec::new();
+    for pane in &layout.panes {
+        let series: Vec<_> = layout
+            .series
+            .iter()
+            .filter(|s| s.pane_id == pane.pane_id)
+            .collect();
+        let independent = series
+            .iter()
+            .all(|s| matches!(s.mark, MarkKind::Line | MarkKind::Area | MarkKind::Scatter));
+        let mut common = None;
+        for series in series {
+            if !matches!(
+                series.mark,
+                MarkKind::Line
+                    | MarkKind::Area
+                    | MarkKind::Scatter
+                    | MarkKind::Heatmap
+                    | MarkKind::Interval
+            ) {
+                return None;
             }
-            let (scale, translation) = transform.unwrap_or(([1.0; 2], [0.0; 2]));
-            Some(renderer::pane_axes::PaneAxisPreview {
+            let x = native_axis_basis_preview(
+                layout,
+                basis,
+                domains,
+                &pane.pane_id,
+                &series.x_axis_id,
+            )?;
+            let y = native_axis_basis_preview(
+                layout,
+                basis,
+                domains,
+                &pane.pane_id,
+                &series.y_axis_id,
+            )?;
+            let transform = ([x.0 as f32, y.0 as f32], [x.1 as f32, y.1 as f32]);
+            if !independent && common.is_some_and(|old| old != transform) {
+                return None;
+            }
+            common = Some(transform);
+            let axes = independent.then(|| (series.x_axis_id.clone(), series.y_axis_id.clone()));
+            if !previews
+                .iter()
+                .any(|p: &renderer::pane_axes::PaneAxisPreview| {
+                    p.pane_id == pane.pane_id && p.axes == axes
+                })
+            {
+                previews.push(renderer::pane_axes::PaneAxisPreview {
+                    pane_id: pane.pane_id.clone(),
+                    axes,
+                    scale: transform.0,
+                    translate_pixels: transform.1,
+                });
+            }
+        }
+        if common.is_none() {
+            previews.push(renderer::pane_axes::PaneAxisPreview {
                 pane_id: pane.pane_id.clone(),
-                scale,
-                translate_pixels: translation,
-            })
-        })
-        .collect()
+                axes: None,
+                scale: [1.0; 2],
+                translate_pixels: [0.0; 2],
+            });
+        }
+    }
+    Some(previews)
 }
 
 fn native_line_axis_preview(

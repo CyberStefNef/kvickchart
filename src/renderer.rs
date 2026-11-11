@@ -2822,6 +2822,7 @@ mod tests {
         use crate::geometry::{LineSceneKind, LineSceneRange, ResidentLineStyle, SceneDrawGroup};
         let mut scene = scene_with_plot_area([0, 0, 800, 600]);
         scene.draw_groups.push(SceneDrawGroup {
+            axes: None,
             dynamic_data: false,
             multisample: false,
             pane_id: "main".into(),
