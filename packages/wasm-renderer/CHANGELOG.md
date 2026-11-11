@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.1.0-alpha.3](https://github.com/CyberStefNef/kvickchart/compare/wasm-renderer-v0.1.0-alpha.2...wasm-renderer-v0.1.0-alpha.3) (2026-11-11)
+
+
+### Bug Fixes
+
+* keep independent value-axis gestures on the resident GPU path ([#13](https://github.com/CyberStefNef/kvickchart/issues/13)) ([d4f1534](https://github.com/CyberStefNef/kvickchart/commit/d4f1534bd9c0c06676146a925f65f753aaf7ea14))
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @kvickchart/core bumped from 0.1.0-alpha.2 to 0.1.0-alpha.3
+
 ## [0.1.0-alpha.2](https://github.com/CyberStefNef/kvickchart/compare/wasm-renderer-v0.1.0-alpha.0...wasm-renderer-v0.1.0-alpha.2) (2026-11-09)
 
 

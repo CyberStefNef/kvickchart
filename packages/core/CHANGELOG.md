@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.0-alpha.3](https://github.com/CyberStefNef/kvickchart/compare/core-v0.1.0-alpha.2...core-v0.1.0-alpha.3) (2026-11-11)
+
+
+### Miscellaneous Chores
+
+* **core:** Synchronize kvickchart versions
+
 ## [0.1.0-alpha.2](https://github.com/CyberStefNef/kvickchart/compare/core-v0.1.0-alpha.0...core-v0.1.0-alpha.2) (2026-11-09)
 
 
