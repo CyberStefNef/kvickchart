@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.0-alpha.3](https://github.com/CyberStefNef/kvickchart/compare/react-v0.1.0-alpha.2...react-v0.1.0-alpha.3) (2026-11-11)
+
+
+### Miscellaneous Chores
+
+* **react:** Synchronize kvickchart versions
+
+
+### Dependencies
+
+* The following workspace dependencies were updated
+  * dependencies
+    * @kvickchart/core bumped from 0.1.0-alpha.2 to 0.1.0-alpha.3
+    * @kvickchart/wasm-renderer bumped from 0.1.0-alpha.2 to 0.1.0-alpha.3
+
 ## [0.1.0-alpha.2](https://github.com/CyberStefNef/kvickchart/compare/react-v0.1.0-alpha.0...react-v0.1.0-alpha.2) (2026-11-09)
 
 
