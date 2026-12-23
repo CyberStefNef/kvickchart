@@ -67,6 +67,9 @@ export class WasmStreamSource {
     write(bytes: Uint8Array): number;
 }
 
-export function create_chart(canvas: HTMLCanvasElement): Promise<KvickChart>;
+export function create_chart(canvas: HTMLCanvasElement): KvickChart;
 
-export function create_chart_offscreen(canvas: OffscreenCanvas, width: number, height: number, device_pixel_ratio: number): Promise<KvickChart>;
+export function create_chart_offscreen(canvas: OffscreenCanvas, width: number, height: number, device_pixel_ratio: number): KvickChart;
+
+/** Settles when the module can be used. */
+export const ready: Promise<void>;

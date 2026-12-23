@@ -59,7 +59,7 @@ of geometric error; combined with the full-detail vertical bound this is at most
 0.5 pixels. There is no asynchronous detail-level replacement at a fixed view.
 Where a level has more than eight samples per 0.125 pixel, it first keeps only the
 first, lowest, highest and last sample of each such column. That spends 0.125 of
-the 0.375 pixels, and Douglas-Peucker gets the rest.
+the 0.375 pixels, and line segments get the rest.
 This matters for the real 629-series workload: keeping only full-detail points
 removed settling but overloaded the integrated GPU in wide views.
 
@@ -68,9 +68,13 @@ the latest domain while an earlier frame is pending. Committed rendering yields
 until the GPU is ready, then presents the latest preview. This prevents a queue
 of obsolete frames from adding latency during fast wheel and pointer input.
 
-Level reduction dominates the first frame of long noisy lines. Its distance scans
-use WebAssembly SIMD through `src/lanes.rs`; other targets run the same code on
-arrays. Loops over a whole series call an out-of-line function per chunk. V8
+Line reduction walks each series once. From every kept point it tracks the wedge
+of directions that pass close enough to all points since, and ends the segment
+where no direction is left (`src/line_reduction.rs`). Douglas-Peucker gives the
+same error bound but rescans most points many times, which dominated the first
+frame of long noisy lines.
+
+Loops over a whole series call an out-of-line function per chunk or segment. V8
 starts a WASM function in its baseline compiler and switches to optimized code
 only at a later call, so a million-sample loop inside a function that runs once
 stays slow throughout the first frame.
@@ -282,6 +286,12 @@ runs only enable GPU rendering for automation. Reports include the profile and
 arguments. A local default headed probe obtains hardware WebGL but no WebGPU
 adapter, so the shipping renderer remains WebGL2. WebGPU/compute/MSAA/connected
 strip experiments are diagnostic and are not installed in the library.
+
+A December 2026 comparison ran the resident line shader through both APIs in a
+worker on an AMD integrated GPU (Chromium 148, Linux). Frames took the same time.
+WebGL2 reached its first draw sooner (34 against 51 ms for 100k cold points) and
+uploaded 8 MB in 2.5 against 12 ms. Chrome still offers no WebGPU adapter on that
+machine without a flag. Measure again before moving work to compute shaders.
 
 `renderer/frame_pipeline.rs` now overlaps CPU encoding with the preceding GPU
 submission. The first completion fence releases the slot for a third submission;

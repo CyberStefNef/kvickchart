@@ -691,12 +691,7 @@ fn native_prepared_scene_uses_the_theme_background() {
 
     assert_eq!(
         scene.clear_color,
-        wgpu::Color {
-            r: 0.3885728590463344,
-            g: 0.5370987304831942,
-            b: 0.7353569830524495,
-            a: 1.0,
-        }
+        [0.388_572_87, 0.537_098_7, 0.735_357, 1.0]
     );
 }
 
@@ -3983,13 +3978,13 @@ fn zero_height_bars_emit_neither_fill_nor_outline() {
 #[test]
 fn surface_background_encodes_rgb_before_premultiplying_alpha() {
     let clear = crate::chart::surface_clear_color([0.0, 0.003, 1.0, 0.25]);
-    assert_eq!(clear.r, 0.0);
-    assert!((clear.g - 0.00969).abs() < 1e-8);
-    assert!((clear.b - 0.25).abs() < 1e-8);
-    assert_eq!(clear.a, 0.25);
+    assert_eq!(clear[0], 0.0);
+    assert!((clear[1] - 0.00969).abs() < 1e-8);
+    assert!((clear[2] - 0.25).abs() < 1e-8);
+    assert_eq!(clear[3], 0.25);
     assert_eq!(
         crate::chart::surface_clear_color([1.0, 0.5, 0.25, 0.0]),
-        wgpu::Color::TRANSPARENT
+        [0.0; 4]
     );
 }
 

@@ -1,292 +1,62 @@
+use std::rc::Rc;
+
 use wasm_bindgen::JsValue;
 use web_sys::{HtmlCanvasElement, OffscreenCanvas};
 
-#[cfg(target_arch = "wasm32")]
-use std::sync::Arc;
+use crate::gl::Gl;
 
-#[derive(Clone)]
-pub struct WebGpuDevice {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-}
-
-impl WebGpuDevice {
-    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    fn new(device: wgpu::Device, queue: wgpu::Queue) -> Self {
-        Self { device, queue }
-    }
-
-    pub fn device(&self) -> &wgpu::Device {
-        &self.device
-    }
-
-    pub fn queue(&self) -> &wgpu::Queue {
-        &self.queue
-    }
-
-    pub fn create_buffer(
-        &self,
-        label: &str,
-        size: wgpu::BufferAddress,
-        usage: wgpu::BufferUsages,
-    ) -> wgpu::Buffer {
-        self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size,
-            usage,
-            mapped_at_creation: false,
-        })
-    }
-
-    pub fn create_vertex_buffer(&self, label: &str, size: wgpu::BufferAddress) -> wgpu::Buffer {
-        self.create_buffer(
-            label,
-            size.max(4),
-            wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        )
-    }
-
-    pub fn create_vertex_data_buffer<T: bytemuck::Pod>(
-        &self,
-        label: &str,
-        data: &[T],
-    ) -> wgpu::Buffer {
-        let bytes = bytemuck::cast_slice(data);
-        let buffer = self.create_vertex_buffer(label, bytes.len() as wgpu::BufferAddress);
-        self.write_buffer(&buffer, 0, bytes);
-        buffer
-    }
-
-    pub fn write_buffer(&self, buffer: &wgpu::Buffer, offset: u64, data: &[u8]) {
-        self.queue.write_buffer(buffer, offset, data);
-    }
-}
-
-pub struct GpuContext {
+/// The canvas a chart draws to, and its size in physical pixels.
+pub(crate) struct GpuContext {
     canvas: CanvasTarget,
-    pub surface: wgpu::Surface<'static>,
-    pub config: wgpu::SurfaceConfiguration,
-    backend: wgpu::Backend,
+    pub gl: Rc<Gl>,
+    pub size: [u32; 2],
     device_pixel_ratio: f32,
 }
 
-#[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 enum CanvasTarget {
     Html(HtmlCanvasElement),
     Offscreen(OffscreenCanvas),
 }
 
 impl GpuContext {
-    pub async fn new(canvas: HtmlCanvasElement) -> Result<(WebGpuDevice, Self), JsValue> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = canvas;
-            Err(JsValue::from_str(
-                "KvickChart's canvas renderer must be built for wasm32-unknown-unknown",
-            ))
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let size = canvas_backing_size(&canvas);
-            let width = size.width;
-            let height = size.height;
-            canvas.set_width(width);
-            canvas.set_height(height);
-
-            let instance = wgpu::Instance::new({
-                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-                descriptor.backends = wgpu::Backends::GL;
-                descriptor.display = Some(Box::new(WebDisplay));
-                descriptor
-            });
-
-            let surface = instance
-                .create_surface(wgpu::SurfaceTarget::Canvas(canvas.clone()))
-                .map_err(js_error)?;
-
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    force_fallback_adapter: false,
-                    compatible_surface: Some(&surface),
-                })
-                .await
-                .map_err(js_error)?;
-
-            let (device, queue) = adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some("KvickChart Device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits {
-                        max_texture_dimension_2d: adapter
-                            .limits()
-                            .max_texture_dimension_2d
-                            .min(8192),
-                        ..wgpu::Limits::downlevel_webgl2_defaults()
-                    },
-                    memory_hints: wgpu::MemoryHints::Performance,
-                    ..Default::default()
-                })
-                .await
-                .map_err(js_error)?;
-            install_gpu_error_handler(&device);
-
-            let capabilities = surface.get_capabilities(&adapter);
-            let backend = adapter.get_info().backend;
-            let format = capabilities
-                .formats
-                .iter()
-                .copied()
-                .find(|format| !format.is_srgb())
-                .unwrap_or(capabilities.formats[0]);
-
-            let (width, height, device_pixel_ratio) = bounded_surface_size(
-                width,
-                height,
-                size.device_pixel_ratio,
-                device.limits().max_texture_dimension_2d,
-            );
-            canvas.set_width(width);
-            canvas.set_height(height);
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                width,
-                height,
-                present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 1,
-                alpha_mode: capabilities.alpha_modes[0],
-                view_formats: vec![],
-            };
-
-            surface.configure(&device, &config);
-
-            let gpu_device = WebGpuDevice::new(device, queue);
-
-            let context = Self {
-                canvas: CanvasTarget::Html(canvas),
-                surface,
-                config,
-                backend,
-                device_pixel_ratio,
-            };
-
-            Ok((gpu_device, context))
-        }
+    pub fn new(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
+        let gl = Gl::from_canvas(&canvas)?;
+        let mut context = Self {
+            canvas: CanvasTarget::Html(canvas),
+            gl,
+            size: [0; 2],
+            device_pixel_ratio: 1.0,
+        };
+        context.resize_to_canvas();
+        Ok(context)
     }
 
-    pub async fn new_offscreen(
+    pub fn new_offscreen(
         canvas: OffscreenCanvas,
         width: u32,
         height: u32,
         device_pixel_ratio: f32,
-    ) -> Result<(WebGpuDevice, Self), JsValue> {
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            let _ = (canvas, width, height, device_pixel_ratio);
-            Err(JsValue::from_str(
-                "KvickChart's offscreen canvas renderer must be built for wasm32-unknown-unknown",
-            ))
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let device_pixel_ratio = normalized_device_pixel_ratio(device_pixel_ratio);
-            let (width, height) = physical_surface_size(width, height, device_pixel_ratio);
-            canvas.set_width(width);
-            canvas.set_height(height);
-
-            let instance = wgpu::Instance::new({
-                let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-                descriptor.backends = wgpu::Backends::GL;
-                descriptor.display = Some(Box::new(WebDisplay));
-                descriptor
-            });
-
-            let surface = instance
-                .create_surface(wgpu::SurfaceTarget::OffscreenCanvas(canvas.clone()))
-                .map_err(js_error)?;
-
-            let adapter = instance
-                .request_adapter(&wgpu::RequestAdapterOptions {
-                    power_preference: wgpu::PowerPreference::HighPerformance,
-                    force_fallback_adapter: false,
-                    compatible_surface: Some(&surface),
-                })
-                .await
-                .map_err(js_error)?;
-
-            let (device, queue) = adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some("KvickChart Device"),
-                    required_features: wgpu::Features::empty(),
-                    required_limits: wgpu::Limits {
-                        max_texture_dimension_2d: adapter
-                            .limits()
-                            .max_texture_dimension_2d
-                            .min(8192),
-                        ..wgpu::Limits::downlevel_webgl2_defaults()
-                    },
-                    memory_hints: wgpu::MemoryHints::Performance,
-                    ..Default::default()
-                })
-                .await
-                .map_err(js_error)?;
-            install_gpu_error_handler(&device);
-
-            let capabilities = surface.get_capabilities(&adapter);
-            let backend = adapter.get_info().backend;
-            let format = capabilities
-                .formats
-                .iter()
-                .copied()
-                .find(|format| !format.is_srgb())
-                .unwrap_or(capabilities.formats[0]);
-
-            let (width, height, device_pixel_ratio) = bounded_surface_size(
-                width,
-                height,
-                device_pixel_ratio,
-                device.limits().max_texture_dimension_2d,
-            );
-            canvas.set_width(width);
-            canvas.set_height(height);
-            let config = wgpu::SurfaceConfiguration {
-                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-                format,
-                width,
-                height,
-                present_mode: wgpu::PresentMode::Fifo,
-                desired_maximum_frame_latency: 1,
-                alpha_mode: capabilities.alpha_modes[0],
-                view_formats: vec![],
-            };
-
-            surface.configure(&device, &config);
-
-            let gpu_device = WebGpuDevice::new(device, queue);
-
-            let context = Self {
-                canvas: CanvasTarget::Offscreen(canvas),
-                surface,
-                config,
-                backend,
-                device_pixel_ratio,
-            };
-
-            Ok((gpu_device, context))
-        }
+    ) -> Result<Self, JsValue> {
+        let gl = Gl::from_offscreen_canvas(&canvas)?;
+        let mut context = Self {
+            canvas: CanvasTarget::Offscreen(canvas),
+            gl,
+            size: [0; 2],
+            device_pixel_ratio: 1.0,
+        };
+        context.resize_with_device_pixel_ratio(width, height, device_pixel_ratio);
+        Ok(context)
     }
 
-    pub fn resize(&mut self, device: &wgpu::Device, width: u32, height: u32) {
+    pub fn resize(&mut self, width: u32, height: u32) {
         let (width, height, ratio) = bounded_surface_size(
             width,
             height,
             self.device_pixel_ratio,
-            device.limits().max_texture_dimension_2d,
+            self.gl.max_texture_size(),
         );
         self.device_pixel_ratio = ratio;
+        // Assigning a size clears the canvas, even when it does not change.
         match &self.canvas {
             CanvasTarget::Html(canvas) => {
                 if canvas.width() != width {
@@ -305,45 +75,33 @@ impl GpuContext {
                 }
             }
         }
-
-        if self.config.width != width || self.config.height != height {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(device, &self.config);
-        }
+        self.size = [width, height];
     }
 
     pub fn resize_with_device_pixel_ratio(
         &mut self,
-        device: &wgpu::Device,
         width: u32,
         height: u32,
         device_pixel_ratio: f32,
     ) {
         self.device_pixel_ratio = normalized_device_pixel_ratio(device_pixel_ratio);
         let (width, height) = physical_surface_size(width, height, self.device_pixel_ratio);
-        self.resize(device, width, height);
+        self.resize(width, height);
     }
 
-    pub fn resize_to_canvas(&mut self, device: &wgpu::Device) {
+    pub fn resize_to_canvas(&mut self) {
         match &self.canvas {
             CanvasTarget::Html(canvas) => {
                 let size = canvas_backing_size(canvas);
                 self.device_pixel_ratio = size.device_pixel_ratio;
-                self.resize(device, size.width, size.height);
+                self.resize(size.width, size.height);
             }
-            CanvasTarget::Offscreen(_) => {
-                self.resize(device, self.config.width, self.config.height);
-            }
+            CanvasTarget::Offscreen(_) => self.resize(self.size[0], self.size[1]),
         }
     }
 
     pub fn device_pixel_ratio(&self) -> f32 {
         self.device_pixel_ratio
-    }
-
-    pub fn backend(&self) -> wgpu::Backend {
-        self.backend
     }
 }
 
@@ -431,29 +189,4 @@ mod tests {
         assert_eq!(normalized_device_pixel_ratio(0.0), 1.0);
         assert_eq!(normalized_device_pixel_ratio(f32::NAN), 1.0);
     }
-}
-
-#[cfg(target_arch = "wasm32")]
-#[derive(Debug)]
-struct WebDisplay;
-
-#[cfg(target_arch = "wasm32")]
-impl wgpu::rwh::HasDisplayHandle for WebDisplay {
-    fn display_handle(&self) -> Result<wgpu::rwh::DisplayHandle<'_>, wgpu::rwh::HandleError> {
-        Ok(wgpu::rwh::DisplayHandle::web())
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-fn js_error(error: impl std::fmt::Display) -> JsValue {
-    JsValue::from_str(&error.to_string())
-}
-
-#[cfg(target_arch = "wasm32")]
-fn install_gpu_error_handler(device: &wgpu::Device) {
-    device.on_uncaptured_error(Arc::new(|error| {
-        web_sys::console::error_1(&JsValue::from_str(&format!(
-            "KvickChart GPU error: {error}"
-        )));
-    }));
 }

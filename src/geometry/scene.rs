@@ -1,4 +1,5 @@
 use crate::coordinates::Color;
+use crate::gl::{ClearColor, Layout};
 use std::ops::Range;
 
 pub const PALETTE_CAPACITY: usize = 64;
@@ -15,15 +16,12 @@ pub struct SolidVertex {
 }
 
 impl SolidVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x4, 2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: false,
+        attributes: &[(0, 2), (1, 4), (2, 4), (3, 4), (4, 4), (5, 1)],
+        integer: None,
+    };
 }
 
 #[repr(C)]
@@ -31,6 +29,19 @@ impl SolidVertex {
 pub struct SolidUniforms {
     pub translate: [f32; 2],
     pub scale: [f32; 2],
+    pub viewport: [f32; 2],
+    pub _padding: [f32; 2],
+}
+
+impl SolidUniforms {
+    pub fn identity(viewport: [f32; 2]) -> Self {
+        Self {
+            translate: [0.0; 2],
+            scale: [1.0; 2],
+            viewport,
+            _padding: [0.0; 2],
+        }
+    }
 }
 
 #[repr(C)]
@@ -40,15 +51,12 @@ pub struct QuadVertex {
 }
 
 impl QuadVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x2];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: false,
+        attributes: &[(0, 2)],
+        integer: None,
+    };
 }
 
 #[repr(C)]
@@ -59,16 +67,12 @@ pub struct LineQuadVertex {
 }
 
 impl LineQuadVertex {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-        wgpu::vertex_attr_array![0 => Float32, 1 => Float32];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: false,
+        attributes: &[(0, 1), (1, 1)],
+        integer: None,
+    };
 }
 
 #[repr(C)]
@@ -107,65 +111,49 @@ pub struct ResidentLineStyle {
     pub join: [f32; 2],
 }
 impl ResidentLineStyle {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-        6 => Float32x4, 7 => Float32, 8 => Float32, 10 => Float32x2
-    ];
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as u64,
-            step_mode: wgpu::VertexStepMode::Vertex,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: false,
+        attributes: &[(6, 4), (7, 1), (8, 1), (10, 2)],
+        integer: None,
+    };
 }
-pub fn resident_point_layout<'a>(
-    attributes: &'a [wgpu::VertexAttribute],
-) -> wgpu::VertexBufferLayout<'a> {
-    wgpu::VertexBufferLayout {
-        array_stride: 8,
-        step_mode: wgpu::VertexStepMode::Instance,
+/// One corner of a segment: the previous point, start, end, or next point.
+pub(crate) const fn resident_point_layout(attributes: &'static [(u32, usize)]) -> Layout {
+    Layout {
+        stride: 8,
+        instanced: true,
         attributes,
+        integer: None,
     }
 }
 
 impl CompactLineSegmentInstance {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
-        2 => Float32x2,
-        3 => Float32x2,
-        4 => Float32x4,
-        5 => Float32,
-        6 => Float32
-    ];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: true,
+        attributes: &[(2, 2), (3, 2), (4, 4), (5, 1), (6, 1)],
+        integer: None,
+    };
 }
 
 impl LineSegmentInstance {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 9] = wgpu::vertex_attr_array![
-        2 => Float32x2,
-        3 => Float32x2,
-        4 => Float32x2,
-        5 => Float32x2,
-        6 => Float32x4,
-        7 => Float32,
-        8 => Float32,
-        9 => Float32x2,
-        10 => Float32x2
-    ];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: true,
+        attributes: &[
+            (2, 2),
+            (3, 2),
+            (4, 2),
+            (5, 2),
+            (6, 4),
+            (7, 1),
+            (8, 1),
+            (9, 2),
+            (10, 2),
+        ],
+        integer: None,
+    };
 }
 
 #[repr(C)]
@@ -182,23 +170,12 @@ pub struct MarkerInstance {
 }
 
 impl MarkerInstance {
-    pub const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
-        2 => Float32x2,
-        3 => Float32,
-        4 => Float32,
-        5 => Float32x4,
-        6 => Float32x4,
-        7 => Float32,
-        8 => Float32x2
-    ];
-
-    pub fn layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-        wgpu::VertexBufferLayout {
-            array_stride: std::mem::size_of::<Self>() as wgpu::BufferAddress,
-            step_mode: wgpu::VertexStepMode::Instance,
-            attributes: &Self::ATTRIBUTES,
-        }
-    }
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: true,
+        attributes: &[(2, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1), (8, 2)],
+        integer: None,
+    };
 }
 
 #[repr(C)]
@@ -248,8 +225,6 @@ pub struct PreparedScene {
     pub palette: PaletteUniforms,
     pub solid_vertices: Vec<SolidVertex>,
     pub axis_ranges: Vec<AxisSceneRange>,
-    pub grid_solid_len: usize,
-    pub overlay_solid_len: usize,
     #[allow(dead_code)]
     pub layer_ranges: Vec<LayerSceneRange>,
     pub draw_groups: Vec<SceneDrawGroup>,
@@ -265,7 +240,7 @@ pub struct PreparedScene {
     pub line_uniforms: LineUniforms,
     pub marker_instances: Vec<MarkerInstance>,
     pub marker_uniforms: MarkerUniforms,
-    pub clear_color: wgpu::Color,
+    pub(crate) clear_color: ClearColor,
     pub plot_area: [u32; 4],
 }
 

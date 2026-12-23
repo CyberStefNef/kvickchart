@@ -30,9 +30,7 @@ if [ ! -f "${rust_sysroot}/lib/rustlib/src/rust/library/core/src/lib.rs" ]; then
   echo "Reproducible WASM builds require rust-src. Run: rustup component add rust-src" >&2
   exit 1
 fi
-# Every browser with the required module workers and OffscreenCanvas WebGL2 also
-# has fixed-width SIMD, apart from Chrome releases before 91.
-export RUSTFLAGS="-Ctarget-feature=+simd128 --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${rust_sysroot}=/rust-toolchain --remap-path-prefix=$PWD=."
+export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${rust_sysroot}=/rust-toolchain --remap-path-prefix=$PWD=."
 cargo "${cargo_args[@]}"
 
 "${wasm_bindgen}" \
@@ -51,3 +49,4 @@ cp "${bindgen_dir}/kvickchart_bg.js" \
   "${bindgen_dir}/kvickchart.d.ts" \
   "${generated_dir}/"
 cp packages/wasm-renderer/scripts/kvickchart-vite.js "${generated_dir}/kvickchart.js"
+printf '\n/** Settles when the module can be used. */\nexport const ready: Promise<void>;\n' >> "${generated_dir}/kvickchart.d.ts"

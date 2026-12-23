@@ -8,7 +8,7 @@ const TILE_SAMPLES: usize = 1024 * 1024;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct CellView {
+pub(super) struct CellView {
     rect: [f32; 4],
     fraction: f32,
     per_pixel: f32,
@@ -28,65 +28,6 @@ struct StyleUniform {
     padding: [u32; 3],
 }
 
-pub(super) struct Pipeline {
-    pipeline: wgpu::RenderPipeline,
-    layout: wgpu::BindGroupLayout,
-}
-
-impl Pipeline {
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("KvickChart Heatmap Shader"),
-            source: wgpu::ShaderSource::Wgsl(
-                color_shader(include_str!("../shaders/heatmap.wgsl"), format).into(),
-            ),
-        });
-        let uniform_entry = |binding| wgpu::BindGroupLayoutEntry {
-            binding,
-            visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
-            ty: wgpu::BindingType::Buffer {
-                ty: wgpu::BufferBindingType::Uniform,
-                has_dynamic_offset: false,
-                min_binding_size: None,
-            },
-            count: None,
-        };
-        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("Heatmap bindings"),
-            entries: &[
-                uniform_entry(0),
-                uniform_entry(1),
-                wgpu::BindGroupLayoutEntry {
-                    binding: 2,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-            ],
-        });
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Heatmap pipeline layout"),
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
-        });
-        let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("Heatmap pipeline"), layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState { module: &shader, entry_point: Some("vs_main"), buffers: &[wgpu::VertexBufferLayout {
-                array_stride: std::mem::size_of::<CellView>() as u64, step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Sint32x4],
-            }], compilation_options: Default::default() },
-            primitive: wgpu::PrimitiveState::default(), depth_stencil: None, multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), targets: &[Some(wgpu::ColorTargetState { format, blend: Some(premultiplied_alpha_blend()), write_mask: wgpu::ColorWrites::ALL })], compilation_options: Default::default() }),
-            multiview_mask: None, cache: None,
-        });
-        Self { pipeline, layout }
-    }
-}
-
 #[derive(Clone)]
 struct Lane {
     grid: Arc<HeatmapGrid>,
@@ -100,13 +41,10 @@ struct Lane {
 pub(super) struct Tile {
     lanes: Vec<Lane>,
     width: u32,
-    _texture: wgpu::Texture,
-    viewport_buffer: wgpu::Buffer,
-    instance_buffer: wgpu::Buffer,
-    _style_buffer: wgpu::Buffer,
-    bind_group: wgpu::BindGroup,
+    texture: Rc<Texture>,
+    instance_buffer: Rc<Buffer>,
+    style: Rc<Buffer>,
     instances: Vec<CellView>,
-    viewport: [u32; 2],
     bytes: u64,
 }
 
@@ -117,8 +55,8 @@ impl Tile {
         series: &mut usize,
         source_offset: &mut usize,
     ) -> Self {
-        let device = renderer.device.device();
-        let width_limit = device.limits().max_texture_dimension_2d.min(1024) as usize;
+        let gl = &renderer.gpu.gl;
+        let width_limit = gl.max_texture_size().min(1024) as usize;
         let capacity = TILE_SAMPLES.min(width_limit * width_limit);
         let colors = &scenes[*series].grid.colors;
         let mut fractions = vec![-1.0_f32; capacity];
@@ -163,100 +101,24 @@ impl Tile {
         let width = used.min(width_limit).next_power_of_two() as u32;
         let height = used.div_ceil(width as usize) as u32;
         fractions.truncate(width as usize * height as usize);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("Heatmap original value atlas"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::R32Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        renderer.device.queue().write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &texture,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            bytemuck::cast_slice(&fractions),
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(width * 4),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
-        let buffer = |size, usage| {
-            device.create_buffer(&wgpu::BufferDescriptor {
-                label: Some("Heatmap atlas uniforms"),
-                size,
-                usage: usage | wgpu::BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            })
-        };
-        let viewport_buffer = buffer(16, wgpu::BufferUsages::UNIFORM);
-        let style_buffer = buffer(
-            std::mem::size_of::<StyleUniform>() as u64,
-            wgpu::BufferUsages::UNIFORM,
-        );
-        let instance_buffer = buffer(
-            (lanes.len() * std::mem::size_of::<CellView>()).max(4) as u64,
-            wgpu::BufferUsages::VERTEX,
-        );
         let mut style = StyleUniform {
             colors: [[0.0; 4]; 64],
             count: colors.len() as u32,
             padding: [0; 3],
         };
         style.colors[..colors.len()].copy_from_slice(colors);
-        renderer
-            .device
-            .write_buffer(&style_buffer, 0, bytemuck::bytes_of(&style));
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("Heatmap atlas"),
-            layout: &renderer.heatmap_pipeline.get().unwrap().layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: viewport_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: style_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(
-                        &texture.create_view(&Default::default()),
-                    ),
-                },
-            ],
-        });
         Self {
             lanes,
             width,
-            _texture: texture,
-            viewport_buffer,
-            instance_buffer,
-            _style_buffer: style_buffer,
-            bind_group,
+            texture: Rc::new(gl.float_texture([width, height], &fractions)),
+            instance_buffer: Rc::new(gl.vertex_buffer(0)),
+            style: Rc::new(gl.uniform_block(&style)),
             instances: Vec::new(),
-            viewport: [0; 2],
             bytes: u64::from(width) * u64::from(height) * 4,
         }
     }
 
-    fn update(&mut self, device: &WebGpuDevice, scenes: &[HeatmapScene], metrics: RenderMetrics) {
+    fn update(&mut self, scenes: &[HeatmapScene], metrics: RenderMetrics) {
         let mut instances = Vec::with_capacity(self.lanes.len());
         for lane in &self.lanes {
             let scene = &scenes[lane.scene_index];
@@ -283,13 +145,8 @@ impl Tile {
             }
         }
         if self.instances != instances {
-            device.write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
+            self.instance_buffer.replace(&instances);
             self.instances = instances;
-        }
-        if self.viewport != [metrics.width, metrics.height] {
-            let viewport = [metrics.width as f32, metrics.height as f32, 0.0, 0.0];
-            device.write_buffer(&self.viewport_buffer, 0, bytemuck::cast_slice(&viewport));
-            self.viewport = [metrics.width, metrics.height];
         }
     }
 }
@@ -366,8 +223,7 @@ impl ChartRenderer {
         if upload.series >= scenes.len() {
             return true;
         }
-        self.heatmap_pipeline
-            .get_or_init(|| Pipeline::new(self.device.device(), self.gpu.config.format));
+        self.programs.heatmap();
         let tile = Tile::new(self, scenes, &mut upload.series, &mut upload.offset);
         self.heatmap_texture_uploads += 1;
         upload.tiles.push(tile);
@@ -376,23 +232,29 @@ impl ChartRenderer {
 
     pub(super) fn update_heatmap_views(&mut self, scenes: &[HeatmapScene], metrics: RenderMetrics) {
         for tile in &mut self.heatmap_tiles {
-            tile.update(&self.device, scenes, metrics);
+            tile.update(scenes, metrics);
         }
     }
 
     pub(super) fn draw_heatmaps<'a>(
         &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+        pass: &mut Pass<'a>,
         group: &crate::geometry::SceneDrawGroup,
         scene: &PreparedScene,
     ) {
         if self.heatmap_tiles.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.heatmap_pipeline.get().unwrap().pipeline);
+        let size = pass.size().map(|size| size as f32);
+        pass.program(
+            self.programs.heatmap(),
+            [size[0], size[1], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            true,
+        );
         for tile in &self.heatmap_tiles {
-            pass.set_bind_group(0, &tile.bind_group, &[]);
-            pass.set_vertex_buffer(0, tile.instance_buffer.slice(..));
+            pass.block(&tile.style);
+            pass.texture(&tile.texture);
+            pass.vertices(0, &tile.instance_buffer, 0);
             let mut start = None;
             for (index, lane) in tile.lanes.iter().enumerate() {
                 let belongs = scene.heatmaps[lane.scene_index].pane_id == group.pane_id;
@@ -400,11 +262,11 @@ impl ChartRenderer {
                     start = Some(index);
                 }
                 if !belongs && let Some(first) = start.take() {
-                    pass.draw(0..6, first as u32..index as u32);
+                    pass.draw_instances(4, first..index);
                 }
             }
             if let Some(first) = start {
-                pass.draw(0..6, first as u32..tile.lanes.len() as u32);
+                pass.draw_instances(4, first..tile.lanes.len());
             }
         }
     }

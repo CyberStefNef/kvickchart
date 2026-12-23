@@ -20,7 +20,11 @@ vi.mock("../src/index.ts", async (importOriginal) => {
 afterEach(() => vi.unstubAllGlobals());
 
 test("worker consumes transferred sources and keeps native sample indexes across zoom and append", async () => {
-  class Canvas {}
+  class Canvas {
+    getContext() {
+      return null;
+    }
+  }
   vi.stubGlobal("OffscreenCanvas", Canvas);
   let receive!: (event: { data: unknown }) => void;
   vi.stubGlobal("addEventListener", (_: string, callback: typeof receive) => {

@@ -47,7 +47,7 @@ impl MarkKind {
 }
 
 /// Convert a linear RGBA background for the premultiplied sRGB render target.
-pub(crate) fn surface_clear_color(color: Color) -> wgpu::Color {
+pub(crate) fn surface_clear_color(color: Color) -> crate::gl::ClearColor {
     let channel = |value: f32| {
         let value = f64::from(value);
         let encoded = if value <= 0.0031308 {
@@ -55,14 +55,14 @@ pub(crate) fn surface_clear_color(color: Color) -> wgpu::Color {
         } else {
             1.055 * value.powf(1.0 / 2.4) - 0.055
         };
-        encoded * f64::from(color[3])
+        (encoded * f64::from(color[3])) as f32
     };
-    wgpu::Color {
-        r: channel(color[0]),
-        g: channel(color[1]),
-        b: channel(color[2]),
-        a: f64::from(color[3]),
-    }
+    [
+        channel(color[0]),
+        channel(color[1]),
+        channel(color[2]),
+        color[3],
+    ]
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]

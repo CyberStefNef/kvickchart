@@ -15,8 +15,8 @@ mod chart;
 mod coordinates;
 mod error;
 mod geometry;
+mod gl;
 mod gpu;
-mod lanes;
 mod line_envelope;
 mod line_reduction;
 #[cfg(feature = "native")]
@@ -1093,10 +1093,10 @@ pub struct KvickFrameStats {
 }
 
 #[wasm_bindgen]
-pub async fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
+pub fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
     set_panic_hook();
 
-    let renderer = ChartRenderer::new(canvas).await?;
+    let renderer = ChartRenderer::new(canvas)?;
     Ok(KvickChart {
         renderer,
         data_store: DataStore::default(),
@@ -1117,7 +1117,7 @@ pub async fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsVal
 }
 
 #[wasm_bindgen]
-pub async fn create_chart_offscreen(
+pub fn create_chart_offscreen(
     canvas: OffscreenCanvas,
     width: u32,
     height: u32,
@@ -1125,7 +1125,7 @@ pub async fn create_chart_offscreen(
 ) -> Result<KvickChart, JsValue> {
     set_panic_hook();
 
-    let renderer = ChartRenderer::new_offscreen(canvas, width, height, device_pixel_ratio).await?;
+    let renderer = ChartRenderer::new_offscreen(canvas, width, height, device_pixel_ratio)?;
     Ok(KvickChart {
         renderer,
         data_store: DataStore::default(),
@@ -1927,15 +1927,7 @@ impl KvickChart {
     }
 
     pub fn backend(&self) -> String {
-        match self.renderer.backend() {
-            wgpu::Backend::BrowserWebGpu => "webgpu",
-            wgpu::Backend::Gl => "webgl",
-            wgpu::Backend::Vulkan => "vulkan",
-            wgpu::Backend::Metal => "metal",
-            wgpu::Backend::Dx12 => "dx12",
-            wgpu::Backend::Noop => "noop",
-        }
-        .to_string()
+        "webgl".to_string()
     }
 
     pub fn resize_with_device_pixel_ratio(

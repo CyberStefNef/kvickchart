@@ -90,7 +90,7 @@ For sorted data appended along a fixed horizontal axis, use
 and animates subsequent prefixes. `initial-and-append` animates both. Each pane
 has its own native clip, including panes with different plot positions.
 
-The Rust/wgpu renderer rasterizes each presented batch's data and its native grid/background once into a
+The Rust renderer rasterizes each presented batch's data and its native grid/background once into a
 reusable GPU texture. Animation frames draw that texture with a moving GPU
 scissor; grids and axes remain full width in their original native draw groups.
 Frames neither rebuild nor upload dense geometry, transfer observation values,

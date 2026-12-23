@@ -1,3 +1,4 @@
+import * as generated from "./generated/kvickchart.js";
 import { readWasmStream } from "./stream.ts";
 import type {
   NormalizedDataField,
@@ -94,6 +95,9 @@ workerGlobal.addEventListener("message", (event) => {
     ...(event.data as RendererWorkerRequest),
     receivedAt: performance.now(),
   };
+  if (message.type === "initialize") {
+    warmCanvasContext((message.payload as RendererSurface).canvas);
+  }
   if (!shouldSerializeRequest(message.type)) {
     void handleMessage(message);
     return;
@@ -470,10 +474,25 @@ function hydratedNumericField(options: {
 }
 
 async function loadGeneratedWasmBindings(): Promise<WasmRendererBindings> {
-  const bindings = await import("./generated/kvickchart.js");
+  await generated.ready;
   return {
-    WasmStreamSource: bindings.WasmStreamSource,
-    create_chart: bindings.create_chart,
-    create_chart_offscreen: bindings.create_chart_offscreen,
+    WasmStreamSource: generated.WasmStreamSource,
+    create_chart: generated.create_chart,
+    create_chart_offscreen: generated.create_chart_offscreen,
   };
+}
+
+/**
+ * Creating the context blocks the worker for some milliseconds. Do it while the
+ * module still downloads; the renderer then receives the same context. A failure
+ * is reported there. The options must match `context_options` in src/gl.rs.
+ */
+function warmCanvasContext(canvas: unknown): void {
+  if (typeof OffscreenCanvas === "undefined") return;
+  if (!(canvas instanceof OffscreenCanvas)) return;
+  canvas.getContext("webgl2", {
+    antialias: false,
+    depth: false,
+    stencil: false,
+  });
 }
