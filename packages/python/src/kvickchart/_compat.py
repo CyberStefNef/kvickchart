@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-CONTRACT = json.loads(Path(__file__).with_name('_compatibility.json').read_text())
+CONTRACT = json.loads(Path(__file__).with_name('_compatibility.json').read_text(encoding='utf-8'))
 
 
 def compatible(health, *, transport=None):

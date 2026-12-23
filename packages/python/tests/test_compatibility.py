@@ -29,7 +29,7 @@ class CompatibilityTests(unittest.TestCase):
                 with patch.object(_adapter,'_host_health',{}), patch.object(_adapter,'_request',return_value=health) as request, patch.object(_adapter,'suggest_setup') as hint, patch.object(chart,'_snapshot') as snapshot:
                     self.assertIsNone(_adapter.show(chart,('http://127.0.0.1:1234','token')))
                     snapshot.assert_not_called()
-                    hint.assert_called_once_with(upgrade=True)
+                    hint.assert_called_once_with(upgrade=True,fallback=False)
                     self.assertEqual(request.call_count,1)
 
     def test_redirect_does_not_forward_capability_to_another_service(self):

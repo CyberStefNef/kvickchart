@@ -16,6 +16,7 @@ from ._display import _LOCAL_HTTP
 
 
 _EXTENSION_ID = 'kvickchart.kvickchart-viewer'
+_GUIDE = 'https://cyberstefnef.github.io/kvickchart/docs/meta/python'
 _setup_suggested = False
 _host_health = {}
 
@@ -56,7 +57,7 @@ def setup_message(*, upgrade=False):
             f"Enable it for this workspace, check Workspace Trust, then reload the {host} window "
             "and run the file again."
         )
-    # This prototype is not on the Marketplace. Suggest the actual local VSIX,
+    # The companion is not on the Marketplace. Suggest the actual local VSIX,
     # never a Marketplace install command for an unpublished extension ID.
     explicit = os.environ.get('KVICKCHART_VSIX')
     vsix = Path(explicit).expanduser().resolve() if explicit else None
@@ -80,19 +81,21 @@ def setup_message(*, upgrade=False):
     elif vsix is not None:
         setup = f"Use Extensions: Install from VSIX... in {host} and select:\n  {vsix}"
     else:
-        setup = ("Get the companion VSIX using https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md, "
-                 "then use Extensions: Install from VSIX... to install it.")
+        # An installed wheel has no VSIX to offer; do not describe steps that cannot be followed.
+        return (f"{status}\nThe companion that embeds script charts in {host} is optional and not "
+                f"published yet. To build it from source, see {_GUIDE}.")
     return (
         f"{status}\n{setup}\nThen enable it in this workspace, reload the {host} window, "
         "and run the file again. No launch.json changes are needed."
     )
 
 
-def suggest_setup(*, upgrade=False):
+def suggest_setup(*, upgrade=False, fallback=False):
     """Show first-run guidance without interrupting the caller or its debugger."""
     global _setup_suggested
     if not _setup_suggested:
-        print('KvickChart: chart not displayed. ' + setup_message(upgrade=upgrade), file=sys.stderr)
+        outcome = 'opening the chart outside the editor. ' if fallback else 'chart not displayed. '
+        print('KvickChart: ' + outcome + setup_message(upgrade=upgrade), file=sys.stderr)
         _setup_suggested = True
 
 
@@ -169,7 +172,7 @@ class FigureHandle:
         _request(self._connection,'/figures/'+self.id,method='DELETE')
 
 
-def show(chart, connection=None, *, wait=False):
+def show(chart, connection=None, *, wait=False, fallback=False):
     if wait:
         raise ValueError('wait=True is not supported for IDE-owned figures; the editor owns their lifetime')
     connection=connection or discover()
@@ -178,7 +181,7 @@ def show(chart, connection=None, *, wait=False):
         return None
     health = _host_health.get(connection) or _request(connection, '/health')
     if not compatible(health):
-        suggest_setup(upgrade=True)
+        suggest_setup(upgrade=True, fallback=fallback)
         return None
     metadata, blob = chart._snapshot()
     metadata['id'] = chart._figure_id

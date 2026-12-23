@@ -2,6 +2,7 @@
 import {chromium} from '@playwright/test';
 import {readFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import assert from 'node:assert/strict';
 const root=resolve(import.meta.dirname,'../../..');
 const html=await readFile(resolve(root,'output/python-native/wheel-output.html'),'utf8');
@@ -16,5 +17,9 @@ try{
  await page.mouse.wheel(0,-400);await page.waitForTimeout(700);
  assert(!before.equals(await canvas.screenshot()),'Installed viewer must render interactive GPU content');
  assert.deepEqual(errors,[]);
- console.log('PASS: installed wheel renderer and interaction');
+ // A saved chart.html is usually opened from disk, where module workers cannot start.
+ const saved=await browser.newPage();
+ await saved.goto(pathToFileURL(resolve(root,'output/python-native/wheel-output.html')).href);
+ await saved.locator('[data-status="rendered"]').waitFor({timeout:30000}).catch(async error=>{throw new Error(`Opened from disk: ${error} / ${await saved.locator('body').innerText()}`);});
+ console.log('PASS: installed wheel renderer and interaction, also opened from disk');
 }finally{await browser.close();}

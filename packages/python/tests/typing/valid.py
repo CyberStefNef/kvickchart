@@ -72,3 +72,5 @@ if native_view is not None:
 
 # Frozen export jobs retain the public native result type.
 frozen_export: kc.NativeFigure = chart.freeze(width=640, css=".kvick-chart{--kvick-background:white}")
+by_name = kc.plot({'time':[0.],'a':[1.],'b':[2.]},x='time',y=['a','b'])
+by_name = by_name.add_series(type='line',x='time',y='a',stroke={'width':2})

@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
-from ._adapter import FigureHandle, _request, discover as _discover
+from ._adapter import FigureHandle, _GUIDE, _request, discover as _discover
 
 _suggested = False
 
@@ -27,10 +27,12 @@ def suggest_setup(*, fallback=True):
     artifact = next((max(parent.glob('dist/extensions/kvickchart-jetbrains-*.zip'), default=None)
                      for parent in Path(__file__).resolve().parents
                      if (parent / 'packages/python/pyproject.toml').is_file()), None)
-    location = str(artifact) if artifact else 'the KvickChart JetBrains companion ZIP (see docs/ide-extensions.md)'
-    print('KvickChart: the JetBrains display adapter is unavailable. ' + ('Using the browser. ' if fallback else '') +
-          'For embedded charts, install ' + location + ' through Settings > Plugins > '
-          'Install Plugin from Disk, then restart PyCharm. No Python run configuration changes are needed.', file=sys.stderr)
+    setup = (f'For embedded charts, install {artifact} through Settings > Plugins > Install Plugin from Disk, '
+             'then restart PyCharm. No Python run configuration changes are needed.' if artifact else
+             'The companion that embeds script charts in PyCharm is optional and not published yet. '
+             f'To build it from source, see {_GUIDE}.')
+    print('KvickChart: ' + ('opening the chart outside the editor. ' if fallback else 'chart not displayed. ') +
+          'The JetBrains display adapter is unavailable. ' + setup, file=sys.stderr)
 
 
 def show(chart, connection, *, wait=False):

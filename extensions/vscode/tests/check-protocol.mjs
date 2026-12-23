@@ -65,7 +65,9 @@ try{
  // Let the server handle requests while Python exercises registry discovery.
  const {spawn}=await import('node:child_process');
  const interpreter=process.env.KVICKCHART_PYTHON || resolve(import.meta.dirname,'../../../examples/python/.venv/bin/python');
- const child=spawn(interpreter,['-c',"import kvickchart as kc; import sys; c=kc.plot([1.,2.,3.,4.]); h=c.show(); assert 'IPython' not in sys.modules; other=c.show(); h.close(); print('PYTHON_CLIENT_OK')"],{cwd:home,env:{...process.env,HOME:home,TERM_PROGRAM:'vscode',KVICKCHART_DISPLAY:'auto',KVICKCHART_IDE_ENDPOINT:'',KVICKCHART_IDE_TOKEN:''},stdio:['ignore','pipe','pipe']});
+ // A coding agent running this check must not switch show() to image files.
+ const withoutAgent=Object.fromEntries(['AI_AGENT','CLAUDECODE','CODEX_THREAD_ID','CODEX_CI','CODEX_SANDBOX','CURSOR_AGENT','GEMINI_CLI','OPENCODE','COPILOT_CLI','AUGMENT_AGENT','ANTIGRAVITY_AGENT'].map(name=>[name,'']));
+ const child=spawn(interpreter,['-c',"import kvickchart as kc; import sys; c=kc.plot([1.,2.,3.,4.]); h=c.show(); assert 'IPython' not in sys.modules; other=c.show(); h.close(); print('PYTHON_CLIENT_OK')"],{cwd:home,env:{...process.env,...withoutAgent,HOME:home,TERM_PROGRAM:'vscode',KVICKCHART_DISPLAY:'auto',KVICKCHART_IDE_ENDPOINT:'',KVICKCHART_IDE_TOKEN:''},stdio:['ignore','pipe','pipe']});
  let out='',err='';child.stdout.on('data',d=>out+=d);child.stderr.on('data',d=>err+=d);
  const code=await new Promise(done=>child.on('exit',done));assert.equal(code,0,err);assert(out.includes('PYTHON_CLIENT_OK'));
  assert.equal((await (await request('/health')).json()).figures,0);

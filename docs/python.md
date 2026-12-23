@@ -2,7 +2,7 @@
 
 KvickChart uses the same web renderer in Python scripts, notebook output and
 embedded editor previews. The Python package needs Python 3.10 or newer; its
-installed wheel needs neither Rust nor Node. The preview uses standard browser
+prebuilt wheel needs neither Rust nor Node. The preview uses standard browser
 DOM APIs over the core and worker/WASM renderer; it does not bundle React.
 The React integration remains available separately for web applications.
 
@@ -26,7 +26,10 @@ IDs are generated for ordinary charts. Explicit `XAxisId`, `YAxisId`, `PaneId`
 and `SeriesId` references support custom layouts. Method names follow the web API
 in Python snake_case; all 13 core mark types use the existing renderer.
 
-`chart = kc.plot(values)` is the single-series shorthand. NumPy, pandas, Polars,
+`chart = kc.plot(values)` is the shorthand. For a dataframe or mapping, name the
+columns: `kc.plot(frame, x="time", y="value")`, or `y=["north", "south"]` for one
+labelled series per column. Without a schema, `add_series()` also accepts column
+names. Misspelled options raise an error that suggests the right name. NumPy, pandas, Polars,
 Arrow and xarray inputs are supported; only bound columns are converted.
 Lazy queries, GPU transfers and sparse densification remain explicit.
 
@@ -37,22 +40,37 @@ builder results; other checkers may not enforce that rule.
 
 ## Install
 
-The alpha artifacts are local; they have not been published to PyPI or editor
-Marketplaces. Install into the normal environment selected by your editor:
+Install into the normal environment selected by your editor:
 
 ```sh
-python -m pip install ./dist/python/kvickchart-0.4.0a1-cp310-abi3-linux_x86_64.whl
+python -m pip install kvickchart
 # If notebook execution dependencies are not already installed:
-python -m pip install "./dist/python/kvickchart-0.4.0a1-cp310-abi3-linux_x86_64.whl[notebook]"
+python -m pip install "kvickchart[notebook]"
 ```
+
+| Platform | `pip install kvickchart` |
+| --- | --- |
+| Linux x86-64, glibc 2.28 or newer, CPython 3.10+ | Prebuilt wheel |
+| macOS, Windows, Linux ARM64, Alpine/musl | Builds from source; untested |
+| Free-threaded Python, PyPy | Not supported |
+
+A source build needs a C compiler and takes several minutes. It uses an installed
+[Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or downloads one. Pass
+`--only-binary kvickchart` to make pip stop with an error instead of building.
+
+The Python API is an alpha and may change between releases. The VS Code and
+PyCharm companions are separate, optional and not published to a Marketplace.
+Build them from this repository as described in [IDE extensions](ide-extensions.md).
+Without them, `show()` opens a window or browser tab outside the editor.
 
 | Context | Display |
 | --- | --- |
-| VS Code Python Run/Debug | Install `kvickchart-viewer-0.4.0.vsix` using **Extensions: Install from VSIX**, then reload the window |
+| VS Code Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-viewer-0.4.0.vsix` using **Extensions: Install from VSIX**, then reload the window |
 | VS Code notebooks | Standard Python/Jupyter extensions and the chosen kernel; no KvickChart companion needed |
 | JupyterLab / Notebook 7 | Standard trusted HTML output |
-| PyCharm Python Run/Debug | Install `kvickchart-jetbrains-0.4.0.zip` using **Settings > Plugins > Install Plugin from Disk**, then restart |
-| Ordinary terminals and other editors | Native window when installed; otherwise browser viewer |
+| PyCharm Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-jetbrains-0.4.0.zip` using **Settings > Plugins > Install Plugin from Disk**, then restart |
+| Coding agents (Claude Code, Codex and others) | PNG file whose path is printed; see [coding agents](#coding-agents) |
+| Ordinary terminals and other editors | Native window; browser viewer when Linux has no display or lacks its X11/Wayland client libraries |
 
 The companions use existing Run/Debug configurations. No custom interpreter,
 runner or launch-file edits are needed. PyCharm uses a closeable KvickChart tool
@@ -63,8 +81,25 @@ unqualified. Linux workflows have been tested; Windows/macOS remain unverified.
 Install package and companion updates from the same build, reload/restart the
 editor, and restart running notebook kernels. For same-version local rebuilds,
 use `pip install --force-reinstall` with the wheel path. Incompatible companions
-produce an update hint. PyCharm auto-display falls back to the browser when its
-companion is unavailable; `renderer="jetbrains"` explicitly requires embedding.
+produce an update hint. When a companion is missing or incompatible, `show()`
+prints a hint once and opens the chart outside the editor; `renderer="vscode"` and
+`renderer="jetbrains"` explicitly require embedding.
+
+## Coding agents
+
+An agent cannot see a window that its command opens. When a script runs inside a
+coding agent, `chart.show()` saves a PNG to a temporary folder and prints the
+path, so the agent can check the chart and show it in the conversation. The
+returned view has that path as `view.path`.
+
+Detection uses `AI_AGENT` and the variables that Claude Code, Codex, Cursor,
+Gemini CLI, OpenCode, Copilot CLI and others set for the commands they run.
+`renderer="file"` selects this output anywhere. An explicit `renderer=` or the
+`KVICKCHART_DISPLAY` environment variable, such as `KVICKCHART_DISPLAY=native`,
+overrides detection.
+
+`chart.save("chart.html")` writes an interactive page for apps with a page
+preview. It is one self-contained file of about 6 MB and works offline.
 
 ## Interaction, lifetime and export
 
@@ -80,6 +115,11 @@ expire after five minutes of inactivity. Browser `wait=True` blocks until closur
 IDE views do not support blocking waits. Select `renderer="browser"` to use the
 browser explicitly, or `renderer="inline"` for rich notebook output.
 
+Every inline chart carries the whole offline viewer, about 6 MB, so a saved
+notebook grows by that much per displayed chart. Clear outputs before committing,
+or show a `chart.save("chart.png")` image instead. Sites that strip scripts from
+notebooks, such as GitHub, do not display the interactive output.
+
 Data snapshots and replacements are explicit:
 
 ```python
@@ -89,20 +129,13 @@ saved_path = chart.save("chart.png")
 ```
 
 File export uses the bundled native Rust extension. It renders marks, axes, labels and
-legend directly in-process, without Chromium, Playwright or a display server:
-
-```sh
-python scripts/build-python-native.py
-python -m pip install ./dist/python/kvickchart-0.4.0a1-cp310-abi3-linux_x86_64.whl
-```
-
-The native wheel filename above is the local Linux build; build for your platform.
-Native windows and export have been tested on Linux. Other operating systems are
-unqualified. Install the single Kvickchart wheel built for your platform.
+legend directly in-process, without Chromium, Playwright or a display server.
+Native windows and export have been tested on Linux x86-64 only.
 
 ```python
 chart.save("chart.png", width=1920, scale=2)
 chart.save("chart.svg", width=1920)
+chart.save("chart.html")  # interactive, fills its container
 png = chart.to_bytes(format="png", width=1920)
 view = chart.show(renderer="native")
 view.close()
@@ -113,7 +146,8 @@ left drag pans, the legend and 1–9 toggle traces, Home resets, S saves the cur
 view, and Escape closes. Hover values appear in the window title. Native export
 never silently starts a browser if the native extension is missing or a feature fails.
 Gradient fills and transforms involving auxiliary channels currently raise explicit
-errors. See `packages/python-native/README.md` for the Rust-only API and coverage.
+errors. See the [native package](../packages/python-native/README.md) for the
+Rust-only API and coverage.
 
 The previous screenshot exporter remains an explicit compatibility option:
 `chart.save("chart.png", backend="browser")`. It needs the `browser-export` extra
@@ -134,6 +168,15 @@ node packages/python/tests/check_preview.mjs
 npm run pack:python
 # Optional PyCharm companion build, using an existing installation:
 python extensions/jetbrains/build.py --ide /path/to/pycharm
+```
+
+To test a local wheel, build it and install it over the PyPI version. Replace
+`WHEEL_NAME` with the filename the build prints; it depends on your platform:
+
+```sh
+npm run build:python
+python scripts/build-python-native.py
+python -m pip install --force-reinstall ./dist/python/WHEEL_NAME
 ```
 
 Open `examples/KvickChart-Python.code-workspace` or the `examples/python` folder.

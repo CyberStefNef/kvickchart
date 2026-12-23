@@ -15,10 +15,10 @@ The extension API is version 3; upgrade the single Kvickchart package.
 ```sh
 python scripts/build-python-native.py
 uv pip install --python examples/python/.venv/bin/python --force-reinstall \
-  dist/python/kvickchart-0.4.0a1-cp310-abi3-linux_x86_64.whl
+  dist/python/WHEEL_NAME
 ```
 
-The wheel filename above is the local Linux build. Build on each target platform;
+Replace `WHEEL_NAME` with the filename the build prints. Build on each target platform;
 macOS and Windows have not been qualified. The wheel uses CPython's stable ABI
 from Python 3.10 onward. Native windows load platform window libraries only when
 opened; saving an image does not connect to a display server.

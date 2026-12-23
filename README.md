@@ -33,8 +33,14 @@ See [supported charts and limits](apps/site/content/docs/meta/scope.mdx).
 
 ## Python (alpha)
 
-The optional [Python integration](docs/python.md) supports scripts, notebooks and
-VS Code/PyCharm previews using the same renderer. Local artifacts are unpublished.
+```bash
+pip install kvickchart
+```
+
+The optional [Python integration](docs/python.md) shows charts from scripts and
+notebooks with the same renderer, and exports PNG and SVG without a browser.
+Prebuilt wheels support Linux x86-64; other platforms build from source and are
+untested. The VS Code and PyCharm companions are not published yet.
 
 ## Contributor quick start
 

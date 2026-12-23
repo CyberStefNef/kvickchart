@@ -38,6 +38,9 @@ with zipfile.ZipFile(wheel) as archive:
     # One distribution carries the web viewer too; a wheel rebuilt from an
     # sdist that lost the gitignored assets would silently break notebooks.
     assert "kvickchart/viewer.js" in names, "web viewer missing"
+    assert not any(n.startswith("kvickchart/assets/") for n in names), (
+        "unused viewer worker shipped"
+    )
     assert not any("__pycache__/" in n or n.endswith(".pyc") for n in names), (
         "bytecode caches shipped"
     )
@@ -79,6 +82,8 @@ import kvickchart as kc
 from kvickchart import _kvickchart_native as engine
 assert str(Path(kc.__file__).resolve()).startswith(sys.prefix)
 assert engine.API_VERSION == EXPECTED_API
+from importlib.metadata import version
+assert kc.__version__ == version("kvickchart")
 assert not any(name in sys.modules for name in ("numpy", "pandas", "plotly", "playwright", "IPython"))
 chart = kc.Chart(data={"x": array("d", [0,1,2,3]), "y": array("d", [1,3,math.nan,2])})
 chart = chart.add_series(type="line", x=chart.columns.x, y=chart.columns.y, color="#2563eb")
