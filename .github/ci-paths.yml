@@ -69,6 +69,7 @@ python:
   - 'extensions/**'
   - 'scripts/build-python.mjs'
   - 'scripts/build-native-manylinux.sh'
+  - 'scripts/manylinux-image.sh'
   - 'scripts/check-native-wheel.py'
   - 'scripts/check-python-release.mjs'
   - 'scripts/test-python.mjs'

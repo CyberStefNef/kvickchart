@@ -103,7 +103,8 @@ class PandasTests(unittest.TestCase):
 
     def test_nullable_numeric_boolean_and_series_index(self):
         import pandas as pd
-        for series in (pd.Series([1, None, 3], dtype='Int64'), pd.Series([1., None, 3.], dtype='Float64'), pd.Series([1, None, 3], dtype='int64[pyarrow]')):
+        arrow = [pd.Series([1, None, 3], dtype='int64[pyarrow]')] if find_spec('pyarrow') else []
+        for series in (pd.Series([1, None, 3], dtype='Int64'), pd.Series([1., None, 3.], dtype='Float64'), *arrow):
             values = numeric(kc.plot(series))
             self.assertEqual(values[0], 1)
             self.assertTrue(math.isnan(values[1]))

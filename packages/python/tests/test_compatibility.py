@@ -1,11 +1,11 @@
 """Reject mismatched viewers before encoding data; keep capabilities on loopback."""
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import threading
 import unittest
 from urllib.error import HTTPError
 from unittest.mock import patch
 import kvickchart as kc
-from kvickchart import _adapter
+from kvickchart import _adapter, _browser
 from kvickchart._compat import CONTRACT, compatible
 
 HEALTH={'protocol':CONTRACT['protocol'],'viewerApi':CONTRACT['viewerApi'],'chartVersions':[CONTRACT['chartVersion']]}
@@ -39,14 +39,14 @@ class CompatibilityTests(unittest.TestCase):
             def do_GET(self):
                 received.append(self.headers.get('Authorization'))
                 self.send_response(200);self.end_headers();self.wfile.write(b'{}')
-        destination=ThreadingHTTPServer(('127.0.0.1',0),Destination)
+        destination=_browser._Server(('127.0.0.1',0),Destination)
         class Redirect(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_GET(self):
                 self.send_response(302)
                 self.send_header('Location',f'http://127.0.0.1:{destination.server_port}/health')
                 self.end_headers()
-        source=ThreadingHTTPServer(('127.0.0.1',0),Redirect)
+        source=_browser._Server(('127.0.0.1',0),Redirect)
         threads=[threading.Thread(target=server.serve_forever,daemon=True) for server in (source,destination)]
         for thread in threads:thread.start()
         try:

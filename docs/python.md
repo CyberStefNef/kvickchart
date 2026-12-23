@@ -50,8 +50,10 @@ python -m pip install "kvickchart[notebook]"
 
 | Platform | `pip install kvickchart` |
 | --- | --- |
-| Linux x86-64, glibc 2.28 or newer, CPython 3.10+ | Prebuilt wheel |
-| macOS, Windows, Linux ARM64, Alpine/musl | Builds from source; untested |
+| Linux x86-64 and ARM64, glibc 2.28 or newer, CPython 3.10+ | Prebuilt wheel |
+| macOS 11 or newer, Apple silicon and Intel, CPython 3.10+ | Prebuilt wheel |
+| Windows x64, CPython 3.10+, and Windows ARM64, CPython 3.11+ | Prebuilt wheel |
+| Alpine/musl and other systems | Builds from source; untested |
 | Free-threaded Python, PyPy | Not supported |
 
 A source build needs a C compiler and takes several minutes. It uses an installed
@@ -76,7 +78,7 @@ The companions use existing Run/Debug configurations. No custom interpreter,
 runner or launch-file edits are needed. PyCharm uses a closeable KvickChart tool
 window with its bundled JCEF browser. Its companion currently targets platform
 build 262. Remote/attach, other JetBrains versions and PyCharm notebooks are
-unqualified. Linux workflows have been tested; Windows/macOS remain unverified.
+unqualified. The companions have been tested on Linux only.
 
 Install package and companion updates from the same build, reload/restart the
 editor, and restart running notebook kernels. For same-version local rebuilds,
@@ -130,7 +132,8 @@ saved_path = chart.save("chart.png")
 
 File export uses the bundled native Rust extension. It renders marks, axes, labels and
 legend directly in-process, without Chromium, Playwright or a display server.
-Native windows and export have been tested on Linux x86-64 only.
+Release checks test export on every platform with a prebuilt wheel, and open a
+native window on macOS and Windows.
 
 ```python
 chart.save("chart.png", width=1920, scale=2)

@@ -12,11 +12,13 @@ import zipfile
 
 parser = argparse.ArgumentParser()
 parser.add_argument("wheel", type=Path)
-parser.add_argument("--require-manylinux", action="store_true")
+parser.add_argument(
+    "--platform", help="required wheel platform tag, such as manylinux_2_28_x86_64"
+)
 args = parser.parse_args()
 wheel = args.wheel.resolve()
-if args.require_manylinux and "manylinux_2_28_x86_64" not in wheel.name:
-    raise SystemExit("Release qualification requires a manylinux_2_28_x86_64 wheel")
+if args.platform and not wheel.name.endswith(f"-cp310-abi3-{args.platform}.whl"):
+    raise SystemExit(f"Expected a cp310-abi3-{args.platform} wheel, got {wheel.name}")
 if not wheel.name.startswith("kvickchart-"):
     raise SystemExit("Only the single kvickchart distribution is releasable")
 with zipfile.ZipFile(wheel) as archive:
@@ -80,7 +82,7 @@ from pathlib import Path
 from unittest.mock import patch
 import kvickchart as kc
 from kvickchart import _kvickchart_native as engine
-assert str(Path(kc.__file__).resolve()).startswith(sys.prefix)
+assert Path(kc.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert engine.API_VERSION == EXPECTED_API
 from importlib.metadata import version
 assert kc.__version__ == version("kvickchart")

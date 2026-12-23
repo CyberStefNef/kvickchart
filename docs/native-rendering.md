@@ -84,10 +84,10 @@ PDFs as well as image sizes before changing an application's default.
 
 ## Supported scope
 
-Linux x86_64 is the native wheel release target currently qualified by the local
-release workflow. macOS, Windows, ARM64 and free-threaded Python are not qualified
-release targets. Native windows remain an optional interactive facility; headless
-export and installed-wheel tests do not open one.
+The release workflow qualifies wheels for Linux, macOS and Windows, each on x86-64
+and ARM64. musl-based Linux and free-threaded Python are not qualified release
+targets. Native windows remain an optional interactive facility: the workflow opens
+one on macOS and Windows, and headless export never does.
 
 All mark families have native geometry tests. Gradients and transforms involving
 auxiliary mark channels fail explicitly when unsupported. The optional Plotly

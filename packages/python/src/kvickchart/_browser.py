@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import queue
 import secrets
+import socketserver
 import subprocess
 import sys
 import sysconfig
@@ -69,8 +70,11 @@ def show(chart, *, wait=False, open_browser=True):
                "button{margin-bottom:8px}</style></head><body>"
                "<button onclick=\"fetch(location.pathname+'close',{method:'POST'}).then(()=>document.body.replaceChildren(document.createTextNode('Viewer closed')))\">Close viewer</button>"
                + chart._repr_html_() + "<script>setInterval(()=>fetch(location.pathname+'alive'),15000)</script></body></html>").encode()
-    process = subprocess.Popen(_viewer_command(), stdin=subprocess.PIPE,
-                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=os.name == "posix")
+    # The viewer outlives this process. On Windows it also needs its own console,
+    # or it would end with the terminal that ran the script.
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    process = subprocess.Popen(_viewer_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                               stderr=subprocess.DEVNULL, start_new_session=os.name == "posix", creationflags=flags)
     try:
         process.stdin.write(content)
         process.stdin.close()
@@ -81,9 +85,10 @@ def show(chart, *, wait=False, open_browser=True):
         if not line.startswith("http://127.0.0.1:") or not isinstance(pid, int) or pid <= 0:
             raise RuntimeError("Browser viewer failed before its readiness acknowledgement")
         process.stdout.close()
-        if pid != process.pid:
+        if os.name == "posix" and pid != process.pid:
             # Reap the short-lived launcher; the acknowledged service now has
             # an independent owner rather than being a kernel descendant.
+            # A Windows launcher instead stays open as long as the service.
             process.wait(timeout=5)
     except BaseException:
         if process.poll() is None:
@@ -97,6 +102,16 @@ def show(chart, *, wait=False, open_browser=True):
     if wait:
         viewer.wait()
     return viewer
+
+
+class _Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer also looks up the DNS name of 127.0.0.1, which nothing here
+        # uses. On macOS that can take longer than show() waits for the viewer.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
 
 
 def _serve():
@@ -134,8 +149,7 @@ def _serve():
             self.end_headers()
             threading.Thread(target=server.shutdown, daemon=True).start()
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    server.daemon_threads = True
+    server = _Server(("127.0.0.1", 0), Handler)
 
     def expire_unused():
         while time.monotonic() - last_used < 300:

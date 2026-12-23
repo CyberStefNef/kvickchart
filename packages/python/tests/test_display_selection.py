@@ -16,7 +16,10 @@ from kvickchart import _adapter
 class DisplaySelectionTests(unittest.TestCase):
     def setUp(self):
         self.chart = kc.plot([1.0, 2.0, 3.0])
-        self.environment = patch.dict(os.environ, {}, clear=True)
+        # Windows finds the home folder only through the environment.
+        home = TemporaryDirectory()
+        self.addCleanup(home.cleanup)
+        self.environment = patch.dict(os.environ, {'HOME': home.name, 'USERPROFILE': home.name}, clear=True)
         self.environment.start()
         self.native_discovery = patch('importlib.util.find_spec', return_value=None)
         self.native_discovery.start()
@@ -146,7 +149,7 @@ class DisplaySelectionTests(unittest.TestCase):
                 message = _adapter.setup_message()
                 self.assertIn("not installed", message)
                 self.assertIn("--install-extension", message)
-                self.assertIn(str(vsix), message)
+                self.assertIn(str(vsix.resolve()), message)
                 probe.assert_called_once_with(["/test/code", "--list-extensions"], capture_output=True, text=True, timeout=3, check=False)
 
     def test_installed_adapter_gets_reload_hint(self):

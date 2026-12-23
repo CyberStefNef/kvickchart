@@ -3,6 +3,16 @@ name: Python release
 on:
   push:
     tags: ['python-v*']
+  # macOS runners are slow and expensive, so pull requests only build the wheels
+  # when packaging changes.
+  pull_request:
+    paths:
+      - '.github/workflows/native-release.yml'
+      - 'scripts/build-native-manylinux.sh'
+      - 'scripts/manylinux-image.sh'
+      - 'scripts/check-native-wheel.py'
+      - 'packages/python/pyproject.toml'
+      - 'packages/python-native/**'
   workflow_dispatch:
     inputs:
       publish:
@@ -15,10 +25,12 @@ permissions:
 
 concurrency:
   group: native-release-${{ github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   validate:
+    # A pull request already runs CI by itself.
+    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/ci.yml
     with:
       scope: python
@@ -26,9 +38,10 @@ jobs:
       contents: read
       pull-requests: read
 
-  linux-x86_64:
+  source:
+    # One source archive, with the viewer inside, is what every wheel is built from.
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -39,7 +52,7 @@ jobs:
         with:
           node-version-file: .nvmrc
           cache: npm
-      - name: Build Python package and portable native wheel
+      - name: Check versions and build the source archive
         run: |
           npm ci
           node scripts/check-python-release.mjs
@@ -50,37 +63,110 @@ jobs:
             throw new Error(`Python release tag must be ${tag}`);
           JS
           npm run build:python
-          python3 -m pip download --only-binary=:all: --no-deps --dest dist/python typing-extensions
-          scripts/build-native-manylinux.sh dist/python
-          cp dist/python/typing_extensions-*.whl dist/python/from-sdist/
-      - name: Test installed wheels on supported CPython versions
-        run: |
-          image=quay.io/pypa/manylinux_2_28_x86_64@sha256:7e41b1c7fd64dfc69703a1124b43c404382973ee06ec5d764b85c34d2221fded
-          docker run --rm --mount "type=bind,source=${PWD},target=/io,readonly" "$image" /bin/bash -euc '
-            wheel=(/io/dist/python/kvickchart-*-cp310-abi3-manylinux_2_28_x86_64.whl)
-            for version in cp310-cp310 cp312-cp312 cp314-cp314; do
-              /opt/python/$version/bin/python /io/scripts/check-native-wheel.py \
-                "${wheel[0]}" \
-                --require-manylinux
-              rebuilt=(/io/dist/python/from-sdist/kvickchart-*-cp310-abi3-manylinux_2_28_x86_64.whl)
-              /opt/python/$version/bin/python /io/scripts/check-native-wheel.py \
-                "${rebuilt[0]}" \
-                --require-manylinux
-            done
-          '
-      - name: Collect only Kvickchart release artifacts
-        run: |
-          mkdir -p dist/pypi
-          cp dist/python/kvickchart-*.whl dist/python/kvickchart-*.tar.gz dist/pypi/
-      - name: Upload qualified artifacts
+          cd packages/python
+          pipx run --spec maturin==1.16.0 maturin sdist --out ../../dist/python
+      - name: Upload the source archive
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
-          name: native-linux-x86_64-${{ github.sha }}
-          path: dist/pypi/*
+          name: python-dist-source-${{ github.sha }}
+          path: dist/python/kvickchart-*.tar.gz
+          if-no-files-found: error
+          retention-days: 30
+
+  wheel:
+    name: wheel (${{ matrix.platform }})
+    needs: source
+    strategy:
+      fail-fast: false
+      matrix:
+        # Each wheel is built and tested on its own platform, never cross-compiled.
+        include:
+          - {platform: manylinux_2_28_x86_64, runner: ubuntu-24.04}
+          - {platform: manylinux_2_28_aarch64, runner: ubuntu-24.04-arm}
+          - {platform: macosx_11_0_arm64, runner: macos-15}
+          - {platform: macosx_11_0_x86_64, runner: macos-15-intel}
+          - {platform: win_amd64, runner: windows-2025}
+          - {platform: win_arm64, runner: windows-11-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Set up Rust
+        if: runner.os != 'Linux'
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.95.0
+      - name: Download the source archive
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
+        with:
+          name: python-dist-source-${{ github.sha }}
+          path: dist/source
+      - name: Build the portable Linux wheel
+        if: runner.os == 'Linux'
+        run: scripts/build-native-manylinux.sh dist/source/kvickchart-*.tar.gz dist/python
+      - name: Build the wheel
+        if: runner.os != 'Linux'
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+        run: |
+          python -m pip install maturin==1.16.0
+          # Outside the checkout, so nothing but the archive can be used.
+          out="$PWD/dist/python"
+          mkdir ../python-source
+          tar -xzf dist/source/kvickchart-*.tar.gz -C ../python-source
+          cd ../python-source/kvickchart-*
+          python -m maturin build --locked --release --out "$out"
+      - name: Check the installed wheel on supported CPython versions
+        run: |
+          python -m pip download --only-binary=:all: --no-deps --dest dist/python typing-extensions
+          if [ "$RUNNER_OS" = Linux ]; then
+            docker run --rm --env PLATFORM --mount "type=bind,source=${PWD},target=/io,readonly" "$(scripts/manylinux-image.sh)" /bin/bash -euc '
+              for version in cp310-cp310 cp312-cp312 cp314-cp314; do
+                /opt/python/$version/bin/python /io/scripts/check-native-wheel.py \
+                  /io/dist/python/kvickchart-*.whl --platform "$PLATFORM"
+              done
+            '
+          else
+            python -m pip install uv
+            # CPython supports Windows on ARM64 from 3.11.
+            if [ "$PLATFORM" = win_arm64 ]; then oldest=3.11; else oldest=3.10; fi
+            for version in $oldest 3.12 3.14; do
+              python -m uv run --no-project --python "$version" python scripts/check-native-wheel.py \
+                dist/python/kvickchart-*.whl --platform "$PLATFORM"
+            done
+          fi
+      - name: Test the installed wheel
+        # Show every problem on this platform in one run.
+        if: ${{ !cancelled() }}
+        run: |
+          python -m pip install --only-binary=:all: --find-links dist/python "$(echo dist/python/kvickchart-*.whl)[data]"
+          python -m unittest discover -s packages/python/tests -p 'test_*.py'
+      - name: Open a native window
+        # Linux runners have no display.
+        if: ${{ !cancelled() && runner.os != 'Linux' }}
+        run: python packages/python/tests/check_window.py
+      - name: Upload the qualified wheel
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: python-dist-${{ matrix.platform }}-${{ github.sha }}
+          path: dist/python/kvickchart-*.whl
+          if-no-files-found: error
           retention-days: 30
 
   publish:
-    needs: [validate, linux-x86_64]
+    needs: [validate, source, wheel]
     if: ${{ startsWith(github.ref, 'refs/tags/python-v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-24.04
     environment: pypi
@@ -90,7 +176,8 @@ jobs:
       - name: Download qualified artifacts from this run
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c
         with:
-          name: native-linux-x86_64-${{ github.sha }}
+          pattern: python-dist-*-${{ github.sha }}
+          merge-multiple: true
           path: dist
       - name: Publish the single Kvickchart distribution to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
