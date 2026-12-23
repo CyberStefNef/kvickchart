@@ -62,9 +62,34 @@ async function publish(directory) {
     throw new Error("Publication requires artifacts from this exact clean release commit.");
   const tag = manifest.version.includes("-") ? "alpha" : "latest";
   const missing = await planPublication(manifest);
-  for (const pkg of missing) {
-    execFileSync(npm, ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--access", "public", "--tag", tag], { cwd: root, stdio: "inherit" });
+  // In dependency order, each one downloadable before the next that needs it.
+  for (const pkg of manifest.packages) {
+    if (missing.includes(pkg))
+      execFileSync(npm, ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--access", "public", "--tag", tag], { cwd: root, stdio: "inherit" });
+    await waitForDownload(pkg);
   }
+}
+
+// npm accepts a package minutes before it lists the version and serves its file.
+export async function waitForDownload(pkg, { lookup = fetch, attempts = 80, delay = 15_000 } = {}) {
+  let last;
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    if (attempt) await new Promise(done => setTimeout(done, delay));
+    let bytes;
+    try {
+      const listing = await lookup(`https://registry.npmjs.org/${encodeURIComponent(pkg.name)}`);
+      if (!listing.ok) { last = `the package list returned ${listing.status}`; continue; }
+      const url = (await listing.json()).versions?.[pkg.version]?.dist.tarball;
+      if (!url) { last = "the version is not listed"; continue; }
+      const file = await lookup(url);
+      if (!file.ok) { last = `the file returned ${file.status}`; continue; }
+      bytes = new Uint8Array(await file.arrayBuffer());
+    } catch (error) { last = error.message; continue; }
+    if (sha512(bytes) !== pkg.integrity) throw new Error(`${pkg.name}@${pkg.version} downloads with different contents.`);
+    console.log(`Available on npm: ${pkg.name}@${pkg.version}`);
+    return;
+  }
+  throw new Error(`${pkg.name}@${pkg.version} is not available on npm yet: ${last}. Rerun this job once it is.`);
 }
 
 export async function planPublication(manifest, lookup = fetch) {

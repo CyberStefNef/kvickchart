@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, vi } from "vitest";
-import { readRelease, planPublication } from "./release.mjs";
+import { readRelease, planPublication, waitForDownload } from "./release.mjs";
 
 const packages = ["core", "wasm-renderer", "react"].map(name => ({
   name: `@kvickchart/${name}`, version: "0.1.0-alpha.1", file: `${name}.tgz`,
@@ -40,6 +40,24 @@ test("recovery refuses differing artifacts and registry failures before publicat
     .mockResolvedValueOnce(Response.json({ dist: { integrity: "other" } }));
   await expect(planPublication({ packages }, lookup)).rejects.toThrow("different contents");
   await expect(planPublication({ packages }, async () => new Response(null, { status: 503 }))).rejects.toThrow("Registry lookup failed");
+});
+
+test("publication waits until npm lists a version and serves its file", async () => {
+  const [pkg] = packages;
+  const listed = () => Response.json({ versions: { [pkg.version]: { dist: { tarball: "https://registry.example/core.tgz" } } } });
+  const lookup = vi.fn()
+    .mockResolvedValueOnce(Response.json({ versions: {} }))
+    .mockRejectedValueOnce(new Error("connection reset"))
+    .mockResolvedValueOnce(listed()).mockResolvedValueOnce(new Response(null, { status: 404 }))
+    .mockResolvedValueOnce(listed()).mockResolvedValueOnce(new Response("core"));
+  await waitForDownload(pkg, { lookup, delay: 0 });
+  expect(lookup).toHaveBeenCalledTimes(6);
+  expect(lookup).toHaveBeenLastCalledWith("https://registry.example/core.tgz");
+
+  const never = async (url: string) => url.endsWith(".tgz") ? new Response(null, { status: 404 }) : listed();
+  await expect(waitForDownload(pkg, { lookup: never, attempts: 2, delay: 0 })).rejects.toThrow("the file returned 404");
+  const other = async (url: string) => url.endsWith(".tgz") ? new Response("other") : listed();
+  await expect(waitForDownload(pkg, { lookup: other, delay: 0 })).rejects.toThrow("different contents");
 });
 
 test("publication rejects a dirty checkout before contacting npm", async () => {
