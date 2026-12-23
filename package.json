@@ -1,6 +1,6 @@
 {
   "name": "kvickchart-workspace",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Open-source Rust/WASM chart engine with a TypeScript core and headless React integration.",
   "private": true,
   "type": "module",
