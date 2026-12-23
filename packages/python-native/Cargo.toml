@@ -15,4 +15,4 @@ crate-type = ["cdylib"]
 [dependencies]
 kvickchart-native-css = { path = "../native-css" }
 kvickchart = { path = "../..", default-features = false, features = ["native-window"] }
-pyo3 = { version = "0.28.3", features = ["extension-module", "abi3-py310"] }
+pyo3 = { version = "0.29.0", features = ["extension-module", "abi3-py310"] }
