@@ -18,7 +18,7 @@ mod geometry;
 mod gpu;
 mod line_envelope;
 mod line_reduction;
-#[cfg(all(feature = "native", not(target_arch = "wasm32")))]
+#[cfg(feature = "native")]
 pub mod native;
 mod renderer;
 mod scale;

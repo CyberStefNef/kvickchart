@@ -92,6 +92,7 @@ jobs:
           npm ci
           npm run build:python
           npm run build:vscode
+          npm run build:mcp
       - name: Build sdist, then the wheel from that sdist
         run: |
           python3 -m venv .venv-python-ci
@@ -120,6 +121,7 @@ jobs:
           path: |
             dist/python/*.whl
             output/python-native/wheel-output.html
+            extensions/mcp/dist
           retention-days: 1
 
   python-browser:
@@ -162,6 +164,8 @@ jobs:
           node packages/python/tests/check_composition.mjs
           KVICKCHART_PYTHON=python node packages/python/tests/check_preview.mjs
           node packages/python/tests/check_wheel_render.mjs
+      - name: Verify the MCP server and its chart page
+        run: npm run test:mcp
 
   native:
     needs: changes

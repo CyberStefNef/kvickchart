@@ -101,7 +101,7 @@ Gemini CLI, OpenCode, Copilot CLI and others set for the commands they run.
 overrides detection.
 
 `chart.save("chart.html")` writes an interactive page for apps with a page
-preview. It is one self-contained file of about 6 MB and works offline.
+preview. It is one self-contained file of about 2 MB and works offline.
 
 ## Interaction, lifetime and export
 
@@ -117,7 +117,7 @@ expire after five minutes of inactivity. Browser `wait=True` blocks until closur
 IDE views do not support blocking waits. Select `renderer="browser"` to use the
 browser explicitly, or `renderer="inline"` for rich notebook output.
 
-Every inline chart carries the whole offline viewer, about 6 MB, so a saved
+Every inline chart carries the whole offline viewer, about 2 MB, so a saved
 notebook grows by that much per displayed chart. Clear outputs before committing,
 or show a `chart.save("chart.png")` image instead. Sites that strip scripts from
 notebooks, such as GitHub, do not display the interactive output.

@@ -57,6 +57,16 @@ Run by a coding agent, `show()` saves a PNG and prints its path. Open that file 
 check the result, then embed it in the reply. Use `chart.save("orders.html")` for
 an interactive page if the app can preview HTML.
 
+## Show a chart in the conversation
+
+The [KvickChart MCP server](https://github.com/CyberStefNef/kvickchart/tree/main/extensions/mcp)
+gives an app two tools. `show_chart` draws a chart in the conversation, and
+`save_chart` writes an HTML, PNG or SVG file. No Python is needed. The server is alpha
+and not published, so build it from the repository.
+
+What appears depends on the app: a live chart where it allows WebAssembly in MCP Apps,
+a picture where it does not, and a PNG in the tool result where MCP Apps are missing.
+
 ## Respect the integration boundaries
 
 - Match the installed packages to the version in `/api/docs`. Registry items pin
@@ -67,8 +77,8 @@ an interactive page if the app can preview HTML.
   attach interactions by itself.
 - Native stream columns are handles. Do not treat them as JavaScript arrays or
   invent a full row export API. Use picked values or an application data service.
-- The web renderer runs in the browser. Only the Python package renders images
-  without one.
+- The web renderer runs in the browser. Only the Python package and the MCP server
+  render images without one.
 
 For exact signatures, use the [API reference](/docs/api). For source changes, use
 the [changelog](/docs/meta/changelog).

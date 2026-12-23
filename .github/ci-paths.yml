@@ -73,3 +73,4 @@ python:
   - 'scripts/check-native-wheel.py'
   - 'scripts/check-python-release.mjs'
   - 'scripts/test-python.mjs'
+  - 'scripts/wasm-bindgen.mjs'

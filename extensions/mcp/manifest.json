@@ -1,0 +1,49 @@
+{
+  "manifest_version": "0.3",
+  "name": "kvickchart",
+  "display_name": "KvickChart",
+  "version": "0.1.0",
+  "description": "Interactive charts in your conversations.",
+  "long_description": "Ask for a chart and see it in the conversation: lines, bars, areas, pies, heatmaps, candlesticks, box plots and more. Hover to read values, scroll to zoom and drag to move. Charts can also be saved as interactive HTML pages, PNG or SVG files. Everything runs on your computer; the extension makes no network requests.",
+  "author": {
+    "name": "KvickChart contributors",
+    "url": "https://github.com/CyberStefNef/kvickchart"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/CyberStefNef/kvickchart"
+  },
+  "homepage": "https://cyberstefnef.github.io/kvickchart/",
+  "license": "MIT",
+  "icon": "icon.png",
+  "server": {
+    "type": "node",
+    "entry_point": "server/server.mjs",
+    "mcp_config": {
+      "command": "node",
+      "args": [
+        "${__dirname}/server/server.mjs"
+      ]
+    }
+  },
+  "tools": [
+    {
+      "name": "show_chart",
+      "description": "Draw an interactive chart in the conversation"
+    },
+    {
+      "name": "save_chart",
+      "description": "Save a chart as an HTML, PNG or SVG file"
+    }
+  ],
+  "compatibility": {
+    "platforms": [
+      "darwin",
+      "win32",
+      "linux"
+    ],
+    "runtimes": {
+      "node": ">=20"
+    }
+  }
+}

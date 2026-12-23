@@ -41,6 +41,11 @@ The optional [Python integration](docs/python.md) shows charts from scripts and
 notebooks with the same renderer, and exports PNG and SVG without a browser.
 Prebuilt wheels support Linux, macOS and Windows on x86-64 and ARM64. The VS Code and PyCharm companions are not published yet.
 
+## Charts in AI apps (alpha)
+
+The [MCP server](extensions/mcp/README.md) lets Claude and other apps draw interactive
+KvickChart charts in a conversation. It is not published yet.
+
 ## Contributor quick start
 
 You need Node.js 24 or newer, npm, and the stable Rust toolchain. Rebuilding WASM
@@ -78,6 +83,7 @@ development workspace, run `npm run dev:demo` and open
 | `packages/wasm-renderer` | Worker bridge and WASM runtime integration                               |
 | `packages/python`        | Optional Python API and shared notebook/browser viewer                  |
 | `extensions/vscode`      | Optional IDE discovery and figure editors                                |
+| `extensions/mcp`         | MCP server that shows charts in Claude and other AI apps                 |
 | `src`                    | Rust layout, transforms, picking, scene construction, and wgpu rendering |
 | `registry`               | Copy-owned React presentation components                                 |
 | `apps/demo`              | Integrated development and performance workspace                         |

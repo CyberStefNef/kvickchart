@@ -1,0 +1,70 @@
+// Vite plugins that embed the renderer in one self-contained page. Shared by the
+// Python viewer and the MCP app.
+import {readFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {gzipSync} from 'node:zlib';
+import {build} from 'vite';
+
+const root = resolve(import.meta.dirname, '../../..');
+
+// The page always supplies its own worker. Drop the package's default one, which
+// would otherwise ship as an unused second copy.
+const withoutDefaultWorker = {
+  name: 'without-default-worker',
+  enforce: 'pre',
+  transform(code, id) {
+    if (!/\/wasm-renderer\/(?:src|dist)\/index\.[jt]s$/.test(id)) return;
+    const result = code.replace(/new Worker\(new URL\("\.\/worker\.js", import\.meta\.url\), \{[^}]*\}\)/,
+      '(() => { throw new Error("This page supplies its own worker"); })()');
+    if (result === code) throw new Error('The default renderer worker has changed; update this build');
+    return {code: result, map: null};
+  },
+};
+
+// Compressed WASM is less than half the size, which matters in saved notebooks
+// and for hosts that limit the size of an embedded page.
+const compressedWasm = {
+  name: 'compressed-wasm',
+  enforce: 'pre',
+  async load(id) {
+    if (!id.endsWith('.wasm?init')) return;
+    const data = gzipSync(await readFile(id.slice(0, -'?init'.length)), {level: 9}).toString('base64');
+    return `export default async imports => {
+      const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0));
+      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+      return (await WebAssembly.instantiate(await new Response(stream).arrayBuffer(), imports)).instance;
+    };`;
+  },
+};
+
+/**
+ * Browsers refuse module workers in pages opened from disk, which would leave a
+ * saved chart.html blank. Bundle the worker as one module, then turn it into a
+ * classic script: the async wrapper keeps the top-level await of its WASM bindings.
+ */
+export async function rendererPlugins() {
+  const [{output}] = await build({
+    configFile: false,
+    root,
+    logLevel: 'warn',
+    plugins: [withoutDefaultWorker, compressedWasm],
+    build: {
+      target: 'esnext',
+      write: false,
+      lib: {entry: resolve(root, 'packages/wasm-renderer/src/worker.ts'), formats: ['es']},
+      rollupOptions: {output: {inlineDynamicImports: true}},
+    },
+  });
+  const [chunk] = output;
+  if (output.length !== 1 || chunk.type !== 'chunk' || chunk.imports.length || chunk.exports.length) {
+    throw new Error('The page needs a self-contained worker without imports or exports');
+  }
+  const source = `URL.revokeObjectURL(self.location.href);(async()=>{${chunk.code.replaceAll('import.meta.url', 'self.location.href')}\n})();`;
+  if (/\bimport\.meta\b|^export\b/m.test(source)) throw new Error('The worker still contains module syntax');
+  new Function(source); // Fail the build on syntax a classic script cannot parse.
+  return [withoutDefaultWorker, {
+    name: 'classic-worker-source',
+    resolveId: id => id === 'virtual:kvickchart-worker' ? '\0kvickchart-worker' : undefined,
+    load: id => id === '\0kvickchart-worker' ? `export default ${JSON.stringify(source)}` : undefined,
+  }];
+}

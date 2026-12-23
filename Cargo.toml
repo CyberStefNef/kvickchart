@@ -50,12 +50,12 @@ web-sys = { version = "0.3.85", features = [
 bytemuck = { version = "1.22.0", features = ["derive"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde-wasm-bindgen = "0.6.5"
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 serde_json = { version = "1", optional = true }
 resvg = { version = "0.45.1", optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 chrono-tz = { version = "0.10", optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 minifb = { version = "0.29", optional = true }
 
 [profile.release]
