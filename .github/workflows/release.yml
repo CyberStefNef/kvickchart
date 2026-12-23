@@ -158,7 +158,8 @@ jobs:
     needs: [candidate, python]
     if: needs.candidate.outputs.publish == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # npm can take minutes to serve each package, and the next one waits for it.
+    timeout-minutes: 75
     environment: npm
     permissions:
       contents: read

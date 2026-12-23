@@ -38,7 +38,10 @@ SHA-512 hashes, source revision, tool versions and site in `release-<sha>` for
 7 days. The Release workflow responds to successful main CI, verifies that the
 version tag names that exact commit, and consumes the artifact from that
 run. It does not launch another CI run. Publication rejects dirty or mismatched
-revisions and uploads the validated tarballs in dependency order.
+revisions and uploads the validated tarballs in dependency order. npm can take several minutes to
+serve a new version, so each package waits until the one before it can be downloaded,
+and the documentation waits for all three. If npm takes longer than 20 minutes, the job
+fails: rerun it once the version is available.
 
 The WASM build uses Rust 1.95.0, locked Cargo dependencies, wasm-bindgen 0.2.122,
 and the Rust release profile with default features disabled. CI reproduces and
