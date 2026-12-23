@@ -261,19 +261,40 @@ pub(super) fn native_axis_preview_geometry_reusable(
                     && series.y_axis_id == axis.axis_id
                     && matches!(series.mark, MarkKind::Line | MarkKind::Area)
             }) || native_axis_basis_preview(layout, basis, domains, &axis.pane_id, &axis.axis_id)
-                .is_some_and(|(scale, _)| scale <= 1.0 + 1e-10)
+                .is_some_and(|(scale, _)| {
+                    scale <= 1.0 + 1e-10
+                        || (scale <= MAX_RESIDENT_SURFACE_GROWTH
+                            && scale / native_axis_range_growth(axis, basis) <= 1.0 + 1e-10)
+                })
+        })
+}
+
+/// A taller plot magnifies the reduced geometry without showing any new
+/// detail. Up to this factor the 0.125-pixel reduction error stays below 0.16
+/// pixels, so a resize drag keeps the resident scene instead of rebuilding it
+/// for every step. Domain zoom-in gets no such allowance.
+const MAX_RESIDENT_SURFACE_GROWTH: f64 = 1.25;
+
+fn native_axis_range_growth(axis: &NativePreparedScale, basis: &[NativePreparedScale]) -> f64 {
+    basis
+        .iter()
+        .find(|scale| scale.pane_id == axis.pane_id && scale.axis_id == axis.axis_id)
+        .map_or(1.0, |scale| {
+            (axis.range[1] - axis.range[0]) / (scale.range[1] - scale.range[0])
         })
 }
 
 /// Bound f32 storage, uniform conversion and non-fused shader arithmetic in
 /// backing pixels. A narrow view or large pan can amplify coordinate rounding
 /// even when vertical shape error is unchanged. Rebase cooperatively when the
-/// same 0.125-pixel geometry tolerance would no longer hold.
+/// same 0.125-pixel geometry tolerance would no longer hold. `geometry` is the
+/// surface the scene was built for: fills and markers store its clip space.
 pub(super) fn native_axis_preview_precision_reusable(
     layout: &NativePreparedLayout,
     basis: &[NativePreparedScale],
     domains: &HashMap<String, [f64; 2]>,
     metrics: RenderMetrics,
+    geometry: RenderMetrics,
 ) -> bool {
     // Grid shaders invert each live f64 view into a small local sample index.
     // Their textures contain values, never screen-space coordinates to rebase.
@@ -290,17 +311,19 @@ pub(super) fn native_axis_preview_precision_reusable(
         else {
             return false;
         };
-        if scale == 1.0 && translate == 0.0 {
+        let [extent, geometry_extent] = [metrics, geometry].map(|surface| {
+            f64::from(if axis.dimension == "x" {
+                surface.width
+            } else {
+                surface.height
+            })
+        });
+        if scale == 1.0 && translate == 0.0 && extent == geometry_extent {
             return true;
         }
         if scale <= 0.0 {
             return false;
         }
-        let extent = if axis.dimension == "x" {
-            metrics.width
-        } else {
-            metrics.height
-        } as f64;
         let density = f64::from(metrics.device_pixel_ratio);
         let scale32 = scale as f32;
         let shift32 = translate as f32 * metrics.device_pixel_ratio;
@@ -318,23 +341,27 @@ pub(super) fn native_axis_preview_precision_reusable(
         let pixel_error =
             product_error + shift_error + half_ulp(target_max + product_error + shift_error);
         // Native solids/markers also convert stored pixels into clip space.
-        let clip_source = source.map(|v| 2.0 * v / extent - 1.0);
+        let clip_scale = scale * geometry_extent / extent;
+        let clip_scale32 = scale32 * (geometry_extent as f32 / extent as f32);
+        let clip_source = source.map(|v| 2.0 * v / geometry_extent - 1.0);
         let clip_max = clip_source[0].abs().max(clip_source[1].abs());
-        let division_error = source_error / extent + half_ulp((source_max + source_error) / extent);
+        let division_error = source_error / geometry_extent
+            + half_ulp((source_max + source_error) / geometry_extent);
         let clip_source_error = division_error * 2.0 + half_ulp(clip_max + division_error * 2.0);
         let signed_shift = if axis.dimension == "x" { 1.0 } else { -1.0 };
-        let clip_shift = signed_shift * (scale - 1.0 + 2.0 * shift / extent);
+        let clip_shift = signed_shift * (clip_scale - 1.0 + 2.0 * shift / extent);
         let clip_shift32 = if axis.dimension == "x" {
-            scale32 - 1.0 + shift32 * 2.0 / extent as f32
+            clip_scale32 - 1.0 + shift32 * 2.0 / extent as f32
         } else {
-            1.0 - scale32 - shift32 * 2.0 / extent as f32
+            1.0 - clip_scale32 - shift32 * 2.0 / extent as f32
         };
         let clip_target_max = target
             .map(|v| (2.0 * v / extent - 1.0).abs())
             .into_iter()
             .fold(0.0, f64::max);
+        let s = f64::from(clip_scale32);
         let clip_product_error = s.abs() * clip_source_error
-            + (s - scale).abs() * clip_max
+            + (s - clip_scale).abs() * clip_max
             + half_ulp(s.abs() * (clip_max + clip_source_error));
         let clip_shift_error = (f64::from(clip_shift32) - clip_shift).abs();
         let projected_error = clip_product_error
@@ -469,8 +496,9 @@ pub(super) fn native_scene_layout_unchanged(
         })
 }
 
-/// The resident geometry may belong to older domains while a new view is being
-/// prepared. Source identity, style and surface geometry must still match.
+/// The resident geometry may belong to older domains and an older plot
+/// rectangle: both are one affine map away from the new view. Source identity,
+/// style and scale types must still match.
 pub(super) fn native_full_scene_source_unchanged(
     previous: &NativePreparedLayout,
     next: &NativePreparedLayout,
@@ -494,6 +522,9 @@ pub(super) fn native_full_scene_source_unchanged(
         return false;
     }
     let mut transformed = previous.clone();
+    for (before, after) in transformed.panes.iter_mut().zip(&next.panes) {
+        before.rect = after.rect;
+    }
     for (before, after) in transformed.scales.iter_mut().zip(&next.scales) {
         if before.scale.clamp
             || !matches!(
@@ -511,6 +542,8 @@ pub(super) fn native_full_scene_source_unchanged(
             return false;
         }
         before.domain = after.domain;
+        before.range = after.range;
+        before.orthogonal_range = after.orthogonal_range;
     }
     native_scene_layout_unchanged(&transformed, next)
 }
@@ -563,7 +596,13 @@ impl NativeSceneBuilder {
                 for (axis, live) in basis.iter_mut().zip(&layout.scales) {
                     axis.range = live.range;
                 }
-                native_axis_preview_precision_reusable(layout, &basis, &HashMap::new(), metrics)
+                native_axis_preview_precision_reusable(
+                    layout,
+                    &basis,
+                    &HashMap::new(),
+                    metrics,
+                    metrics,
+                )
             })
         } else {
             None
@@ -908,17 +947,13 @@ fn native_append_series_scene(
         match series.mark {
             MarkKind::Line => {
                 let path = if full_coverage {
-                    NativeSeriesLinePath::Reduced(
-                        native_series_scan_reduced_pixel_path(
-                            layout,
-                            data_store,
-                            series,
-                            device_pixel_ratio,
-                            0,
-                            series.length,
-                        )?
-                        .unwrap_or_default(),
-                    )
+                    NativeSeriesLinePath::Reduced(native_series_reduced_runs(
+                        layout,
+                        data_store,
+                        series,
+                        device_pixel_ratio,
+                        0..series.length,
+                    ))
                 } else {
                     native_series_line_pixel_path(layout, data_store, series, device_pixel_ratio)?
                 };
@@ -947,73 +982,32 @@ fn native_append_series_scene(
                             series_has_line_draw = true;
                         }
                     }
-                    NativeSeriesLinePath::Reduced(points) => {
-                        {
-                            let start = resident_points.len();
-                            native_append_resident_points(resident_points, &points);
-                            if resident_points.len() >= start + 4 {
-                                resident_styles[series_index * 6..series_index * 6 + 6].fill(
-                                    crate::geometry::ResidentLineStyle {
-                                        color,
-                                        width,
-                                        antialias: native_line_antialias_for_width(width),
-                                        join: [native_line_join_code(series.stroke_join), 2.0],
-                                    },
+                    NativeSeriesLinePath::Reduced(runs) => {
+                        let start = resident_points.len();
+                        native_append_resident_runs(resident_points, &runs);
+                        if resident_points.len() >= start + 4 {
+                            resident_styles[series_index * 6..series_index * 6 + 6].fill(
+                                crate::geometry::ResidentLineStyle {
+                                    color,
+                                    width,
+                                    antialias: native_line_antialias_for_width(width),
+                                    join: [native_line_join_code(series.stroke_join), 2.0],
+                                },
+                            );
+                            native_push_line_draw(
+                                line_draws,
+                                line_draw_start,
+                                LineSceneKind::Resident(series_index),
+                                start..resident_points.len() - 3,
+                            );
+                            if full_coverage {
+                                native_append_resident_lods(
+                                    resident_points,
+                                    &mut resident_lods[series_index],
+                                    &runs,
                                 );
-                                let fine_end = resident_points.len() - 3;
-                                native_push_line_draw(
-                                    line_draws,
-                                    line_draw_start,
-                                    LineSceneKind::Resident(series_index),
-                                    start..fine_end,
-                                );
-                                // Precompute screen-error levels before publishing the scene. A
-                                // wheel preview selects a resident level synchronously; no later
-                                // refinement can change its shape at the same domain.
-                                if full_coverage {
-                                    for max_x_scale in
-                                        [1.0, 1.25, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 12.0, 16.0]
-                                    {
-                                        let mut reduced = Vec::new();
-                                        for run in points.split(Option::is_none) {
-                                            let scaled: Vec<_> = run
-                                                .iter()
-                                                .map(|p| {
-                                                    let p = p.unwrap().pixel;
-                                                    [p[0] * max_x_scale, p[1]]
-                                                })
-                                                .collect();
-                                            reduced.extend(
-                                                crate::line_reduction::simplify_screen_line(
-                                                    &scaled, 0.375,
-                                                )
-                                                .into_iter()
-                                                .map(|p| {
-                                                    Some(NativeSeriesPixelPoint {
-                                                        source_index: 0,
-                                                        pixel: [p[0] / max_x_scale, p[1]],
-                                                    })
-                                                }),
-                                            );
-                                            reduced.push(None);
-                                        }
-                                        if reduced.len() * 5 >= points.len() * 4 {
-                                            continue;
-                                        }
-                                        let lod_start = resident_points.len();
-                                        native_append_resident_points(resident_points, &reduced);
-                                        if resident_points.len() >= lod_start + 4 {
-                                            resident_lods[series_index].push(
-                                                crate::geometry::ResidentLineLod {
-                                                    max_x_scale,
-                                                    range: lod_start..resident_points.len() - 3,
-                                                },
-                                            );
-                                        }
-                                    }
-                                }
-                                series_has_line_draw = true;
                             }
+                            series_has_line_draw = true;
                         }
                     }
                 }
@@ -1136,21 +1130,48 @@ fn native_append_series_scene(
     Ok(())
 }
 
+/// Precompute screen-error levels before publishing the scene. A wheel preview
+/// selects a resident level synchronously; no later refinement can change its
+/// shape at the same domain.
+fn native_append_resident_lods(
+    output: &mut Vec<[f32; 2]>,
+    levels: &mut Vec<crate::geometry::ResidentLineLod>,
+    runs: &[Vec<[f32; 2]>],
+) {
+    let vertices = |runs: &[Vec<[f32; 2]>]| runs.iter().map(|run| run.len() + 1).sum::<usize>();
+    // A level is drawn from the preceding level's scale on. Magnification leaves
+    // so few of its points in view that wider steps are enough from 2 upwards.
+    for max_x_scale in [1.0, 1.25, 1.5, 2.0, 4.0, 8.0, 16.0] {
+        let reduced: Vec<_> = runs
+            .iter()
+            .map(|run| crate::line_reduction::simplify_screen_line(run, max_x_scale, 0.375))
+            .collect();
+        // Larger scales keep still more points. Full detail serves them all
+        // once a level saves too little.
+        if vertices(&reduced) * 5 >= vertices(runs) * 4 {
+            break;
+        }
+        let start = output.len();
+        native_append_resident_runs(output, &reduced);
+        if output.len() >= start + 4 {
+            levels.push(crate::geometry::ResidentLineLod {
+                max_x_scale,
+                range: start..output.len() - 3,
+            });
+        }
+    }
+}
+
 /// Pad finite runs so adjacent instances can read their previous/next points
 /// from the same buffer. Sentinels prevent connections across missing data.
-fn native_append_resident_points(
-    output: &mut Vec<[f32; 2]>,
-    points: &[Option<NativeSeriesPixelPoint>],
-) {
-    for run in points.split(Option::is_none) {
-        if run.len() < 2 {
+fn native_append_resident_runs(output: &mut Vec<[f32; 2]>, runs: &[Vec<[f32; 2]>]) {
+    for run in runs {
+        let [first, .., last] = run.as_slice() else {
             continue;
-        }
-        let first = run.first().unwrap().unwrap().pixel;
-        let last = run.last().unwrap().unwrap().pixel;
-        output.push(first);
-        output.extend(run.iter().map(|p| p.unwrap().pixel));
-        output.push(last);
+        };
+        output.push(*first);
+        output.extend_from_slice(run);
+        output.push(*last);
         output.extend([[last[0], f32::MAX]; 3]);
     }
 }
@@ -1181,10 +1202,10 @@ pub(super) fn native_series_line_pixel_path(
 ) -> KvickResult<NativeSeriesLinePath> {
     if series.curve == LineCurve::Linear
         && series.stroke_dash == StrokeDash::Solid
-        && let Some(points) =
+        && let Some(runs) =
             native_series_reduced_pixel_path(layout, data_store, series, device_pixel_ratio)?
     {
-        return Ok(NativeSeriesLinePath::Reduced(points));
+        return Ok(NativeSeriesLinePath::Reduced(runs));
     }
     native_series_visible_pixel_path(layout, data_store, series, device_pixel_ratio)
         .map(|points| NativeSeriesLinePath::Exact(native_apply_line_curve(points, series.curve)))
@@ -1221,7 +1242,7 @@ pub(super) fn native_series_reduced_pixel_path(
     data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
-) -> KvickResult<Option<Vec<Option<NativeSeriesPixelPoint>>>> {
+) -> KvickResult<Option<NativePixelRuns>> {
     if series.bounds.is_none() {
         return Ok(Some(Vec::new()));
     }
@@ -1280,38 +1301,32 @@ pub(super) fn native_series_reduced_pixel_path(
     if visible_end.saturating_sub(visible_start)
         <= x_pixel_span.saturating_mul(DIRECT_PATH_MAX_POINTS_PER_PIXEL)
     {
-        let points = native_series_scan_reduced_pixel_path(
-            layout,
-            data_store,
-            series,
-            device_pixel_ratio,
-            start,
-            end,
-        )?;
-        if points
-            .as_ref()
-            .is_some_and(|points| points.len() <= x_pixel_span.saturating_mul(4).saturating_add(2))
+        let runs =
+            native_series_reduced_runs(layout, data_store, series, device_pixel_ratio, start..end);
+        if runs.iter().map(Vec::len).sum::<usize>()
+            <= x_pixel_span.saturating_mul(4).saturating_add(2)
         {
-            return Ok(points);
+            return Ok(Some(runs));
         }
     }
 
     let Some(line_envelope) = series.line_envelope.as_ref() else {
-        return native_series_scan_reduced_pixel_path(
+        return Ok(Some(native_series_reduced_runs(
             layout,
             data_store,
             series,
             device_pixel_ratio,
-            start,
-            end,
-        );
+            start..end,
+        )));
     };
 
     let y_values = &series.y_column;
-    let mut points = Vec::with_capacity(x_pixel_span.saturating_mul(4).saturating_add(2));
+    let mut runs = vec![Vec::with_capacity(
+        x_pixel_span.saturating_mul(4).saturating_add(2),
+    )];
     if start < visible_start {
         native_push_reduced_line_index(
-            &mut points,
+            &mut runs,
             layout,
             data_store,
             series,
@@ -1350,7 +1365,7 @@ pub(super) fn native_series_reduced_pixel_path(
             let bucket_start = bucket_start.max(visible_start);
             let bucket_end = bucket_end.min(visible_end).min(y_values.length());
             native_push_reduced_line_bucket(
-                &mut points,
+                &mut runs,
                 layout,
                 data_store,
                 series,
@@ -1370,7 +1385,7 @@ pub(super) fn native_series_reduced_pixel_path(
 
     if end > visible_end {
         native_push_reduced_line_index(
-            &mut points,
+            &mut runs,
             layout,
             data_store,
             series,
@@ -1379,61 +1394,58 @@ pub(super) fn native_series_reduced_pixel_path(
         );
     }
 
-    Ok(Some(points))
+    runs.retain(|run| !run.is_empty());
+    Ok(Some(runs))
 }
 
-pub(super) fn native_series_scan_reduced_pixel_path(
+fn native_series_reduced_runs(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
-    start: usize,
-    end: usize,
-) -> KvickResult<Option<Vec<Option<NativeSeriesPixelPoint>>>> {
-    let mut points = Vec::new();
-    let mut run = Vec::new();
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return Ok(Some(points));
-    };
-    for index in start..end {
-        if let Some(candidate) = native_series_coordinate_from_access(&access, index) {
-            run.push([
-                (candidate.canvas_x * device_pixel_ratio) as f32,
-                (candidate.canvas_y * device_pixel_ratio) as f32,
-            ]);
-        } else {
-            native_finish_stable_line_run(&mut points, &mut run);
-            native_push_reduced_line_gap(&mut points);
+    samples: std::ops::Range<usize>,
+) -> NativePixelRuns {
+    let mut runs = vec![Vec::new()];
+    if let Some(access) = native_series_coordinate_access(layout, data_store, series) {
+        for start in samples.clone().step_by(NATIVE_PROJECTION_CHUNK) {
+            let end = samples.end.min(start + NATIVE_PROJECTION_CHUNK);
+            native_project_runs(&access, device_pixel_ratio, start..end, &mut runs);
         }
     }
-    native_finish_stable_line_run(&mut points, &mut run);
-    while points.last().is_some_and(Option::is_none) {
-        points.pop();
+    runs.retain(|run| !run.is_empty());
+    for run in &mut runs {
+        *run = crate::line_reduction::simplify_monotonic_line(run, 0.125);
     }
-    Ok(Some(points))
+    runs
 }
 
-fn native_finish_stable_line_run(
-    points: &mut Vec<Option<NativeSeriesPixelPoint>>,
-    run: &mut Vec<[f32; 2]>,
+const NATIVE_PROJECTION_CHUNK: usize = 4096;
+
+/// Projects a chunk per call, out of line: V8 replaces its baseline WASM code
+/// between calls, so one call for a whole series would never be optimized.
+#[inline(never)]
+fn native_project_runs(
+    access: &NativeSeriesCoordinateAccess<'_>,
+    device_pixel_ratio: f64,
+    samples: std::ops::Range<usize>,
+    runs: &mut NativePixelRuns,
 ) {
-    points.extend(
-        crate::line_reduction::simplify_monotonic_line(run, 0.125)
-            .into_iter()
-            .map(|pixel| {
-                Some(NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel,
-                })
-            }),
-    );
-    run.clear();
+    for index in samples {
+        if let Some(point) = native_series_coordinate_from_access(access, index) {
+            runs.last_mut().unwrap().push([
+                (point.canvas_x * device_pixel_ratio) as f32,
+                (point.canvas_y * device_pixel_ratio) as f32,
+            ]);
+        } else {
+            native_push_reduced_line_gap(runs);
+        }
+    }
 }
 
 // The arguments keep bucket reduction on borrowed render state without allocating a context.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn native_push_reduced_line_bucket(
-    points: &mut Vec<Option<NativeSeriesPixelPoint>>,
+    runs: &mut NativePixelRuns,
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
@@ -1448,7 +1460,7 @@ pub(super) fn native_push_reduced_line_bucket(
     }
     let Some(finite_runs) = series.finite_runs.as_deref() else {
         native_push_reduced_line_contiguous_bucket(
-            points,
+            runs,
             layout,
             data_store,
             series,
@@ -1470,10 +1482,10 @@ pub(super) fn native_push_reduced_line_bucket(
         let run_end = end.min(run.end);
         if run_start < run_end {
             if run_start == run.start && run.start > 0 {
-                native_push_reduced_line_gap(points);
+                native_push_reduced_line_gap(runs);
             }
             native_push_reduced_line_contiguous_bucket(
-                points,
+                runs,
                 layout,
                 data_store,
                 series,
@@ -1490,7 +1502,7 @@ pub(super) fn native_push_reduced_line_bucket(
 
 #[allow(clippy::too_many_arguments)]
 fn native_push_reduced_line_contiguous_bucket(
-    points: &mut Vec<Option<NativeSeriesPixelPoint>>,
+    runs: &mut NativePixelRuns,
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
@@ -1503,7 +1515,7 @@ fn native_push_reduced_line_contiguous_bucket(
     if end - start <= 4 {
         for index in start..end {
             native_push_reduced_line_index(
-                points,
+                runs,
                 layout,
                 data_store,
                 series,
@@ -1524,20 +1536,13 @@ fn native_push_reduced_line_contiguous_bucket(
         if previous == Some(index) {
             continue;
         }
-        native_push_reduced_line_index(
-            points,
-            layout,
-            data_store,
-            series,
-            index,
-            device_pixel_ratio,
-        );
+        native_push_reduced_line_index(runs, layout, data_store, series, index, device_pixel_ratio);
         previous = Some(index);
     }
 }
 
 pub(super) fn native_push_reduced_line_index(
-    points: &mut Vec<Option<NativeSeriesPixelPoint>>,
+    runs: &mut NativePixelRuns,
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
@@ -1545,29 +1550,22 @@ pub(super) fn native_push_reduced_line_index(
     device_pixel_ratio: f64,
 ) {
     let Some(candidate) = native_series_coordinate(layout, data_store, series, index) else {
-        native_push_reduced_line_gap(points);
+        native_push_reduced_line_gap(runs);
         return;
     };
-    let point = NativeSeriesPixelPoint {
-        source_index: 0,
-        pixel: [
-            (candidate.canvas_x * device_pixel_ratio) as f32,
-            (candidate.canvas_y * device_pixel_ratio) as f32,
-        ],
-    };
-    if points
-        .last()
-        .and_then(|point| *point)
-        .is_some_and(|previous| previous.pixel == point.pixel)
-    {
-        return;
+    let pixel = [
+        (candidate.canvas_x * device_pixel_ratio) as f32,
+        (candidate.canvas_y * device_pixel_ratio) as f32,
+    ];
+    let run = runs.last_mut().unwrap();
+    if run.last() != Some(&pixel) {
+        run.push(pixel);
     }
-    points.push(Some(point));
 }
 
-fn native_push_reduced_line_gap(points: &mut Vec<Option<NativeSeriesPixelPoint>>) {
-    if points.last().is_some_and(Option::is_some) {
-        points.push(None);
+fn native_push_reduced_line_gap(runs: &mut NativePixelRuns) {
+    if runs.last().is_some_and(|run| !run.is_empty()) {
+        runs.push(Vec::new());
     }
 }
 
@@ -1944,8 +1942,11 @@ impl NativeAreaPixelBucket {
 
 pub(super) enum NativeSeriesLinePath {
     Exact(Vec<Option<NativeSeriesPixelPoint>>),
-    Reduced(Vec<Option<NativeSeriesPixelPoint>>),
+    Reduced(NativePixelRuns),
 }
+
+/// Unbroken stretches of a reduced line. Missing samples separate them.
+pub(super) type NativePixelRuns = Vec<Vec<[f32; 2]>>;
 
 fn native_series_stable_area_pixel_path(
     layout: &NativePreparedLayout,
@@ -3285,6 +3286,7 @@ pub(super) fn native_refresh_preview_overlays(
         else {
             continue;
         };
+        group.scissor = native_pane_scissor(pane, metrics);
         let start = scene.solid_vertices.len();
         if !group.grid_solid.is_empty() {
             native_add_pane_grid_overlay(

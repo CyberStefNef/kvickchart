@@ -298,4 +298,3 @@ measured against a clean baseline.
   margin projection can report visible-window bounds without a second scan?
 - Can the preview layout be represented as a scale overlay rather than a cloned
   layout, so preview-aware picking costs nothing per call?
-- Do the two preview mechanisms merge, or does `previewPanToPixels` retire?

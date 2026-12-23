@@ -61,6 +61,25 @@ fn binding(
         })
 }
 
+/// Clip-space scale and translation that move vertices built for `geometry`
+/// onto `metrics`, applying a view transform given in pixels.
+pub(crate) fn clip_transform(
+    scale: [f32; 2],
+    pixels: [f32; 2],
+    geometry: RenderMetrics,
+    metrics: RenderMetrics,
+) -> ([f32; 2], [f32; 2]) {
+    let scale = [
+        scale[0] * (geometry.width as f32 / metrics.width as f32),
+        scale[1] * (geometry.height as f32 / metrics.height as f32),
+    ];
+    let translate = [
+        scale[0] - 1.0 + pixels[0] * 2.0 / metrics.width as f32,
+        1.0 - scale[1] - pixels[1] * 2.0 / metrics.height as f32,
+    ];
+    (scale, translate)
+}
+
 impl PaneAxisGpu {
     fn new(renderer: &ChartRenderer, scene: &PreparedScene) -> Self {
         let device = renderer.device.device();
@@ -113,15 +132,13 @@ impl PaneAxisGpu {
         &mut self,
         device: &WebGpuDevice,
         scene: &PreparedScene,
+        geometry: RenderMetrics,
         metrics: RenderMetrics,
         scale: [f32; 2],
         translation: [f32; 2],
     ) {
         let pixels = translation.map(|value| value * metrics.device_pixel_ratio);
-        let clip = [
-            scale[0] - 1.0 + pixels[0] * 2.0 / metrics.width as f32,
-            1.0 - scale[1] - pixels[1] * 2.0 / metrics.height as f32,
-        ];
+        let (clip_scale, clip) = clip_transform(scale, pixels, geometry, metrics);
         self.line_uniforms = scene.line_uniforms;
         for (axis, delta) in pixels.iter().enumerate() {
             self.line_uniforms.scale[axis] *= scale[axis];
@@ -138,13 +155,13 @@ impl PaneAxisGpu {
             0,
             bytemuck::bytes_of(&SolidUniforms {
                 translate: clip,
-                scale,
+                scale: clip_scale,
             }),
         );
         let mut markers = scene.marker_uniforms;
         for (axis, delta) in clip.iter().enumerate() {
-            markers.scale[axis] *= scale[axis];
-            markers.translate[axis] = markers.translate[axis] * scale[axis] + delta;
+            markers.scale[axis] *= clip_scale[axis];
+            markers.translate[axis] = markers.translate[axis] * clip_scale[axis] + delta;
         }
         device.write_buffer(&self.marker_buffer, 0, bytemuck::bytes_of(&markers));
         self.marker_uniforms = markers;
@@ -200,6 +217,14 @@ impl ChartRenderer {
             overlays.draw_groups = cache.scene.draw_groups.clone();
             overlays.palette = cache.scene.palette;
             refresh_overlays(metrics, &mut overlays);
+            for (group, shown) in cache
+                .scene
+                .draw_groups
+                .iter_mut()
+                .zip(&overlays.draw_groups)
+            {
+                group.scissor = shown.scissor;
+            }
             for axis in &overlays.axis_ranges {
                 let color = axis.navigation_color(self.axis_navigation.as_ref());
                 for vertex in &mut overlays.solid_vertices[axis.vertices.clone()] {
@@ -301,6 +326,7 @@ impl ChartRenderer {
                 self.pane_axes_gpu[index].update(
                     &self.device,
                     &cache.scene,
+                    cache.geometry_metrics,
                     metrics,
                     preview.scale,
                     preview.translate_pixels,

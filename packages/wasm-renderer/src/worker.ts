@@ -8,7 +8,6 @@ import type {
   RendererAxisTicksRequest,
   RendererInput,
   RendererNavigatePickRequest,
-  RendererPanToPixelsPreviewRequest,
   RendererPickRequest,
   RendererSeriesEmphasis,
   RendererAxisNavigationState,
@@ -37,7 +36,6 @@ type RendererWorkerRequestType =
   | "resize"
   | "render"
   | "finishReveal"
-  | "previewPanToPixels"
   | "axisTicks"
   | "resolvedAxisDomains"
   | "axisDomainProposal"
@@ -114,7 +112,6 @@ function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
     "navigatePick",
     "axisTicks",
     "axisDomainProposal",
-    "previewPanToPixels",
   ].includes(type);
 }
 
@@ -252,10 +249,6 @@ async function handleRequest(message: RendererWorkerRequest) {
       });
     case "render":
       return await renderer.render();
-    case "previewPanToPixels":
-      return await renderer.previewPanToPixels(
-        message.payload as RendererPanToPixelsPreviewRequest,
-      );
     case "axisTicks":
       return await renderer.axisTicks(
         message.payload as RendererAxisTicksRequest,

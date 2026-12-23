@@ -201,6 +201,9 @@ struct GeneratedSceneCache {
     cached_path: &'static str,
     cache_key: u64,
     metrics: RenderMetrics,
+    /// Surface the vertices were built for. It trails `metrics` when a resize
+    /// keeps the scene resident.
+    geometry_metrics: RenderMetrics,
     scene: PreparedScene,
     buffers_current: bool,
     overlays_current: bool,
@@ -225,13 +228,6 @@ impl GeneratedSceneCache {
     fn matches(&self, path: &'static str, cache_key: u64, metrics: RenderMetrics) -> bool {
         self.path == path && self.cache_key == cache_key && self.metrics == metrics
     }
-}
-
-#[derive(Clone, Debug)]
-pub(crate) struct PanToPixelsPreview {
-    pub pane_id: String,
-    pub dx_pixels: f32,
-    pub dy_pixels: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -403,6 +399,22 @@ impl ChartRenderer {
         true
     }
 
+    /// Surface the resident vertices were built for.
+    pub(crate) fn native_scene_geometry_metrics(&self) -> RenderMetrics {
+        self.generated_scene_cache
+            .as_ref()
+            .map_or_else(|| self.scene_metrics(), |cache| cache.geometry_metrics)
+    }
+
+    /// Full-extent geometry that a transform can place on the current surface.
+    pub(crate) fn has_resident_scene(&self) -> bool {
+        self.generated_scene_cache.as_ref().is_some_and(|cache| {
+            cache.path == "native-scene"
+                && cache.metrics == self.scene_metrics()
+                && cache.scene.resident_full_coverage
+        })
+    }
+
     pub(crate) fn native_scene_capacities(&self) -> (usize, usize) {
         self.generated_scene_cache
             .as_ref()
@@ -455,6 +467,7 @@ impl ChartRenderer {
                 cached_path: "native-scene-cached",
                 cache_key: revision,
                 metrics,
+                geometry_metrics: metrics,
                 scene,
                 buffers_current: true,
                 overlays_current: true,
@@ -808,65 +821,12 @@ impl ChartRenderer {
                 cached_path,
                 cache_key,
                 metrics,
+                geometry_metrics: metrics,
                 scene,
                 buffers_current: true,
                 overlays_current: true,
             });
         }
-        stats.total_ms = elapsed_ms(total_start);
-        result?;
-        Ok(stats)
-    }
-
-    pub(crate) fn render_generated_scene_pan_preview(
-        &mut self,
-        path: &'static str,
-        cached_path: &'static str,
-        cache_key: u64,
-        preview: PanToPixelsPreview,
-        build_scene: impl FnOnce(RenderMetrics) -> Result<PreparedScene, JsValue>,
-    ) -> Result<RendererFrameStats, JsValue> {
-        let total_start = now_ms();
-        let resize_start = now_ms();
-        self.gpu.resize_to_canvas(self.device.device());
-        let resize_ms = elapsed_ms(resize_start);
-        let metrics = RenderMetrics::new(
-            self.gpu.config.width,
-            self.gpu.config.height,
-            self.gpu.device_pixel_ratio(),
-        );
-        let mut stats = RendererFrameStats::new(metrics);
-        stats.path = "native-pan-preview";
-        stats.resize_ms = resize_ms;
-
-        let mut cache = match self.generated_scene_cache.take() {
-            Some(cache) if cache.matches(path, cache_key, metrics) => cache,
-            _ => {
-                let scene_build_start = now_ms();
-                let scene = build_scene(metrics)?;
-                stats.scene_build_ms = elapsed_ms(scene_build_start);
-                GeneratedSceneCache {
-                    path,
-                    cached_path,
-                    cache_key,
-                    metrics,
-                    scene,
-                    buffers_current: false,
-                    overlays_current: true,
-                }
-            }
-        };
-
-        let mut translated = cache.scene.clone();
-        apply_pan_to_pixels_preview(&mut translated, metrics, &preview);
-
-        let scene_upload_start = now_ms();
-        self.upload_scene(&translated);
-        stats.scene_upload_ms = elapsed_ms(scene_upload_start);
-        stats.set_scene_counts(&translated);
-        let result = self.render_scene(&translated, &mut stats, None);
-        cache.buffers_current = false;
-        self.generated_scene_cache = Some(cache);
         stats.total_ms = elapsed_ms(total_start);
         result?;
         Ok(stats)
@@ -916,6 +876,7 @@ impl ChartRenderer {
                     cached_path,
                     cache_key,
                     metrics,
+                    geometry_metrics: metrics,
                     scene,
                     buffers_current: false,
                     overlays_current: true,
@@ -972,7 +933,10 @@ impl ChartRenderer {
         // upload chunk wait for the just-submitted dense draw even though it uses
         // different geometry buffers. Restore only if a committed frame needs it.
         cache.scene.solid_vertices = base_solids;
-        cache.scene.draw_groups = base_groups;
+        let shown_groups = std::mem::replace(&mut cache.scene.draw_groups, base_groups);
+        for (group, shown) in cache.scene.draw_groups.iter_mut().zip(shown_groups) {
+            group.scissor = shown.scissor;
+        }
         cache.scene.axis_ranges = base_axes;
         cache.overlays_current = false;
         self.generated_scene_cache = Some(cache);
@@ -998,7 +962,24 @@ impl ChartRenderer {
             height,
             device_pixel_ratio,
         );
-        self.generated_scene_cache = None;
+        // Configuring the surface discards the displayed image.
+        self.presented_frame = None;
+        self.pane_axes_frame = None;
+        // Full-extent geometry stays valid on another surface of the same pixel
+        // density. Only its viewport changes; the caller transforms the view.
+        // Stroke widths and marker sizes are baked in device pixels.
+        let metrics = self.scene_metrics();
+        self.generated_scene_cache = self.generated_scene_cache.take().filter(|cache| {
+            cache.metrics == metrics
+                || (cache.scene.resident_full_coverage
+                    && cache.metrics.device_pixel_ratio == metrics.device_pixel_ratio)
+        });
+        if let Some(cache) = self.generated_scene_cache.as_mut() {
+            let viewport = [metrics.width as f32, metrics.height as f32];
+            cache.metrics = metrics;
+            cache.scene.line_uniforms.viewport = viewport;
+            cache.scene.marker_uniforms.viewport = viewport;
+        }
         Ok(())
     }
 
@@ -2470,79 +2451,6 @@ fn premultiplied_alpha_blend() -> wgpu::BlendState {
     }
 }
 
-fn apply_pan_to_pixels_preview(
-    scene: &mut PreparedScene,
-    metrics: RenderMetrics,
-    preview: &PanToPixelsPreview,
-) {
-    if preview.dx_pixels == 0.0 && preview.dy_pixels == 0.0 {
-        return;
-    }
-    let device_delta = [
-        preview.dx_pixels * metrics.device_pixel_ratio,
-        preview.dy_pixels * metrics.device_pixel_ratio,
-    ];
-    let clip_delta = [
-        device_delta[0] / metrics.width as f32 * 2.0,
-        -device_delta[1] / metrics.height as f32 * 2.0,
-    ];
-
-    for group in &scene.draw_groups {
-        if group.pane_id != preview.pane_id {
-            continue;
-        }
-        for vertex in &mut scene.solid_vertices[group.data_solid.clone()] {
-            vertex.position[0] += clip_delta[0];
-            vertex.position[1] += clip_delta[1];
-            if vertex.rect[2] > 0.0 {
-                vertex.rect[0] += device_delta[0];
-                vertex.rect[1] += device_delta[1];
-            }
-        }
-        for segment in &mut scene.line_segments[group.line.clone()] {
-            translate_line_segment(segment, device_delta);
-        }
-        for segment in &mut scene.compact_line_segments[group.compact_line.clone()] {
-            segment.start[0] += device_delta[0];
-            segment.start[1] += device_delta[1];
-            segment.end[0] += device_delta[0];
-            segment.end[1] += device_delta[1];
-        }
-        for draw in &scene.line_draws[group.line_draws.clone()] {
-            if let crate::geometry::LineSceneKind::Resident(style) = draw.kind {
-                for range in std::iter::once(draw.range.clone()).chain(
-                    scene.resident_lods[style]
-                        .iter()
-                        .map(|level| level.range.clone()),
-                ) {
-                    for point in &mut scene.resident_points[range.start..range.end + 3] {
-                        point[0] += device_delta[0];
-                        if point[1] != f32::MAX {
-                            point[1] += device_delta[1];
-                        }
-                    }
-                }
-            }
-        }
-        for marker in &mut scene.marker_instances[group.marker.clone()] {
-            marker.center[0] += clip_delta[0];
-            marker.center[1] += clip_delta[1];
-        }
-    }
-}
-
-fn translate_line_segment(segment: &mut LineSegmentInstance, delta: [f32; 2]) {
-    for point in [
-        &mut segment.previous,
-        &mut segment.start,
-        &mut segment.end,
-        &mut segment.next,
-    ] {
-        point[0] += delta[0];
-        point[1] += delta[1];
-    }
-}
-
 fn create_marker_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
@@ -2882,6 +2790,7 @@ mod tests {
             cached_path: "native-scene-cached",
             cache_key: 7,
             metrics,
+            geometry_metrics: metrics,
             scene: scene_with_plot_area([0, 0, 800, 600]),
             buffers_current: true,
             overlays_current: true,

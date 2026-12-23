@@ -82,8 +82,8 @@ It:
 - coalesces high-frequency render and interaction requests;
 - returns serializable ticks, domain proposals, picks, and diagnostics.
 
-The default browser path requires Web Workers, `OffscreenCanvas`, WebAssembly,
-and WebGL2. There is no automatic main-thread rendering fallback.
+The default browser path requires Web Workers, `OffscreenCanvas`, WebAssembly
+with fixed-width SIMD, and WebGL2. There is no automatic main-thread rendering fallback.
 
 ### Rust renderer
 

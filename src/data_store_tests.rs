@@ -915,8 +915,11 @@ fn native_exact_monotonic_line_path_uses_visible_index_window() {
 
     let path = native_series_line_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
 
-    let NativeSeriesLinePath::Reduced(points) = path else {
+    let NativeSeriesLinePath::Reduced(runs) = path else {
         panic!("expected stable linear path");
+    };
+    let [points] = runs.as_slice() else {
+        panic!("expected one unbroken run");
     };
     assert_eq!(
         points.len(),
@@ -926,11 +929,11 @@ fn native_exact_monotonic_line_path_uses_visible_index_window() {
     let expected =
         native_series_visible_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
     assert_eq!(
-        points.first().unwrap().unwrap().pixel,
+        *points.first().unwrap(),
         expected.first().unwrap().unwrap().pixel
     );
     assert_eq!(
-        points.last().unwrap().unwrap().pixel,
+        *points.last().unwrap(),
         expected.last().unwrap().unwrap().pixel
     );
 }
@@ -3044,7 +3047,8 @@ fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
     assert!(!native_full_scene_reusable(&layout, &changed));
     changed = pan.clone();
     changed.panes[0].rect[2] += 1.0;
-    assert!(!native_full_scene_reusable(&layout, &changed));
+    changed.scales[0].range[1] += 1.0;
+    assert!(native_full_scene_reusable(&layout, &changed));
     changed = pan.clone();
     changed.scales[1].domain = [0.0, 2.0];
     assert!(native_full_scene_reusable(&layout, &changed));
@@ -3726,6 +3730,7 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
         &zoomed,
         &layout.scales,
         &HashMap::new(),
+        RenderMetrics::new(800, 400, 3.0),
         RenderMetrics::new(800, 400, 3.0)
     ));
     assert!(Arc::ptr_eq(
@@ -4963,6 +4968,7 @@ fn native_affine_precision_rebases_deep_zoom_and_large_pan() {
                 &layout.scales,
                 &HashMap::from([("timeAxis".to_string(), domain)]),
                 metrics,
+                metrics,
             )
         };
         assert!(check([0.0, 263_520.0]));
@@ -4979,6 +4985,7 @@ fn native_affine_precision_rebases_deep_zoom_and_large_pan() {
             &rebased,
             &rebased.scales,
             &HashMap::new(),
+            metrics,
             metrics
         ));
     }
@@ -5302,6 +5309,7 @@ fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
             &moved,
             &layout.scales,
             &HashMap::new(),
+            metrics,
             metrics
         ));
     }
@@ -6099,4 +6107,194 @@ fn native_polar_bar_dynamic_series_color_keeps_gpu_geometry() {
             .iter()
             .any(|v| v.color[0] < 0.0 && v.color[2] < 0.0)
     );
+}
+
+/// Move and stretch every pane, keeping domains.
+fn with_plot_rect(
+    layout: &NativePreparedLayout,
+    map: impl Fn([f64; 4]) -> [f64; 4],
+) -> NativePreparedLayout {
+    let mut next = layout.clone();
+    for pane in &mut next.panes {
+        let old = pane.rect;
+        pane.rect = map(old);
+        for scale in next.scales.iter_mut().filter(|s| s.pane_id == pane.pane_id) {
+            let axis = usize::from(scale.dimension == "y");
+            scale.range = scale
+                .range
+                .map(|v| pane.rect[axis] + (v - old[axis]) / old[axis + 2] * pane.rect[axis + 2]);
+            let [x, y, width, height] = pane.rect;
+            scale.orthogonal_range = if axis == 0 {
+                [y + height, y]
+            } else {
+                [x, x + width]
+            };
+        }
+    }
+    next
+}
+
+#[test]
+fn plot_rect_changes_map_resident_geometry_onto_the_new_rectangle() {
+    let (layout, _) = mixed_pan_layout();
+    for (kind, reverse) in [
+        (NativeScaleType::Linear, false),
+        (NativeScaleType::Linear, true),
+        (NativeScaleType::Symlog, false),
+        (NativeScaleType::Symlog, true),
+    ] {
+        let mut built = layout.clone();
+        for scale in &mut built.scales {
+            scale.scale.kind = kind;
+            scale.scale.reverse = reverse;
+            scale.scale.constant = 0.5;
+        }
+        let mut next = with_plot_rect(&built, |[x, y, w, h]| [x - 14.0, y + 3.0, w + 8.8, h - 6.0]);
+        for zoomed in [false, true] {
+            if zoomed {
+                for scale in next.scales.iter_mut().filter(|s| s.dimension == "x") {
+                    scale.domain = [0.5, 1.75];
+                }
+            }
+            for (old, new) in built.scales.iter().zip(&next.scales) {
+                let (scale, translate) = native_axis_basis_preview(
+                    &next,
+                    &built.scales,
+                    &HashMap::new(),
+                    &new.pane_id,
+                    &new.axis_id,
+                )
+                .unwrap();
+                for value in [new.domain[0], 0.6, 1.1, new.domain[1]] {
+                    assert_close(
+                        interpolate_scale_position(value, old) * scale + translate,
+                        interpolate_scale_position(value, new),
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn resized_surface_keeps_fills_and_markers_where_a_fresh_scene_puts_them() {
+    let (layout, store) = mixed_pan_layout();
+    for density in [1.0, 2.0] {
+        let surface = |w: f64, h: f64| {
+            RenderMetrics::new(
+                (w * f64::from(density)) as u32,
+                (h * f64::from(density)) as u32,
+                density,
+            )
+        };
+        let (before, after) = (surface(800.0, 700.0), surface(1130.0, 640.0));
+        let next = with_plot_rect(&layout, |[x, y, w, h]| {
+            [x + 11.0, y * 0.9, w + 330.0, h * 0.9]
+        });
+        assert!(native_full_scene_reusable(&layout, &next));
+        assert!(native_axis_preview_precision_reusable(
+            &next,
+            &layout.scales,
+            &HashMap::new(),
+            after,
+            before,
+        ));
+        let resident = native_prepared_scene(&layout, &store, before).unwrap();
+        let fresh = native_prepared_scene(&next, &store, after).unwrap();
+        assert!(resident.resident_full_coverage);
+        let views = native_pane_axis_previews(&next, &layout.scales, &HashMap::new()).unwrap();
+        let mut compared = 0;
+        for (index, (group, expected)) in resident
+            .draw_groups
+            .iter()
+            .zip(&fresh.draw_groups)
+            .enumerate()
+        {
+            let view = views.iter().find(|v| v.pane_id == group.pane_id).unwrap();
+            let (scale, translate) = renderer::pane_axes::clip_transform(
+                view.scale,
+                view.translate_pixels.map(|v| v * density),
+                before,
+                after,
+            );
+            let old: Vec<_> = resident.solid_vertices[group.data_solid.clone()]
+                .iter()
+                .map(|v| v.position)
+                .chain(
+                    resident.marker_instances[group.marker.clone()]
+                        .iter()
+                        .map(|m| m.center),
+                )
+                .collect();
+            let new: Vec<_> = fresh.solid_vertices[expected.data_solid.clone()]
+                .iter()
+                .map(|v| v.position)
+                .chain(
+                    fresh.marker_instances[expected.marker.clone()]
+                        .iter()
+                        .map(|m| m.center),
+                )
+                .collect();
+            assert_eq!(old.len(), new.len(), "group {index}");
+            for (old, new) in old.iter().zip(&new) {
+                for (axis, extent) in [after.width, after.height].into_iter().enumerate() {
+                    let error = (old[axis] * scale[axis] + translate[axis] - new[axis]).abs()
+                        * extent as f32
+                        * 0.5;
+                    assert!(error < 0.01, "{error} device pixels off in group {index}");
+                }
+                compared += 1;
+            }
+        }
+        assert!(compared > 6);
+        // Clipping must follow the live rectangle, not the one the scene was built in.
+        let mut overlay = native_empty_prepared_scene(after);
+        overlay.draw_groups = resident.draw_groups.clone();
+        native_refresh_preview_overlays(&next, after, &mut overlay);
+        for (group, expected) in overlay.draw_groups.iter().zip(&fresh.draw_groups) {
+            assert_eq!(group.scissor, expected.scissor);
+            assert_ne!(group.scissor, resident.draw_groups[0].scissor);
+        }
+    }
+}
+
+#[test]
+fn taller_plots_keep_reduced_geometry_only_within_the_error_allowance() {
+    let (layout, _) = mixed_pan_layout();
+    let taller = |factor: f64| with_plot_rect(&layout, |[x, y, w, h]| [x, y, w, h * factor]);
+    assert!(native_full_scene_reusable(&layout, &taller(0.5)));
+    assert!(native_full_scene_reusable(&layout, &taller(1.25)));
+    assert!(!native_full_scene_reusable(&layout, &taller(1.3)));
+    // Width never magnifies the vertical reduction error.
+    let wider = with_plot_rect(&layout, |[x, y, w, h]| [x, y, w * 3.0, h]);
+    assert!(native_full_scene_reusable(&layout, &wider));
+    // The allowance belongs to the surface. A value-axis zoom-in still refines.
+    let mut zoomed = taller(1.1);
+    for scale in zoomed.scales.iter_mut().filter(|s| s.dimension == "y") {
+        scale.domain[1] = scale.domain[0] + (scale.domain[1] - scale.domain[0]) * 0.95;
+    }
+    assert!(!native_full_scene_reusable(&layout, &zoomed));
+    let mut restyled = taller(1.0);
+    Arc::make_mut(&mut restyled.series)[1].line_width += 1.0;
+    assert!(!native_full_scene_reusable(&layout, &restyled));
+}
+
+#[test]
+fn resubmitted_input_with_another_plot_rect_reuses_the_resident_scene() {
+    let mut input = native_render_input();
+    let store = native_render_data_store();
+    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 2.0]);
+    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 30.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    // Automatic margins move the left edge by a few pixels as labels change.
+    input.plot_rects[0].x -= 4.8;
+    input.plot_rects[0].width += 4.8;
+    input.plot_rects[0].height -= 3.0;
+    let next = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
+    assert_ne!(layout.scales[0].range, next.scales[0].range);
+    assert_eq!(
+        with_plot_rect(&layout, |_| next.panes[0].rect).scales,
+        next.scales
+    );
+    assert!(native_full_scene_reusable(&layout, &next));
 }

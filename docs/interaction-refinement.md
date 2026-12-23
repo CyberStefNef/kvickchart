@@ -52,11 +52,14 @@ resident throughout interaction. Reduced short and viewport-only lines also use
 shared resident points. Dashed, stepped, and other exact paths keep their required
 expanded geometry.
 
-Screen-error levels for x scales 1, 1.25, 1.5, 2, 3, 4, 6, 8, 12 and 16 are prepared
+Screen-error levels for x scales 1, 1.25, 1.5, 2, 4, 8 and 16 are prepared
 before the initial scene is published. A preview chooses an already-resident level whose bound fits the
 current scale. The extra simplification contributes at most 0.375 device pixels
 of geometric error; combined with the full-detail vertical bound this is at most
 0.5 pixels. There is no asynchronous detail-level replacement at a fixed view.
+Where a level has more than eight samples per 0.125 pixel, it first keeps only the
+first, lowest, highest and last sample of each such column. That spends 0.125 of
+the 0.375 pixels, and Douglas-Peucker gets the rest.
 This matters for the real 629-series workload: keeping only full-detail points
 removed settling but overloaded the integrated GPU in wide views.
 
@@ -64,6 +67,13 @@ At most two chart frames are submitted to the GPU at a time. Input proposals upd
 the latest domain while an earlier frame is pending. Committed rendering yields
 until the GPU is ready, then presents the latest preview. This prevents a queue
 of obsolete frames from adding latency during fast wheel and pointer input.
+
+Level reduction dominates the first frame of long noisy lines. Its distance scans
+use WebAssembly SIMD through `src/lanes.rs`; other targets run the same code on
+arrays. Loops over a whole series call an out-of-line function per chunk. V8
+starts a WASM function in its baseline compiler and switches to optimized code
+only at a later call, so a million-sample loop inside a function that runs once
+stays slow throughout the first frame.
 
 The scene builder keeps its existing 240 MiB geometry budget and selects viewport
 coverage before construction when the full source-point plan already exceeds it.

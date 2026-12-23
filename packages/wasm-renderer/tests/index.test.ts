@@ -86,9 +86,6 @@ describe("WASM renderer bridge", () => {
     await expect(bridge.render()).resolves.toMatchObject({
       status: "ok", value: { surface: { pixelWidth: 800, pixelHeight: 600 } },
     });
-    await expect(bridge.previewPanToPixels({ paneId: "main", dx: 1, dy: 0 })).resolves.toMatchObject({
-      status: "ok", value: { surface: { pixelWidth: 800, pixelHeight: 600 } },
-    });
     bridge.destroy();
   });
 
@@ -1893,32 +1890,6 @@ describe("WASM renderer bridge", () => {
     expect(operations).toEqual([]);
   });
 
-  test("forwards native pixel pan previews and reports frame stats", async () => {
-    const calls: unknown[] = [];
-    const chart = nativeChart({
-      native_preview_pan_to_pixels: (paneId, dx, dy) => {
-        calls.push({ paneId, dx, dy });
-      },
-      last_frame_stats: () => ({ path: "native-scene", lineSegments: 2 }),
-    });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
-
-    await bridge.initialize(surface());
-
-    await expect(bridge.previewPanToPixels({ paneId: "main", dx: 24, dy: -12 })).resolves.toEqual({
-      status: "ok",
-      value: {
-        rendered: true,
-        stats: { path: "native-scene", lineSegments: 2 },
-      },
-    });
-    expect(calls).toEqual([{ paneId: "main", dx: 24, dy: -12 }]);
-  });
-
   test("forwards native pick requests", async () => {
     let forwardedOptions: unknown;
     const chart = nativeChart({
@@ -2139,7 +2110,6 @@ function nativeChart(overrides: Partial<WasmKvickChart> = {}): WasmKvickChart {
     native_resolved_axis_domains: () => ({}),
     native_axis_domain_proposal: () => ({ active: false }),
     native_preview_axis_domains: () => undefined,
-    native_preview_pan_to_pixels: () => undefined,
     native_pick: () => ({ active: false }),
     native_navigate_pick: () => ({ active: false }),
     bind_stream_column: () => undefined,

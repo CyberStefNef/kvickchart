@@ -41,6 +41,7 @@ export function installProbe() {
             worker: id,
             id: data.id,
             type: data.type,
+            ...(data.type === "resize" && { width: data.payload?.width }),
             preview: data.type === "axisDomainProposal" && data.payload?.preview === true && ["wheel", "pan", "pinch"].includes(data.payload.type),
             start: performance.now(),
           });

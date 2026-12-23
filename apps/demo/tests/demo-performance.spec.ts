@@ -339,7 +339,6 @@ test("large data interactions keep numeric columns resident in the worker", asyn
         post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
     ),
   ).toBe(true);
-  expect(panProbe.workerPosts.some((post) => post.type === "previewPanToPixels")).toBe(false);
   expect(
     panProbe.workerPosts.some(
       (post) =>
@@ -958,10 +957,6 @@ function expectPanMeasurement(measurement: PanGestureMeasurement): void {
     ),
     diagnostic,
   ).toBe(true);
-  expect(
-    probe.workerPosts.some((post) => post.type === "previewPanToPixels"),
-    diagnostic,
-  ).toBe(false);
   expect(panPreviewResponses(probe).length, diagnostic).toBeGreaterThan(0);
   expect(maxHandledDuration(panPreviewResponses(probe)), diagnostic).toBeLessThan(
     MAX_PREVIEW_WORKER_HANDLED_MS,

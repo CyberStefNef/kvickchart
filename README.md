@@ -127,8 +127,8 @@ documentation site after package publication succeeds.
 
 ## Browser requirements
 
-The default renderer requires WebAssembly, Web Workers, `OffscreenCanvas`,
-`transferControlToOffscreen()`, and WebGL2. Applications should provide an
+The default renderer requires WebAssembly with fixed-width SIMD, Web Workers,
+`OffscreenCanvas`, `transferControlToOffscreen()`, and WebGL2. Applications should provide an
 explicit unsupported state and accessible data view when those capabilities are
 unavailable. KvickChart does not switch to a second charting library.
 
