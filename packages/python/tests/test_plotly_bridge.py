@@ -79,6 +79,32 @@ class PlotlyBridgeTests(unittest.TestCase):
             with self.subTest(figure=figure), self.assertRaises(UnsupportedFigure):
                 from_plotly(figure)
 
+    def test_grouped_bars_share_their_category(self):
+        def bars(count, layout={}, **options):
+            trace = {'type': 'bar', 'x': ['A', 'B'], 'y': [1, 2], 'text': ['1', '2'], 'textposition': 'outside', **options}
+            return from_plotly({'data': [trace] * count, 'layout': layout}).snapshot()[0]
+        grouped = bars(2)
+        self.assertTrue(all('bandWidth' not in s for s in grouped['definition']['series']))
+        np.testing.assert_allclose([v['position']['x'] for v in grouped['presentation']['labels']], [-.2, .8, .2, 1.2])
+        self.assertEqual([s['bandWidth'] for s in bars(2, {'barmode': 'overlay'})['definition']['series']], [.8, .8])
+        self.assertEqual(bars(1, width=.5)['definition']['series'][0]['bandWidth'], .5)
+        for options in ({'width': .3}, {'offset': 0}, {'offsetgroup': 'same'}):
+            with self.assertRaisesRegex(UnsupportedFigure, 'Grouped bars'):
+                bars(2, **options)
+
+    def test_values_outside_the_subset_are_unsupported_figures(self):
+        points = {'x': ['A', 'B'], 'y': [1, 2]}
+        for figure in [
+            {'data': [{**points, 'x': ['2025-01-01', 'later']}]},
+            {'data': [{**points, 'x': [1, 'B']}]},
+            {'data': [{**points, 'line': {'color': 'rgb(10%, 20%, 30%)'}}]},
+            {'data': [{**points, 'type': 'bar', 'width': [.5, .6]}]},
+            {'data': [{**points, 'type': 'heatmap', 'z': [['a', 'b'], ['c', 'd']]}]},
+            {'data': [points], 'layout': {'xaxis': {'range': ['A', 'B']}}},
+        ]:
+            with self.subTest(figure=figure), self.assertRaises(UnsupportedFigure):
+                from_plotly(figure)
+
     @unittest.skipUnless(importlib.util.find_spec('kvickchart._kvickchart_native'), 'native wheel is not installed')
     def test_native_css_and_svg_export_without_browser_or_process(self):
         f = from_plotly({'data': [{'x': [0, 1], 'y': [1, 2], 'mode': 'markers', 'marker': {'color': ['red', 'blue'], 'size': [4, 8]}}]}, width=420, height=240, scale=2)

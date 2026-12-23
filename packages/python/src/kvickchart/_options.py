@@ -356,12 +356,21 @@ class SelectionInterval(TypedDict):
     kind: Literal['interval']
 
 
+class SelectionIntervalOptions(TypedDict):
+    id: str
+    axis_id: str
+    domain: tuple[float, float]
+    kind: Literal['interval']
+
+
 class SelectionState(TypedDict):
     series: Sequence[str]
-    intervals: Sequence[SelectionInterval]
+    intervals: Sequence[SelectionInterval | SelectionIntervalOptions]
 
 
 class InitialState(TypedDict, total=False):
+    axis_domains: Mapping[str, AxisDataDomain | AxisFixedDomain]
+    series_visibility: Mapping[str, bool]
     axisDomains: Mapping[str, AxisDataDomain | AxisFixedDomain]
     seriesVisibility: Mapping[str, bool]
     selection: SelectionState

@@ -1,9 +1,10 @@
 """Lazy interoperability. Optional libraries are imported only for their inputs."""
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from numbers import Number
+import re
 from typing import Any
 
 
@@ -13,6 +14,50 @@ class AdaptedColumn:
     temporal: bool = False
     text: bool = False
     categories: list[str] | None = None
+    zones: set[str] | None = None
+
+
+def _offset_name(offset):
+    """Name a fixed offset. Only whole hours have an IANA zone, whose sign is inverted."""
+    seconds = int(offset.total_seconds())
+    hours, rest = divmod(abs(seconds), 3600)
+    if not seconds:
+        return 'UTC'
+    if not rest and -12 <= seconds / 3600 <= 14:
+        return f'Etc/GMT{"-" if seconds > 0 else "+"}{hours}'
+    return f'{"+" if seconds > 0 else "-"}{hours:02d}:{rest // 60:02d}'
+
+
+def is_iana_zone(name):
+    # A computer's own zone files also have names that no other computer knows.
+    return bool(re.fullmatch(r'[A-Za-z][\w+-]*(/[\w+-]+)*', name)) and not name.startswith(('posix', 'right/', 'local'))
+
+
+def zone_names(zone, values=()):
+    """Names of the zone of a whole column; values decide when it has none of its own."""
+    if isinstance(zone, str):
+        fixed = re.fullmatch(r'([+-])(\d\d):?(\d\d)', zone)
+        if fixed:
+            offset = timedelta(hours=int(fixed[2]), minutes=int(fixed[3]))
+            return {_offset_name(-offset if fixed[1] == '-' else offset)}
+        return {'UTC' if zone in ('Etc/UTC', 'Z') else zone}
+    # zoneinfo has key, pytz has zone and dateutil only the file it read.
+    name = (getattr(zone, 'key', None) or getattr(zone, 'zone', None)
+            or str(getattr(zone, '_filename', '')).rpartition('zoneinfo/')[2])
+    if isinstance(name, str) and is_iana_zone(name):
+        return zone_names(name)
+    if isinstance(zone, timezone):
+        return {_offset_name(zone.utcoffset(None))}
+    return {_offset_name(value.utcoffset() or timedelta()) for value in values}
+
+
+def value_zones(values):
+    """Names of every zone among Python datetimes; naive times are defined as UTC."""
+    groups = {}
+    for value in values:
+        zone = getattr(value, 'tzinfo', None)
+        groups.setdefault(id(zone), (zone, []))[1].append(value)
+    return set().union(*({'UTC'} if zone is None else zone_names(zone, group) for zone, group in groups.values()))
 
 
 def _numpy():
@@ -101,9 +146,11 @@ def adapt_column(values):
         if is_datetime64_any_dtype(dtype):
             # UTC conversion handles both naive values (defined as UTC) and zones.
             index = pd.DatetimeIndex(values)
-            if index.tz is not None:
-                index = index.tz_convert('UTC').tz_localize(None)
-            return _numpy_column(index.to_numpy())
+            if index.tz is None:
+                return _numpy_column(index.to_numpy())
+            column = _numpy_column(index.tz_convert('UTC').tz_localize(None).to_numpy())
+            column.zones = zone_names(index.tz, index.dropna())
+            return column
         if is_timedelta64_dtype(dtype):
             return _numpy_column(values.to_numpy())
         if is_numeric_dtype(dtype):
@@ -124,7 +171,8 @@ def adapt_column(values):
                 np = _numpy()
                 raw = values.cast(pl.Int64).to_numpy().astype('float64')
                 unit = dtype.time_unit if dtype != pl.Time else 'ns'
-                return AdaptedColumn(raw * {'ms': 1., 'us': .001, 'ns': .000001}[unit], temporal=isinstance(dtype, pl.Datetime))
+                return AdaptedColumn(raw * {'ms': 1., 'us': .001, 'ns': .000001}[unit], temporal=isinstance(dtype, pl.Datetime),
+                                     zones=zone_names(dtype.time_zone) if getattr(dtype, 'time_zone', None) else None)
             except ImportError:
                 return AdaptedColumn(values.to_list())
         if dtype.is_numeric() or dtype == pl.Boolean:
@@ -146,7 +194,10 @@ def adapt_column(values):
             return AdaptedColumn([None if v is None else str(v) for v in values.to_pylist()], categories=categories, text=True)
         if pa.types.is_integer(values.type) or pa.types.is_floating(values.type) or pa.types.is_boolean(values.type) or pa.types.is_timestamp(values.type) or pa.types.is_date(values.type) or pa.types.is_duration(values.type):
             try:
-                return _numpy_column(values.to_numpy(zero_copy_only=False))
+                column = _numpy_column(values.to_numpy(zero_copy_only=False))
+                if pa.types.is_timestamp(values.type) and values.type.tz:
+                    column.zones = zone_names(values.type.tz)
+                return column
             except ImportError:
                 pass
         return AdaptedColumn(values.to_pylist(), text=str(values.type) in ('string','large_string','string_view'))
@@ -183,7 +234,7 @@ def frame_columns(data, column_names=None):
         if not all(isinstance(row, Mapping) for row in data):
             raise TypeError('Row data must contain only mappings')
         names = list(dict.fromkeys(key for row in data for key in row))
-        return {name: _row_values(data, name) for name in names}
+        return {name: _RowColumn(data, name) for name in names}
     if module == 'polars':
         import polars as pl
         if isinstance(data, pl.LazyFrame):
@@ -231,8 +282,21 @@ def frame_columns(data, column_names=None):
     return None
 
 
-def _row_values(rows, name):
-    return (row.get(name) for row in rows)
+class _RowColumn(Sequence):
+    """One key of row mappings, readable more than once without copying the rows."""
+    def __init__(self, rows, name):
+        self._rows, self._name = rows, name
+
+    def __len__(self):
+        return len(self._rows)
+
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return [row.get(self._name) for row in self._rows[index]]
+        return self._rows[index].get(self._name)
+
+    def __iter__(self):
+        return (row.get(self._name) for row in self._rows)
 
 
 def default_index(values):

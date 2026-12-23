@@ -88,6 +88,16 @@ def from_plotly(figure, *, width=None, height=None, scale=1.0, css=""):
     conversion. Hover-only information is not included in static images.
     """
     try:
+        return _convert(figure, width=width, height=height, scale=scale, css=css)
+    except UnsupportedFigure:
+        raise
+    except (TypeError, ValueError) as error:
+        # Values Plotly tolerates or defines more broadly than this bridge.
+        raise UnsupportedFigure(f"Unsupported figure value: {error}") from error
+
+
+def _convert(figure, *, width, height, scale, css):
+    try:
         import numpy as np
         import pandas as pd
     except ImportError as error:
@@ -241,6 +251,14 @@ def from_plotly(figure, *, width=None, height=None, scale=1.0, css=""):
                 )
             return raw, True
         return [raw] * length, False
+
+    # Bars share a category side by side unless the layout overlays them.
+    grouped = {}
+    if layout.get("barmode", "group") == "group":
+        for i, trace in enumerate(traces):
+            if trace.get("type") == "bar" and trace.get("visible") is not False:
+                pair = (trace.get("xaxis", "x"), trace.get("yaxis", "y"))
+                grouped.setdefault(pair, []).append(i)
 
     # Plotly horizontal stacks encode every gap/event as a separate trace. Accumulate
     # exact source lengths per category, then group nonoverlapping intervals by color.
@@ -435,9 +453,28 @@ def from_plotly(figure, *, width=None, height=None, scale=1.0, css=""):
                     baselineField=column(base),
                     colorField=column(codes),
                     colors=colors,
-                    bandWidth=float(trace.get("width", 0.8)),
                     opacity=float(trace.get("opacity", 1)),
                 )
+                group = grouped.get((xr, yr), [i])
+                if len(group) == 1:
+                    s["bandWidth"] = float(
+                        0.8 if trace.get("width") is None else trace["width"]
+                    )
+                    offset = 0
+                else:
+                    slots = [traces[k].get("offsetgroup") for k in group]
+                    named = [slot for slot in slots if slot is not None]
+                    if len(set(named)) != len(named) or any(
+                        traces[k].get(key) is not None
+                        for k in group
+                        for key in ("width", "offset")
+                    ):
+                        raise UnsupportedFigure(
+                            "Grouped bars with their own width, offset or shared offsetgroup are not supported"
+                        )
+                    # The renderer divides each category's band over the group.
+                    s["barGap"] = 0
+                    offset = (group.index(i) - (len(group) - 1) / 2) * 0.8 / len(group)
                 s["stroke"] = {
                     "color": color(marker.get("line", {}).get("color", "#00000000")),
                     "width": float(marker.get("line", {}).get("width", 0)),
@@ -454,7 +491,7 @@ def from_plotly(figure, *, width=None, height=None, scale=1.0, css=""):
                     font = trace.get("textfont", {})
                     for xx, yy, bb, value in zip(x, y, base, text):
                         label(
-                            xx,
+                            xx + offset,
                             max(float(bb), float(bb) + yy),
                             value,
                             xr,

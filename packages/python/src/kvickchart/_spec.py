@@ -2,15 +2,17 @@
 from array import array
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime, date, timezone, timedelta
-from ._adapters import adapt_column, frame_columns
+from datetime import datetime, date, time, timezone, timedelta
+from ._adapters import adapt_column, frame_columns, is_iana_zone, value_zones
 from itertools import islice
 from numbers import Integral, Real
 from decimal import Decimal
 import json
 import math
 import sys
+import warnings
 from typing import Any
+from . import _validate
 
 MAX_VALUES = 20_000_000
 MAX_BYTES = 160_000_000
@@ -27,6 +29,8 @@ def epoch_ms(value):
         return datetime(value.year, value.month, value.day, tzinfo=timezone.utc).timestamp() * 1000
     if isinstance(value, timedelta):
         return value.total_seconds() * 1000
+    if isinstance(value, time):
+        raise TypeError('datetime.time values have no date; combine them with a date, or use a timedelta')
     if type(value).__module__.split('.')[0] == 'numpy' and getattr(getattr(value, 'dtype', None), 'kind', None) in ('M', 'm'):
         return float(adapt_column(value).values[0])
     return float(value)
@@ -38,18 +42,26 @@ class RangeField:
     step: float
     length: int
     temporal: bool = False
+    zones: frozenset[str] = frozenset()
+
+
+def integer(value):
+    """A whole number as int, including NumPy integers; None for anything else."""
+    return int(value) if isinstance(value, Integral) and not isinstance(value, bool) else None
 
 
 def range_field(*, start=0, step=1, length):
-    if isinstance(length, bool) or not isinstance(length, int) or not 0 <= length <= MAX_VALUES:
+    length = integer(length)
+    if length is None or not 0 <= length <= MAX_VALUES:
         raise ValueError('Range length must be an integer between 0 and 20,000,000')
     temporal = isinstance(start, (datetime, date))
+    zones = frozenset(value_zones([start]) if temporal else ())
     start, step = epoch_ms(start), epoch_ms(step)
     if not math.isfinite(start) or not math.isfinite(step):
         raise ValueError('Range start and step must be finite')
     if length and not math.isfinite(start + step * (length - 1)):
         raise ValueError('Range endpoint must be finite')
-    return RangeField(start, step, length, temporal)
+    return RangeField(start, step, length, temporal, zones)
 
 
 def color(value):
@@ -67,9 +79,12 @@ def options(value):
                 raise TypeError('Option keys must be strings')
             parts = key.split('_')
             key = parts[0] + ''.join(p[:1].upper() + p[1:] for p in parts[1:])
+            if item is None:
+                # Core treats a missing option as its default, but rejects null.
+                continue
             if key == 'paneWeights':
                 item = dict(item)
-            elif key in ('color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor') and item is not None:
+            elif key in ('color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor'):
                 item = color(item)
             elif key in ('colors', 'palette'):
                 item = [color(c) for c in item]
@@ -110,9 +125,10 @@ def _temporal(value):
 class Column:
     def __init__(self, values):
         self.temporal = False
+        self.zones = set()
         self.categories = None
         if isinstance(values, RangeField):
-            self.temporal = values.temporal
+            self.temporal, self.zones = values.temporal, values.zones
             self.kind, self.values, self.length = 'range', values, values.length
             return
         adapted = adapt_column(values)
@@ -128,6 +144,8 @@ class Column:
                 if len(view) > MAX_VALUES:
                     raise ValueError('A column exceeds 20,000,000 values')
                 self.kind, self.values, self.length = 'numeric', view, len(view)
+                if self.temporal:
+                    self.zones = adapted.zones or {'UTC'}
                 return
         # Object/string/numeric arrays and ordinary iterables share this path.
         items = list(islice(values, MAX_VALUES + 1))
@@ -141,9 +159,29 @@ class Column:
             self.temporal = self.temporal or any(_temporal(item) for item in present)
             if self.temporal and not all(_temporal(item) for item in present) and not adapted.temporal:
                 raise TypeError('A temporal column must contain datetimes or None')
+            if self.temporal:
+                self.zones = value_zones(present)
             self.kind = 'numeric'
             self.values = memoryview(array('d', (math.nan if item is None else epoch_ms(item) for item in items)))
         self.length = len(items)
+
+    def declare(self, kind):
+        """Give a column without any values the kind that its schema declares."""
+        if kind not in ('time', 'text') or self.kind != 'numeric' or self.zones or not all(map(math.isnan, self.values)):
+            return
+        if kind == 'time':
+            self.temporal = True
+        else:
+            self.kind, self.values, self.categories = 'text', [None] * self.length, None
+
+    def has(self, test):
+        """Whether any number passes 'isinf' or 'isnan'."""
+        if self.kind != 'numeric' or not self.length:
+            return False
+        numpy = sys.modules.get('numpy')
+        if numpy is not None:
+            return bool(getattr(numpy, test)(numpy.frombuffer(self.values)).any())
+        return any(map(getattr(math, test), self.values))
 
     def descriptor(self, name, offset):
         if self.kind == 'range':
@@ -177,6 +215,8 @@ class ColumnStore(Mapping):
 
     def __getitem__(self, name):
         if name not in self.cache:
+            if not name or name in ('__proto__', 'constructor', 'prototype'):
+                raise ValueError(f'A chart cannot use a column named {name!r}; rename it')
             self.cache[name] = self.raw[name] if isinstance(self.raw[name], Column) else Column(self.raw[name])
         return self.cache[name]
 
@@ -185,10 +225,11 @@ def columns(data, column_names=None):
     data = frame_columns(data, column_names)
     if data is None or not data:
         raise TypeError('data must be a mapping, supported dataframe/table, structured array or 2D matrix')
-    for name in data:
-        if not isinstance(name, str) or not name or name in ('__proto__', 'constructor', 'prototype'):
-            raise ValueError('Column names must be nonempty safe strings')
-    return ColumnStore(data)
+    # Series refer to columns by text. Other columns may have any name.
+    named = {name: data[name] for name in data if isinstance(name, str)}
+    if not named:
+        raise ValueError('Column names must be strings')
+    return ColumnStore(named)
 
 
 def _json_default(value):
@@ -208,6 +249,33 @@ def _json_default(value):
 def json_copy(value):
     # Also rejects callbacks, custom objects and nonfinite definition options.
     return json.loads(json.dumps(value, allow_nan=False, default=_json_default))
+
+
+def _use_column_time_zones(definition, columns):
+    """Show aware times in their own zone, unless the axis format names one."""
+    for axis in definition['axes']:
+        if axis.get('type') != 'time' or (axis.get('format') or {}).get('timeZone') is not None:
+            continue
+        zones = set()
+        for series in definition['series']:
+            if series.get(axis['dimension'] + 'Axis') == axis['id']:
+                for field in (series[axis['dimension']], series.get('x2') if axis['dimension'] == 'x' else None):
+                    if field in columns:
+                        zones |= columns[field].zones
+        zone = next(iter(zones)) if len(zones) == 1 else None
+        if zone is not None and is_iana_zone(zone):
+            if zone != 'UTC':
+                axis['format'] = {**(axis.get('format') or {}), 'timeZone': zone}
+        elif zones:
+            warnings.warn(f"Axis {axis['id']!r} shows UTC: its times use {', '.join(sorted(zones))}. "
+                          "Convert them to one IANA zone, or set the axis option format={'time_zone': ...}.", stacklevel=2)
+
+
+def check_positions(chart):
+    """The interactive viewer needs every position; images leave out the rows without one."""
+    for field in dict.fromkeys(series['x'] for series in chart._definition['series']):
+        if chart._columns[field].has('isnan'):
+            raise ValueError(f'Column {field!r} has missing x values, which interactive charts cannot show; remove those rows')
 
 
 def snapshot(chart):
@@ -255,6 +323,8 @@ def snapshot(chart):
                 raise ValueError(f'Series {series["id"]} references missing field {field!r}')
         for field in fields:
             chart._source.check(field, chart._binding_types.get(field))
+            if field not in needed and chart._columns[field].has('isinf'):
+                raise ValueError(f'Column {field!r} contains infinite values; use None or NaN for missing values')
         needed.update(fields)
         if len({chart._columns[field].length for field in fields}) != 1:
             raise ValueError(f'Series {series["id"]} fields must have equal lengths')
@@ -262,6 +332,11 @@ def snapshot(chart):
             axis_id = series.get(dimension + 'Axis')
             if axis_id not in pane[dimension + 'Axes']:
                 raise ValueError(f'Series {series["id"]} axis {axis_id!r} is not in its pane')
+    layout, initial_state = json_copy(chart.layout), json_copy(chart.initial_state)
+    _validate.definition(definition)
+    _validate.layout(layout)
+    _validate.state(initial_state, axes, {series['id'] for series in definition['series']})
+    _use_column_time_zones(definition, chart._columns)
     if len(needed) > 256:
         raise ValueError('At most 256 bound columns are supported')
     descriptors, blobs, offset = [], [], 0
@@ -280,8 +355,11 @@ def snapshot(chart):
         if offset > MAX_BYTES:
             raise ValueError('Chart source data exceeds 160 MB')
     metadata = {'version': 2, 'definition': definition, 'columns': descriptors, 'title': chart.title,
-                'height': chart.height, 'layout': json_copy(chart.layout),
-                'initialState': json_copy(chart.initial_state), 'interaction': json_copy(chart.interaction)}
+                'height': chart.height, 'layout': layout,
+                'initialState': initial_state, 'interaction': json_copy(chart.interaction)}
     if len(json.dumps(metadata, allow_nan=False).encode()) > 1_048_448:
-        raise ValueError('Chart definition metadata exceeds 1 MiB')
+        axis = max(definition['axes'], key=lambda axis: len(axis.get('categories') or ()))
+        count = len(axis.get('categories') or ())
+        raise ValueError('Chart definition metadata exceeds 1 MiB' + (
+            f": axis {axis['id']!r} has {count:,} distinct text labels. Convert them to numbers or dates, or plot fewer" if count > 1000 else ''))
     return metadata, b''.join(blobs)

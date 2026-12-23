@@ -117,8 +117,13 @@ def _request(connection, path, *, body=None, method=None, timeout=5):
         with _LOCAL_HTTP.open(request, timeout=timeout) as response:
             return json.load(response)
     except HTTPError as error:
-        error.close()
-        raise
+        # The companion explains a refused chart in the response body.
+        with error:
+            try:
+                reason = json.load(error)['error']
+            except (OSError, ValueError, KeyError, TypeError):
+                raise error from None
+        raise RuntimeError(f'The editor companion refused the request: {reason}') from error
 
 
 def discover(*, host='vscode'):
@@ -183,7 +188,7 @@ def show(chart, connection=None, *, wait=False, fallback=False):
     if not compatible(health):
         suggest_setup(upgrade=True, fallback=fallback)
         return None
-    metadata, blob = chart._snapshot()
+    metadata, blob = chart._snapshot(interactive=True)
     metadata['id'] = chart._figure_id
     encoded = json.dumps(metadata, allow_nan=False).encode()
     if len(encoded) > 1_048_576:

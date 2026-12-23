@@ -225,7 +225,7 @@ export function buildChart(input: unknown, options: {background?: string; height
   }
   const height = options.height ?? chart.height ?? 400;
   if (!Number.isInteger(height) || height < 160 || height > 2000) throw new Error('height must be a whole number from 160 to 2000');
-  const title = chart.title === undefined ? '' : String(chart.title).slice(0, 1000);
+  const title = chart.title == null ? '' : String(chart.title).slice(0, 1000);
   let names: Names | undefined, margin: Record<string, number> | undefined;
   if (polar && series[0].type !== 'polar-bar') {
     const {type} = series[0], ids = [...xAxis.categories], values = column(series[0].y, 'y').map(Number);

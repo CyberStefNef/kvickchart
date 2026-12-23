@@ -5,8 +5,10 @@ import math
 import struct
 import subprocess
 import sys
+from pathlib import Path
 
 from ._display import display_available
+from ._spec import integer
 
 
 def extension():
@@ -30,18 +32,10 @@ def extension():
 
 
 def size(chart, width, height, scale):
-    height = chart.height if height is None else height
-    if (
-        isinstance(width, bool)
-        or not isinstance(width, int)
-        or not 200 <= width <= 8192
-    ):
+    width, height = integer(width), integer(chart.height if height is None else height)
+    if width is None or not 200 <= width <= 8192:
         raise ValueError("width must be an integer between 200 and 8192")
-    if (
-        isinstance(height, bool)
-        or not isinstance(height, int)
-        or not 80 <= height <= 8192
-    ):
+    if height is None or not 80 <= height <= 8192:
         raise ValueError("height must be an integer between 80 and 8192")
     if (
         isinstance(scale, bool)
@@ -98,6 +92,22 @@ class NativeDisplay:
             self.process.wait(timeout=5)
 
 
+def _window_command():
+    """The window's Python command, and the import path it reads from stdin first."""
+    if getattr(sys, "frozen", False):
+        return [sys.executable, "-m", "kvickchart._native_window"], b""
+    # Python puts the current directory first on sys.path for -c and -m, so a
+    # json.py there would run. Replace the path before importing anything.
+    package = str(Path(__file__).resolve().parents[1])
+    path = [entry for entry in sys.path if isinstance(entry, str) and entry]
+    path += [package] if package not in path else []
+    code = (
+        "import sys; sys.path[:] = eval(sys.stdin.buffer.readline()); "
+        "from kvickchart._native_window import main; main()"
+    )
+    return [sys.executable, "-c", code], ascii(path).encode() + b"\n"
+
+
 def show(chart, *, wait=False, css=None):
     extension()  # Fail in the caller instead of losing the error in the child.
     if not display_available():
@@ -112,11 +122,13 @@ def show(chart, *, wait=False, css=None):
     encoded = json.dumps(metadata, allow_nan=False).encode()
     if len(encoded) > 16_777_216:
         raise ValueError("Native window metadata exceeds 16 MiB")
+    command, import_path = _window_command()
     process = subprocess.Popen(
-        [sys.executable, "-m", "kvickchart._native_window", str(width), str(height)],
+        [*command, str(width), str(height)],
         stdin=subprocess.PIPE,
     )
     try:
+        process.stdin.write(import_path)
         process.stdin.write(struct.pack(">Q", len(encoded)))
         process.stdin.write(encoded)
         process.stdin.write(blob)
