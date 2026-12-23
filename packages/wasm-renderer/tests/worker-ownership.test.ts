@@ -3,8 +3,8 @@ import { afterEach, expect, test, vi } from "vitest";
 const state = vi.hoisted(() => ({
   chart: {} as Record<string, unknown>,
 }));
-vi.mock("../src/index.ts", async (importOriginal) => {
-  const original = await importOriginal<typeof import("../src/index.ts")>();
+vi.mock("../src/native.ts", async (importOriginal) => {
+  const original = await importOriginal<typeof import("../src/native.ts")>();
   return {
     ...original,
     createWasmRendererBridge: (options: Parameters<typeof original.createWasmRendererBridge>[0]) =>
@@ -12,7 +12,7 @@ vi.mock("../src/index.ts", async (importOriginal) => {
         ...options,
         loadWasm: async () => ({
           create_chart_offscreen: async () =>
-            state.chart as unknown as import("../src/index.ts").WasmKvickChart,
+            state.chart as unknown as import("../src/native.ts").WasmKvickChart,
         }),
       }),
   };

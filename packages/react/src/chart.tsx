@@ -26,6 +26,7 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { useChartRenderer } from "./internal/chart-renderer.ts";
 import { useChartRevealRenderer, type ChartRevealOptions } from "./reveal.ts";
 import { ChartAnnotationOverlay } from "./annotations.tsx";
 import { slotElement } from "./internal/slot.tsx";
@@ -907,19 +908,22 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     [renderInput?.seriesStyleOverrides, surfaceRenderInput],
   );
   const localRef = useRef<HTMLCanvasElement | null>(null);
-  const revealRenderer = useChartRevealRenderer(chart.renderer, localRef, reveal);
+  const renderer = useChartRenderer(chart);
+  const revealRenderer = useChartRevealRenderer(renderer, localRef, reveal);
   const latestRevealOptionsRef = useRef(reveal);
   latestRevealOptionsRef.current = reveal;
   const surfaceIdRef = useRef(Symbol("ChartSurface"));
   // Generation whose canvas has been transferred; each canvas transfers once.
   const transferredGeneration = useRef<number | undefined>(undefined);
+  // Renderer that received the transferred canvas, until it is destroyed.
+  const connectedRendererRef = useRef<KvickRendererBridge | undefined>(undefined);
   const rendererInitialized = useRef(false);
   const offscreenRef = useRef<OffscreenCanvas | undefined>(undefined);
   const surfaceConfigRef = useRef<RendererSurfaceConfig | undefined>(undefined);
   const latestSurfaceSizeRef = useRef<MeasuredSurface | undefined>(undefined);
   const [surfaceSize, setSurfaceSize] = useState<MeasuredSurface | undefined>(undefined);
-  // A transferred canvas cannot be reclaimed, so restoring from the
-  // back/forward cache mounts a fresh canvas under a new generation.
+  // A transferred canvas cannot be reclaimed, so a replaced renderer and a page
+  // or component shown again mount a fresh canvas under a new generation.
   const [surfaceGeneration, setSurfaceGeneration] = useState(0);
   // Parent asChild refs attach after child layout effects. Read both refs only
   // after that commit, before the asynchronous worker presents its first frame.
@@ -1029,8 +1033,36 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   };
   useLayoutEffect(updateMouseCursor);
 
+  const disconnectRenderer = useCallback(() => {
+    rendererSurfaceControllerRef.current?.cancel();
+    interactionProposalSequenceRef.current += 1;
+    keyboardRequestSequenceRef.current += 1;
+    keyboardActiveRef.current = false;
+    keyboardCursorStore.set({ active: false });
+    chart.setHover({ active: false });
+    connectedRendererRef.current?.destroy();
+    connectedRendererRef.current = undefined;
+    rendererInitialized.current = false;
+    offscreenRef.current = undefined;
+    surfaceConfigRef.current = undefined;
+    appliedRenderInputRef.current = undefined;
+    chart.setStatus((status) => ({
+      ...status,
+      surfaceStatus: "unmounted",
+      renderStatus: "idle",
+      error: status.coreStatus === "failed" ? status.error : undefined,
+    }));
+  }, [chart, keyboardCursorStore]);
+
   useEffect(() => {
-    const renderer = chart.renderer;
+    const connected = connectedRendererRef.current;
+    if (!connected || connected === renderer) return;
+    disconnectRenderer();
+    appliedEmphasisRef.current = undefined;
+    setSurfaceGeneration((generation) => generation + 1);
+  }, [disconnectRenderer, renderer]);
+
+  useEffect(() => {
     if (!renderer?.setSeriesEmphasis) {
       appliedEmphasisRef.current = undefined;
       return;
@@ -1077,7 +1109,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           });
         }
       });
-  }, [chart, emphasizedSeriesId, inspectionDimOpacity]);
+  }, [chart, emphasizedSeriesId, inspectionDimOpacity, renderer]);
 
   const scheduleRendererSurfaceUpdate = useCallback(() => {
     rendererSurfaceControllerRef.current?.schedule(async ({ isCurrent, isActive }) => {
@@ -1192,7 +1224,6 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
 
   useEffect(() => {
     const canvas = localRef.current;
-    const renderer = chart.renderer;
     if (!canvas || !renderer) {
       return;
     }
@@ -1216,6 +1247,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       return;
     }
     transferredGeneration.current = surfaceGeneration;
+    connectedRendererRef.current = renderer;
     const offscreen = canvas.transferControlToOffscreen();
     offscreenRef.current = offscreen;
     surfaceConfigRef.current = surfaceConfig;
@@ -1225,10 +1257,18 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         canvas: offscreen,
         ...surfaceConfig,
       })
+      .catch((cause: unknown) => ({
+        status: "error" as const,
+        error: {
+          code: "render_failed" as const,
+          message: cause instanceof Error ? cause.message : String(cause),
+          cause,
+        },
+      }))
       .then((result) => {
         if (offscreenRef.current !== offscreen) {
-          // The page was hidden before initialization finished; pagehide
-          // already destroyed this surface and restoration starts a new one.
+          // This surface was disconnected before initialization finished; its
+          // renderer is already destroyed and a new surface takes over.
           return;
         }
         if (!mountedRef.current) {
@@ -1250,6 +1290,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   }, [
     chart,
     pixelRatio,
+    renderer,
     scheduleRendererSurfaceUpdate,
     styledSurfaceRenderInput,
     surfaceGeneration,
@@ -1263,6 +1304,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     }
     surfaceLifecycleVersionRef.current += 1;
     mountedRef.current = true;
+    if (transferredGeneration.current !== undefined && !connectedRendererRef.current) {
+      // Shown again (React <Activity>) after hiding destroyed the renderer.
+      setSurfaceGeneration((generation) => generation + 1);
+    }
     let destroyedByPageHide = false;
     const destroyRenderer = () => {
       if (surfaceCleanupTimeoutRef.current !== undefined) {
@@ -1270,23 +1315,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         surfaceCleanupTimeoutRef.current = undefined;
       }
       destroyedByPageHide = true;
-      rendererSurfaceControllerRef.current?.cancel();
-      interactionProposalSequenceRef.current += 1;
-      keyboardRequestSequenceRef.current += 1;
-      keyboardActiveRef.current = false;
-      keyboardCursorStore.set({ active: false });
-      chart.setHover({ active: false });
-      chart.renderer?.destroy();
-      rendererInitialized.current = false;
-      offscreenRef.current = undefined;
-      surfaceConfigRef.current = undefined;
-      appliedRenderInputRef.current = undefined;
-      chart.setStatus((status) => ({
-        ...status,
-        surfaceStatus: "unmounted",
-        renderStatus: "idle",
-        error: status.coreStatus === "failed" ? status.error : undefined,
-      }));
+      disconnectRenderer();
     };
     const restoreRenderer = (event: PageTransitionEvent) => {
       if (!event.persisted || !destroyedByPageHide || !mountedRef.current) {
@@ -1309,7 +1338,6 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       keyboardActiveRef.current = false;
       keyboardCursorStore.set({ active: false });
       pointerStore.set(undefined);
-      const renderer = chart.renderer;
       cancelHoverFrame(hoverFrameRef.current);
       hoverFrameRef.current = undefined;
       hoverPickInFlightRef.current = false;
@@ -1332,17 +1360,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         ) {
           return;
         }
-        chart.setHover({ active: false });
-        renderer?.destroy();
-        chart.setStatus((status) => ({
-          ...status,
-          surfaceStatus: "unmounted",
-          renderStatus: "idle",
-          error: status.coreStatus === "failed" ? status.error : undefined,
-        }));
+        disconnectRenderer();
       }, 0);
     };
-  }, [axisDomainPreviewStore, chart, keyboardCursorStore]);
+  }, [axisDomainPreviewStore, chart, disconnectRenderer, keyboardCursorStore]);
 
   const clearTransientHover = useCallback(() => {
     hoverSequenceRef.current += 1;
@@ -2729,11 +2750,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           <span
             aria-atomic="true"
             aria-live="polite"
-            key={keyboardAnnouncement.revision}
             role="status"
             style={VISUALLY_HIDDEN_STYLE}
           >
-            {keyboardAnnouncement.message}
+            {/* The region must stay mounted; new content repeats an equal message. */}
+            <span key={keyboardAnnouncement.revision}>{keyboardAnnouncement.message}</span>
           </span>
         </>
       ) : null}
@@ -4690,13 +4711,13 @@ function useAxisTickLayout(
     const update = () => {
       if (!disposed) latestMeasure.current();
     };
-    const resize = new ResizeObserver(update);
-    resize.observe(lane);
+    const resize = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(update);
+    resize?.observe(lane);
     document.fonts?.addEventListener("loadingdone", update);
     void document.fonts?.ready.then(update);
     return () => {
       disposed = true;
-      resize.disconnect();
+      resize?.disconnect();
       document.fonts?.removeEventListener("loadingdone", update);
       if (store.get().has(key)) {
         const next = new Map(store.get());

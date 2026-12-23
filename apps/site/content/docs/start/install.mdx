@@ -30,10 +30,31 @@ always share one version.
 
 ## Bundler and browser
 
-The default renderer starts a module worker and loads a `.wasm` asset. Vite is
-used by the examples and consumer checks in this repository. Verify that your
-production build serves both assets; do not copy a development worker URL into
-application code. Other bundlers must support module workers and WASM asset URLs.
+The default renderer starts a module worker and loads a `.wasm` asset. The
+packages find both files with `new URL("./file", import.meta.url)`, so the bundler
+must support that form for workers and assets. Do not copy a development worker URL
+into application code.
+
+| Bundler | Development server | Production build |
+| --- | --- | --- |
+| Vite 8 | Works | Works |
+| Vite 6 and 7 | Needs the setting below | Works |
+| webpack 5 | Not checked | Works |
+| Next.js 16 (webpack or Turbopack) | Works | Works |
+
+Automated checks draw a chart with the Vite and webpack rows above. The Next.js row
+was checked by hand with version 16.5. Verify other bundlers in your application.
+
+With Vite 6 or 7, keep the development server from moving the worker script. Without
+this setting the browser cannot load the script and the chart reports an error:
+
+```js title="vite.config.js"
+export default {
+  optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] },
+};
+```
+
+This also works when `@kvickchart/react` is the only package you installed yourself.
 
 The browser needs WebAssembly, Web Workers, `OffscreenCanvas`, canvas transfer,
 and WebGL2. Mount the chart on the client. The React hook handles its renderer
@@ -41,8 +62,8 @@ lifecycle; browser-side stream loading belongs in an effect or application loade
 
 Each release loads the production worker and WASM, renders, and exercises pointer,
 keyboard, and back/forward-cache restoration in desktop Chromium, Firefox, and
-WebKit on macOS. Mobile browsers, real touch devices, and bundlers other than Vite
-are not in that matrix; verify them in your application before relying on them.
+WebKit on macOS. Mobile browsers and real touch devices are not in that matrix;
+verify them in your application before relying on them.
 Touch gestures also have trusted multi-contact Chromium emulation tests for
 pinch, panning, page scrolling, cancellation, and tap inspection. This does not
 replace testing on physical devices.

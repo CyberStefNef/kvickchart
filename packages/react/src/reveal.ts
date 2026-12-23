@@ -20,7 +20,15 @@ export function createChartRevealRenderer(
     if (motion?.matches || globalThis.document?.hidden) interrupt();
   };
   let root: HTMLElement | null = null;
+  let listening = false;
+  // Listen from the first input on: a binding created by a discarded render
+  // never receives one and must not leave listeners behind.
   const attach = () => {
+    if (!listening) {
+      listening = true;
+      motion?.addEventListener("change", changed);
+      globalThis.document?.addEventListener("visibilitychange", changed);
+    }
     const next = getRoot();
     if (root === next) return;
     root?.removeEventListener("pointerdown", interrupt);
@@ -29,8 +37,6 @@ export function createChartRevealRenderer(
     root?.addEventListener("pointerdown", interrupt, { passive: true });
     root?.addEventListener("wheel", interrupt, { passive: true });
   };
-  motion?.addEventListener("change", changed);
-  globalThis.document?.addEventListener("visibilitychange", changed);
   return {
     renderer: {
       ...renderer,
@@ -55,6 +61,7 @@ export function createChartRevealRenderer(
       root?.removeEventListener("wheel", interrupt);
       motion?.removeEventListener("change", changed);
       globalThis.document?.removeEventListener("visibilitychange", changed);
+      listening = false;
       root = null;
       void renderer.finishReveal?.();
     },

@@ -18,12 +18,14 @@ import type {
 
 import {
   createWasmRendererBridge,
-  type WorkerRendererDataFieldPayload,
-  type WorkerRendererInputPayloadValue,
   type WasmRendererBindings,
   type WasmRendererBridgeOptions,
   type WasmStreamSource,
-  type StreamRequest,
+} from "./native.ts";
+import type {
+  StreamRequest,
+  WorkerRendererDataFieldPayload,
+  WorkerRendererInputPayloadValue,
 } from "./index.ts";
 
 type RendererWorkerRequestType =

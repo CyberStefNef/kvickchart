@@ -195,6 +195,74 @@ describe("WASM renderer bridge", () => {
     }
   });
 
+  test("a worker that the browser refuses to start ends in an error", async () => {
+    const createWorker = vi.fn(() => {
+      throw new DOMException("Blocked by policy", "SecurityError");
+    });
+    const bridge = createWorkerWasmRendererBridge({ createWorker });
+    expect(await bridge.initialize(surface())).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("Content-Security-Policy") },
+    });
+    expect((await bridge.setRenderInput(rendererInput())).status).toBe("error");
+    expect(createWorker).toHaveBeenCalledOnce();
+  });
+
+  test("a worker script that cannot be loaded names the Vite setting", async () => {
+    const consoleError = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const worker = new FakeRendererWorker();
+    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+    const initialization = bridge.initialize(surface());
+    worker.onerror?.call(worker as unknown as Worker, { type: "error" } as ErrorEvent);
+    const message = expect.stringContaining('optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] }');
+    expect(await initialization).toMatchObject({ status: "error", error: { message } });
+    expect(consoleError).toHaveBeenCalledExactlyOnceWith(message);
+    consoleError.mockRestore();
+  });
+
+  test("a restarted renderer reports data whose buffers were transferred", async () => {
+    const workers: FakeRendererWorker[] = [];
+    const bridge = createWorkerWasmRendererBridge({
+      createWorker: () => {
+        const worker = new FakeRendererWorker();
+        workers.push(worker);
+        return worker;
+      },
+    });
+    const base = rendererInput();
+    const input: RendererInput = {
+      ...base,
+      data: normalizeChartData<Record<string, unknown>>({
+        definition: base.definition,
+        data: {
+          time: rangeField({ start: 0, step: 1, length: 3 }),
+          temperature: nullableNumericField(
+            [{ length: 3, presence: "all", values: new Float64Array([1, 2, 3]) }],
+            { transferOwnership: true },
+          ),
+          pressure: new Float64Array([4, 5, 6]),
+        },
+      }),
+    };
+    await bridge.setRenderInput(input);
+    const first = bridge.initialize(surface());
+    workers[0]!.respond(1, { status: "ok", value: undefined });
+    await vi.waitFor(() => expect(workers[0]!.messages).toHaveLength(2));
+    const sent = workers[0]!.messages[1]!;
+    structuredClone(sent.message, { transfer: sent.transfer as Transferable[] });
+    workers[0]!.respond(2, { status: "ok", value: undefined });
+    expect((await first).status).toBe("ok");
+
+    bridge.destroy();
+    await bridge.setRenderInput(input);
+    const second = bridge.initialize(surface());
+    workers[1]!.respond(3, { status: "ok", value: undefined });
+    expect(await second).toMatchObject({
+      status: "error",
+      error: { message: expect.stringContaining("transferOwnership") },
+    });
+  });
+
   test("chart destruction retains its source worker until explicit source disposal", async () => {
     const worker = new FakeRendererWorker();
     const createWorker = vi.fn(() => worker);

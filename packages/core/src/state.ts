@@ -1451,6 +1451,11 @@ export function createKvickChartCore<
   let currentOnChartEvent = options.onChartEvent;
   let currentOnHoverChange = options.onHoverChange;
   let instance: KvickChartCoreInstance<Row, any, any, any>;
+  /** Commands start from a definitionAtom value that was set outside the chart. */
+  const syncedDefinition = () => {
+    if (definitionSource.atom.get() !== currentDefinition) void instance.setOptions({});
+    return currentDefinition;
+  };
   instance = {
     get model() {
       return modelAtom.get();
@@ -1518,11 +1523,14 @@ export function createKvickChartCore<
       }
     },
     setStatus: (update) => {
-      statusAtom.set((status) =>
-        typeof update === "function"
-          ? update(status)
-          : { ...status, ...update },
-      );
+      statusAtom.set((status) => {
+        const next =
+          typeof update === "function"
+            ? update(status)
+            : { ...status, ...update };
+        // Keep the identity of an equal status so that it does not notify.
+        return sameRuntimeStatus(status, next) ? status : next;
+      });
     },
     setSeriesStyle: async (seriesId, update, source = "style") => {
       const series = modelAtom.get().seriesById.get(seriesId);
@@ -1622,7 +1630,7 @@ export function createKvickChartCore<
       setChartData({
         chart: instance,
         command: "setData",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1638,7 +1646,7 @@ export function createKvickChartCore<
     replaceFieldData: (field, data, source = "data") =>
       replaceFieldData({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         data,
         dataAtom,
         definitionAtom: definitionSource.atom,
@@ -1655,7 +1663,7 @@ export function createKvickChartCore<
     appendFieldData: (field, data, source = "data") =>
       appendChartData({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         data: { [field]: data } as AppendDataInput<Row>,
         command: "appendFieldData",
         dataAtom,
@@ -1672,7 +1680,7 @@ export function createKvickChartCore<
     appendData: (data, source = "data") =>
       appendChartData({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         data,
         command: "appendData",
         dataAtom,
@@ -1691,7 +1699,7 @@ export function createKvickChartCore<
         command: "batch",
         callback,
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1723,7 +1731,7 @@ export function createKvickChartCore<
             tx: tx as unknown as KvickChartBatchTransaction<any>,
           }),
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1744,7 +1752,7 @@ export function createKvickChartCore<
       commitDefinitionEdit({
         chart: instance,
         command: "addAxis",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1762,7 +1770,7 @@ export function createKvickChartCore<
       commitDefinitionEdit({
         chart: instance,
         command: "addPane",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1780,7 +1788,7 @@ export function createKvickChartCore<
       commitDefinitionEdit({
         chart: instance,
         command: "addSeries",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1798,7 +1806,7 @@ export function createKvickChartCore<
       removeAxis({
         axisId,
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1813,7 +1821,7 @@ export function createKvickChartCore<
     removePane: (paneId, source = "api") =>
       removePane({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1829,7 +1837,7 @@ export function createKvickChartCore<
     removeSeries: (seriesId, source = "api") =>
       removeSeries({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1847,7 +1855,7 @@ export function createKvickChartCore<
         axisIds,
         chart: instance,
         command: "setPaneXAxes",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "x",
@@ -1866,7 +1874,7 @@ export function createKvickChartCore<
         axisIds,
         chart: instance,
         command: "setPaneYAxes",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "y",
@@ -1883,7 +1891,7 @@ export function createKvickChartCore<
     setSeriesPane: (seriesId, paneId, source = "api") =>
       setSeriesPane({
         chart: instance,
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1901,7 +1909,7 @@ export function createKvickChartCore<
       setSeriesField({
         chart: instance,
         command: "setSeriesX",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "x",
@@ -1920,7 +1928,7 @@ export function createKvickChartCore<
       setSeriesField({
         chart: instance,
         command: "setSeriesY",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "y",
@@ -1940,7 +1948,7 @@ export function createKvickChartCore<
         axisId: xAxisId,
         chart: instance,
         command: "setSeriesXAxis",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "x",
@@ -1959,7 +1967,7 @@ export function createKvickChartCore<
         axisId: yAxisId,
         chart: instance,
         command: "setSeriesYAxis",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         dimension: "y",
@@ -1977,7 +1985,7 @@ export function createKvickChartCore<
       moveSeries({
         chart: instance,
         command: "moveSeriesBefore",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -1996,7 +2004,7 @@ export function createKvickChartCore<
       moveSeries({
         chart: instance,
         command: "moveSeriesAfter",
-        currentDefinition,
+        currentDefinition: syncedDefinition(),
         dataAtom,
         definitionAtom: definitionSource.atom,
         features,
@@ -3499,6 +3507,8 @@ async function commitChartUpdate<Row>(params: {
       : defaultSeriesVisibility(nextModel),
   });
 
+  // Atom subscribers run when the batch ends and must see the committed inputs.
+  params.onCommit(params.nextDefinition, params.nextRawData);
   batch(() => {
     if (params.writeDefinitionAtom && definitionChanged) {
       params.definitionAtom.set(params.nextDefinition);
@@ -3522,7 +3532,6 @@ async function commitChartUpdate<Row>(params: {
   });
   params.setOnChartEvent?.(params.eventHandler);
   params.setOnHoverChange?.(params.hoverChangeHandler);
-  params.onCommit(params.nextDefinition, params.nextRawData);
   const resolvedStateEvent = resolvedAxisDomainsChangedEvent(
     previousResolvedAxisDomains,
     nextResolvedAxisDomains,
@@ -6486,6 +6495,18 @@ function emptyChartData(): NormalizedChartData {
     rowCount: 0,
     revision: 0,
   };
+}
+
+function sameRuntimeStatus(
+  left: KvickChartRuntimeStatus,
+  right: KvickChartRuntimeStatus,
+): boolean {
+  return (
+    left.coreStatus === right.coreStatus &&
+    left.surfaceStatus === right.surfaceStatus &&
+    left.renderStatus === right.renderStatus &&
+    left.error === right.error
+  );
 }
 
 function defaultRuntimeStatus(): KvickChartRuntimeStatus {
