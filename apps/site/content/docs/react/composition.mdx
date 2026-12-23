@@ -83,7 +83,7 @@ initial drawing with `reveal={{ mode: "initial", duration: 220 }}`. Use
 and appended data; `append` shows initial data immediately. Appended x values must
 be sorted along a fixed axis. Each Cartesian pane has its own native clip.
 
-The Rust/wgpu renderer rasterizes each incoming data and its native grid/background once and reveals its
+The Rust renderer rasterizes each incoming data and its native grid/background once and reveals its
 GPU texture using a moving scissor. Grids and axes retain their native full-width
 geometry. Animation frames never rebuild or upload dense series or read canvas
 pixels, and no HTML/SVG animation layer is created. The reusable data texture is

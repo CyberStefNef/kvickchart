@@ -1,13 +1,8 @@
-use crate::lanes::F32x4;
-
 /// Bound vertical interpolation error in device pixels. Unlike perpendicular
 /// distance, this bound remains valid under arbitrary horizontal zoom.
 /// Endpoints and narrow spikes are kept.
 pub(crate) fn simplify_monotonic_line(points: &[[f32; 2]], tolerance: f32) -> Vec<[f32; 2]> {
-    let kept = keep_split_points(points.len(), |start, end| {
-        farthest_vertically(&points[start..=end], tolerance)
-    });
-    kept.into_iter().map(|index| points[index]).collect()
+    keep_segment_ends(points, |rest| vertical_segment_end(rest, tolerance))
 }
 
 /// Width of a dense column, in screen pixels at the simplified x scale.
@@ -21,7 +16,7 @@ const DENSE_COLUMN_SAMPLES: f32 = 8.0;
 /// Dense runs are first reduced to the first, lowest, highest and last sample
 /// of columns no wider than `SCREEN_COLUMN_WIDTH`. Inside a column the reduced
 /// path still crosses every y the source reached, so it is at most one column
-/// width away. The remaining tolerance goes to Douglas-Peucker.
+/// width away. The remaining tolerance goes to the segments.
 pub(crate) fn simplify_screen_line(
     points: &[[f32; 2]],
     x_scale: f32,
@@ -40,10 +35,7 @@ pub(crate) fn simplify_screen_line(
     } else {
         (points, tolerance)
     };
-    let kept = keep_split_points(points.len(), |start, end| {
-        farthest_on_screen(&points[start..=end], x_scale, tolerance)
-    });
-    kept.into_iter().map(|index| points[index]).collect()
+    keep_segment_ends(points, |rest| screen_segment_end(rest, x_scale, tolerance))
 }
 
 /// Columns start at a sample instead of a pixel boundary, so panning cannot
@@ -67,7 +59,7 @@ fn column_extrema(points: &[[f32; 2]], width: f32) -> Vec<[f32; 2]> {
 }
 
 /// Length of the leading column, and the offsets of its lowest and highest
-/// sample. Out of line for the same reason as `farthest_inner_point`'s callers.
+/// sample. Out of line for the same reason as `keep_segment_ends`' callback.
 #[inline(never)]
 fn scan_column(points: &[[f32; 2]], width: f32) -> (usize, usize, usize) {
     let [first_x, first_y] = points[0];
@@ -136,117 +128,105 @@ pub(crate) fn simplify_monotonic_band(points: &[[f32; 3]], tolerance: f64) -> Ve
     kept
 }
 
-/// Iterative Douglas-Peucker. `farthest` returns the offset from `start` of the
-/// point to split at, or None when the segment is close enough.
-fn keep_split_points(len: usize, farthest: impl Fn(usize, usize) -> Option<usize>) -> Vec<usize> {
-    if len <= 2 {
-        return (0..len).collect();
+/// Walk a line once. `segment_end` receives the points from the last kept one
+/// on, and returns how far a single segment from there can reach. It must be out
+/// of line: V8 replaces its baseline WASM code between calls, so a loop inside a
+/// function that runs once would never be optimized.
+fn keep_segment_ends(
+    points: &[[f32; 2]],
+    segment_end: impl Fn(&[[f32; 2]]) -> usize,
+) -> Vec<[f32; 2]> {
+    let mut kept = Vec::new();
+    kept.extend(points.first());
+    let mut start = 0;
+    while start + 1 < points.len() {
+        start += segment_end(&points[start..]);
+        kept.push(points[start]);
     }
-    let last = len - 1;
-    let mut keep = vec![false; len];
-    keep[0] = true;
-    let mut pending = Vec::new();
-    // Fixed-size runs bound adversarial quadratic work. Boundary vertices
-    // remain exact.
-    for start in (0..last).step_by(256) {
-        let end = (start + 256).min(last);
-        keep[end] = true;
-        pending.push((start, end));
-        while let Some((start, end)) = pending.pop() {
-            if end <= start + 1 {
-                continue;
-            }
-            if let Some(offset) = farthest(start, end) {
-                keep[start + offset] = true;
-                pending.push((start, start + offset));
-                pending.push((start + offset, end));
-            }
-        }
-    }
-    keep.iter()
-        .enumerate()
-        .filter_map(|(index, &keep)| keep.then_some(index))
-        .collect()
+    kept
 }
 
-/// Offset of the point with the largest vertical distance above `tolerance`
-/// from the line between the ends of `run`.
+/// Offset of the last point in a row that the first one can connect to while the
+/// segment stays within `tolerance` of every point between, measured vertically.
 #[inline(never)]
-fn farthest_vertically(run: &[[f32; 2]], tolerance: f32) -> Option<usize> {
-    let [a, .., b] = run else { return None };
-    let dx = b[0] - a[0];
-    if dx == 0.0 {
-        return farthest_on_screen(run, 1.0, tolerance);
+fn vertical_segment_end(points: &[[f32; 2]], tolerance: f32) -> usize {
+    let [start_x, start_y] = points[0];
+    let (mut lowest, mut highest) = (f32::NEG_INFINITY, f32::INFINITY);
+    for (index, &[x, y]) in points.iter().enumerate().skip(1) {
+        let inverse = 1.0 / (x - start_x);
+        let slope = (y - start_y) * inverse;
+        // Also ends at a point straight above the start, whose slope is infinite.
+        if !(slope >= lowest && slope <= highest && slope.is_finite()) {
+            return (index - 1).max(1);
+        }
+        let margin = tolerance * inverse.abs();
+        lowest = lowest.max(slope - margin);
+        highest = highest.min(slope + margin);
     }
-    let (ax, ay) = (F32x4::splat(a[0]), F32x4::splat(a[1]));
-    let slope = F32x4::splat((b[1] - a[1]) / dx);
-    farthest_inner_point(run, tolerance, |x, y| {
-        let error = (y - ay) - (x - ax) * slope;
-        error * error
-    })
+    points.len() - 1
 }
 
-/// Offset of the point farthest above `tolerance` from the segment between the
-/// ends of `run`, with x magnified by `x_scale`.
+/// Points to look past the last possible segment end for a farther one.
+const SEGMENT_LOOKAHEAD: usize = 32;
+
+/// As `vertical_segment_end`, for the distance to the segment on a screen that
+/// magnifies x by `x_scale`.
+///
+/// Seen from the start, every point allows a wedge of directions that pass
+/// close enough beside it. An end must lie in the intersection of those wedges.
+/// It may also stop slightly short of a point before it. The two errors are at a
+/// right angle, so 0.8 and 0.6 of the tolerance combine to at most all of it.
 #[inline(never)]
-fn farthest_on_screen(run: &[[f32; 2]], x_scale: f32, tolerance: f32) -> Option<usize> {
-    let [a, .., b] = run else { return None };
-    let dx = (b[0] - a[0]) * x_scale;
-    let dy = b[1] - a[1];
-    let length = dx * dx + dy * dy;
-    let inverse = F32x4::splat(if length == 0.0 { 0.0 } else { 1.0 / length });
-    let (ax, ay) = (F32x4::splat(a[0]), F32x4::splat(a[1]));
-    let (dx, dy) = (F32x4::splat(dx), F32x4::splat(dy));
-    let x_scale = F32x4::splat(x_scale);
-    farthest_inner_point(run, tolerance, |x, y| {
-        let px = (x - ax) * x_scale;
-        let py = y - ay;
-        let along = ((px * dx + py * dy) * inverse).clamp_unit();
-        let (ex, ey) = (px - along * dx, py - along * dy);
-        ex * ex + ey * ey
-    })
-}
-
-/// Almost all preparation time of long noisy lines is spent in this scan. Its
-/// callers stay out of line: V8 replaces its baseline WASM code between calls,
-/// so a scan inlined into a function that runs once would never be optimized.
-#[inline(always)]
-fn farthest_inner_point(
-    run: &[[f32; 2]],
-    tolerance: f32,
-    squared_distance: impl Fn(F32x4, F32x4) -> F32x4,
-) -> Option<usize> {
-    let (chunks, rest) = run[1..run.len() - 1].as_chunks::<4>();
-    let mut best = F32x4::splat(tolerance * tolerance);
-    let mut best_chunk = F32x4::splat(-1.0);
-    let mut chunk = 0.0;
-    for points in chunks {
-        let [x, y] = F32x4::unzip(points);
-        let distance = squared_distance(x, y);
-        let farther = distance.greater(best);
-        best = distance.select(best, farther);
-        // Runs hold at most 257 points, so f32 counts chunks exactly.
-        best_chunk = F32x4::splat(chunk).select(best_chunk, farther);
-        chunk += 1.0;
-    }
-    let mut max_distance = tolerance * tolerance;
-    let mut split = None;
-    let lanes = best.to_array().into_iter().zip(best_chunk.to_array());
-    for (lane, (distance, chunk)) in lanes.enumerate() {
-        if distance > max_distance {
-            max_distance = distance;
-            split = Some(1 + chunk as usize * 4 + lane);
+fn screen_segment_end(points: &[[f32; 2]], x_scale: f32, tolerance: f32) -> usize {
+    let [start_x, start_y] = points[0];
+    let beside = 0.8 * tolerance;
+    let short = 0.6 * tolerance;
+    let near = beside * beside;
+    let cross = |a: [f32; 2], b: [f32; 2]| a[0] * b[1] - a[1] * b[0];
+    // Edges of the wedge. Without any constraint both products are zero.
+    let (mut right, mut left) = ([0.0; 2], [0.0; 2]);
+    let mut constrained = false;
+    // Squared distances: the farthest point, and the nearest allowed end.
+    let (mut farthest, mut reach) = (0.0, 0.0);
+    let mut end = 1;
+    for (index, &[x, y]) in points.iter().enumerate().skip(1) {
+        let point = [(x - start_x) * x_scale, y - start_y];
+        let distance = point[0] * point[0] + point[1] * point[1];
+        if distance >= reach && cross(right, point) >= 0.0 && cross(point, left) >= 0.0 {
+            end = index;
+        } else if index > end + SEGMENT_LOOKAHEAD {
+            break;
+        }
+        // Every segment passes close enough to points around its own start.
+        if distance <= near {
+            continue;
+        }
+        let along = (distance - near).sqrt();
+        let [a, b] = [point[0] * along, point[1] * along];
+        let [c, d] = [point[1] * beside, point[0] * beside];
+        let (clockwise, counterclockwise) = ([a + c, b - d], [a - c, b + d]);
+        if constrained {
+            if cross(right, counterclockwise) < 0.0 || cross(clockwise, left) < 0.0 {
+                // No direction passes this point and all earlier ones.
+                break;
+            }
+            if cross(right, clockwise) > 0.0 {
+                right = clockwise;
+            }
+            if cross(counterclockwise, left) > 0.0 {
+                left = counterclockwise;
+            }
+        } else {
+            (right, left) = (clockwise, counterclockwise);
+            constrained = true;
+        }
+        if distance > farthest {
+            farthest = distance;
+            let nearest_end = (distance.sqrt() - short).max(0.0);
+            reach = nearest_end * nearest_end;
         }
     }
-    for (index, point) in rest.iter().enumerate() {
-        let [distance, ..] =
-            squared_distance(F32x4::splat(point[0]), F32x4::splat(point[1])).to_array();
-        if distance > max_distance {
-            max_distance = distance;
-            split = Some(1 + chunks.len() * 4 + index);
-        }
-    }
-    split
+    end
 }
 
 #[cfg(test)]
@@ -403,10 +383,21 @@ mod tests {
                 let run: Vec<_> = (0..len)
                     .map(|i| [i as f32, if i == spike { 9.0 } else { 0.0 }])
                     .collect();
-                assert_eq!(farthest_vertically(&run, 0.125), Some(spike));
-                assert_eq!(farthest_on_screen(&run, 2.0, 0.375), Some(spike));
-                assert_eq!(farthest_vertically(&run, 9.5), None);
-                assert_eq!(farthest_on_screen(&run, 2.0, 9.5), None);
+                for (tight, loose) in [
+                    (
+                        simplify_monotonic_line(&run, 0.125),
+                        simplify_monotonic_line(&run, 20.0),
+                    ),
+                    (
+                        simplify_screen_line(&run, 2.0, 0.375),
+                        simplify_screen_line(&run, 2.0, 20.0),
+                    ),
+                ] {
+                    assert!(tight.contains(&run[spike]), "{len} {spike}");
+                    // Both feet and the ends are enough to draw the spike.
+                    assert!(tight.len() <= 5);
+                    assert_eq!(loose, [run[0], run[len - 1]]);
+                }
             }
         }
     }

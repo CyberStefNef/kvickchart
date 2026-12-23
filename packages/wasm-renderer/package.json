@@ -8,7 +8,7 @@
     "chart",
     "webassembly",
     "web-worker",
-    "wgpu"
+    "webgl2"
   ],
   "homepage": "https://cyberstefnef.github.io/kvickchart/",
   "bugs": {

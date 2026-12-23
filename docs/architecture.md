@@ -17,7 +17,7 @@ interaction, and rendering work stays off the main thread.
    data columns, and forwards renderer input.
 5. Rust prepares panes, scales, series, ticks, picking indexes, and GPU-ready
    scene geometry.
-6. wgpu renders the scene through WebGL2. React renders accessible text,
+6. Rust renders the scene through a small WebGL2 layer, `src/gl.rs`. React renders accessible text,
    controls, tooltips, and other application-owned UI over the canvas.
 
 The Rust chart in the worker is authoritative for prepared layout, data
@@ -31,7 +31,7 @@ responsible for DOM measurement, input forwarding, and presentation.
 | `packages/core` | Framework-independent definitions, data normalization, state, commands, events, and renderer input |
 | `packages/react` | React lifecycle integration and headless `Chart.*` primitives |
 | `packages/wasm-renderer` | Worker bridge, WASM bindings, column synchronization, and renderer requests |
-| `src` | Rust data preparation, layout, picking, scene construction, and wgpu rendering |
+| `src` | Rust data preparation, layout, picking, scene construction, and WebGL2 rendering |
 | `registry` | Copy-owned, shadcn-compatible React presentation components |
 | `apps/demo` | Interactive development workspace and browser performance cases |
 | `apps/site` | Documentation and focused examples |
@@ -82,8 +82,8 @@ It:
 - coalesces high-frequency render and interaction requests;
 - returns serializable ticks, domain proposals, picks, and diagnostics.
 
-The default browser path requires Web Workers, `OffscreenCanvas`, WebAssembly
-with fixed-width SIMD, and WebGL2. There is no automatic main-thread rendering fallback.
+The default browser path requires Web Workers, `OffscreenCanvas`,
+WebAssembly, and WebGL2. There is no automatic main-thread rendering fallback.
 
 ### Rust renderer
 
@@ -95,7 +95,7 @@ Rust owns the data-heavy path:
 - visible-window selection and detail-preserving line reduction;
 - pointer and keyboard picking;
 - mark geometry and pane clipping;
-- wgpu resources, shaders, and frame submission.
+- WebGL2 resources, GLSL shaders, and frame submission.
 
 Series, grids, and axis lines are rendered on the canvas. Accessible text and
 application-styled interaction UI remain in the DOM.

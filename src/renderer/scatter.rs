@@ -1,6 +1,7 @@
 //! Uniform-style point layers fetch only centers per instance. Styles are four
 //! shared vertices, using the same marker shader and physical-pixel coverage.
 use super::*;
+use crate::gl::Layout;
 
 pub(super) fn eligible(scene: &PreparedScene) -> bool {
     !scene.marker_instances.is_empty()
@@ -36,30 +37,24 @@ pub(super) fn styles(scene: &PreparedScene) -> Vec<MarkerInstance> {
         .collect()
 }
 
-pub(super) fn style_layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 7] = wgpu::vertex_attr_array![
-        0 => Float32x2, 3 => Float32, 4 => Float32, 5 => Float32x4,
-        6 => Float32x4, 7 => Float32, 8 => Float32x2
-    ];
-    wgpu::VertexBufferLayout {
-        array_stride: std::mem::size_of::<MarkerInstance>() as u64,
-        step_mode: wgpu::VertexStepMode::Vertex,
-        attributes: &ATTRIBUTES,
-    }
-}
+/// A marker's corner takes the place of its center in shared style vertices.
+pub(super) const STYLE_LAYOUT: Layout = Layout {
+    stride: std::mem::size_of::<MarkerInstance>(),
+    instanced: false,
+    attributes: &[(0, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1), (8, 2)],
+    integer: None,
+};
 
-pub(super) fn point_layout<'a>() -> wgpu::VertexBufferLayout<'a> {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![2 => Float32x2];
-    wgpu::VertexBufferLayout {
-        array_stride: 8,
-        step_mode: wgpu::VertexStepMode::Instance,
-        attributes: &ATTRIBUTES,
-    }
-}
+pub(super) const POINT_LAYOUT: Layout = Layout {
+    stride: 8,
+    instanced: true,
+    attributes: &[(2, 2)],
+    integer: None,
+};
 
 pub(super) struct Buffers {
-    pub points: wgpu::Buffer,
-    pub styles: wgpu::Buffer,
+    pub points: Buffer,
+    pub styles: Buffer,
     pub vertices: Vec<MarkerInstance>,
 }
 
@@ -71,13 +66,9 @@ pub(super) struct Upload {
 impl Upload {
     pub fn new(renderer: &ChartRenderer, scene: &PreparedScene) -> Self {
         let vertices = styles(scene);
-        let styles = renderer
-            .device
-            .create_vertex_data_buffer("Shared marker styles", &vertices);
-        let points = renderer.device.create_vertex_buffer(
-            "Compact marker centers",
-            (scene.marker_instances.len() * 8) as u64,
-        );
+        let gl = &renderer.gpu.gl;
+        let styles = gl.vertex_buffer_from(&vertices);
+        let points = gl.vertex_buffer((scene.marker_instances.len() * 8) as u64);
         Self {
             buffers: Buffers {
                 points,
@@ -89,7 +80,7 @@ impl Upload {
     }
 
     /// At most four MiB of original centers are converted and uploaded per turn.
-    pub fn step(&mut self, renderer: &ChartRenderer, scene: &PreparedScene) -> bool {
+    pub fn step(&mut self, scene: &PreparedScene) -> bool {
         if self.next == scene.marker_instances.len() {
             return true;
         }
@@ -98,33 +89,23 @@ impl Upload {
             .iter()
             .map(|marker| marker.center)
             .collect();
-        renderer.device.write_buffer(
-            &self.buffers.points,
-            (self.next * 8) as u64,
-            bytemuck::cast_slice(&centers),
-        );
+        self.buffers.points.write((self.next * 8) as u64, &centers);
         self.next = end;
         false
     }
 }
 
 impl Buffers {
-    pub fn set_color(
-        &mut self,
-        device: &WebGpuDevice,
-        index: usize,
-        color: crate::coordinates::Color,
-    ) {
+    pub fn set_color(&mut self, index: usize, color: crate::coordinates::Color) {
         let Some(vertices) = self.vertices.get_mut(index * 4..index * 4 + 4) else {
             return;
         };
         for vertex in vertices.iter_mut() {
             vertex.color = color;
         }
-        device.write_buffer(
-            &self.styles,
+        self.styles.write(
             (index * 4 * std::mem::size_of::<MarkerInstance>()) as u64,
-            bytemuck::cast_slice(vertices),
+            vertices,
         );
     }
 }
@@ -132,27 +113,22 @@ impl Buffers {
 impl ChartRenderer {
     pub(super) fn draw_compact_markers<'a>(
         &'a self,
-        pass: &mut wgpu::RenderPass<'a>,
+        pass: &mut Pass<'a>,
         group: &crate::geometry::SceneDrawGroup,
         scene: &PreparedScene,
-        transform: Option<&'a pane_axes::PaneAxisGpu>,
+        transform: Option<&pane_axes::PaneAxisTransform>,
     ) -> bool {
         let Some(buffers) = &self.compact_markers else {
             return false;
         };
-        let pipeline = self
-            .compact_marker_pipeline
-            .get()
-            .expect("compact marker pipeline");
-        pass.set_pipeline(&pipeline.0);
-        pass.set_bind_group(
-            0,
-            transform
-                .and_then(|t| t.compact_marker.as_ref())
-                .unwrap_or(&pipeline.1),
-            &[],
+        let uniforms = transform.map_or(&scene.marker_uniforms, |t| &t.marker_uniforms);
+        pass.program(
+            self.programs.compact_marker(),
+            bytemuck::cast(*uniforms),
+            true,
         );
-        pass.set_vertex_buffer(1, buffers.points.slice(..));
+        pass.block(&self.palette);
+        pass.vertices(1, &buffers.points, 0);
         for (index, layer) in scene.layer_ranges.iter().enumerate() {
             let mut range =
                 layer.marker.start.max(group.marker.start)..layer.marker.end.min(group.marker.end);
@@ -160,14 +136,15 @@ impl ChartRenderer {
                 continue;
             }
             if layer.marker_monotonic && scene.resident_full_coverage {
-                let uniforms = transform.map_or(&scene.marker_uniforms, |t| &t.marker_uniforms);
                 range =
                     marker_visible_range(&scene.marker_instances, range, uniforms, group.scissor);
             }
-            let start = (index * 4 * std::mem::size_of::<MarkerInstance>()) as u64;
-            let end = start + (4 * std::mem::size_of::<MarkerInstance>()) as u64;
-            pass.set_vertex_buffer(0, buffers.styles.slice(start..end));
-            pass.draw(0..4, range.start as u32..range.end as u32);
+            pass.vertices(
+                0,
+                &buffers.styles,
+                index * 4 * std::mem::size_of::<MarkerInstance>(),
+            );
+            pass.draw_instances(4, range);
         }
         true
     }
@@ -235,7 +212,7 @@ mod tests {
             .map(|marker| marker.center)
             .collect();
         assert_eq!(centers, vec![[0.1, 0.2], [-0.1, 0.3], [0.1, 0.2]]);
-        assert_eq!(point_layout().array_stride, 8);
+        assert_eq!(POINT_LAYOUT.stride, 8);
         scene.layer_ranges[0].marker_uniform = false;
         assert!(
             !eligible(&scene),

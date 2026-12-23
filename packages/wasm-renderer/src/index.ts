@@ -278,13 +278,13 @@ export type WasmRendererBindings = {
   readonly KvickChart?: new (canvas: HTMLCanvasElement) => WasmKvickChart;
   readonly create_chart?: (
     canvas: HTMLCanvasElement,
-  ) => Promise<WasmKvickChart>;
+  ) => WasmKvickChart | Promise<WasmKvickChart>;
   readonly create_chart_offscreen?: (
     canvas: OffscreenCanvas,
     width: number,
     height: number,
     devicePixelRatio: number,
-  ) => Promise<WasmKvickChart>;
+  ) => WasmKvickChart | Promise<WasmKvickChart>;
 };
 
 /** Options for a bridge that loads WASM directly on the current thread. */

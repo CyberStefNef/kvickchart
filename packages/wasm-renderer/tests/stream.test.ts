@@ -17,7 +17,7 @@ beforeAll(async () => {
     "./kvickchart_bg.js": bindings,
   });
   bindings.__wbg_set_wasm(instance.exports);
-  (instance.exports.__wbindgen_start as () => void)();
+  (instance.exports.__wbindgen_start as (() => void) | undefined)?.();
 });
 afterEach(() => vi.unstubAllGlobals());
 function fixture(metadata: unknown = { id: "fixture" }) {

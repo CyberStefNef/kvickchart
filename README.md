@@ -76,18 +76,18 @@ development workspace, run `npm run dev:demo` and open
 
 ## Repository structure
 
-| Path                     | Purpose                                                                  |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `packages/core`          | Chart definitions, normalized data, state, commands, and events          |
-| `packages/react`         | React lifecycle integration and headless `Chart.*` primitives            |
-| `packages/wasm-renderer` | Worker bridge and WASM runtime integration                               |
-| `packages/python`        | Optional Python API and shared notebook/browser viewer                  |
-| `extensions/vscode`      | Optional IDE discovery and figure editors                                |
-| `extensions/mcp`         | MCP server that shows charts in Claude and other AI apps                 |
-| `src`                    | Rust layout, transforms, picking, scene construction, and wgpu rendering |
-| `registry`               | Copy-owned React presentation components                                 |
-| `apps/demo`              | Integrated development and performance workspace                         |
-| `apps/site`              | Documentation and focused examples                                       |
+| Path                     | Purpose                                                                    |
+| ------------------------ | -------------------------------------------------------------------------- |
+| `packages/core`          | Chart definitions, normalized data, state, commands, and events            |
+| `packages/react`         | React lifecycle integration and headless `Chart.*` primitives              |
+| `packages/wasm-renderer` | Worker bridge and WASM runtime integration                                 |
+| `packages/python`        | Optional Python API and shared notebook/browser viewer                     |
+| `extensions/vscode`      | Optional IDE discovery and figure editors                                  |
+| `extensions/mcp`         | MCP server that shows charts in Claude and other AI apps                   |
+| `src`                    | Rust layout, transforms, picking, scene construction, and WebGL2 rendering |
+| `registry`               | Copy-owned React presentation components                                   |
+| `apps/demo`              | Integrated development and performance workspace                           |
+| `apps/site`              | Documentation and focused examples                                         |
 
 See [the architecture guide](docs/architecture.md) for the runtime flow and
 ownership boundaries.
@@ -127,7 +127,7 @@ documentation site after package publication succeeds.
 
 ## Browser requirements
 
-The default renderer requires WebAssembly with fixed-width SIMD, Web Workers,
+The default renderer requires WebAssembly, Web Workers,
 `OffscreenCanvas`, `transferControlToOffscreen()`, and WebGL2. Applications should provide an
 explicit unsupported state and accessible data view when those capabilities are
 unavailable. KvickChart does not switch to a second charting library.

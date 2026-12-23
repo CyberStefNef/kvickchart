@@ -9,7 +9,7 @@ pub(super) struct PresentedFrame {
     palette: Vec<u8>,
     solids: Vec<u8>,
     styles: Vec<u8>,
-    clear: wgpu::Color,
+    clear: crate::gl::ClearColor,
     plot: [u32; 4],
     groups: Vec<crate::geometry::SceneDrawGroup>,
     draws: Vec<crate::geometry::LineSceneRange>,

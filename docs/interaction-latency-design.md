@@ -34,7 +34,7 @@ What is missing is the ability to not do the work at all.
 
 Both line shaders transform segment endpoints by the uniform `scale` and
 `translate` and *then* expand the quad using `width` in unscaled screen pixels
-(`src/shaders/line.wgsl:78-90`, `src/shaders/compact_line.wgsl:53-61`). Stroke
+(`src/shaders/line.vert`, `src/shaders/compact_line.vert`). Stroke
 width, caps, joins, miters and antialiasing are therefore computed in final
 screen space, after the transform. Every draw group also already carries a GPU
 scissor rect (`src/native_scene.rs:286`).
@@ -135,9 +135,8 @@ zoom produces very large pixel coordinates where f32 precision and those joins
 degrade. Removing the clip requires replacing it with coordinate clamping, not
 deleting it.
 
-Vertex volume is a related constraint. The device is requested with
-`wgpu::Limits::downlevel_webgl2_defaults()` (`src/gpu.rs:121`, `:210`), and
-scene upload is already a visible cost in the traced workload.
+Vertex volume is a related constraint. Buffers are limited to
+256 MiB (`MAX_BUFFER_BYTES` in `src/gl.rs`), and scene upload is already a visible cost in the traced workload.
 
 ### Preview state clones the whole layout
 

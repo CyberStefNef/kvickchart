@@ -10,8 +10,6 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
         },
         solid_vertices: Vec::new(),
         axis_ranges: Vec::new(),
-        grid_solid_len: 0,
-        overlay_solid_len: 0,
         layer_ranges: Vec::new(),
         draw_groups: Vec::new(),
         line_segments: Vec::new(),
@@ -35,12 +33,7 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
             scale: [1.0, 1.0],
             _padding: [0.0; 2],
         },
-        clear_color: wgpu::Color {
-            r: 1.0,
-            g: 1.0,
-            b: 1.0,
-            a: 1.0,
-        },
+        clear_color: [1.0; 4],
         plot_area: [0, 0, metrics.width.max(1), metrics.height.max(1)],
     }
 }
