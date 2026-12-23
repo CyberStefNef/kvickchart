@@ -115,8 +115,10 @@ test("radius and gradient controls update both renderers", async ({ page }) => {
   await expect(bar.locator("output")).toHaveText("0px");
   await page.waitForTimeout(250);
   const square = await nativeBar.screenshot();
-  await slider.fill("12");
-  await expect(bar.locator("output")).toHaveText("12px");
+  // 2px, because on bars this narrow every radius from 4px, the initial one,
+  // looks the same. A slow first draw would then never differ from the last.
+  await slider.fill("2");
+  await expect(bar.locator("output")).toHaveText("2px");
   await expect(async () => expect(await nativeBar.screenshot()).not.toEqual(square)).toPass();
   await bar.screenshot({ path: test.info().outputPath("rounded-bars.png") });
   const area = page.locator('[data-comparison="area"]');
