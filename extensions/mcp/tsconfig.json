@@ -1,0 +1,5 @@
+{
+  "extends": "../../packages/python/viewer/tsconfig.json",
+  "compilerOptions": {"types": ["node"]},
+  "include": ["src/**/*.ts", "../../packages/python/viewer/worker.d.ts"]
+}

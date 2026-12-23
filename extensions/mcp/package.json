@@ -1,0 +1,26 @@
+{
+  "name": "@kvickchart/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Interactive KvickChart charts in Claude and other apps that support MCP Apps.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "bin": {
+    "kvickchart-mcp": "dist/server.mjs"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/CyberStefNef/kvickchart.git",
+    "directory": "extensions/mcp"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node tests/check.mjs"
+  }
+}

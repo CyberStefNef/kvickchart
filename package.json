@@ -55,6 +55,9 @@
     "pack:python": "node scripts/pack-python.mjs",
     "build:vscode": "node extensions/vscode/build.mjs",
     "pack:vscode": "node scripts/pack-vscode.mjs",
+    "build:mcp": "node extensions/mcp/build.mjs",
+    "test:mcp": "node extensions/mcp/tests/check.mjs",
+    "pack:mcp": "node scripts/pack-mcp.mjs",
     "test:site:ci": "npm --workspace @kvickchart/site run test:browser:ci"
   },
   "devDependencies": {

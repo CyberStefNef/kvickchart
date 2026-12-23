@@ -35,6 +35,14 @@ smoke checks against the exact artifact, then upload through the vendor's
 JetBrains Marketplace account. Do not broaden the supported IDE range without
 qualification.
 
+## MCP server release
+
+Run `npm run pack:mcp` to produce `dist/extensions/kvickchart-VERSION.mcpb`, which the
+Claude desktop app installs. Keep the versions in `extensions/mcp/package.json` and
+`extensions/mcp/manifest.json` equal. Run `npm run test:mcp`, then install the exact
+file in the Claude desktop app on macOS and Windows and check that a chart is live.
+The server is unpublished: no npm package or download exists yet.
+
 ## Current publication status
 
 The IDE companions remain unpublished alpha artifacts until publisher/vendor
