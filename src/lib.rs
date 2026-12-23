@@ -41,7 +41,7 @@ use geometry::{
     PaletteUniforms, PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
 };
 use line_envelope::{ChunkedMinMaxBuilder, ChunkedMinMaxPyramid, MinMax};
-use renderer::{AxisToPixelsPreview, ChartRenderer, RendererFrameStats};
+use renderer::{AxisToPixelsPreview, ChartRenderer, RendererFrameStats, emphasis::SeriesEmphasis};
 use scale::{
     interpolate_position as interpolate_scale_position, inverse_interpolate_axis_position,
     inverse_interpolate_position as inverse_interpolate_scale_position,
@@ -69,6 +69,7 @@ pub struct KvickChart {
     pending_resize: Option<PendingResize>,
     last_frame_stats: Option<KvickFrameStats>,
     transformed_fields: HashSet<String>,
+    emphasis: Option<SeriesEmphasis>,
 }
 
 #[derive(Clone, Copy)]
@@ -373,6 +374,7 @@ struct NativePreparedSeries {
     x_revision: u64,
     y_revision: u64,
     bounds: Option<DataBounds>,
+    data_bounds: Option<DataBounds>,
     x_direction: Option<i8>,
     x_pick_index: Option<Arc<NativeXPickIndex>>,
     line_envelope: Option<Arc<ChunkedMinMaxPyramid>>,
@@ -397,7 +399,7 @@ struct NativePreparedSeries {
     stroke_join: LineJoin,
     fill_color: Option<Color>,
     stroke_color: Option<Color>,
-    provenance: Option<Arc<Vec<Vec<usize>>>>,
+    provenance: Option<Arc<NativeProvenance>>,
 }
 
 #[derive(Debug)]
@@ -696,7 +698,7 @@ struct NativeSeriesTransformResult {
 struct NativeTransformedPair {
     x: Vec<f64>,
     y: Vec<f64>,
-    provenance: Vec<Vec<usize>>,
+    provenance: NativeProvenance,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -1026,7 +1028,7 @@ impl Default for NativePickOptions {
 struct DataStore {
     columns: HashMap<String, StoredColumn>,
     changes: HashMap<String, StoredColumnChange>,
-    provenance: HashMap<String, Arc<Vec<Vec<usize>>>>,
+    provenance: HashMap<String, Arc<NativeProvenance>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1113,6 +1115,7 @@ pub fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
         pending_resize: None,
         last_frame_stats: None,
         transformed_fields: HashSet::new(),
+        emphasis: None,
     })
 }
 
@@ -1142,6 +1145,7 @@ pub fn create_chart_offscreen(
         pending_resize: None,
         last_frame_stats: None,
         transformed_fields: HashSet::new(),
+        emphasis: None,
     })
 }
 
@@ -1429,58 +1433,20 @@ impl KvickChart {
                 "Series emphasis dim opacity must be finite and between 0 and 1",
             )));
         }
-        let Some(layout) = self.native_layout.as_ref() else {
-            return Ok(());
+        let known = |id: &String| {
+            let input = self.native_input.as_ref();
+            input.is_none_or(|input| input.series.iter().any(|series| &series.id == id))
         };
-        if let Some(series_id) = series_id.as_ref()
-            && !layout
-                .series
-                .iter()
-                .any(|series| &series.series_id == series_id)
-        {
+        if let Some(series_id) = series_id.as_ref().filter(|id| !known(id)) {
             return Err(js_error(KvickError::message(format!(
                 "Unknown native series {series_id}"
             ))));
         }
-
-        let updates: Vec<_> = layout
-            .series
-            .iter()
-            .enumerate()
-            .map(|(series_index, series)| {
-                let alpha_multiplier = if series_id
-                    .as_ref()
-                    .is_some_and(|series_id| series_id != &series.series_id)
-                {
-                    dim_opacity
-                } else {
-                    1.0
-                };
-                let stroke_color = native_emphasis_color(
-                    native_series_stroke_color(&layout.theme, series, series_index, 1.0),
-                    alpha_multiplier,
-                );
-                let fill_alpha = match series.mark {
-                    MarkKind::Bar => 0.82,
-                    MarkKind::Area => 0.28,
-                    _ => 1.0,
-                };
-                let fill_color = native_emphasis_color(
-                    native_series_fill_color(&layout.theme, series, series_index, fill_alpha),
-                    alpha_multiplier,
-                );
-                (
-                    series_index,
-                    series.color_override,
-                    stroke_color,
-                    fill_color,
-                )
-            })
-            .collect();
-        for (series_index, color_override, stroke_color, fill_color) in updates {
-            self.renderer
-                .set_series_colors(series_index, color_override, stroke_color, fill_color);
-        }
+        self.emphasis = series_id.map(|series_id| SeriesEmphasis {
+            series_id,
+            dim_opacity,
+        });
+        self.renderer.set_emphasis(self.emphasis.as_ref());
         Ok(())
     }
 
@@ -1636,6 +1602,7 @@ impl KvickChart {
     /// Prepare without replacing the visible scene mid-refinement.
     /// Returns 0 when complete, 1 to continue, or 2 while waiting for the GPU.
     pub fn prepare_native_scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
+        self.renderer.check_context()?;
         self.apply_pending_resize()?;
         let Some(layout) = self.native_layout.as_ref() else {
             return Ok(0);
@@ -1696,6 +1663,8 @@ impl KvickChart {
             if complete == 0 {
                 self.native_scene_basis = self.native_scene_upload_basis.take();
                 self.native_full_scene_layout = self.native_full_scene_upload_layout.take();
+                // The highlight may have moved since this scene was staged.
+                self.renderer.set_emphasis(self.emphasis.as_ref());
             }
             return Ok(complete);
         }
@@ -1749,7 +1718,8 @@ impl KvickChart {
                 return Err(js_error(error));
             }
         }
-        let (revision, layout, builder) = self.native_scene_builder.take().unwrap();
+        let (revision, layout, mut builder) = self.native_scene_builder.take().unwrap();
+        builder.scene.set_emphasis(self.emphasis.as_ref());
         self.native_full_scene_upload_layout = builder.full_coverage.then(|| layout.clone());
         self.native_scene_upload_basis = Some(layout.scales);
         self.renderer
@@ -1765,6 +1735,9 @@ impl KvickChart {
     /// One cached GPU presentation tick. Never prepares or uploads series geometry.
     pub fn native_animate_reveal(&mut self) -> Result<bool, JsValue> {
         let (active, stats) = self.renderer.animate_reveal()?;
+        if stats.is_some() {
+            self.renderer.check_context()?;
+        }
         if let Some(stats) = stats {
             self.last_frame_stats = Some(KvickFrameStats {
                 render_ms: stats.total_ms,
@@ -1779,6 +1752,18 @@ impl KvickChart {
         self.renderer.finish_reveal();
     }
 
+    /// Call when the browser has restored a lost WebGL context, then render again.
+    pub fn native_restore_context(&mut self) -> Result<(), JsValue> {
+        self.renderer.restore_context()?;
+        self.native_scene_builder = None;
+        self.native_scene_basis = None;
+        self.native_scene_upload_basis = None;
+        self.native_full_scene_layout = None;
+        self.native_full_scene_upload_layout = None;
+        self.bump_native_scene_revision();
+        Ok(())
+    }
+
     pub fn render(&mut self) -> Result<(), JsValue> {
         let state_apply_start = now_ms();
         let applied_resize = self.apply_pending_resize()?;
@@ -1787,6 +1772,13 @@ impl KvickChart {
         let render_start = now_ms();
         let renderer_stats = if let Some(native_layout) = self.native_layout.as_ref() {
             let data_store = &self.data_store;
+            let emphasis = self.emphasis.as_ref();
+            let build_scene = |layout: &NativePreparedLayout, metrics| {
+                let mut scene =
+                    native_prepared_scene(layout, data_store, metrics).map_err(js_error)?;
+                scene.set_emphasis(emphasis);
+                Ok(scene)
+            };
             // A frame can be due before the resized or committed view has been
             // prepared. Show the resident scene under the live layout: an axis
             // without a preview domain resolves to its committed one.
@@ -1815,7 +1807,9 @@ impl KvickChart {
                 {
                     return None;
                 }
-                self.native_full_scene_layout.as_ref().and_then(|prepared| {
+                let prepared = self.native_full_scene_layout.as_ref();
+                let prepared = prepared.filter(|_| self.renderer.has_resident_scene());
+                prepared.and_then(|prepared| {
                     native_full_scene_source_unchanged(prepared, native_layout)
                         .then(|| {
                             native_pane_axis_previews(
@@ -1846,7 +1840,12 @@ impl KvickChart {
                             native_layout,
                             native_axis_domain_preview,
                         );
-                        native_refresh_preview_overlays(layout.as_ref(), metrics, overlays);
+                        native_refresh_preview_overlays(
+                            layout.as_ref(),
+                            metrics,
+                            emphasis,
+                            overlays,
+                        );
                     },
                 )?
             } else if let Some(preview) = native_axis_domain_preview.and_then(|domains| {
@@ -1867,11 +1866,11 @@ impl KvickChart {
                             native_layout,
                             native_axis_domain_preview,
                         );
-                        native_refresh_preview_overlays(layout.as_ref(), metrics, scene);
+                        native_refresh_preview_overlays(layout.as_ref(), metrics, emphasis, scene);
                     },
                     |metrics| {
                         *built_scales.borrow_mut() = Some(native_layout.scales.clone());
-                        native_prepared_scene(native_layout, data_store, metrics).map_err(js_error)
+                        build_scene(native_layout, metrics)
                     },
                 )?;
                 if let Some(scales) = built_scales.into_inner() {
@@ -1890,8 +1889,7 @@ impl KvickChart {
                             native_axis_domain_preview,
                         );
                         *built_scales.borrow_mut() = Some(layout.scales.clone());
-                        native_prepared_scene(layout.as_ref(), data_store, metrics)
-                            .map_err(js_error)
+                        build_scene(layout.as_ref(), metrics)
                     },
                 )?;
                 if let Some(scales) = built_scales.into_inner() {
@@ -1899,6 +1897,9 @@ impl KvickChart {
                 }
                 stats
             }
+        } else if self.native_input.is_some() {
+            // The replacement source was rejected or has not arrived. Keep the last frame.
+            self.renderer.keep_frame()
         } else {
             self.renderer.render_generated_scene(
                 "native-empty",
@@ -1919,7 +1920,8 @@ impl KvickChart {
             renderer: Some(renderer_stats),
         });
 
-        Ok(())
+        // GPU calls do not fail on their own, so a blank canvas would look like a drawn frame.
+        self.renderer.check_context()
     }
 
     pub fn last_frame_stats(&self) -> Result<JsValue, JsValue> {
@@ -1975,26 +1977,36 @@ impl KvickChart {
             return Ok(());
         };
         let resolved_style = native_resolve_series_style(&layout.theme, &native_series);
+        let colors = |series: &NativePreparedSeries| {
+            let fill_alpha = match series.mark {
+                MarkKind::Bar => 0.82,
+                MarkKind::Area => 0.28,
+                _ => 1.0,
+            };
+            [
+                native_series_fill_color(&layout.theme, series, series_index, fill_alpha),
+                native_series_stroke_color(&layout.theme, series, series_index, 1.0),
+            ]
+        };
         let series = &mut Arc::make_mut(&mut layout.series)[series_index];
+        let [old_fill, old_stroke] = colors(series);
         series.color = native_series.color;
         series.color_override = native_series.color_override;
         series.opacity = native_series.opacity;
         series.fill_color = resolved_style.fill_color;
         series.stroke_color = resolved_style.stroke_color;
 
-        let stroke_color = native_series_stroke_color(&layout.theme, series, series_index, 1.0);
-        let fill_alpha = match series.mark {
-            MarkKind::Bar => 0.82,
-            MarkKind::Area => 0.28,
-            _ => 1.0,
-        };
-        let fill_color = native_series_fill_color(&layout.theme, series, series_index, fill_alpha);
-        self.renderer.set_series_colors(
-            series_index,
+        let [fill, stroke] = colors(series);
+        let shown = self.renderer.set_series_colors(
+            &update.series_id,
             series.color_override,
-            stroke_color,
-            fill_color,
+            [old_fill, fill],
+            [old_stroke, stroke],
         );
+        // Candles, color fields and slices derive their colors while building.
+        if !shown || self.native_scene_builder.is_some() {
+            self.bump_native_scene_revision();
+        }
         Ok(())
     }
 
@@ -2044,6 +2056,11 @@ impl KvickChart {
         )?;
         if self.renderer.scene_metrics() != previous {
             self.bump_native_scene_revision();
+        }
+        if !self.renderer.has_scene() {
+            // No resident geometry is left to transform onto the new surface.
+            self.native_scene_basis = None;
+            self.native_full_scene_layout = None;
         }
         Ok(true)
     }

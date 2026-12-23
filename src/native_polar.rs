@@ -387,7 +387,8 @@ pub(super) fn render_polar_mark(
     for row in &data.rows {
         points[row.x as usize] = Some(polar_anchor(layout, s, data, pane, row));
     }
-    if fill[3] > 0.0 {
+    // A palette slot stores its alpha elsewhere.
+    if fill[3] > 0.0 || fill[0] < 0.0 {
         for i in 0..n {
             if let (Some(a), Some(b)) = (points[i], points[(i + 1) % n]) {
                 native_add_solid_triangle_pixels(

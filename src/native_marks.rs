@@ -1775,9 +1775,13 @@ fn visible_mark_indices<'a>(
             ya.max(yb),
         ));
     }
-    let half_width = data.options.cell_width.unwrap_or(1.0) * 0.5;
-    let half_height = data.options.cell_height.unwrap_or(1.0) * 0.5;
     let heatmap = series.mark == MarkKind::Heatmap;
+    // Only heatmaps validate and use a cell size.
+    let [half_width, half_height] = if heatmap {
+        [data.options.cell_width, data.options.cell_height].map(|size| size.unwrap_or(1.0) * 0.5)
+    } else {
+        [0.5; 2]
+    };
     let pie = series.mark == MarkKind::Pie;
     let bands = if heatmap {
         data.bands

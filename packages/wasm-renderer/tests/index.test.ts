@@ -2072,6 +2072,36 @@ describe("WASM renderer bridge", () => {
     bridge.destroy();
   });
 
+  test("redraws after the browser restores a lost WebGL context", async () => {
+    const calls: string[] = [];
+    const chart = nativeChart({
+      native_restore_context: () => void calls.push("restore"),
+      render: () => void calls.push("render"),
+    });
+    const bridge = createWasmRendererBridge({
+      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
+    });
+    const target = surface();
+    const canvas = Object.assign(target.canvas, {
+      listeners: new Map<string, (event: Event) => void>(),
+      addEventListener(type: string, listener: (event: Event) => void) {
+        this.listeners.set(type, listener);
+      },
+      removeEventListener(type: string) {
+        this.listeners.delete(type);
+      },
+    });
+    await bridge.initialize(target);
+    const preventDefault = vi.fn();
+    canvas.listeners.get("webglcontextlost")!({ preventDefault } as unknown as Event);
+    expect(preventDefault).toHaveBeenCalled();
+    canvas.listeners.get("webglcontextrestored")!({} as Event);
+    await flushPromises();
+    expect(calls).toEqual(["restore", "render"]);
+    bridge.destroy();
+    expect(canvas.listeners.size).toBe(0);
+  });
+
   test("reports native render frame stats", async () => {
     const chart = nativeChart({
       backend: () => "webgl",

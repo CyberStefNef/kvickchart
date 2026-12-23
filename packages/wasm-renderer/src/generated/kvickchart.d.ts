@@ -32,6 +32,10 @@ export class KvickChart {
     native_pick(canvas_x: number, canvas_y: number, options: any): any;
     native_preview_axis_domains(previews: any): void;
     native_resolved_axis_domains(): any;
+    /**
+     * Call when the browser has restored a lost WebGL context, then render again.
+     */
+    native_restore_context(): void;
     native_set_axis_navigation(navigation: any): boolean;
     native_warm_pan_cache(): boolean;
     /**

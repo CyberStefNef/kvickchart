@@ -2,6 +2,8 @@
 
 use super::*;
 
+const MAX_HISTOGRAM_BINS: usize = 1 << 20;
+
 pub(super) struct NativeAxisBoundsBuilder {
     dimension: &'static str,
     min: f64,
@@ -40,18 +42,142 @@ impl NativeAxisBoundsBuilder {
 
     pub(super) fn into_extent(self, axis_id: &str) -> Option<NativeAxisExtent> {
         (self.min.is_finite() && self.max.is_finite() && self.min <= self.max).then(|| {
-            let max = if self.min == self.max {
-                self.max + 1.0
+            let domain = if self.min == self.max {
+                widened_constant_domain(self.min)
             } else {
-                self.max
+                [self.min, self.max]
             };
             NativeAxisExtent {
                 axis_id: axis_id.to_string(),
                 dimension: self.dimension.to_string(),
-                domain: [self.min, max],
+                domain,
                 contributors: self.contributors,
             }
         })
+    }
+}
+
+/// Gives equal values a usable domain. One unit is lost to rounding from 2^53, so large values
+/// widen by a share of their own size instead.
+fn widened_constant_domain(value: f64) -> [f64; 2] {
+    let span = native_minimum_interaction_domain_span([value, value]).max(1.0);
+    if (value + span).is_finite() {
+        [value, value + span]
+    } else {
+        [value - span, value]
+    }
+}
+
+/// Source rows behind every transformed row, as ranges into one shared index list.
+///
+/// Starts and ends never decrease from row to row, so a window over neighbouring rows is one
+/// range instead of a copy of every source index it covers.
+#[derive(Clone, Debug, Default)]
+pub(super) struct NativeProvenance {
+    sources: Vec<usize>,
+    rows: Vec<Range<usize>>,
+}
+
+impl NativeProvenance {
+    const MAX_COPIED_SOURCES: usize = 1 << 24;
+
+    pub(super) fn identity(length: usize) -> Self {
+        Self {
+            sources: (0..length).collect(),
+            rows: (0..length).map(|index| index..index + 1).collect(),
+        }
+    }
+
+    pub(super) fn row(&self, index: usize) -> Option<Vec<usize>> {
+        let mut sources = self.sources[self.rows.get(index)?.clone()].to_vec();
+        sources.sort_unstable();
+        sources.dedup();
+        Some(sources)
+    }
+
+    /// Drops sources that no row uses, so neighbouring rows touch or overlap again.
+    fn prune(&mut self) {
+        let mut kept = 0;
+        let mut read = 0;
+        for row in &mut self.rows {
+            // Everything before `read` is already moved; a gap before this row is unused.
+            read = read.max(row.start);
+            let start = kept - (read - row.start);
+            while read < row.end {
+                self.sources[kept] = self.sources[read];
+                kept += 1;
+                read += 1;
+            }
+            *row = start..start + row.len();
+        }
+        self.sources.truncate(kept);
+    }
+
+    fn window(&mut self, size: usize) {
+        self.prune();
+        for end in (0..self.rows.len()).rev() {
+            self.rows[end].start = self.rows[(end + 1).saturating_sub(size)].start;
+        }
+    }
+
+    fn group(&mut self, mut groups: Vec<Vec<usize>>) -> KvickResult<()> {
+        for rows in &mut groups {
+            rows.sort_unstable();
+        }
+        if let Some(rows) = self.shared_ranges(&groups) {
+            self.rows = rows;
+            return Ok(());
+        }
+        let limit = self.sources.len().max(Self::MAX_COPIED_SOURCES);
+        let mut sources = Vec::new();
+        let mut ranges = Vec::with_capacity(groups.len());
+        for rows in groups {
+            let start = sources.len();
+            let mut copied = 0;
+            for row in rows {
+                let row = self.rows[row].clone();
+                let from = row.start.max(copied);
+                if from < row.end {
+                    if sources.len() + row.end - from > limit {
+                        return Err(KvickError::message(
+                            "Transforms combine too many source rows; use a smaller window or aggregate before the window",
+                        ));
+                    }
+                    sources.extend_from_slice(&self.sources[from..row.end]);
+                    copied = row.end;
+                }
+            }
+            ranges.push(start..sources.len());
+        }
+        self.sources = sources;
+        self.rows = ranges;
+        Ok(())
+    }
+
+    /// Ranges for groups of neighbouring rows in source order, which need no copy.
+    fn shared_ranges(&self, groups: &[Vec<usize>]) -> Option<Vec<Range<usize>>> {
+        let mut previous = 0..0;
+        groups
+            .iter()
+            .map(|rows| {
+                let mut range = match rows.first() {
+                    Some(row) => self.rows[*row].clone(),
+                    None => previous.end..previous.end,
+                };
+                for row in rows.iter().skip(1) {
+                    let row = &self.rows[*row];
+                    if row.start > range.end {
+                        return None;
+                    }
+                    range.end = row.end;
+                }
+                if range.start < previous.start || range.end < previous.end {
+                    return None;
+                }
+                previous = range.clone();
+                Some(range)
+            })
+            .collect()
     }
 }
 
@@ -886,7 +1012,7 @@ impl DataStore {
             return self.series_data_meta(&previous.x_field_id, &previous.y_field_id, length, mark);
         }
         let start = previous.length.min(length);
-        let mut bounds = previous.bounds.unwrap_or_else(DataBounds::empty);
+        let mut bounds = previous.data_bounds.unwrap_or_else(DataBounds::empty);
         let mut direction = previous.x_direction;
         let mut previous_x = start.checked_sub(1).map(|index| x.value_at(index));
         let mut x_pick_index = previous
@@ -972,12 +1098,12 @@ impl DataStore {
         let mut pair = NativeTransformedPair {
             x: self.column_values(x_field_id)?,
             y: self.column_values(y_field_id)?,
-            provenance: Vec::new(),
+            provenance: NativeProvenance::default(),
         };
         let length = pair.x.len().min(pair.y.len());
         pair.x.truncate(length);
         pair.y.truncate(length);
-        pair.provenance = (0..length).map(|index| vec![index]).collect();
+        pair.provenance = NativeProvenance::identity(length);
 
         for transform in transforms {
             match transform {
@@ -1193,7 +1319,7 @@ impl NativeTransformedPair {
             retain
         });
         index = 0;
-        self.provenance.retain(|_| {
+        self.provenance.rows.retain(|_| {
             let retain = keep[index];
             index += 1;
             retain
@@ -1279,7 +1405,7 @@ impl NativeTransformedPair {
 
         let mut grouped = Vec::with_capacity(groups.len());
         let mut aggregated = Vec::with_capacity(groups.len());
-        let mut provenance = Vec::with_capacity(groups.len());
+        let mut grouped_rows = Vec::with_capacity(groups.len());
         for (group, indexes) in groups {
             let values: Vec<f64> = indexes
                 .iter()
@@ -1288,13 +1414,7 @@ impl NativeTransformedPair {
                 .collect();
             grouped.push(group);
             aggregated.push(aggregate_values_for_operation(operation, &values)?);
-            let mut sources: Vec<usize> = indexes
-                .iter()
-                .flat_map(|index| self.provenance[*index].iter().copied())
-                .collect();
-            sources.sort_unstable();
-            sources.dedup();
-            provenance.push(sources);
+            grouped_rows.push(indexes);
         }
         if group_by == "x" {
             self.x = grouped;
@@ -1305,8 +1425,7 @@ impl NativeTransformedPair {
         } else {
             return Err(KvickError::message("Aggregate groupBy must be x or y"));
         }
-        self.provenance = provenance;
-        Ok(())
+        self.provenance.group(grouped_rows)
     }
 
     pub(super) fn window(&mut self, field: &str, operation: &str, size: usize) -> KvickResult<()> {
@@ -1325,10 +1444,8 @@ impl NativeTransformedPair {
         };
         let input = self.values(field)?.to_vec();
         let mut output = Vec::with_capacity(input.len());
-        let mut provenance = Vec::with_capacity(input.len());
         let mut window = SlidingAggregate::new(identity, combine);
         for (end, value) in input.iter().copied().enumerate() {
-            let start = (end + 1).saturating_sub(size);
             window.push(value.is_finite().then_some(value));
             if end >= size {
                 window.pop();
@@ -1339,17 +1456,9 @@ impl NativeTransformedPair {
                 (_, "mean") => aggregate / count as f64,
                 _ => aggregate,
             });
-            let mut sources: Vec<usize> = self.provenance[start..=end]
-                .iter()
-                .flatten()
-                .copied()
-                .collect();
-            sources.sort_unstable();
-            sources.dedup();
-            provenance.push(sources);
         }
         *self.values_mut(field)? = output;
-        self.provenance = provenance;
+        self.provenance.window(size);
         Ok(())
     }
 
@@ -1359,17 +1468,22 @@ impl NativeTransformedPair {
         let Some((min, max)) = finite_min_max(values) else {
             self.x.clear();
             self.y.clear();
-            self.provenance.clear();
+            self.provenance = NativeProvenance::default();
             return Ok(());
         };
         let bins = bins.unwrap_or(40).max(1);
+        if bins > MAX_HISTOGRAM_BINS {
+            return Err(KvickError::message(format!(
+                "Histogram bins must not exceed {MAX_HISTOGRAM_BINS}"
+            )));
+        }
         let width = if max > min {
             (max - min) / bins as f64
         } else {
             1.0
         };
         let mut counts = vec![0.0; bins];
-        let mut provenance = vec![Vec::new(); bins];
+        let mut binned_rows = vec![Vec::new(); bins];
         for (index, value) in values.iter().copied().enumerate() {
             if !value.is_finite() {
                 continue;
@@ -1380,14 +1494,13 @@ impl NativeTransformedPair {
                 0
             };
             counts[bin] += 1.0;
-            provenance[bin].extend(self.provenance[index].iter().copied());
+            binned_rows[bin].push(index);
         }
         self.x = (0..bins)
             .map(|bin| min + (bin as f64 + 0.5) * width)
             .collect();
         self.y = counts;
-        self.provenance = provenance;
-        Ok(())
+        self.provenance.group(binned_rows)
     }
 }
 

@@ -1,3 +1,4 @@
+pub(crate) mod emphasis;
 mod frame_pipeline;
 mod heatmap;
 mod scatter;
@@ -394,6 +395,10 @@ impl ChartRenderer {
         })
     }
 
+    pub(crate) fn has_scene(&self) -> bool {
+        self.generated_scene_cache.is_some()
+    }
+
     pub(crate) fn native_scene_capacities(&self) -> (usize, usize) {
         self.generated_scene_cache
             .as_ref()
@@ -423,11 +428,16 @@ impl ChartRenderer {
         scene: PreparedScene,
     ) -> Result<(), String> {
         let limit = crate::gl::MAX_BUFFER_BYTES;
+        let marker_bytes = if scatter::eligible(&scene) {
+            scatter::POINT_LAYOUT.stride
+        } else {
+            std::mem::size_of::<MarkerInstance>()
+        };
         for bytes in [
             scene.solid_vertices.len() * std::mem::size_of::<SolidVertex>(),
             scene.line_segments.len() * std::mem::size_of::<LineSegmentInstance>(),
             scene.compact_line_segments.len() * std::mem::size_of::<CompactLineSegmentInstance>(),
-            scene.marker_instances.len() * std::mem::size_of::<MarkerInstance>(),
+            scene.marker_instances.len() * marker_bytes,
             scene.resident_points.len() * 8,
             scene.resident_styles.len() * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
         ] {
@@ -538,14 +548,7 @@ impl ChartRenderer {
             return Some(1);
         }
         self.compact_markers = upload.compact_markers.map(|points| points.buffers);
-        self.heatmap_tiles = upload.heatmaps.tiles;
-        self.heatmap_sources = upload
-            .cache
-            .scene
-            .heatmaps
-            .iter()
-            .map(|strip| strip.grid.clone())
-            .collect();
+        self.install_heatmaps(&upload.cache.scene.heatmaps, upload.heatmaps.tiles);
         self.pane_axes_frame = None;
         self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
         if let Some(raster) = self.reveal_raster.as_mut() {
@@ -632,6 +635,21 @@ impl ChartRenderer {
         }
     }
 
+    pub(crate) fn check_context(&self) -> Result<(), JsValue> {
+        if self.gpu.gl.is_lost() {
+            return Err(JsValue::from_str("The WebGL context is lost"));
+        }
+        Ok(())
+    }
+
+    /// Start over on the restored context. The caller prepares its scene again.
+    pub(crate) fn restore_context(&mut self) -> Result<(), JsValue> {
+        let axis_navigation = self.axis_navigation.take();
+        *self = Self::new_with_gpu(self.gpu.restored()?);
+        self.axis_navigation = axis_navigation;
+        Ok(())
+    }
+
     pub(crate) fn set_axis_navigation(
         &mut self,
         navigation: Option<crate::geometry::AxisNavigation>,
@@ -683,6 +701,14 @@ impl ChartRenderer {
             ],
             None => [range, 0..0, 0..0],
         }
+    }
+
+    /// The displayed image stays as it is.
+    pub(crate) fn keep_frame(&self) -> RendererFrameStats {
+        let mut stats = RendererFrameStats::new(self.scene_metrics());
+        stats.path = "native-input-pending";
+        stats.surface_status = "unchanged";
+        stats
     }
 
     pub(crate) fn render_generated_scene(
@@ -891,123 +917,6 @@ impl ChartRenderer {
         Ok(())
     }
 
-    pub(crate) fn set_series_colors(
-        &mut self,
-        series_index: usize,
-        color_override: Option<crate::coordinates::Color>,
-        stroke_color: crate::coordinates::Color,
-        fill_color: crate::coordinates::Color,
-    ) {
-        self.presented_frame = None;
-        self.pane_axes_frame = None;
-        if let Some(raster) = self.reveal_raster.as_mut() {
-            raster.dirty = true;
-        }
-        if let Some(raster) = self.pan_raster.as_mut() {
-            raster.invalidate(false);
-        }
-        let palette_color = color_override.unwrap_or([0.0; 4]);
-        if series_index < crate::geometry::PALETTE_CAPACITY {
-            self.palette.write(
-                (series_index * std::mem::size_of::<crate::coordinates::Color>()) as u64,
-                &[palette_color],
-            );
-        }
-
-        let solid_buffer = &self.solid_vertex_buffer;
-        let line_buffer = &self.line_segment_buffer;
-        let compact_line_buffer = &self.reduced_segment_buffer;
-        let marker_buffer = &self.marker_instance_buffer;
-        let Some(cache) = self.generated_scene_cache.as_mut() else {
-            return;
-        };
-        let Some(ranges) = cache.scene.layer_ranges.get(series_index).cloned() else {
-            return;
-        };
-        if series_index < crate::geometry::PALETTE_CAPACITY {
-            cache.scene.palette.colors[series_index] = palette_color;
-        }
-        let solid_changed = cache.scene.solid_vertices[ranges.solid.clone()]
-            .first()
-            .is_some_and(|vertex| {
-                vertex.color != fill_color
-                    || (vertex.stroke_width > 0.0 && vertex.stroke != stroke_color)
-            });
-        let line_changed = cache.scene.line_segments[ranges.line.clone()]
-            .first()
-            .is_some_and(|segment| segment.color != stroke_color);
-        let compact_line_changed = cache.scene.compact_line_segments[ranges.compact_line.clone()]
-            .first()
-            .is_some_and(|segment| segment.color != stroke_color);
-        let marker_changed = cache.scene.marker_instances[ranges.marker.clone()]
-            .first()
-            .is_some_and(|marker| marker.color != fill_color);
-        if solid_changed {
-            for vertex in &mut cache.scene.solid_vertices[ranges.solid.clone()] {
-                vertex.color = fill_color;
-                if vertex.stroke_width > 0.0 {
-                    vertex.stroke = stroke_color;
-                }
-            }
-        }
-        if line_changed {
-            for segment in &mut cache.scene.line_segments[ranges.line.clone()] {
-                segment.color = stroke_color;
-            }
-        }
-        if compact_line_changed {
-            for segment in &mut cache.scene.compact_line_segments[ranges.compact_line.clone()] {
-                segment.color = stroke_color;
-            }
-        }
-        if marker_changed {
-            if let Some(compact) = self.compact_markers.as_mut() {
-                compact.set_color(series_index, fill_color);
-                cache.scene.marker_instances[ranges.marker.start].color = fill_color;
-            } else {
-                for marker in &mut cache.scene.marker_instances[ranges.marker.clone()] {
-                    marker.color = fill_color;
-                }
-            }
-        }
-        if let Some(styles) = cache
-            .scene
-            .resident_styles
-            .get_mut(series_index * 6..series_index * 6 + 6)
-            && styles.first().is_some_and(|s| s.color != stroke_color)
-        {
-            for style in styles.iter_mut() {
-                style.color = stroke_color;
-            }
-            if cache.buffers_current {
-                self.resident_style_buffer.write(
-                    (series_index * 6 * std::mem::size_of::<crate::geometry::ResidentLineStyle>())
-                        as u64,
-                    styles,
-                );
-            }
-        }
-        if !cache.buffers_current {
-            return;
-        }
-        if solid_changed {
-            write_buffer_range(solid_buffer, &cache.scene.solid_vertices, ranges.solid);
-        }
-        if line_changed {
-            write_buffer_range(line_buffer, &cache.scene.line_segments, ranges.line);
-        }
-        if compact_line_changed {
-            write_buffer_range(
-                compact_line_buffer,
-                &cache.scene.compact_line_segments,
-                ranges.compact_line,
-            );
-        }
-        if marker_changed && self.compact_markers.is_none() {
-            write_buffer_range(marker_buffer, &cache.scene.marker_instances, ranges.marker);
-        }
-    }
-
     /// Compile what a scene draws, so the driver can work ahead of the first draw.
     fn ensure_scene_programs(&self, scene: &PreparedScene) {
         // Large lines can change representation on zoom. Prepare their line
@@ -1071,6 +980,9 @@ impl ChartRenderer {
             self.resident_style_capacity = style_bytes;
             self.resident_style_buffer = self.gpu.gl.vertex_buffer(style_bytes);
         }
+        let mut heatmaps = heatmap::Upload::default();
+        while !self.upload_heatmap_step(&scene.heatmaps, &mut heatmaps) {}
+        self.install_heatmaps(&scene.heatmaps, heatmaps.tiles);
         self.upload_scene_uniforms(scene);
         self.resident_point_buffer.write(0, &scene.resident_points);
         self.resident_style_buffer.write(0, &scene.resident_styles);
@@ -1765,6 +1677,8 @@ mod tests {
             solid_vertices: Vec::new(),
             axis_ranges: Vec::new(),
             layer_ranges: Vec::new(),
+            layer_ids: Vec::new(),
+            dimmed_layers: Vec::new(),
             draw_groups: Vec::new(),
             line_segments: Vec::new(),
             compact_line_segments: Vec::new(),

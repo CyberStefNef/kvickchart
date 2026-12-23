@@ -324,6 +324,22 @@ export class KvickChart {
         }
     }
     /**
+     * Call when the browser has restored a lost WebGL context, then render again.
+     */
+    native_restore_context() {
+        try {
+            const retptr = wasm.__wbindgen_add_to_stack_pointer(-16);
+            wasm.kvickchart_native_restore_context(retptr, this.__wbg_ptr);
+            var r0 = getDataViewMemory0().getInt32(retptr + 4 * 0, true);
+            var r1 = getDataViewMemory0().getInt32(retptr + 4 * 1, true);
+            if (r1) {
+                throw takeObject(r0);
+            }
+        } finally {
+            wasm.__wbindgen_add_to_stack_pointer(16);
+        }
+    }
+    /**
      * @param {any} navigation
      * @returns {boolean}
      */
@@ -1101,6 +1117,10 @@ export function __wbg_instanceof_Window_e093be59ee9a8e14(arg0) {
 }
 export function __wbg_isArray_67c2c9c4313f4448(arg0) {
     const ret = Array.isArray(getObject(arg0));
+    return ret;
+}
+export function __wbg_isContextLost_3a33b7be15b60f13(arg0) {
+    const ret = getObject(arg0).isContextLost();
     return ret;
 }
 export function __wbg_isSafeInteger_66acec27e09e99a7(arg0) {
