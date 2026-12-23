@@ -13,9 +13,16 @@ change between releases.
 pip install kvickchart
 ```
 
-Prebuilt wheels support CPython 3.10 or newer on Linux x86-64 with glibc 2.28 or
-newer. On macOS, Windows, Linux ARM64 and Alpine, pip builds the package from
-source. That needs a C compiler, takes several minutes, and is untested. It uses an
+Prebuilt wheels support CPython 3.10 or newer on:
+
+| System | Processors | Minimum version |
+| --- | --- | --- |
+| Linux | x86-64, ARM64 | glibc 2.28 |
+| macOS | Apple silicon, Intel | macOS 11 |
+| Windows | x64, ARM64 | Windows 10 (x64), Windows 11 (ARM64) |
+
+On Alpine and other systems, pip builds the package from source. That needs a C
+compiler, takes several minutes, and is untested. It uses an
 installed [Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or
 downloads one. Free-threaded Python and PyPy are not supported.
 

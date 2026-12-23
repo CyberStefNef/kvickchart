@@ -17,7 +17,7 @@ def extension():
     except ImportError as error:
         raise RuntimeError(
             "Native rendering needs a kvickchart wheel with its compiled extension; this installation has none. "
-            "Prebuilt wheels support Linux x86-64 with glibc 2.28 or newer; on other platforms, "
+            "Prebuilt wheels support Linux with glibc 2.28 or newer, macOS 11 or newer and Windows; on other platforms, "
             "'pip install --force-reinstall --no-binary kvickchart kvickchart' builds it and needs a C compiler. "
             "In a source checkout, run scripts/build-python-native.py. "
             "For explicit browser compatibility, use save(..., backend='browser')."

@@ -18,8 +18,7 @@ uv pip install --python examples/python/.venv/bin/python --force-reinstall \
   dist/python/WHEEL_NAME
 ```
 
-Replace `WHEEL_NAME` with the filename the build prints. Build on each target platform;
-macOS and Windows have not been qualified. The wheel uses CPython's stable ABI
+Replace `WHEEL_NAME` with the filename the build prints. Build on each target platform. The wheel uses CPython's stable ABI
 from Python 3.10 onward. Native windows load platform window libraries only when
 opened; saving an image does not connect to a display server.
 
@@ -68,5 +67,5 @@ CSS styling, native annotations, per-point styles and the optional Plotly bridge
 
 The wheel also exposes a persistent `NativeRenderer` batch pool (batch API 1). Source PyBytes buffers stay owned by the caller while Rust workers borrow them without a Python-to-Rust source copy. GIL release covers native rendering and pool shutdown.
 
-For portable Linux wheels and installed-package checks, see
+For release wheels and installed-package checks, see
 [native release qualification](../../docs/native-release.md).

@@ -42,7 +42,7 @@ import math
 from pathlib import Path
 import sys
 import kvickchart as kc
-assert str(Path(kc.__file__).resolve()).startswith(sys.prefix)
+assert Path(kc.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
 assert 'IPython' not in sys.modules
 assert 'playwright' not in sys.modules
 assert not any(name in sys.modules for name in ('numpy','pandas','polars','pyarrow','xarray'))

@@ -29,6 +29,10 @@ class BrowserServiceTests(unittest.TestCase):
             view.close()
         view.close()
 
+    def test_service_starts_without_a_dns_lookup(self):
+        with patch('socket.getfqdn', side_effect=AssertionError('looked up a DNS name')):
+            _browser._Server(('127.0.0.1', 0), None).server_close()
+
     def test_wait_true_blocks_until_view_is_closed(self):
         code = '''import webbrowser
 import kvickchart as kc

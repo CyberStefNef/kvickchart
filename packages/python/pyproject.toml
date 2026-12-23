@@ -16,6 +16,8 @@ authors = [{name = "KvickChart contributors"}]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Framework :: Jupyter",
+  "Operating System :: MacOS",
+  "Operating System :: Microsoft :: Windows",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.10",
@@ -46,7 +48,14 @@ pandas = ["pandas>=2.2", "numpy>=1.26"]
 polars = ["polars>=1.0", "numpy>=1.26"]
 arrow = ["pyarrow>=15", "numpy>=1.26"]
 xarray = ["xarray>=2024.1", "numpy>=1.26"]
-data = ["numpy>=1.26", "pandas>=2.2", "polars>=1.0", "pyarrow>=15", "xarray>=2024.1"]
+data = [
+  "numpy>=1.26",
+  "pandas>=2.2",
+  "polars>=1.0",
+  # No prebuilt version exists for Windows on ARM64, where it would fail the whole install.
+  "pyarrow>=15; sys_platform != 'win32' or platform_machine != 'ARM64'",
+  "xarray>=2024.1",
+]
 interop-test = ["scipy>=1.12", "numba>=0.59"]
 notebook = ["ipython>=8", "ipykernel>=6"]
 browser-export = ["playwright>=1.60,<2"]
