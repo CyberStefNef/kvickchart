@@ -15,7 +15,7 @@ parser.add_argument("--out", type=Path, default=root / "dist/python")
 args = parser.parse_args()
 env = dict(os.environ)
 env.setdefault("CARGO_TARGET_DIR", str(root / "packages/python-native/target"))
-subprocess.run(["node", "scripts/check-python-release.mjs"], cwd=root, check=True)
+subprocess.run(["node", "scripts/check-versions.mjs"], cwd=root, check=True)
 subprocess.run(
     [
         "uvx",

@@ -1,12 +1,26 @@
 # Releasing KvickChart
 
-Core, the WASM renderer, and React share one version. Release Please prepares
-their release pull request from Conventional Commit titles. Review its version,
-API changes, and release notes before merging.
+Everything shares one version: the npm packages, the Python package, the MCP server
+and the editor extensions. Release Please prepares one release pull request from
+Conventional Commit titles and raises the version in every place at once. Review its
+version, API changes, and release notes before merging. Never change a version by hand.
 
-Alpha releases use `@alpha`; `latest` remains unchanged until a stable release.
-The registry pins the exact React package version. Publish packages before
-deploying the documentation that uses them.
+`scripts/check-versions.mjs` fails in CI when a version differs. A new place that holds
+the version belongs in that script and in `extra-files` in `release-please-config.json`.
+
+Merging the release pull request creates one tag, such as `v0.5.0`, and publishes:
+
+1. The Python package, once its [wheels](native-release.md) pass on every platform.
+2. The npm packages, once PyPI has the same version.
+3. The documentation, whose registry pins the exact React package version.
+
+If the Python release fails, npm and the documentation stay as they were. Rerun the
+failed jobs of both workflows. The MCP server and the editor extensions get the version
+but are [not published](ide-extensions.md) yet.
+
+A version without a suffix goes to npm's `latest` tag, one such as `0.6.0-alpha.1` to
+`alpha`. KvickChart uses plain versions, because pip ignores prereleases by default and
+PyPI spells them differently. Before 1.0, a breaking change raises the middle number.
 
 ## Validation and publication
 
@@ -17,8 +31,8 @@ only the native and Python suites, not the documentation/browser release suite.
 
 For a release commit, main CI packs once and retains the tested npm tarballs,
 SHA-512 hashes, source revision, tool versions and site in `release-<sha>` for
-7 days. The Release workflow responds to successful main CI, verifies that all
-three version tags name that exact commit, and consumes the artifact from that
+7 days. The Release workflow responds to successful main CI, verifies that the
+version tag names that exact commit, and consumes the artifact from that
 run. It does not launch another CI run. Publication rejects dirty or mismatched
 revisions and uploads the validated tarballs in dependency order.
 

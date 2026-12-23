@@ -1,8 +1,8 @@
 // Optional integration build; the ordinary web build never invokes this script.
 import {spawnSync} from 'node:child_process';
 import {resolve} from 'node:path';
-import {checkPythonRelease} from './check-python-release.mjs';
-checkPythonRelease();
+import {checkPythonContract, checkVersions} from './check-versions.mjs';
+checkVersions();checkPythonContract();
 const root=resolve(import.meta.dirname,'..');
 function run(args){
  const result=spawnSync(process.execPath,args,{cwd:root,stdio:'inherit'});

@@ -13,9 +13,9 @@ protocol, not dependencies of native export.
 | VS Code companion | Visual Studio Marketplace | Separate VSIX |
 | PyCharm companion | JetBrains Marketplace | Separate plugin ZIP |
 
-IDE releases have their own versions. Compatibility is determined by the display
-protocol, chart snapshot version and viewer API, rather than matching Python and
-plugin version strings. Python packaging does not build or package IDE plugins.
+IDE companions share KvickChart's version. An installed companion can still be older or
+newer than the Python package, so compatibility is determined by the display protocol,
+chart snapshot version and viewer API, not by comparing versions. Python packaging does not build or package IDE plugins.
 Shared renderer source may still be reused by build scripts in this monorepo.
 
 ## VS Code release
@@ -38,8 +38,7 @@ qualification.
 ## MCP server release
 
 Run `npm run pack:mcp` to produce `dist/extensions/kvickchart-VERSION.mcpb`, which the
-Claude desktop app installs. Keep the versions in `extensions/mcp/package.json` and
-`extensions/mcp/manifest.json` equal. Run `npm run test:mcp`, then install the exact
+Claude desktop app installs. Run `npm run test:mcp`, then install the exact
 file in the Claude desktop app on macOS and Windows and check that a chart is live.
 The server is unpublished: no npm package or download exists yet.
 

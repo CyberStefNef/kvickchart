@@ -71,6 +71,6 @@ python:
   - 'scripts/build-native-manylinux.sh'
   - 'scripts/manylinux-image.sh'
   - 'scripts/check-native-wheel.py'
-  - 'scripts/check-python-release.mjs'
+  - 'scripts/check-versions.mjs'
   - 'scripts/test-python.mjs'
   - 'scripts/wasm-bindgen.mjs'

@@ -9,7 +9,7 @@
       "title": "KvickChart",
       "description": "Styled, user-owned components for the headless KvickChart React primitives.",
       "dependencies": [
-        "@kvickchart/react@alpha"
+        "@kvickchart/react"
       ],
       "files": [
         {

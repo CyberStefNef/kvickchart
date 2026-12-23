@@ -14,7 +14,7 @@ inspection read the original f64 values and source indices. Arbitrary positions,
 overlapping cells and nonlinear scales keep the indexed rectangle path.
 
 ```bash
-npm install @kvickchart/core@alpha @kvickchart/wasm-renderer@alpha
+npm install @kvickchart/core @kvickchart/wasm-renderer
 ```
 
 ## Direct native data

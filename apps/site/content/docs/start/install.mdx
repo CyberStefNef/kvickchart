@@ -18,14 +18,15 @@ Tailwind, use the package installation below and the [headless example](/docs/st
 ## Install the React package
 
 ```bash
-npm install @kvickchart/react@alpha
+npm install @kvickchart/react
 ```
 
 Use React 19. Import `Chart`, `defineChart`, `useKvickChart`, and the common data
 helpers from `@kvickchart/react`. The package includes the core and renderer dependencies.
 
-Alpha releases use `@alpha`. Bare installs follow `latest`, which stays unchanged
-until a stable release. Registry commands install the exact documented version.
+APIs may still change between releases before 1.0. Registry commands install the
+exact documented version. The npm packages, the Python package and the MCP server
+always share one version.
 
 ## Bundler and browser
 
@@ -49,7 +50,7 @@ replace testing on physical devices.
 ## Core without React
 
 ```bash
-npm install @kvickchart/core@alpha @kvickchart/wasm-renderer@alpha
+npm install @kvickchart/core @kvickchart/wasm-renderer
 ```
 
 The core manages definitions, data, state, and commands. It does not create DOM,

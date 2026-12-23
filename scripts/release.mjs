@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkVersions } from "./check-versions.mjs";
 import { bindingGenerator } from "./wasm-bindgen.mjs";
 
 const root = resolve(import.meta.dirname, "..");
@@ -27,15 +28,9 @@ async function pack(directory) {
   const { path: _bindgenPath, ...bindgen } = await bindingGenerator();
   await mkdir(directory, { recursive: true });
   const packages = [];
-  let version;
+  const version = checkVersions();
   for (const name of names) {
     const pkg = JSON.parse(await readFile(resolve(root, `packages/${name}/package.json`), "utf8"));
-    version ??= pkg.version;
-    if (pkg.version !== version) throw new Error("Release versions must match.");
-    for (const [dependency, required] of Object.entries(pkg.dependencies ?? {})) {
-      if (dependency.startsWith("@kvickchart/") && required !== version)
-        throw new Error(`${pkg.name} must depend on ${dependency}@${version}.`);
-    }
     const [packed] = JSON.parse(run(npm, ["pack", "--workspace", pkg.name, "--ignore-scripts", "--json", "--pack-destination", directory]));
     packages.push({ name: pkg.name, version, file: packed.filename, integrity: packed.integrity });
   }

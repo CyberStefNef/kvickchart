@@ -1,6 +1,6 @@
 {
   "name": "@kvickchart/core",
-  "version": "0.1.0-alpha.3",
+  "version": "0.4.0",
   "description": "Framework-independent chart definitions, data normalization, state, commands, and events.",
   "type": "module",
   "license": "MIT",
@@ -21,8 +21,7 @@
   "files": [
     "dist",
     "README.md",
-    "LICENSE",
-    "CHANGELOG.md"
+    "LICENSE"
   ],
   "publishConfig": {
     "access": "public"

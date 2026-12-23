@@ -195,8 +195,8 @@ concerns. Reviews focus on correctness, API clarity, accessibility,
 performance, and maintainability.
 
 Squash merging uses the validated pull request title as the commit subject.
-Release Please uses those subjects to prepare linked alpha versions of the
-three public npm packages. See [docs/releasing.md](docs/releasing.md) for the
+Release Please uses those subjects to prepare one shared version of the npm
+and Python packages, the MCP server and the editor extensions. See [docs/releasing.md](docs/releasing.md) for the
 maintainer workflow.
 
 ## Reporting problems

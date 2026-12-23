@@ -2,8 +2,8 @@ name: Python release
 
 on:
   push:
-    tags: ['python-v*']
-  # macOS runners are slow and expensive, so pull requests only build the wheels
+    tags: ['v[0-9]*']
+  # Six platforms take a while, so pull requests only build the wheels
   # when packaging changes.
   pull_request:
     paths:
@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish the qualified python-v tag to PyPI
+        description: Publish the qualified version tag to PyPI
         type: boolean
         default: false
 
@@ -40,6 +40,8 @@ jobs:
 
   source:
     # One source archive, with the viewer inside, is what every wheel is built from.
+    # The release pull request only raises versions; its tag builds the wheels.
+    if: ${{ !startsWith(github.head_ref, 'release-please--') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -55,12 +57,12 @@ jobs:
       - name: Check versions and build the source archive
         run: |
           npm ci
-          node scripts/check-python-release.mjs
+          node scripts/check-versions.mjs
           node --input-type=module <<'JS'
-          import {checkPythonRelease} from './scripts/check-python-release.mjs';
-          const tag = `python-v${checkPythonRelease().python}`;
+          import {checkVersions} from './scripts/check-versions.mjs';
+          const tag = `v${checkVersions()}`;
           if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== tag)
-            throw new Error(`Python release tag must be ${tag}`);
+            throw new Error(`The release tag must be ${tag}`);
           JS
           npm run build:python
           cd packages/python
@@ -167,7 +169,7 @@ jobs:
 
   publish:
     needs: [validate, source, wheel]
-    if: ${{ startsWith(github.ref, 'refs/tags/python-v') && (github.event_name == 'push' || inputs.publish) }}
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-24.04
     environment: pypi
     permissions:
