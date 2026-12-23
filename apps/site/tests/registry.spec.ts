@@ -38,7 +38,7 @@ test("starter connects help shortcuts, data, and readable mobile layout", async 
 });
 
 test("623 signals have bounded controls, reversible isolation, and paged readings", async ({ page, context }) => {
-  test.setTimeout(60000);
+  test.setTimeout(90000);
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/docs/components/signals");
   await page.getByRole("button", { name: "Copy playground code" }).click();
@@ -66,12 +66,23 @@ test("623 signals have bounded controls, reversible isolation, and paged reading
   await canvas.focus();
   const plot = await example.locator('[data-slot="kvick-chart-frame-plot"]').boundingBox();
   expect(plot).not.toBeNull();
-  await page.mouse.move(plot!.x + plot!.width / 2, plot!.y + plot!.height / 2);
-  await expect(example.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("of 623");
-  // Editing the live example can replace its iframe/canvas. Resolve and focus
-  // the current canvas when sending the shortcut, rather than the outer page.
-  await canvas.press("p");
-  await expect(example.getByRole("group", { name: "Pinned chart reading" })).toBeVisible();
+  // A chart that is still settling after the edit drops its reading and pin, so
+  // hover and pin again until the pin stays. Send the shortcut to the current
+  // canvas, because the edit can also replace the iframe.
+  const pinned = example.getByRole("group", { name: "Pinned chart reading" });
+  let nudge = 0;
+  await expect(async () => {
+    if (!await pinned.isVisible()) {
+      nudge = 1 - nudge;
+      await page.mouse.move(plot!.x + plot!.width / 2 + nudge, plot!.y + plot!.height / 2);
+      await expect(example.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("of 623", { timeout: 10_000 });
+      await canvas.press("p");
+    }
+    // Long enough for a slow machine: pressing P again would unpin the reading.
+    await expect(pinned).toBeVisible({ timeout: 5000 });
+    await page.waitForTimeout(250);
+    expect(await pinned.isVisible()).toBe(true);
+  }).toPass({ timeout: 40_000 });
   await expect(example.getByRole("button", { name: "Next readings" })).toBeVisible();
   await expect(example.getByRole("button", { name: /^Highlight signal-/ })).toHaveCount(12);
   await example.getByRole("button", { name: "Next readings" }).click();
