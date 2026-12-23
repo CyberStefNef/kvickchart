@@ -3,7 +3,7 @@
   <name>KvickChart Viewer</name>
   <vendor url="https://github.com/CyberStefNef/kvickchart">KvickChart</vendor>
   <description>Interactive Python charts embedded in a native JetBrains tool window, using the existing Python runner. Works with ordinary Python Run and Debug configurations.</description>
-  <version>0.4.0</version>
+  <version>0.5.0</version>
   <idea-version since-build="262" until-build="262.*"/>
   <depends>com.intellij.modules.platform</depends>
   <depends>com.intellij.modules.python</depends>

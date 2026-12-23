@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "kvickchart",
   "display_name": "KvickChart",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "Interactive charts in your conversations.",
   "long_description": "Ask for a chart and see it in the conversation: lines, bars, areas, pies, heatmaps, candlesticks, box plots and more. Hover to read values, scroll to zoom and drag to move. Charts can also be saved as interactive HTML pages, PNG or SVG files. Everything runs on your computer; the extension makes no network requests.",
   "author": {
