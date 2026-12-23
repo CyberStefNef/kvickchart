@@ -7,7 +7,7 @@ configurations and JCEF. This unpublished alpha targets platform build 262.
 python extensions/jetbrains/build.py --ide /path/to/pycharm
 ```
 
-Install `dist/extensions/kvickchart-jetbrains-0.4.0.zip` using **Settings > Plugins >
+Install `dist/extensions/kvickchart-jetbrains-VERSION.zip` using **Settings > Plugins >
 Install Plugin from Disk**, then restart. Update alongside the Python wheel.
 
 For SDK changes, run and debug `examples/python/main.py` using the ordinary

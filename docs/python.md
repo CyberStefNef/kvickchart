@@ -67,10 +67,10 @@ Without them, `show()` opens a window or browser tab outside the editor.
 
 | Context | Display |
 | --- | --- |
-| VS Code Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-viewer-0.4.0.vsix` using **Extensions: Install from VSIX**, then reload the window |
+| VS Code Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-viewer-VERSION.vsix` using **Extensions: Install from VSIX**, then reload the window |
 | VS Code notebooks | Standard Python/Jupyter extensions and the chosen kernel; no KvickChart companion needed |
 | JupyterLab / Notebook 7 | Standard trusted HTML output |
-| PyCharm Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-jetbrains-0.4.0.zip` using **Settings > Plugins > Install Plugin from Disk**, then restart |
+| PyCharm Python Run/Debug | Native window or browser viewer. To embed charts, build and install `kvickchart-jetbrains-VERSION.zip` using **Settings > Plugins > Install Plugin from Disk**, then restart |
 | Coding agents (Claude Code, Codex and others) | PNG file whose path is printed; see [coding agents](#coding-agents) |
 | Ordinary terminals and other editors | Native window; browser viewer when Linux has no display or lacks its X11/Wayland client libraries |
 

@@ -23,9 +23,12 @@ export async function getLLMText(page: (typeof source)["$inferPage"], origin = d
   return `# ${page.data.title}\n\n${page.data.description ?? ""}\n\nPackage version: ${packageVersion}\nPage: ${origin}${page.url}\nMarkdown: ${origin}${encodeMarkdownUrl(page.slugs)}\n\n${expanded}`;
 }
 
+// APIs may change between releases until 1.0.
+const channel = /^0\.|-/.test(packageVersion) ? "alpha" : "stable";
+
 export function docsIndex(origin = documentationOrigin) {
   return {
-    name: "KvickChart", channel: packageVersion.includes("-") ? "alpha" : "stable", version: packageVersion, framework: "React 19", formatVersion: 1,
+    name: "KvickChart", channel, version: packageVersion, framework: "React 19", formatVersion: 1,
     entrypoints: { start: `${origin}/docs/start/your-first-chart.md`, charts: `${origin}/docs/components.md`, agents: `${origin}/docs/start/agents.md`, fullText: `${origin}/llms-full.txt`, registry: `${origin}/r/registry.json` },
     pages: source.getPages().map(page => ({ title: page.data.title, description: page.data.description, url: `${origin}${page.url}`, markdown: `${origin}${encodeMarkdownUrl(page.slugs)}` })).sort((a, b) => a.url.localeCompare(b.url)),
   };

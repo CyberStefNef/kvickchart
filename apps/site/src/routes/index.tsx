@@ -5,7 +5,7 @@ import { blockFacts } from "../components/home-blocks";
 import { HomeStage, stageFacts } from "../components/home-stage";
 import { chartExamples } from "../components/registry-chart-catalog";
 
-const install = "npm install @kvickchart/react@alpha";
+const install = "npm install @kvickchart/react";
 
 /**
  * Facts, not adjectives: everything on this page is either a real capability of

@@ -1,8 +1,8 @@
 import {spawnSync} from 'node:child_process';
 import {existsSync} from 'node:fs';
 import {resolve,delimiter} from 'node:path';
-import {checkPythonRelease} from './check-python-release.mjs';
-checkPythonRelease();
+import {checkPythonContract, checkVersions} from './check-versions.mjs';
+checkVersions();checkPythonContract();
 const root=resolve(import.meta.dirname,'..');
 const examplePython=resolve(root,'examples/python/.venv',process.platform==='win32'?'Scripts/python.exe':'bin/python');
 const selected=process.env.KVICKCHART_PYTHON || (existsSync(examplePython)?examplePython:process.platform==='win32'?'python':'python3');

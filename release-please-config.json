@@ -1,40 +1,130 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "node",
-  "versioning": "prerelease",
-  "initial-version": "0.1.0-alpha.0",
-  "prerelease": true,
-  "prerelease-type": "alpha.0",
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
-  "separate-pull-requests": false,
+  "include-component-in-tag": false,
+  "bootstrap-sha": "279d82126adbdb5cdaa48d7fb3b85aa63b3d1ad3",
   "packages": {
-    "packages/core": {
-      "component": "core",
-      "package-name": "@kvickchart/core"
-    },
-    "packages/react": {
-      "component": "react",
-      "package-name": "@kvickchart/react"
-    },
-    "packages/wasm-renderer": {
-      "component": "wasm-renderer",
-      "package-name": "@kvickchart/wasm-renderer"
-    }
-  },
-  "plugins": [
-    {
-      "type": "node-workspace",
-      "merge": false
-    },
-    {
-      "type": "linked-versions",
-      "groupName": "kvickchart",
-      "components": [
-        "core",
-        "react",
-        "wasm-renderer"
+    ".": {
+      "package-name": "kvickchart",
+      "extra-files": [
+        {
+          "type": "json",
+          "path": "packages/core/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/core'].version"
+        },
+        {
+          "type": "json",
+          "path": "packages/wasm-renderer/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/wasm-renderer'].version"
+        },
+        {
+          "type": "json",
+          "path": "packages/react/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/react'].version"
+        },
+        {
+          "type": "json",
+          "path": "packages/python/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/python'].version"
+        },
+        {
+          "type": "json",
+          "path": "packages/wasm-renderer/package.json",
+          "jsonpath": "$.dependencies['@kvickchart/core']"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/wasm-renderer'].dependencies['@kvickchart/core']"
+        },
+        {
+          "type": "json",
+          "path": "packages/react/package.json",
+          "jsonpath": "$.dependencies['@kvickchart/core']"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/react'].dependencies['@kvickchart/core']"
+        },
+        {
+          "type": "json",
+          "path": "packages/react/package.json",
+          "jsonpath": "$.dependencies['@kvickchart/wasm-renderer']"
+        },
+        {
+          "type": "json",
+          "path": "package-lock.json",
+          "jsonpath": "$.packages['packages/react'].dependencies['@kvickchart/wasm-renderer']"
+        },
+        {
+          "type": "toml",
+          "path": "packages/python/pyproject.toml",
+          "jsonpath": "$.project.version"
+        },
+        {
+          "type": "json",
+          "path": "packages/python/src/kvickchart/_compatibility.json",
+          "jsonpath": "$.pythonVersion"
+        },
+        {
+          "type": "json",
+          "path": "packages/python/src/kvickchart/_compatibility.json",
+          "jsonpath": "$.adapterVersion"
+        },
+        {
+          "type": "toml",
+          "path": "packages/python-native/Cargo.toml",
+          "jsonpath": "$.package.version"
+        },
+        {
+          "type": "toml",
+          "path": "packages/python-native/Cargo.lock",
+          "jsonpath": "$.package[?(@.name.value=='kvickchart-python-native')].version"
+        },
+        {
+          "type": "json",
+          "path": "extensions/mcp/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "extensions/mcp/manifest.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "json",
+          "path": "extensions/vscode/package.json",
+          "jsonpath": "$.version"
+        },
+        {
+          "type": "xml",
+          "path": "extensions/jetbrains/plugin.xml",
+          "xpath": "/idea-plugin/version"
+        }
       ]
     }
-  ]
+  }
 }

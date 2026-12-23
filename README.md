@@ -12,7 +12,7 @@ copied from the registry and composed in your application.
 ## Install and use
 
 ```bash
-npm install @kvickchart/react@alpha
+npm install @kvickchart/react
 ```
 
 For a complete starter, choose a block from the
@@ -121,7 +121,7 @@ and documentation once; publishing consumes those artifacts after all applicable
 checks pass, rather than launching another CI run. Local `npm run ci` retains
 its complete Rust and web checks.
 
-Maintainers can find the alpha release and one-time npm bootstrap process in
+Maintainers can find the release process in
 [docs/releasing.md](docs/releasing.md). Release automation deploys the validated
 documentation site after package publication succeeds.
 

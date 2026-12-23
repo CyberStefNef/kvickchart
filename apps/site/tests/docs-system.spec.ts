@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, test } from "@playwright/test";
 
 test("chart catalog leads to a working preview, exact source, and install command", async ({ page, context }) => {
@@ -58,9 +59,10 @@ test("copy page and Markdown expose working source without JavaScript", async ({
 
 test("agent discovery links resolve to readable Markdown and registry source", async ({ request }) => {
   test.setTimeout(90000);
+  const { version } = JSON.parse(await readFile(new URL("../../../package.json", import.meta.url), "utf8"));
   const index = await (await request.get("/api/docs")).json();
   expect(index.channel).toBe("alpha");
-  expect(index.version).toMatch(/^\d+\.\d+\.\d+-alpha\./);
+  expect(index.version).toBe(version);
   expect(index.pages.length).toBeGreaterThan(50);
   const urls = index.pages.map((page: { markdown: string }) => page.markdown);
   expect(new Set(urls).size).toBe(urls.length);

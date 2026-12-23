@@ -5,7 +5,7 @@ const root = resolve(import.meta.dirname, "..");
 const registry = JSON.parse(await readFile(resolve(root, "registry.json"), "utf8"));
 const { version } = JSON.parse(await readFile(resolve(root, "packages/react/package.json"), "utf8"));
 for (const item of registry.items) {
-  item.dependencies = item.dependencies?.map(dependency => dependency === "@kvickchart/react@alpha" ? `@kvickchart/react@${version}` : dependency);
+  item.dependencies = item.dependencies?.map(dependency => dependency === "@kvickchart/react" ? `@kvickchart/react@${version}` : dependency);
 }
 const output = resolve(root, "apps/site/public/r");
 await mkdir(output, { recursive: true });

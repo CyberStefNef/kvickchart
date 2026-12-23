@@ -1,18 +1,19 @@
 # Native release qualification
 
-The Python distribution releases independently of the npm packages. The checks below establish the
+The Python distribution shares its version and release with everything else; see
+[releasing](releasing.md). The checks below establish the
 supported export contract; they do not certify every browser presentation or
 application report.
 
-1. Run `node scripts/check-python-release.mjs` for Python package, viewer protocol and
-   extension API version alignment.
+1. Run `node scripts/check-versions.mjs`. It checks that every version is the same and
+   that the Python API, native extension and viewers agree on their protocol.
 2. Build notebook/browser viewer assets with `npm run build:python`. IDE
    extensions are built and distributed separately; they are not Python artifacts.
 3. For local development, run `python scripts/build-python-native.py`. Add
    `--window` only when the standalone executable is needed.
 4. For a distributable Linux wheel, create the source archive with
    `uvx maturin@1.16.0 sdist --out ../../dist/python` in `packages/python`, then run
-   `scripts/build-native-manylinux.sh dist/python/kvickchart-0.4.0.tar.gz`. It builds
+   `scripts/build-native-manylinux.sh dist/python/kvickchart-VERSION.tar.gz`. It builds
    for the architecture it runs on, pins the container digest, Rust 1.95.0 and
    maturin 1.16.0, and uses locked dependencies. Maturin enforces `manylinux_2_28`;
    host-built `linux_x86_64` wheels are not release artifacts.
@@ -69,14 +70,13 @@ on the exact source revision.
 ## Publish from this repository
 
 The `Python release` workflow (`native-release.yml`) runs the Python and native CI
-jobs and qualifies the sdist and every platform wheel. A push of `python-v0.4.0`
-publishes version `0.4.0` to the public `kvickchart` PyPI project only after all of
-them pass, so a release never misses a platform. Pull requests that change the
-packaging run the same wheel jobs without publishing. Python
-tags must match `packages/python/pyproject.toml`; the compatibility check also
-requires the native crate version to match. npm release tags and versions remain
-independent. A manual run qualifies without uploading; publishing from a manual
-run requires selecting the matching Python tag and enabling `publish`.
+jobs and qualifies the sdist and every platform wheel. The version tag that Release
+Please creates, such as `v0.5.0`, publishes that version to the public `kvickchart`
+PyPI project only after all of them pass, so a release never misses a platform. Pull
+requests that change the packaging run the same wheel jobs without publishing. The
+release pull request skips them, because it only raises versions. The tag must match
+the shared version. A manual run qualifies without uploading; publishing from a manual
+run requires selecting the matching version tag and enabling `publish`.
 
 Configure a PyPI Trusted Publisher for owner `CyberStefNef`, repository
 `kvickchart`, workflow `native-release.yml`, environment `pypi`. The publishing
@@ -89,5 +89,5 @@ third-party dependency wheels are excluded. Other platforms, such as Alpine, bui
 from source until they have their own qualified wheel jobs.
 
 There is one PyPI project, `kvickchart`. Platform wheels contain both the Python
-API and private native extension. IDE plugins have their own versions and
+API and private native extension. IDE plugins share the version but have their own
 marketplace releases; see [IDE distribution](ide-extensions.md).

@@ -63,13 +63,14 @@ jobs:
       publish: ${{ steps.source.outputs.publish }}
       sha: ${{ steps.source.outputs.sha }}
       run_id: ${{ steps.source.outputs.run_id }}
+      version: ${{ steps.source.outputs.version }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ inputs.release_sha || github.event.workflow_run.head_sha }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Verify the release tags and successful CI artifact
+      - name: Verify the release tag and successful CI artifact
         id: source
         env:
           GH_TOKEN: ${{ github.token }}
@@ -79,27 +80,23 @@ jobs:
           node --input-type=module <<'JS'
           import assert from 'node:assert/strict';
           import { execFileSync } from 'node:child_process';
-          import { appendFileSync, readFileSync } from 'node:fs';
+          import { appendFileSync } from 'node:fs';
+          import { checkVersions } from './scripts/check-versions.mjs';
           const sha = process.env.RELEASE_SHA;
           const runId = process.env.SOURCE_RUN_ID;
           assert.match(sha, /^[a-f0-9]{40}$/);
           assert.match(runId, /^\d+$/);
           assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(), sha);
-          let version;
-          for (const name of ['core', 'wasm-renderer', 'react']) {
-            const pkg = JSON.parse(readFileSync(`packages/${name}/package.json`, 'utf8'));
-            version ??= pkg.version;
-            assert.equal(pkg.version, version);
-            let tagged;
-            try {
-              tagged = execFileSync('git', ['rev-parse', '--verify', `refs/tags/${name}-v${version}^{commit}`],
-                { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-            } catch { tagged = ''; }
-            // Ordinary main commits have no matching release tags and do not publish.
-            if (tagged !== sha) {
-              appendFileSync(process.env.GITHUB_OUTPUT, 'publish=false\n');
-              process.exit(0);
-            }
+          const version = checkVersions();
+          let tagged;
+          try {
+            tagged = execFileSync('git', ['rev-parse', '--verify', `refs/tags/v${version}^{commit}`],
+              { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+          } catch { tagged = ''; }
+          // Ordinary main commits have no matching release tag and do not publish.
+          if (tagged !== sha) {
+            appendFileSync(process.env.GITHUB_OUTPUT, 'publish=false\n');
+            process.exit(0);
           }
           const endpoint = `repos/${process.env.GITHUB_REPOSITORY}/actions/runs/${runId}`;
           const api = path => JSON.parse(execFileSync('gh', ['api', path], { encoding: 'utf8' }));
@@ -120,12 +117,45 @@ jobs:
           assert(jobs.some(job => ['Run CI', 'Upload validated release artifacts'].every(name =>
             job.steps.some(step => step.name === name && step.conclusion === 'success'))),
             'Publication requires successful validation and artifact upload');
-          appendFileSync(process.env.GITHUB_OUTPUT, `publish=true\nsha=${sha}\nrun_id=${runId}\n`);
+          appendFileSync(process.env.GITHUB_OUTPUT, `publish=true\nsha=${sha}\nrun_id=${runId}\nversion=${version}\n`);
           JS
+
+  python:
+    # The documentation promises both, so npm follows only once PyPI has this version.
+    name: Wait for the Python release
+    needs: candidate
+    if: needs.candidate.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait until PyPI has the same version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.candidate.outputs.sha }}
+          VERSION: ${{ needs.candidate.outputs.version }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/native-release.yml/runs?head_sha=$RELEASE_SHA"
+          while true; do
+            result=$(gh api "$runs" --jq "[.workflow_runs[] | select(.head_branch == \"v$VERSION\")][0].conclusion // \"\"") || result=
+            case "$result" in
+              success)
+                if curl --silent --fail --output /dev/null "https://pypi.org/pypi/kvickchart/$VERSION/json"; then
+                  echo "PyPI has kvickchart $VERSION."
+                  exit 0
+                fi ;;
+              '') ;;
+              *)
+                echo "::error::The Python release ended with '$result'. Rerun its failed jobs, then rerun this job."
+                exit 1 ;;
+            esac
+            sleep 30
+          done
 
   publish:
     name: Publish npm packages
-    needs: candidate
+    needs: [candidate, python]
     if: needs.candidate.outputs.publish == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20

@@ -4,7 +4,7 @@ React hooks and composable `Chart.*` primitives for KvickChart. The package
 re-exports the core helpers and connects the chart to its WASM rendering worker.
 
 ```bash
-npm install @kvickchart/react@alpha
+npm install @kvickchart/react
 ```
 
 Use React 19 and a bundler that supports module workers and WASM asset URLs.
