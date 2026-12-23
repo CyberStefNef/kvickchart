@@ -167,8 +167,38 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  main_ci:
+    # npm follows PyPI only after CI passed on main, so PyPI needs that same result.
+    # That CI run waits for no release, so the two workflows cannot block each other.
+    name: Wait for CI on main
+    if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      actions: read
+    steps:
+      - name: Wait until CI passed for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=push&branch=main&head_sha=$GITHUB_SHA"
+          while true; do
+            # A rerun clears the conclusion until it completes.
+            result=$(gh api "$runs" --jq '.workflow_runs[0].conclusion // ""') || result=
+            case "$result" in
+              success)
+                echo "CI passed on main for $GITHUB_SHA."
+                exit 0 ;;
+              '') ;;
+              *)
+                echo "::error::CI on main ended with '$result' for $GITHUB_SHA. Rerun its failed jobs, then rerun this job."
+                exit 1 ;;
+            esac
+            sleep 30
+          done
+
   publish:
-    needs: [validate, source, wheel]
+    needs: [validate, source, wheel, main_ci]
     if: ${{ startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || inputs.publish) }}
     runs-on: ubuntu-24.04
     environment: pypi

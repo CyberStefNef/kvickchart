@@ -74,3 +74,5 @@ if native_view is not None:
 frozen_export: kc.NativeFigure = chart.freeze(width=640, css=".kvick-chart{--kvick-background:white}")
 by_name = kc.plot({'time':[0.],'a':[1.],'b':[2.]},x='time',y=['a','b'])
 by_name = by_name.add_series(type='line',x='time',y='a',stroke={'width':2})
+by_name = by_name.with_options(initial_state={'axis_domains':{'x':{'source':'fixed','domain':(0.,1.)}},'series_visibility':{'line-1':True}})
+polar: kc.PolarBarOptions = {'angular_width':30.}

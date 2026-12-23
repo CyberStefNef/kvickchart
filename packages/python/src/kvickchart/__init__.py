@@ -18,7 +18,8 @@ from ._compat import CONTRACT
 from ._options import (
     ColorInput, StrokeOptions, FillOptions, MarkerOptions, SeriesOptions,
     LineOptions, ScatterOptions, BarOptions, AreaOptions, IntervalOptions,
-    HeatmapOptions, PieOptions, RadarOptions, RadialOptions, FinancialOptions,
+    HeatmapOptions, PieOptions, RadarOptions, PolarBarOptions, PolarSectorOptions,
+    RadialOptions, FinancialOptions,
     BoxPlotOptions, ErrorBarOptions, ScaleOptions, AxisFormatOptions, AxisOptions,
     ThemeOptions, LayoutOptions, InitialState, InteractionOptions, ChartOptions,
     ChartCreationOptions, Transform, WindowTransform, FilterTransform,
@@ -59,7 +60,8 @@ class Chart(Generic[_SchemaT]):
     def __init__(self, *, data: Any, definition: ChartDefinitionInput | None = None,
                  layout=None, column_names=None, schema=None, theme=None,
                  initial_state=None, interaction=None, title: str = "", height: int = 440) -> None:
-        if isinstance(height, bool) or not isinstance(height, int) or not 200 <= height <= 2000:
+        height = _spec.integer(height)
+        if height is None or not 200 <= height <= 2000:
             raise ValueError("height must be an integer between 200 and 2000")
         self._source = data if isinstance(data, Source) else Source(data, schema, column_names=column_names)
         if schema is not None and isinstance(data, Source):
@@ -74,7 +76,7 @@ class Chart(Generic[_SchemaT]):
         for section, value in (("layout", layout), ("interaction", interaction), ("theme", theme)):
             _validate.section_options(section, value)
         self._layout = _spec.options(layout or {})
-        self._initial_state = _spec.json_copy(initial_state or {})
+        self._initial_state = _spec.json_copy(_validate.initial_state(initial_state))
         self._interaction = _spec.options(interaction or {})
         definition = define_chart() if definition is None else definition
         self._definition = _spec.json_copy(definition)
@@ -131,14 +133,15 @@ class Chart(Generic[_SchemaT]):
                 raise ValueError("Chart titles are limited to 1000 characters")
             self._title = str(title)
         if height is not None:
-            if isinstance(height, bool) or not isinstance(height, int) or not 200 <= height <= 2000:
+            height = _spec.integer(height)
+            if height is None or not 200 <= height <= 2000:
                 raise ValueError("height must be between 200 and 2000")
             self._height = height
         if theme is not None:
             self._definition['theme'] = _spec.options(theme)
         for key, value in (('_layout', layout), ('_initial_state', initial_state), ('_interaction', interaction)):
             if value is not None:
-                setattr(self, key, _spec.json_copy(value) if key == '_initial_state' else _spec.options(value))
+                setattr(self, key, _spec.json_copy(_validate.initial_state(value)) if key == '_initial_state' else _spec.options(value))
         return self
 
     @property
@@ -174,7 +177,8 @@ class Chart(Generic[_SchemaT]):
                 if any(column.kind != "text" for column in columns):
                     raise ValueError("Mixed numeric/category fields on an axis require an explicit category dictionary")
                 categories = [value for column in columns for value in (column.categories or column.values) if value is not None]
-                axis.update(type="category", categories=list(dict.fromkeys(categories)))
+                # Core needs a category; a blank one keeps a chart without any values valid.
+                axis.update(type="category", categories=list(dict.fromkeys(categories)) or [" "])
             else:
                 axis.pop("categories", None)
                 axis["type"] = "time" if any(column.temporal for column in columns) else "number"
@@ -260,8 +264,10 @@ class Chart(Generic[_SchemaT]):
         self._native_presentation = _spec.options({'labels': labels, 'lines': lines})
         return self
 
-    def _snapshot(self):
+    def _snapshot(self, *, interactive=False):
         metadata, blob = _spec.snapshot(self)
+        if interactive:
+            _spec.check_positions(self)
         if self._native_presentation:
             metadata['presentation'] = _spec.json_copy(self._native_presentation)
         return metadata, blob
@@ -274,8 +280,7 @@ class Chart(Generic[_SchemaT]):
         """
         from ._native import size
         from .native import NativeFigure
-        height = self.height if height is None else height
-        size(self, width, height, scale)
+        width, height = size(self, width, height, scale)
         if not isinstance(css, str):
             raise TypeError("css must be a stylesheet string")
         metadata, data = self._snapshot()
@@ -286,7 +291,7 @@ class Chart(Generic[_SchemaT]):
                              "packed_bytes": len(data)})
 
     def _payload(self):
-        metadata, blob = self._snapshot()
+        metadata, blob = self._snapshot(interactive=True)
         return {**metadata, "data": base64.b64encode(blob).decode()}
 
     def _repr_html_(self) -> str:
@@ -413,7 +418,8 @@ class Chart(Generic[_SchemaT]):
             raise ValueError("css requires the native PNG backend")
         if path.suffix.lower() != ".png" or height is not None or scale != 1:
             raise ValueError("The browser compatibility exporter supports PNG at chart height and scale=1")
-        if not isinstance(width, int) or isinstance(width, bool) or not 200 <= width <= 8192:
+        width = _spec.integer(width)
+        if width is None or not 200 <= width <= 8192:
             raise ValueError("width must be an integer between 200 and 8192")
         from concurrent.futures import ThreadPoolExecutor
         with ThreadPoolExecutor(max_workers=1) as executor:
@@ -447,6 +453,12 @@ def _column_error(channel, value, columns):
     return f"For a dataframe/table, {channel} must name an existing column: {problem}; available: {listed}"
 
 
+def _column_name(value):
+    """Whole-number dataframe columns are addressed by their text."""
+    number = _spec.integer(value)
+    return value if number is None else str(number)
+
+
 def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", title: str = "", height: int = 440, **options) -> Chart:
     """plot(y), plot(x, y), plot(frame, x='time', y='value') or y=['a', 'b']."""
     typed_source = data if isinstance(data, Source) else None
@@ -456,7 +468,7 @@ def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", 
             raise TypeError("Plotting a Source requires explicit x and y column references")
         return Chart(data=typed_source, definition=define_chart(), title=title, height=height)._add_series(kind, x=x, y=y, **options)
     if mapped is not None:
-        ys = list(y) if isinstance(y, (list, tuple)) and y else [y]
+        x, ys = _column_name(x), [_column_name(name) for name in (y if isinstance(y, (list, tuple)) and y else [y])]
         for name in ys:
             if not isinstance(name, str) or name not in mapped:
                 raise ValueError(_column_error("y", name, mapped))

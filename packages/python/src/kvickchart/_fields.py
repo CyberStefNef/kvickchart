@@ -55,12 +55,12 @@ class DynamicColumns(Schema):
         object.__setattr__(self, '_source', source)
 
     def __getattr__(self, name: str) -> Column[object]:
+        return self[name]
+
+    def __getitem__(self, name: str) -> Column[object]:
         if name not in self._source._store:
             raise AttributeError(f'Unknown column {name!r}; available: {", ".join(self._source._store)}')
         return Column(name, object, self._source._owner)
-
-    def __getitem__(self, name: str) -> Column[object]:
-        return getattr(self, name)
 
     def __dir__(self):
         return sorted(set(super().__dir__()) | set(self._source._store))
@@ -136,6 +136,7 @@ class Source(Generic[S]):
             raise ValueError(f'Missing data column: {name}')
         expected = _kind(value_type if value_type is not None else self._declared.get(name, object))
         actual = self._store[name]
+        actual.declare(expected)
         kind = 'time' if actual.temporal else actual.kind
         if expected != 'any' and kind != expected and not (expected == 'numeric' and kind == 'range'):
             raise TypeError(f'Column {name!r}: schema expects {expected}, received {kind}')
