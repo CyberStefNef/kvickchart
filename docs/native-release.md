@@ -9,7 +9,8 @@ application report.
    that the Python API, native extension and viewers agree on their protocol.
 2. Build notebook/browser viewer assets with `npm run build:python`. IDE
    extensions are built and distributed separately; they are not Python artifacts.
-3. For local development, run `python scripts/build-python-native.py`. Add
+3. For local development, install [uv](https://docs.astral.sh/uv/) and run
+   `python scripts/build-python-native.py`. Add
    `--window` only when the standalone executable is needed.
 4. For a distributable Linux wheel, create the source archive with
    `uvx maturin@1.16.0 sdist --out ../../dist/python` in `packages/python`, then run
@@ -54,15 +55,14 @@ For Python <3.13, place the declared `typing-extensions` wheel beside the packag
 wheels before running the offline installation check. The check does not resolve
 undeclared dependencies from the network.
 
-The platform wheel includes MIT/Apache notices for Kvickchart and the modified
-AnyRender dependency, and the bundled fonts' OFL licenses. The native render
-crate's obsolete prototype extension and benchmark bindings have been removed.
+The platform wheel includes MIT/Apache notices for KvickChart and the modified
+AnyRender dependency, and the bundled fonts' OFL licenses.
 
 Required source checks are `npm run test:python`, `npm run test:core`,
 `npm run test:react`, `npm run test:wasm-renderer`, and the focused Rust native
 presentation and native CSS suites. Application repositories own their business
 fixtures, report adapters, calendars, palettes and full document qualification.
-Do not embed private customer fixtures or credentials in Kvickchart releases.
+Do not embed private customer fixtures or credentials in KvickChart releases.
 
 A successful local wheel check is not a substitute for executing the release CI
 on the exact source revision.
@@ -72,7 +72,8 @@ on the exact source revision.
 The `Python release` workflow (`native-release.yml`) runs the Python and native CI
 jobs and qualifies the sdist and every platform wheel. The version tag that Release
 Please creates, such as `v0.5.0`, publishes that version to the public `kvickchart`
-PyPI project only after all of them pass, so a release never misses a platform. Pull
+PyPI project only after all of them and CI on `main` for the same commit pass, so a
+release never misses a platform. Pull
 requests that change the packaging run the same wheel jobs without publishing. The
 release pull request skips them, because it only raises versions. The tag must match
 the shared version. A manual run qualifies without uploading; publishing from a manual

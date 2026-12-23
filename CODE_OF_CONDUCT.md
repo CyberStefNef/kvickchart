@@ -36,7 +36,7 @@ community spaces, and public interactions where someone represents KvickChart.
 ## Reporting and enforcement
 
 Do not report conduct incidents in a public issue. Contact a maintainer
-privately using the contact information on their GitHub profile. Include links,
+privately through the website on their GitHub profile. Include links,
 screenshots, or other context when it is safe to do so.
 
 Maintainers will review reports promptly, protect the privacy and safety of

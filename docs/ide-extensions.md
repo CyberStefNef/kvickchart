@@ -1,4 +1,4 @@
-# IDE extensions are separate products
+# Editor extensions and MCP server
 
 The Python distribution contains the Python API, private Rust extension and the
 viewer required for offline notebook/browser rendering. It does not contain a
@@ -12,10 +12,12 @@ protocol, not dependencies of native export.
 | Python API and native export | PyPI: `kvickchart` | Platform wheel and source archive |
 | VS Code companion | Visual Studio Marketplace | Separate VSIX |
 | PyCharm companion | JetBrains Marketplace | Separate plugin ZIP |
+| MCP server | Not published | `.mcpb` file |
 
 IDE companions share KvickChart's version. An installed companion can still be older or
 newer than the Python package, so compatibility is determined by the display protocol,
-chart snapshot version and viewer API, not by comparing versions. Python packaging does not build or package IDE plugins.
+chart snapshot version and viewer API, not by comparing versions. Python packaging does
+not build or package IDE plugins.
 Shared renderer source may still be reused by build scripts in this monorepo.
 
 ## VS Code release

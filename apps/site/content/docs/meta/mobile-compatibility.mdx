@@ -1,166 +1,47 @@
 ---
-title: Mobile compatibility audit
-description: Verified touch behavior, remaining feature gaps, and the limits of device emulation.
+title: Touch support
+description: What works with touch, what is missing, and what has been tested.
 ---
 
-Reviewed on 2026-10-15 against the local implementation. KvickChart is **not yet
-fully usable through touch alone**. The first touch changes covered plot and
-axis navigation and time-series inspection. They did not establish compatibility
-for every public feature or for physical Android and iOS devices.
+Charts pan, zoom and show readings by touch. Some actions still need a keyboard or
+mouse, so KvickChart is **not yet fully usable through touch alone**.
 
-This audit inventories the public React components, interaction options, registry
-UI, chart families, native scale inversion, data paths, and renderer lifecycle.
-Browser checks and source review are identified separately below.
+## What works
 
-## Verified scope
-
-The Chromium phone profiles use touch input, mobile layout, and device pixel
-ratios at viewport widths of 320 and 390 CSS pixels. A separate 768px profile exercises
-the same features using Chromium tablet emulation. Taps use Playwright's trusted
-touchscreen input. Pinches use Chromium's multi-contact input dispatch. These
-are emulated devices running Chromium on Linux, not Android hardware.
-
-All 17 chart families passed native rendering, tap-to-pin inspection, reading
-bounds, content overflow, and tick-label clipping checks at both phone widths and the 768px Chromium tablet viewport:
-line, area, numeric bar, scatter, grouped bar, stacked bar, percent bar,
-horizontal bar, heatmap, candlestick, OHLC, box plot, error bar, pie, donut,
-radar, and radial. The 13 Cartesian variants also passed two-finger zoom checks.
-Pie, donut, radar, and radial do not pan or zoom by design.
-
-The audit saves a screenshot for each family and a JSON report of frame bounds
-and control sizes. Passing those geometry checks does not mean the layout is
-comfortable to use. The screenshots expose the layout issues listed below.
-
-| Feature | Result and limit |
+| Feature | Touch |
 | --- | --- |
-| Cartesian pan and pinch | Phone browser checks pass across all 13 variants. One-finger horizontal pan, vertical page scrolling, axis isolation, cancellation, adding a second finger, locked time, and proportional movement also have application browser coverage. |
-| Numeric, time, and categorical axes | Present in the family checks. Native tests cover pinch inversion for linear, logarithmic, symlog, and reversed scales; the latter scales were not each exercised through a phone browser. |
-| Multiple panes and independent axes | Source reviewed and covered by application/native tests. The full combination of pane arrangements, same-side axes, and touch gestures remains unqualified. |
-| Tap inspection and cursor marks | Direct taps on native mark coordinates open pinned readings. This does not qualify finger-offset tolerance or very crowded marks. |
-| Tooltip content and paging | All mark families show readings. Dense 64-signal search, isolation, restore, and reading pagination work through touch. Several controls and small-chart layouts still need work. |
-| Data table and help panels | Touch pagination and dismissal pass after opening through their keyboard shortcut. That setup does not solve the missing touch entry point. |
-| Series and category legends | Series controls use buttons; dense controls are touch-tested. Category and continuous-color legends are descriptive, not filters. |
-| Native streams, loading, and retry | A failed remote source can be retried through touch and renders afterward. Partial-prefix delivery, append/replace/prune during arbitrary mobile gestures, and mobile memory ceilings are not fully qualified. |
-| Rows, columns, generated fields, transforms | Source reviewed. These share the worker/native processing path and have core/native tests, but not a mobile-browser matrix for every input and transform combination. |
-| Runtime definition, visibility, and style commands | Source reviewed. Dense visibility/isolation has touch browser coverage; add/remove/rebind/reorder and every style option were not all exercised on mobile. |
-| Themes, fills, gradients, financial colors, and pixel ratio | Implemented independently of input type. The phone family screenshots use device pixel ratios; the application was visually checked in light and dark themes. This does not qualify mobile GPU performance. |
-| Reveal and renderer lifecycle | Touch pointer-down interrupts reveal. Resize, DPR changes, pagehide/pageshow, and restored-canvas handling exist. Physical rotation, app switching, low-memory eviction, browser back/forward restoration, and context loss remain unqualified on mobile hardware. |
-| Keyboard, ARIA, and alternative data access | Keyboard support exists. VoiceOver, TalkBack, switch control, and virtual-keyboard behavior were not tested. Default touch-only access has the gaps below. |
+| Pan and zoom | One finger pans time, two fingers pan and pinch. Vertical swipes scroll the page. Pie, donut, radar, and radial charts do not pan or zoom by design. |
+| One axis | Drag or pinch its lane. |
+| Readings | Tap a mark to pin its reading. Tap elsewhere to dismiss it. |
+| Dense charts | Search, isolation, and paging in the series panel. |
 
-## Confirmed gaps
+See [pan and zoom](/docs/interaction/pan-zoom#touch-navigation) for the options.
 
-### Touch bypasses the selected interaction tool
+## What is missing
 
-The shared touch controller sends pan/pinch proposals without checking the active
-`select` or `zoom` tool. Selecting one of those tools and dragging with a finger
-pans instead. Browser regressions reproduce both failures in the development
-demo. Fix this in the React interaction controller so plot gestures respect the
-same active tool on mouse, pen, and touch.
+- **Select and box zoom.** A finger always pans, also when the `select` or `zoom` tool
+  is active. A tap pins a reading and does not trigger `clickSelect`.
+- **Reset, help, and data view in the registry frame.** They open from the keyboard or
+  by double-click only. Add your own buttons with
+  [`useChartInteraction()`](/docs/interaction/pan-zoom) if touch users need them.
+- **Selecting annotations.** `Chart.Annotations` calls `onSelect` from Enter and Space
+  only.
+- **Small charts.** At 320 CSS pixels wide, a pinned reading with several values can
+  cover most of the plot. Several legend and panel controls are smaller than 44 CSS
+  pixels.
 
-Touch taps also bypass the advertised `clickSelect` action and pin a reading
-instead. The selection action needs an explicit touch contract rather than a
-mouse-only branch. The audit contains an expected-failure regression for it.
+## What has been tested
 
-### Standard frame actions require a keyboard or mouse
+All chart families are checked for rendering, tap-to-pin readings, and overflow in
+Chromium's phone and tablet emulation at 320, 390, and 768 CSS pixels, and Cartesian
+charts also for pinch zoom. The emulation runs on a desktop computer.
 
-`KvickChartFrame` only opens help through `?` and its data view through
-Shift+Enter. It supplies no touch buttons for those actions. Plot and axis reset
-use a keyboard command or double-click; the touch handlers do not provide a
-double-tap reset. Applications can supply controls, but that does not make the
-standard frame feature-complete on touch.
+Physical Android and iOS devices, Safari on iOS, mobile memory limits, and screen
+readers on phones have not been tested. Try them before you rely on them.
 
-These actions belong in the shared frame/interaction API. They should be
-reachable from a compact, accessible actions control without requiring a
-per-application replacement.
-
-### Annotation selection is not a native touch action
-
-`Chart.Annotations` renders with pointer events disabled and calls `onSelect`
-from Enter/Space only. An application can hit-test and activate annotations, as
-an application can do, but the shared component does not supply that tap
-behavior. Hit testing needs to share the chart's tap/drag discrimination so it
-does not steal pan gestures.
-
-### Container-fitting tooltips can still hide the chart
-
-The 320px screenshots show pinned financial/statistical readings covering most
-of their small plots. Polar readings obscure the shape and category labels.
-At 320px, the measured percent-bar and box-plot readings cover about 88% of the
-plot; the radar reading covers about 61%. Clamping a floating panel
-inside the root solves overflow but does not solve this design problem.
-
-A shared compact inspection layout should reserve space for the selected values
-or offer a deliberate expandable reading panel. It must preserve usable plot
-space and access to multi-field values and paging.
-
-### Small targets and fixed caption spacing
-
-The audit records controls below the 44 CSS-pixel target used for this review. Measured legend and reading buttons can be only
-16px high. The close-reading button meets that target, while legend toggles, reading
-highlights, and several series-panel/table controls do not consistently do so.
-This is a touch usability finding, not a claim about conformance to a particular
-accessibility standard.
-
-The comparison examples reserve a fixed 92px above their plots. At 320px, wrapped
-subtitles can reach the plot and its top value label. Several footer captions
-also run close to the chart edge. Text and plot layout must be measured together;
-checking only the chart's outer width misses these collisions. The measured
-header-to-plot clearance is zero in the small area and percent examples and
-in the radar example at both phone widths. An
-application's responsive tick count and fitted value-axis labels are separate
-application choices and are not universal registry behavior.
-
-### The release matrix does not establish mobile compatibility
-
-The existing site tests often resize a desktop browser and still inspect through
-mouse or keyboard. The demo's older touch test dispatches synthetic pointer
-events rather than native touch events. Those tests do not establish real
-pinch/scroll arbitration or touch-only access to features.
-
-A WebKit phone run was attempted. Its browser could not launch because this host
-lacks `libicu74`, `libxml2`, and `libflite1`. That is an infrastructure blocker,
-not a WebKit rendering failure or a pass. Physical Safari/iOS and Chrome/Android,
-mobile GPU/memory limits, and mobile assistive technology remain untested.
-
-## Reproduce
-
-From the repository root:
+Contributors can run these checks after a site build. Tests marked as expected
+failures document the missing actions above.
 
 ```bash
 npm run test:mobile:audit
-npm run test:mobile:webkit
 ```
-
-The site mobile config covers Chromium phone, small phone, and tablet profiles,
-plus a separate WebKit phone project. It reuses an existing site server on port
-59608 or starts the normal site preview server; build the site first if no server
-is running. The development-demo checks use port 59607.
-
-Expected-failure tests document known missing actions. Their expected failures
-are not feature passes. When a gap is fixed, remove its expected-failure marker
-and keep the assertion of the intended behavior.
-
-Test sources:
-
-- `apps/site/playwright.mobile.config.ts`
-- `apps/site/tests/mobile-audit.spec.ts`
-- `apps/demo/playwright.mobile.config.ts`
-- `apps/demo/tests/mobile-audit.spec.ts`
-
-## Work order
-
-1. Make touch respect the active tool and define tap selection and annotation activation.
-2. Expose reset, data, and help through the shared frame's touch controls.
-3. Replace small-chart inspection and fixed caption spacing with measured layouts; size the remaining controls for touch.
-4. Qualify the full gesture and lifecycle matrix in WebKit and on physical iOS/Android devices, including assistive technology and constrained GPUs.
-
-
-## Validation limits
-
-The site TypeScript check passes. The existing documentation example checker
-currently fails on duplicate `Chart` imports and an undefined `chart` in the
-React README annotation example. This is separate from the mobile audit page.
-
-The audit intentionally keeps the known touch action gaps visible as expected
-failures. It does not assert that rendering success, a passed layout-bound check,
-or a desktop browser emulating a phone establishes complete mobile support.

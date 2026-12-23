@@ -191,7 +191,7 @@ Set `navigation={false}` on an axis's ticks and label to lock it. Plot options
 `automaticInteractions={false}` disables all automatic navigation. Keep axis
 components mounted across domain changes to retain pointer capture. The renderer
 proposal request accepts `target: { paneId, axisId }` for a specific axis outside
-the plot. Rebuild WASM together with the TypeScript packages after this change.
+the plot.
 
 Use `tickLaneSize="auto"` on both axis primitives to fit their tick text. Set the
 same `tickLaneGroup` on ticks and titles across stacked panes to share the widest

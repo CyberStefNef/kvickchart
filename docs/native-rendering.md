@@ -1,8 +1,9 @@
 # Native rendering
 
-Kvickchart renders PNG and SVG in Rust using shared chart geometry, HTML/CSS layout,
+KvickChart renders PNG and SVG in Rust using shared chart geometry, HTML/CSS layout,
 Parley text and Vello CPU painting. Image export needs no browser, JavaScript,
-GPU, window or display server. The private native extension is bundled in each platform wheel and loaded lazily.
+GPU, window or display server. The private native extension is bundled in each platform
+wheel and loaded lazily.
 
 ```python
 from pathlib import Path
@@ -32,8 +33,7 @@ with kc.NativeRenderer(workers=1, memory_limit_mb=512) as renderer:
 `Chart.freeze()` validates and packs through the ordinary chart pipeline. The
 job owns detached metadata and source bytes, so subsequent source edits do not
 change it. Reusing it avoids repeating Python conversion. It is an export job,
-not a second chart-construction API. The initial prototype's `SnapshotBuilder`,
-`DARK24` export and report-specific defaults have been removed.
+not a second chart-construction API.
 
 The native pool defaults to one worker; additional workers are explicit. It
 releases the GIL, retains input key order, bounds estimated working memory and
@@ -62,7 +62,7 @@ The exporter does not parse SVG, use a browser, or launch a subprocess.
 ```python
 job = chart.freeze(width=1920, height=700, css=Path("charts.css").read_text())
 job.save("chart.svg")
-with NativeRenderer(workers=1) as renderer:
+with kc.NativeRenderer(workers=1) as renderer:
     images = renderer.render_many({"chart": job}, format="svg")
 ```
 

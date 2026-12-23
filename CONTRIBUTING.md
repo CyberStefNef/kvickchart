@@ -23,13 +23,15 @@ current Cartesian, polar, financial, and statistical scope.
 - Node.js 24 or newer;
 - npm, using the committed `package-lock.json`;
 - the stable Rust toolchain;
-- Chromium when running the full CI suite;
-- Firefox and WebKit for optional compatibility checks on systems that expose
-  WebGL2 to those browsers.
+- Chromium and Firefox when running the full local suite;
+- WebKit for optional compatibility checks on systems that expose WebGL2 to it;
+- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) when changing the
+  Python package.
 
 The committed `.nvmrc` and `rust-toolchain.toml` describe the development
 toolchains. Rustup installs the WASM target and the Clippy and rustfmt
-components declared by the repository.
+components declared by the repository. Rebuilding WASM also needs
+`rustup component add rust-src` and a Linux or macOS machine.
 
 ## Set up the workspace
 
@@ -59,9 +61,13 @@ The documentation site uses port `59608`; the development demo uses port
 - Change the worker protocol or WASM loading in `packages/wasm-renderer`.
 - Change transforms, scales, layout, picking, geometry, or GPU rendering in
   `src`.
+- Change PNG/SVG export and native windows in `packages/native-css`, and their
+  Python binding in `packages/python-native`.
 - Change copy-owned styled components in `registry`.
 - Add focused user documentation and examples in `apps/site`.
-- Change Python API/resources in `packages/python`; IDE display discovery and panels in `extensions/vscode` and `extensions/jetbrains`.
+- Change the Python API and viewer in `packages/python`.
+- Change editor display discovery and panels in `extensions/vscode` and
+  `extensions/jetbrains`, and the MCP server in `extensions/mcp`.
 - Add integrated behavior and performance coverage in `apps/demo`.
 
 Read [docs/architecture.md](docs/architecture.md) before changing a boundary
@@ -115,15 +121,20 @@ npm run test:registry
 npm run test:registry-consumer
 npm run test:docs
 npm run test:site
+npm run setup:python && npm run test:python
+npm run test:mcp
 ```
 
-Before requesting review, install Playwright's browsers and run the same
-orchestrated suite as CI:
+Before requesting review, install Playwright's browsers and run the web and
+default Rust checks:
 
 ```bash
-npx playwright install chromium
+npx playwright install chromium firefox
 npm run ci
 ```
+
+GitHub CI additionally runs the Python, native export and MCP suites for changes
+that affect them.
 
 The `--with-deps` installer is available on Playwright-supported Debian/Ubuntu
 hosts. Other distributions, including Arch Linux, should install any reported

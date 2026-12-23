@@ -30,7 +30,7 @@ export const distribution: readonly DataTransformInput[] = [
 | `bin` | `field` and `step` or `maxBins`. Binning alone does not aggregate. |
 | `aggregate` | `groupBy` and `operation`: count, sum, mean, min, or max. |
 | `window` | `field`, positive integer `size`, and mean, sum, min, or max. |
-| `histogram` | `field` and optional `bins`; output x is the bin center and y is its count. |
+| `histogram` | `field` and optional `bins`; output x is the bin center and y is its count. At most 1,048,576 bins. |
 
 For a histogram of time-series values, use a numeric x axis for the output rather
 than a time axis. A variable `baselineField` cannot be combined with transforms.
@@ -41,8 +41,8 @@ remaining contributors.
 
 Transforms run in the worker over the whole series, and each series is recomputed
 only when its own fields or pipeline change. Filters, calculations, bins, and
-windows take linear time; aggregates and histograms add a sort or bin pass. Window
-picks record every source row in the window, so provenance memory grows with rows ×
-`size`. Keep windows small on series with millions of rows.
+windows take linear time; aggregates and histograms add a sort or bin pass. A pick on a
+window reports every source row it covers. Those rows are stored as ranges, so a wide
+window needs no more memory than a narrow one.
 
 <Live example="transform-gallery" />

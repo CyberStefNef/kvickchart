@@ -10,7 +10,7 @@ use the `kvickchart-native-css` library: Blitz HTML/CSS layout, Parley text and
 Vello CPU painting, directly from typed geometry. SVG export uses a Rust writer;
 the lower-level legacy `NativeChart::frame().png()` API retains resvg. Bundled
 Atkinson Hyperlegible, IBM Plex Mono and Noto Sans fonts have adjacent OFL licenses.
-The extension API is version 3; upgrade the single Kvickchart package.
+The extension API is version 3; upgrade the single `kvickchart` package.
 
 ```sh
 python scripts/build-python-native.py
@@ -33,8 +33,8 @@ view.close()
 `save()` defaults to native. A missing native extension produces an installation error;
 it never silently starts Chromium. The old PNG screenshot path is available only
 through `backend="browser"` with the `browser-export` extra. Standalone `show()`
-prefers a native window when the wheel is installed; notebook/IDE selection stays
-with the existing adapters unless `renderer="native"` is explicit.
+prefers a native window, uses the browser when Linux has no display, and writes a PNG
+when a coding agent runs the script. Notebook/IDE selection stays with the existing adapters unless `renderer="native"` is explicit.
 
 The Rust-only API is `kvickchart::native::NativeChart::from_columns()` followed by
 `frame()` for SVG/PNG or `run_window()` for an OS window. Build with `native` for
@@ -47,9 +47,9 @@ in the window title. Its event loop, source queries and presentation run in Rust
 Python launches one native-window process to preserve ordinary nonblocking `show()`;
 export stays in-process and releases the GIL during Rust rendering.
 
-All 13 mark types are exercised by native image tests. Basic x/y transforms reuse
+All 14 mark types are exercised by native image tests. Basic x/y transforms reuse
 the existing Rust transform engine. Transforms involving auxiliary channels and
-gradient fills currently raise explicit errors. This prototype is not a pixel-identical
+gradient fills currently raise explicit errors. Native output is not a pixel-identical
 replacement for every browser presentation: native text layout and locale formatting
 have their own implementation and require visual qualification for each report family.
 
@@ -58,10 +58,6 @@ cargo test --features native --lib
 PYTHONPATH=packages/python/src examples/python/.venv/bin/python -m unittest discover \
   -s packages/python/tests -p 'test_*.py'
 ```
-
-SVG export currently references the bundled font family by name. When consuming
-that SVG outside the native renderer, install `src/native/AtkinsonHyperlegible-Regular.ttf`
-or use PNG for identical typography. SVG text outlining is a remaining portability task.
 
 CSS styling, native annotations, per-point styles and the optional Plotly bridge are documented in [native rendering](../../docs/native-rendering.md).
 

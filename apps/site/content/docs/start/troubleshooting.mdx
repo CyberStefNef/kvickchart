@@ -25,7 +25,10 @@ Do not hide the root or plot while waiting for layout: the renderer needs their 
 The surface releases its worker and GPU resources on `pagehide`. When the page
 returns from the back/forward cache, it mounts a new canvas and renders again.
 
-A worker crash or GPU failure is not retried automatically: pending requests fail,
+When the browser takes the GPU away, the chart reports an error. It draws again by itself
+once the browser restores the WebGL context.
+
+A worker crash or another GPU failure is not retried automatically: pending requests fail,
 the worker is terminated, and `chart.status` reports the error. To recover, remount
 the component that calls `useKvickChart` with a new React `key`. The remount creates
 a fresh renderer and canvas and reloads the chart's data. If you pass your own

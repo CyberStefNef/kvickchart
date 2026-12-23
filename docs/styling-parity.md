@@ -49,8 +49,7 @@ overrides CSS-derived defaults. CSS palette entries fill missing palette slots.
 Legend swatches reflect chart paint, and changing legend text or visibility does
 not recolor marks. Native live paint updates retain resident data, navigation and
 series visibility. Line width, dash, marker radius and other mark geometry use
-`series` or `theme.marks`; the native-only `--line-width` and `--marker-radius`
-bridges have been removed.
+`series` or `theme.marks`.
 
 Native exposes `kvick-chart`, `kvick-plot`, `kvick-header`, `kvick-legend`,
 `kvick-axis-tick-label`, `kvick-axis-label`, `kvick-cell-label` and
@@ -65,8 +64,8 @@ in DOM nesting and automatic margins. Select native leaf elements directly;
 selectors requiring React-only tick wrappers are not portable. The Python web
 viewer retains its editor-aware default frame and existing preview variables as
 fallbacks for the shared paint tokens. It uses the same framework-free color
-resolver as React, exported by `@kvickchart/wasm-renderer`. Native supports its documented HTML/CSS subset and bundled or
-explicitly registered fonts. For reproducible comparisons use the same font,
+resolver as React, exported by `@kvickchart/wasm-renderer`. Native supports its
+documented HTML/CSS subset and bundled or explicitly registered fonts. For reproducible comparisons use the same font,
 frame dimensions and presentation settings. PNG and styled SVG use the same
 resolved HTML/CSS layout and shaped glyph positions. SVG outlines and reuses the
 glyphs so appearance does not depend on fonts installed by the consumer.

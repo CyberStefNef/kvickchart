@@ -43,7 +43,8 @@ chart = kc.plot(data, x="time", y="value", kind="scatter")
 ```
 
 Pass a list, such as `y=["north", "south"]`, for one labelled series per column.
-NumPy, pandas, Polars, Arrow and xarray inputs are supported.
+NumPy, pandas, Polars, Arrow and xarray inputs are supported. Times with a time zone are
+shown in that zone; times without one are treated as UTC.
 
 Add more series, titles and options with builders. Each call returns a new chart:
 
@@ -60,7 +61,7 @@ chart = chart.add_series(type="scatter", x="time", y="value", marker={"radius": 
 | Scripts | A native window, or a browser tab when Linux has no display |
 | Scripts run by a coding agent | A PNG file whose path is printed |
 
-Each inline chart carries the offline viewer, so it adds about 2 MB to a saved
+Each inline chart carries the offline viewer, so it adds about 0.7 MB to a saved
 notebook. Pass `renderer="browser"` to `show()` to always use the browser.
 
 Optional companions can embed script charts in VS Code and PyCharm. They are not
@@ -75,7 +76,7 @@ chart.save("chart.html")
 ```
 
 PNG and SVG export runs in the package's compiled extension and needs no browser or
-display server. The HTML file is interactive, self-contained and about 2 MB.
+display server. The HTML file is interactive, self-contained and about 0.7 MB.
 
 ## More
 

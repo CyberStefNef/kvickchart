@@ -42,6 +42,10 @@ body:
         - Worker or WASM bridge
         - Rust renderer
         - Registry components
+        - Python package
+        - Native PNG/SVG export or windows
+        - MCP server
+        - VS Code or PyCharm extension
         - Documentation or examples
         - Build or development tooling
     validations:

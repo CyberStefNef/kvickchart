@@ -2,21 +2,19 @@
 
 ## Supported code
 
-Security fixes are applied to the `main` branch. Until versioned releases are
-published, the project does not maintain separate supported release lines.
+Fixes are released in the newest version. Older versions do not receive separate
+fixes.
 
 ## Report a vulnerability
 
 Do not open a public issue for a suspected vulnerability.
 
-Use GitHub's private vulnerability reporting or draft a private security
-advisory from the repository's **Security** tab. If that option is unavailable,
-contact a maintainer privately using the contact information on their GitHub
-profile.
+[Report it privately](https://github.com/CyberStefNef/kvickchart/security/advisories/new)
+from the repository's **Security** tab. Only the maintainers can see the report.
 
 Include:
 
-- the affected component and revision;
+- the affected component and version;
 - prerequisites and a minimal reproduction;
 - the expected and observed security impact;
 - any known workarounds;

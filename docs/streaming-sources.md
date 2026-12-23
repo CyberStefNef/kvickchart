@@ -1,26 +1,22 @@
-# Database-to-WASM loading
+# Streaming sources
 
-Accepted baseline, 2026-09-06: retain the current streaming and native ownership
-implementation. Future changes use full cutovers without compatibility paths.
-A reusable server-side encoder, a React loading/lifecycle hook and a complete
-public integration example are explicitly deferred; they are not required for
-this accepted implementation.
-
-The raw-data route uses a single `KVICK001` column stream. The old point-object response, page-side binary decoder, and response accumulation were removed.
-
-PostgreSQL reads bounded batches from one exported snapshot and emits original numeric observations as presence bitmaps and packed Float64 values. The response preserves backpressure and can use lossless streaming gzip. Its disconnect handler cancels this response's checked-out query connections, prevents new batches, and closes the iterator before the session returns to the pool.
+How `loadWasmStream` brings numeric columns from a server into the renderer without
+JavaScript arrays. The [site guide](../apps/site/content/docs/data/wasm-streams.mdx) shows
+its use in React; this page covers the design and the wire format. There is no ready-made
+server-side encoder.
 
 `loadWasmStream` creates the rendering worker before any chart canvas is mounted. That worker fetches the response, decodes only the JSON metadata in JavaScript, and passes incoming bytes directly to `WasmStreamSource`. Rust validates frame boundaries, logical extents, bitmaps, the final observation count, and end-of-stream. It computes column domains during ingestion. Only one unfinished frame is staged, and the worker finishes each native write before reading another network chunk.
 
 The page receives immutable resident column handles, domains, counts, and ordinary series metadata. Handles contain no sample arrays. A chart binds these handles to the same native packed columns through shared ownership. Chart destruction can therefore release GPU resources while retaining a source for another chart mount. Explicit source disposal terminates the worker and releases the source; the application does this on cancellation, replacement, and route unmount. Appending JavaScript values to a resident source is rejected; replacement requires a new source.
+
+With `onUpdate`, the page receives the header first and then handles for each newly received column prefix, so a chart can draw during the transfer. All prefixes share one native source.
 
 This removes duplicate full source datasets from JavaScript. Network chunks, native frame staging, indexes and GPU geometry still need memory. It is not literal zero copying across the browser, WASM and GPU boundaries, and it requires no experimental browser features.
 
 ## Performance contract for API and component changes
 
 The direct WASM stream remains a first-class input path. Developer-experience
-improvements must preserve this accepted implementation and its measured
-performance. In particular:
+improvements must preserve it and its measured performance. In particular:
 
 - Keep fetching and numeric decoding in the worker/native path, with bounded
   staging and backpressure.
@@ -65,11 +61,12 @@ moving ingestion or chart semantics into copied UI.
 
 All integers and values below are little endian:
 
-- Eight ASCII bytes `KVICK001`, then a u32 JSON-header byte length.
+- Eight ASCII bytes `KVICK001` or `KVICK002`, then a u32 JSON-header byte length.
 - JSON `{ "columns": [{ "length": logicalLength }, ...], "metadata": applicationMetadata }`.
 - Each frame: u32 column index, u32 logical length, u32 observed count. Frames append to their own column and may be interleaved across columns.
 - If `0 < observed count < logical length`, a bitmap of `ceil(logical length / 8)` bytes follows, least-significant bit first. Empty and entirely present frames omit the bitmap.
 - Exactly `observed count` Float64 values follow in logical-index order. Missing entries consume no value slots.
+- `KVICK002` only, between frames: u32 `0xfffffffe`, u32 JSON byte length (at most 1 MiB), u32 zero, then JSON that replaces the metadata.
 - Terminator: u32 `0xffffffff`, u32 zero, u32 zero, u64 total observed count. Every column must reach its declared logical length, and trailing or truncated data fails the load.
 
 ## Replay and validation
@@ -81,10 +78,10 @@ node scripts/replay.mjs test --case path/to/case.replay.json \
   --stream-file path/to/timeline.columns --project correctness
 ```
 
-`tests/replay/cases/streamed-source.replay.json` is the small source-loading and interaction contract. Native and bridge tests cover fragmentation, truncated input, source metadata, immutable ownership and disposal. API tests cover disconnects during a read, failed cancelled queries, completed streams, and connection isolation.
+`tests/replay/cases/streamed-source.replay.json` is the small source-loading and interaction contract. Native and bridge tests cover fragmentation, truncated input, source metadata, immutable ownership and disposal.
 
 Changes touching ingestion, data ownership, subscriptions, worker traffic, or
-interaction need before/after evidence against the accepted baseline. Use the
+interaction need before/after evidence. Use the
 same source, replay, browser, GPU, and build profile. Compare ingestion memory
 and staging, request counts and latency, main/worker tasks, and chart/input frame
 cadence as applicable. Keep correctness, sharpness, and source-disposal checks;

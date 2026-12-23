@@ -51,6 +51,10 @@ body:
         - Worker or WASM bridge
         - Rust renderer
         - Registry components
+        - Python package
+        - Native PNG/SVG export or windows
+        - MCP server
+        - VS Code or PyCharm extension
         - Documentation or examples
         - Build or development tooling
     validations:
@@ -58,16 +62,16 @@ body:
   - type: input
     id: revision
     attributes:
-      label: Revision
-      description: Commit SHA, branch, or version where the problem occurs.
-      placeholder: main at abc1234
+      label: Version
+      description: Package version, or branch and commit SHA, where the problem occurs.
+      placeholder: 0.5.0, or main at abc1234
     validations:
       required: true
   - type: textarea
     id: environment
     attributes:
       label: Environment
-      description: Include operating system, browser and version, Node.js version, Rust version, and relevant hardware.
+      description: Include the operating system and processor, plus what applies of browser, Node.js, Python and Rust versions, bundler, editor or AI app, and GPU.
     validations:
       required: true
   - type: input
