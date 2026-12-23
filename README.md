@@ -39,7 +39,8 @@ pip install kvickchart
 
 The optional [Python integration](docs/python.md) shows charts from scripts and
 notebooks with the same renderer, and exports PNG and SVG without a browser.
-Prebuilt wheels support Linux, macOS and Windows on x86-64 and ARM64. The VS Code and PyCharm companions are not published yet.
+Prebuilt wheels support Linux, macOS and Windows on x86-64 and ARM64. The VS Code and
+PyCharm companions are not published yet.
 
 ## Charts in AI apps (alpha)
 
@@ -82,7 +83,10 @@ development workspace, run `npm run dev:demo` and open
 | `packages/react`         | React lifecycle integration and headless `Chart.*` primitives              |
 | `packages/wasm-renderer` | Worker bridge and WASM runtime integration                                 |
 | `packages/python`        | Optional Python API and shared notebook/browser viewer                     |
-| `extensions/vscode`      | Optional IDE discovery and figure editors                                  |
+| `packages/native-css`    | PNG and SVG export and native windows without a browser                    |
+| `packages/python-native` | Python binding for the native export                                       |
+| `extensions/vscode`      | Optional chart panels for VS Code                                          |
+| `extensions/jetbrains`   | Optional chart panels for PyCharm                                          |
 | `extensions/mcp`         | MCP server that shows charts in Claude and other AI apps                   |
 | `src`                    | Rust layout, transforms, picking, scene construction, and WebGL2 rendering |
 | `registry`               | Copy-owned React presentation components                                   |
@@ -90,24 +94,24 @@ development workspace, run `npm run dev:demo` and open
 | `apps/site`              | Documentation and focused examples                                         |
 
 See [the architecture guide](docs/architecture.md) for the runtime flow and
-ownership boundaries.
+ownership boundaries, and [docs](docs/README.md) for everything else.
 
 ## Contributing
 
 Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup,
 project conventions, generated files, testing, and pull requests.
 
-For a complete local CI run, install the browser runtimes and run:
+For the web and default Rust checks, install the browser runtimes and run:
 
 ```bash
-npx playwright install chromium
+npx playwright install chromium firefox
 npm run ci
 ```
 
 On Playwright-supported Debian/Ubuntu hosts, `npx playwright install --with-deps
-chromium` can install browser binaries and operating-system libraries together.
+chromium firefox` can install browser binaries and operating-system libraries together.
 On other distributions, including Arch Linux, install any missing shared libraries
-with the system package manager and use `npx playwright install chromium`.
+with the system package manager and use `npx playwright install chromium firefox`.
 
 Please use GitHub Issues in this repository for reproducible bugs and focused
 feature proposals. Security reports must follow [SECURITY.md](SECURITY.md) and

@@ -1,9 +1,8 @@
-# Optional IDE companions
+# Extensions
 
-These are independent marketplace releases, not files included in the Python
-package. VS Code uses Visual Studio Marketplace; PyCharm uses JetBrains
-Marketplace. Versioned protocol compatibility allows independent plugin updates.
+Optional VS Code and PyCharm companions and an MCP server. They share KvickChart's
+version, are not in the Python package, and are not published yet.
 
 Build instructions, release checks and publication status are documented in
-[IDE extension distribution](../docs/ide-extensions.md). Marketplace credentials
+[Editor extensions and MCP server](../docs/ide-extensions.md). Marketplace credentials
 are separate from PyPI credentials. Artifacts go to `dist/extensions/`.

@@ -7,9 +7,8 @@ then reload. Notebooks do not require this companion. This alpha is unpublished.
 Build and test from the repository root:
 
 ```sh
-npm run build:python
+npm run pack:vscode
 npm run test:python
-npm run pack:python
 KVICKCHART_TEST_VSIX=dist/extensions/kvickchart-viewer-VERSION.vsix node extensions/vscode/tests/check-ui.mjs
 ```
 

@@ -1,6 +1,6 @@
 # Native HTML/CSS presentation
 
-Reusable Rust library for browser-free chart composition. Kvickchart supplies
+Reusable Rust library for browser-free chart composition. KvickChart supplies
 native paths, markers, pane clips, labels and interaction state; Blitz interprets
 HTML/CSS, Parley shapes text, and Vello CPU paints the result. PNG rendering does
 not serialize or parse SVG, run JavaScript, start a browser, or spawn a process.
@@ -41,7 +41,7 @@ change refreshes resolved renderer paint without resetting navigation. No networ
 loading is enabled; this is a supported subset of HTML/CSS, not a general web
 browser. Blitz remains pinned to `0.3.0-beta.4`.
 
-Native annotations and point styles are shared with SVG export. All 13 mark
+Native annotations and point styles are shared with SVG export. All 14 mark
 types, gaps, alpha, pane clipping, multi-pane axes, discrete cell colors, rotated
 ticks, text and output scaling have regression coverage. General DOM events,
 hover tooltips and crosshairs are not wired to the native window. PNG and native-window axis labels use their actual styled HTML text dimensions

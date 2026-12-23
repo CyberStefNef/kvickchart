@@ -17,8 +17,8 @@ interaction, and rendering work stays off the main thread.
    data columns, and forwards renderer input.
 5. Rust prepares panes, scales, series, ticks, picking indexes, and GPU-ready
    scene geometry.
-6. Rust renders the scene through a small WebGL2 layer, `src/gl.rs`. React renders accessible text,
-   controls, tooltips, and other application-owned UI over the canvas.
+6. Rust renders the scene through a small WebGL2 layer, `src/gl.rs`. React renders
+   accessible text, controls, tooltips, and other application-owned UI over the canvas.
 
 The Rust chart in the worker is authoritative for prepared layout, data
 domains, scale geometry, picking, and rendered output. The main thread remains
@@ -36,7 +36,11 @@ responsible for DOM measurement, input forwarding, and presentation.
 | `apps/demo` | Interactive development workspace and browser performance cases |
 | `apps/site` | Documentation and focused examples |
 | `packages/python` | Optional Python API, packaged notebook/browser viewer and Python tests |
+| `packages/native-css` | PNG and SVG export and native windows: HTML/CSS layout, text and CPU painting |
+| `packages/python-native` | Python binding for `packages/native-css`, shipped inside the wheel |
 | `extensions/vscode`, `extensions/jetbrains` | Optional display discovery and IDE-owned figure panels |
+| `extensions/mcp` | MCP server that shows and saves charts in AI apps |
+| `tests/replay` | Recorded interactions with correctness and performance checks |
 
 ## Ownership boundaries
 
@@ -104,21 +108,20 @@ application-styled interaction UI remain in the DOM.
 
 For JavaScript-owned input, applications can submit complete datasets. The core
 detects whether each normalized field is unchanged, append-only, or replaced.
-The bridge translates that result
-into explicit worker column operations, preserving resident Rust data whenever
-possible.
+The bridge translates that result into explicit worker
+column operations, preserving resident Rust data whenever possible.
 
 The direct stream is a first-class path: `loadWasmStream` creates a worker,
-fetches a `KVICK001` response there, and feeds incoming bytes to the native
+fetches a `KVICK001` or `KVICK002` response there, and feeds incoming bytes to the native
 decoder. The page receives metadata and column handles, not observation arrays.
 Bind those handles using the returned dataset's renderer. A source can survive
 chart unmount; its owner must call `dispose()` when it is no longer needed.
 Resident streamed sources are immutable. JavaScript append commands do not extend
 them; replacement loads a new source. See [streaming sources](streaming-sources.md)
-for the format, lifecycle, and accepted implementation boundary.
+for the format and lifecycle.
 
-Typed-array inputs are a performance handoff and may be transferred to the
-worker. Applications that must retain a buffer should pass a copy.
+Typed arrays are copied to the worker. Fields created with `transferOwnership: true`
+move their buffers instead, so the application must not use those afterwards.
 
 Transforms run in Rust after source columns are synchronized. Derived columns
 use the same prepared-layout path as source columns and retain source-row
@@ -134,11 +137,14 @@ Zoom and pan update axis-domain state; they do not apply CSS transforms to the
 canvas. Immediate previews can be rendered in Rust while the accepted proposal
 travels through the core command path.
 
-Large monotonic line series use visible-window lookup and reduce points only
-when several samples map to the same pixel column. The retained samples include
-the first, last, minimum, and maximum values in source order so narrow
-excursions remain visible. Unsafe inputs, such as non-monotonic or gap-bearing
-data, use an exact path.
+Solid linear lines with monotonic x are simplified within 0.125 device pixels; gaps
+split them into runs. Very dense views keep the first, lowest, highest and last sample
+per pixel column, so narrow excursions remain visible. Non-monotonic, dashed and
+stepped lines use an exact path. See
+[interaction and refinement](interaction-refinement.md) for how geometry is reused.
+
+A lost WebGL context is reported as a failed frame. The browser restores the context
+when it can, and the bridge then rebuilds the GPU resources and draws again.
 
 ## Design invariants
 
@@ -193,8 +199,10 @@ workflow.
 adapters. Its browser-native DOM viewer uses the public core APIs and worker/WASM
 engine; the same bundle ships in the wheel and VS Code companion. PyCharm uses
 that HTML inside its bundled JCEF browser. Editor hosts own figure lifetime after
-Python exits. React is not bundled in Python previews. No separate rendering
-engine is maintained.
+Python exits. React is not bundled in Python previews.
+
+Image export and native windows share the Rust chart geometry but paint on the CPU
+through `packages/native-css`. The MCP server uses the same export, compiled to WASM.
 
 Only bound columns are serialized, with explicit replacement and snapshotting.
 Navigation uses resident worker data. Python and IDE build/runtime dependencies

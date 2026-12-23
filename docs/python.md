@@ -24,14 +24,22 @@ A Chart owns its data and definition. Assign each builder result: builders retur
 new configurations, sharing source buffers and display identity. Axis/pane/series
 IDs are generated for ordinary charts. Explicit `XAxisId`, `YAxisId`, `PaneId`
 and `SeriesId` references support custom layouts. Method names follow the web API
-in Python snake_case; all 13 core mark types use the existing renderer.
+in Python snake_case; all 14 core mark types use the existing renderer.
 
 `chart = kc.plot(values)` is the shorthand. For a dataframe or mapping, name the
 columns: `kc.plot(frame, x="time", y="value")`, or `y=["north", "south"]` for one
 labelled series per column. Without a schema, `add_series()` also accepts column
-names. Misspelled options raise an error that suggests the right name. NumPy, pandas, Polars,
-Arrow and xarray inputs are supported; only bound columns are converted.
+names. Misspelled options raise an error that suggests the right name. NumPy, pandas,
+Polars, Arrow and xarray inputs are supported; only bound columns are converted.
 Lazy queries, GPU transfers and sparse densification remain explicit.
+
+Missing y values leave gaps. Interactive output needs every x value and raises an error
+when one is missing; PNG and SVG leave those rows out.
+
+Times with a time zone are shown in that zone, and naive times are treated as UTC. A fixed
+offset of whole hours works too. When one axis mixes zones, or a fixed offset has minutes,
+the axis shows UTC and Python warns. Set the axis option `format={"time_zone": "Europe/Stockholm"}`
+to choose the zone yourself.
 
 Schemas provide column completion and coordinate-type checks.
 `schema_text = kc.schema_code(frame)` generates a declaration for a dataframe.
@@ -101,7 +109,7 @@ Gemini CLI, OpenCode, Copilot CLI and others set for the commands they run.
 overrides detection.
 
 `chart.save("chart.html")` writes an interactive page for apps with a page
-preview. It is one self-contained file of about 2 MB and works offline.
+preview. It is one self-contained file of about 0.7 MB and works offline.
 
 ## Interaction, lifetime and export
 
@@ -117,7 +125,7 @@ expire after five minutes of inactivity. Browser `wait=True` blocks until closur
 IDE views do not support blocking waits. Select `renderer="browser"` to use the
 browser explicitly, or `renderer="inline"` for rich notebook output.
 
-Every inline chart carries the whole offline viewer, about 2 MB, so a saved
+Every inline chart carries the whole offline viewer, about 0.7 MB, so a saved
 notebook grows by that much per displayed chart. Clear outputs before committing,
 or show a `chart.save("chart.png")` image instead. Sites that strip scripts from
 notebooks, such as GitHub, do not display the interactive output.
@@ -166,6 +174,7 @@ Serialization, worker and GPU copies require additional memory.
 ```sh
 npm ci
 npm run setup:python
+npm run build:vscode
 npm run test:python
 node packages/python/tests/check_preview.mjs
 npm run pack:python
@@ -173,7 +182,8 @@ npm run pack:python
 python extensions/jetbrains/build.py --ide /path/to/pycharm
 ```
 
-To test a local wheel, build it and install it over the PyPI version. Replace
+To test a local wheel, build it with [uv](https://docs.astral.sh/uv/) installed and put
+it over the PyPI version. Replace
 `WHEEL_NAME` with the filename the build prints; it depends on your platform:
 
 ```sh

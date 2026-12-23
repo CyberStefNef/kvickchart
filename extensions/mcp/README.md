@@ -11,8 +11,8 @@ requests and has no runtime dependencies besides Node.js 20 or newer.
 | `show_chart` | An interactive chart in the conversation |
 | `save_chart` | A new HTML, PNG or SVG file in your Downloads folder |
 
-Set `KVICKCHART_OUTPUT_DIR` to save files somewhere else. Existing files are never
-replaced.
+Without a Downloads folder, files go to a `kvickchart` folder in the temporary directory.
+Set `KVICKCHART_OUTPUT_DIR` to save them somewhere else. Existing files are never replaced.
 
 ## What each app shows
 
