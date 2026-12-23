@@ -3,11 +3,74 @@ title: Python
 description: Interactive charts for Python scripts and notebooks.
 ---
 
-The optional Python integration uses the same KvickChart renderer in scripts,
-notebooks and VS Code/PyCharm previews. It supports typed columns, dataframe
-inputs, editor themes, Copy PNG, browser-free native PNG/SVG export and a Rust
-OS window from the bundled native extension in the platform wheel. The alpha is currently available as local
-artifacts and is not published to PyPI or editor Marketplaces.
+The optional Python package uses the same KvickChart renderer in scripts and
+notebooks, and exports PNG and SVG without a browser. It is an alpha: the API may
+change between releases.
 
-See the [Python guide](https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md)
-for installation, examples, support limits and contributor commands.
+## Install
+
+```bash
+pip install kvickchart
+```
+
+Prebuilt wheels support CPython 3.10 or newer on Linux x86-64 with glibc 2.28 or
+newer. On macOS, Windows, Linux ARM64 and Alpine, pip builds the package from
+source. That needs a C compiler, takes several minutes, and is untested. It uses an
+installed [Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or
+downloads one. Free-threaded Python and PyPy are not supported.
+
+## First chart
+
+```python
+import kvickchart as kc
+
+chart = kc.plot([1, 4, 2, 5], title="First chart")
+view = chart.show()
+```
+
+For a dataframe or a mapping of columns, name the columns to plot:
+
+```python
+data = {"time": [0, 1, 2], "value": [1, 4, 2]}
+chart = kc.plot(data, x="time", y="value", kind="scatter")
+```
+
+Pass a list, such as `y=["north", "south"]`, for one labelled series per column.
+NumPy, pandas, Polars, Arrow and xarray inputs are supported.
+
+Add more series, titles and options with builders. Each call returns a new chart:
+
+```python
+chart = kc.plot(data, x="time", y="value", title="Signal")
+chart = chart.add_series(type="scatter", x="time", y="value", marker={"radius": 3})
+```
+
+## Where charts appear
+
+| Context | `show()` |
+| --- | --- |
+| JupyterLab, Notebook 7 and VS Code notebooks | Inline interactive output |
+| Scripts | A native window, or a browser tab when Linux has no display |
+| Scripts run by a coding agent | A PNG file whose path is printed |
+
+Each inline chart carries the offline viewer, so it adds about 6 MB to a saved
+notebook. Pass `renderer="browser"` to `show()` to always use the browser.
+
+Optional companions can embed script charts in VS Code and PyCharm. They are not
+published to a Marketplace yet and must be built from the repository.
+
+## Export
+
+```python
+chart.save("chart.png", width=1920, scale=2)
+chart.save("chart.svg", width=1920)
+chart.save("chart.html")
+```
+
+PNG and SVG export runs in the package's compiled extension and needs no browser or
+display server. The HTML file is interactive, self-contained and about 6 MB.
+
+## More
+
+The [Python guide](https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md)
+covers typed columns, custom layouts, limits and contributor commands.

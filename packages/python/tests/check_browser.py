@@ -10,7 +10,8 @@ from playwright.sync_api import sync_playwright
 
 root=Path(__file__).resolve().parents[3]
 environment=dict(os.environ)
-for key in ('TERM_PROGRAM','VSCODE_PID','KVICKCHART_IDE_ENDPOINT','KVICKCHART_IDE_TOKEN','KVICKCHART_DISPLAY'):
+for key in ('TERM_PROGRAM','VSCODE_PID','KVICKCHART_IDE_ENDPOINT','KVICKCHART_IDE_TOKEN','KVICKCHART_DISPLAY',
+            'AI_AGENT','CLAUDECODE','CODEX_THREAD_ID','CODEX_CI','CODEX_SANDBOX','CURSOR_AGENT','GEMINI_CLI','OPENCODE','COPILOT_CLI','AUGMENT_AGENT','ANTIGRAVITY_AGENT'):
     environment.pop(key,None)
 code='''from array import array
 import math

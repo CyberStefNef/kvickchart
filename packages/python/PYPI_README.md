@@ -1,36 +1,44 @@
 # KvickChart for Python
 
-Interactive charts for scripts and notebooks, with shared Rust chart geometry.
-The platform wheel bundles browser-free PNG/SVG export and a Rust OS window;
-notebooks and embedded editor previews use the web renderer.
+Interactive charts for scripts and notebooks, with browser-free PNG and SVG export.
+
+```sh
+pip install kvickchart
+```
 
 ```python
 import kvickchart as kc
 
-chart = kc.plot([1, 4, 2])
+chart = kc.plot([1, 4, 2, 5], title="First chart")
 view = chart.show()
+chart.save("chart.png", width=1920, scale=2)
 ```
 
-Typed columns, assigned builders and dataframe inputs are supported. Optional
-VS Code/PyCharm companions embed script previews; notebooks use standard HTML.
-IDE companions are distributed separately through their marketplaces; they are
-not included in the Python package and remain unpublished alpha integrations.
-
-Install the Python package with `pip install --pre kvickchart`. The initial
-binary release supports Linux x86-64, glibc 2.28+, and CPython 3.10 or newer.
-macOS, Windows, ARM64 and free-threaded Python are not qualified release targets.
-
-With the `kvickchart` platform wheel installed:
+Scripts open a native window, or a browser tab when Linux has no display.
+Notebooks show the interactive chart inline. NumPy, pandas, Polars, Arrow and
+xarray inputs are supported:
 
 ```python
-chart.save("chart.png", width=1920, scale=2)
-view = chart.show(renderer="native")
+chart = kc.plot(frame, x="time", y=["north", "south"])
+chart.save("chart.html")  # one self-contained interactive page
 ```
 
-Native `save()` is the default; it never silently launches Chromium. The explicit
-`backend="browser"` compatibility path needs Playwright. Native windows use the
-same Rust presentation as export. See `packages/python-native/README.md` for
-coverage, build commands and the Rust-only API.
+When Claude Code, Codex or another coding agent runs a script, `show()` saves a
+PNG and prints its path, so the agent can show the chart in the conversation.
 
-See the [Python guide](https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md)
-for installation, typed examples, export and development commands.
+## Supported platforms
+
+Prebuilt wheels support CPython 3.10 or newer on Linux x86-64 with glibc 2.28 or
+newer. On macOS, Windows, Linux ARM64 and Alpine, pip builds the package from
+source. That needs a C compiler, takes several minutes, and is untested. It uses an
+installed [Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or
+downloads one. Free-threaded Python and PyPy are not supported.
+
+## Status
+
+This is an alpha: the API may change between releases. `save()` never launches a
+browser; the older screenshot exporter is available through `backend="browser"`
+with the `browser-export` extra. Optional companions that embed script charts in
+VS Code and PyCharm are separate and not published yet.
+
+See the [Python documentation](https://cyberstefnef.github.io/kvickchart/docs/meta/python/).

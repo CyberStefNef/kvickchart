@@ -6,6 +6,8 @@ import struct
 import subprocess
 import sys
 
+from ._display import display_available
+
 
 def extension():
     try:
@@ -14,7 +16,11 @@ def extension():
         _kvickchart_native = import_module("._kvickchart_native", __package__)
     except ImportError as error:
         raise RuntimeError(
-            "Native rendering needs a kvickchart wheel built for this platform. Reinstall the supported platform wheel or build it with scripts/build-python-native.py. For explicit browser compatibility, use save(..., backend='browser')."
+            "Native rendering needs a kvickchart wheel with its compiled extension; this installation has none. "
+            "Prebuilt wheels support Linux x86-64 with glibc 2.28 or newer; on other platforms, "
+            "'pip install --force-reinstall --no-binary kvickchart kvickchart' builds it and needs a C compiler. "
+            "In a source checkout, run scripts/build-python-native.py. "
+            "For explicit browser compatibility, use save(..., backend='browser')."
         ) from error
     if getattr(_kvickchart_native, "API_VERSION", None) != 3:
         raise RuntimeError(
@@ -94,6 +100,12 @@ class NativeDisplay:
 
 def show(chart, *, wait=False, css=None):
     extension()  # Fail in the caller instead of losing the error in the child.
+    if not display_available():
+        raise RuntimeError(
+            "A native window needs a display: an X11 session with libX11 and libXcursor, or a "
+            "Wayland session with libwayland-client, libwayland-cursor and libxkbcommon. "
+            "Use chart.save('chart.png') or chart.show(renderer='browser')."
+        )
     width, height = size(chart, getattr(chart, "width", 1000), None, 1)
     metadata, blob = chart._snapshot()
     metadata["nativeCss"] = css or ""

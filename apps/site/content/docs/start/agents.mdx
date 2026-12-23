@@ -40,6 +40,23 @@ The Markdown output expands chart previews and guide examples into code fences.
 Preview controls and their available choices are described in text. The registry
 JSON contains the shared UI source as well as the block.
 
+## Show a chart from Python
+
+Use the [Python package](/docs/meta/python) to answer a question with a chart
+instead of adding one to an application:
+
+```python
+import kvickchart as kc
+
+data = {"day": [1, 2, 3], "north": [4, 6, 5], "south": [3, 3, 7]}
+chart = kc.plot(data, x="day", y=["north", "south"], title="Orders")
+view = chart.show()
+```
+
+Run by a coding agent, `show()` saves a PNG and prints its path. Open that file to
+check the result, then embed it in the reply. Use `chart.save("orders.html")` for
+an interactive page if the app can preview HTML.
+
 ## Respect the integration boundaries
 
 - Match the installed packages to the version in `/api/docs`. Registry items pin
@@ -50,7 +67,8 @@ JSON contains the shared UI source as well as the block.
   attach interactions by itself.
 - Native stream columns are handles. Do not treat them as JavaScript arrays or
   invent a full row export API. Use picked values or an application data service.
-- The renderer runs in the browser. Server-side image rendering is not provided.
+- The web renderer runs in the browser. Only the Python package renders images
+  without one.
 
 For exact signatures, use the [API reference](/docs/api). For source changes, use
 the [changelog](/docs/meta/changelog).

@@ -5,18 +5,34 @@ build-backend = "maturin"
 [project]
 name = "kvickchart"
 version = "0.4.0"
-description = "Interactive KvickChart charts for Python scripts, VS Code and notebooks"
+description = "Interactive charts for Python scripts and notebooks, with browser-free PNG and SVG export"
 readme = "PYPI_README.md"
 requires-python = ">=3.10"
 dependencies = ["typing-extensions>=4.12; python_version < '3.13'"]
 license = "MIT"
 license-files = ["licenses/*.txt", "THIRD_PARTY_NOTICES.txt"]
 authors = [{name = "KvickChart contributors"}]
-classifiers = ["Development Status :: 4 - Beta", "Programming Language :: Python :: 3", "Operating System :: OS Independent"]
+# Only list platforms with a qualified wheel; see docs/native-release.md.
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Framework :: Jupyter",
+  "Operating System :: POSIX :: Linux",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: Implementation :: CPython",
+  "Programming Language :: Rust",
+  "Topic :: Scientific/Engineering :: Visualization",
+  "Typing :: Typed",
+]
 
 [project.urls]
-Homepage = "https://github.com/CyberStefNef/kvickchart"
-Documentation = "https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md"
+Homepage = "https://cyberstefnef.github.io/kvickchart/"
+Documentation = "https://cyberstefnef.github.io/kvickchart/docs/meta/python/"
+Source = "https://github.com/CyberStefNef/kvickchart"
 Issues = "https://github.com/CyberStefNef/kvickchart/issues"
 
 [project.scripts]
@@ -47,6 +63,5 @@ module-name = "kvickchart._kvickchart_native"
 # from-source wheel still has the notebook/browser renderer.
 include = [
   { path = "src/kvickchart/viewer.js", format = "sdist" },
-  { path = "src/kvickchart/assets/*.js", format = "sdist" },
 ]
 exclude = ["src/kvickchart/*.so", "src/kvickchart/*.pyd", "src/**/__pycache__/**", "src/**/*.pyc"]

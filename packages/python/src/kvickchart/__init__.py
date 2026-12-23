@@ -9,11 +9,12 @@ from pathlib import Path
 import sys
 from uuid import uuid4
 from typing import Any, Literal, Generic, TypeVar
-from . import _spec
+from . import _spec, _validate
 from . import _definition as _definitions
 from ._adapters import frame_columns, default_index
 from ._spec import RangeField, range_field, color
-from ._display import DisplayHandle
+from ._display import DisplayHandle, display_available
+from ._compat import CONTRACT
 from ._options import (
     ColorInput, StrokeOptions, FillOptions, MarkerOptions, SeriesOptions,
     LineOptions, ScatterOptions, BarOptions, AreaOptions, IntervalOptions,
@@ -31,8 +32,9 @@ from ._definition import (define_chart, add_axis, add_pane, add_series, remove_a
     move_series_before, move_series_after, bind_definition)
 from ._types import AxisDefinitionInput, PaneDefinitionInput, SeriesDefinitionInput, ChartDefinitionInput, SeriesType, Color
 
+__version__ = CONTRACT["pythonVersion"]
 __all__ = ["NativeFigure", "NativeRenderer", "BatchRenderError", "plot", "Chart", "Renderer", "RangeField", "range_field", "color", "AxisDefinitionInput", "PaneDefinitionInput", "SeriesDefinitionInput", "ChartDefinitionInput", "SeriesType", "Color", "Column", "Schema", "Source", "define_source", "schema_code", "column", "DisplayHandle", "AxisId", "XAxisId", "YAxisId", "PaneId", "SeriesId", "define_chart", "add_axis", "add_pane", "add_series", "remove_axis", "remove_pane", "remove_series", "set_pane_x_axes", "set_pane_y_axes", "set_series_pane", "set_series_x", "set_series_y", "set_series_x_axis", "set_series_y_axis", "move_series_before", "move_series_after"]
-Renderer = Literal["auto", "inline", "vscode", "jetbrains", "browser", "native"]
+Renderer = Literal["auto", "inline", "vscode", "jetbrains", "browser", "native", "file"]
 
 def _builder(method):
     @wraps(method)
@@ -69,6 +71,8 @@ class Chart(Generic[_SchemaT]):
             raise ValueError("Chart titles are limited to 1000 characters")
         self._height = height
         self._native_presentation = {}
+        for section, value in (("layout", layout), ("interaction", interaction), ("theme", theme)):
+            _validate.section_options(section, value)
         self._layout = _spec.options(layout or {})
         self._initial_state = _spec.json_copy(initial_state or {})
         self._interaction = _spec.options(interaction or {})
@@ -120,6 +124,8 @@ class Chart(Generic[_SchemaT]):
 
     @_builder
     def with_options(self, *, title=None, height=None, theme=None, layout=None, initial_state=None, interaction=None):
+        for section, value in (("layout", layout), ("interaction", interaction), ("theme", theme)):
+            _validate.section_options(section, value)
         if title is not None:
             if len(str(title)) > 1000:
                 raise ValueError("Chart titles are limited to 1000 characters")
@@ -179,6 +185,9 @@ class Chart(Generic[_SchemaT]):
         return self.with_definition(operation(definition, *args, **options))
 
     def add_series(self, series_id=None, *, type, x, y, x_axis=None, y_axis=None, pane=None, **options):
+        """Add a series. Without a schema, columns can also be given by name."""
+        _validate.series_options(type, options)
+        x, y, options = self._bind_fields(x, y, options)
         return self._edit(add_series, series_id, type=type, x=x, y=y,
                           x_axis=x_axis, y_axis=y_axis, pane=pane, **options)
 
@@ -224,17 +233,18 @@ class Chart(Generic[_SchemaT]):
     def move_series_after(self, series_id, after_series_id):
         return self._edit(move_series_after, series_id, after_series_id)
 
+    def _bind_fields(self, x, y, options):
+        """Resolve column names; typed references keep their declared type."""
+        def field(value):
+            return Column(self._source.resolve(value), object, self._source._owner) if isinstance(value, str) else value
+        return field(x), field(y), {name: field(value) if name in _definitions.FIELD_CHANNELS else value
+                                    for name, value in options.items()}
+
     def _add_series(self, kind: str, *, x, y, id: str | None = None,
                    pane: str = "main", x_axis: str = "x", y_axis: str = "y", **options) -> "Chart":
         """Adapt plot() shorthand to the same edits used by Chart builders."""
-        if kind not in _spec.SERIES_TYPES:
-            raise ValueError(f"Unsupported series type: {kind}")
-        def field(value):
-            return value if isinstance(value, Column) else Column(self._source.resolve(value), object, self._source._owner)
-        x, y = field(x), field(y)
-        for name in ('x2', 'color_field', 'colorField', 'value', 'baseline_field', 'baselineField', 'open', 'high', 'low', 'q1', 'q3'):
-            if name in options:
-                options[name] = field(options[name])
+        _validate.series_options(kind, options)
+        x, y, options = self._bind_fields(x, y, options)
         chart = self
         for axis in (XAxisId(x_axis), YAxisId(y_axis)):
             chart = chart.add_axis(axis)
@@ -287,28 +297,42 @@ class Chart(Generic[_SchemaT]):
         identifier = "kvickchart-" + uuid4().hex
         # Standard text/html rich output, consumed by existing Jupyter renderers.
         # All runtime code and WASM are packaged locally, without CDN requests.
-        script = bundle.read_text().replace("</script", "<\\/script")
+        script = bundle.read_text(encoding="utf-8").replace("</script", "<\\/script")
         return (f'<div id="{identifier}" style="min-height:{self.height + 32}px;width:100%;color-scheme:light dark" aria-label="{html.escape(self.title or "KvickChart", quote=True)}">Loading KvickChart…</div>'
                 f'<script>{script}\nKvickChartViewer.mount(document.getElementById("{identifier}"),{payload});</script>')
+
+    def _html_page(self) -> str:
+        return ("<!doctype html><html lang='en'><head><meta charset='utf-8'>"
+                "<meta name='viewport' content='width=device-width'>"
+                f"<title>{html.escape(self.title or 'KvickChart')}</title>"
+                "<style>body{margin:0;padding:12px;background:Canvas;color:CanvasText;color-scheme:light dark;font:13px sans-serif}</style>"
+                f"</head><body>{self._repr_html_()}</body></html>")
 
     def show(self, *, renderer: Renderer = "auto", wait: bool = False, css: str | None = None) -> DisplayHandle | None:
         """Display in an IDE figure view, a notebook, or a standalone viewer.
 
-        The installed adapter owns IDE figures for ordinary Run/Debug sessions.
-        Notebooks use HTML output. Ordinary terminals use the browser viewer.
-        Recognized VS Code sessions require the adapter or an explicit backend.
+        An installed adapter owns IDE figures for ordinary Run/Debug sessions.
+        Notebooks use HTML output. Everything else, including an editor without
+        its companion, opens a native window when this platform and session can
+        show one, and the browser viewer otherwise. When a coding agent runs the
+        script, the chart is saved as an image and its path is printed.
         """
-        if css is not None:
-            if renderer not in ("auto", "native"):
-                raise ValueError("css requires renderer='native'")
-            renderer = "native"
+        from importlib.util import find_spec
+        from . import _file_display
         if renderer == "auto":
             renderer = os.environ.get("KVICKCHART_DISPLAY", "auto")
+        if css is not None:
+            if renderer not in ("auto", "native", "file"):
+                raise ValueError("css requires renderer='native' or 'file'")
+            if renderer == "auto":
+                renderer = "file" if _file_display.in_agent() else "native"
+        if renderer == "file":
+            return _file_display.show(self, css=css)
         if renderer == "native":
             from ._native import show
             return show(self, wait=wait, **({'css': css} if css is not None else {}))
         if renderer not in ("auto", "inline", "vscode", "jetbrains", "browser"):
-            raise ValueError("renderer must be auto, inline, vscode, jetbrains, browser, or native")
+            raise ValueError("renderer must be auto, inline, vscode, jetbrains, browser, native, or file")
         if renderer == "browser":
             from ._browser import show
             return show(self, wait=wait)
@@ -323,16 +347,22 @@ class Chart(Generic[_SchemaT]):
             from IPython.display import HTML, display
             display(HTML(self._repr_html_()))
             return None
+        if (renderer == "auto" and _file_display.in_agent()
+                and find_spec("kvickchart._kvickchart_native") is not None):
+            return _file_display.show(self)
         if renderer == "auto":
             from ._adapter import discover, show as show_in_editor, in_vscode, suggest_setup
             # A matching VS Code workspace must not capture charts launched
             # by another editor or an ordinary shell in the same folder.
             if in_vscode():
                 connection = discover()
-                if connection is not None:
-                    return show_in_editor(self, connection, wait=wait)
-                suggest_setup()
-                return None
+                if connection is None:
+                    suggest_setup(fallback=True)
+                else:
+                    # None means the companion speaks another protocol version.
+                    view = show_in_editor(self, connection, wait=wait, fallback=True)
+                    if view is not None:
+                        return view
         if renderer in ("auto", "jetbrains"):
             from . import _jetbrains
             if renderer == "jetbrains" or _jetbrains.in_jetbrains():
@@ -343,8 +373,7 @@ class Chart(Generic[_SchemaT]):
                 if renderer == "jetbrains":
                     return None
         if renderer == "auto":
-            from importlib.util import find_spec
-            if find_spec("kvickchart._kvickchart_native") is not None:
+            if display_available() and find_spec("kvickchart._kvickchart_native") is not None:
                 from ._native import show
                 return show(self, wait=wait)
         from ._browser import show
@@ -358,16 +387,24 @@ class Chart(Generic[_SchemaT]):
 
     def save(self, path: str | Path, *, width: int = 1000, height: int | None = None,
              scale: float = 1, backend: Literal["native", "browser"] = "native", css: str | None = None) -> Path:
-        """Save PNG or SVG with the native Rust exporter (default).
+        """Save PNG or SVG with the native Rust exporter, or an interactive HTML page.
 
+        A .html file is self-contained, works offline and fills its container,
+        so it takes no width, scale or css.
         Install the matching kvickchart platform wheel. The browser exporter is an
         explicit compatibility option; native failures never launch a browser.
         """
         path = Path(path)
         if backend == "native":
             format = path.suffix.lower().removeprefix(".")
+            if format in ("html", "htm"):
+                if width != 1000 or scale != 1 or css is not None:
+                    raise ValueError("HTML pages fill their container; width, scale and css apply to PNG and SVG")
+                chart = self if height is None else self.with_options(height=height)
+                path.write_text(chart._html_page(), encoding="utf-8")
+                return path
             if format not in ("png", "svg"):
-                raise ValueError("Native export supports .png and .svg files")
+                raise ValueError(f"Cannot save {path.name!r}: use a .png, .svg or .html file name")
             path.write_bytes(self.to_bytes(format=format, width=width, height=height, scale=scale, css=css))
             return path
         if backend != "browser":
@@ -403,8 +440,15 @@ class Chart(Generic[_SchemaT]):
         return Path(path)
 
 
+def _column_error(channel, value, columns):
+    names = [str(name) for name in columns]
+    listed = ", ".join(names[:20]) + (", ..." if len(names) > 20 else "")
+    problem = f"no column named {value!r}" if isinstance(value, str) else f"pass {channel}='column name'"
+    return f"For a dataframe/table, {channel} must name an existing column: {problem}; available: {listed}"
+
+
 def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", title: str = "", height: int = 440, **options) -> Chart:
-    """plot(y), plot(x, y), or plot(frame, x='time', y='value')."""
+    """plot(y), plot(x, y), plot(frame, x='time', y='value') or y=['a', 'b']."""
     typed_source = data if isinstance(data, Source) else None
     mapped = typed_source._store.raw if typed_source is not None else frame_columns(data) if data is not None else None
     if typed_source is not None:
@@ -412,24 +456,30 @@ def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", 
             raise TypeError("Plotting a Source requires explicit x and y column references")
         return Chart(data=typed_source, definition=define_chart(), title=title, height=height)._add_series(kind, x=x, y=y, **options)
     if mapped is not None:
-        if not isinstance(y, str) or y not in mapped:
-            raise ValueError("For a dataframe/table, y must name an existing column")
+        ys = list(y) if isinstance(y, (list, tuple)) and y else [y]
+        for name in ys:
+            if not isinstance(name, str) or name not in mapped:
+                raise ValueError(_column_error("y", name, mapped))
+        if len(ys) > 1 and (given := {"id", "label"} & options.keys()):
+            raise TypeError(f"{' and '.join(sorted(given))} can name only one series; each column in y labels its own")
         if x is None:
             source = dict(mapped)
             name = "__sample_index__"
             if name in source:
                 raise ValueError("Supply x explicitly when __sample_index__ is already a column")
-            column = _spec.Column(mapped[y])
-            source[y] = column
+            column = _spec.Column(mapped[ys[0]])
+            source[ys[0]] = column
             index = default_index(data)
             source[name] = index if index is not None else range_field(length=column.length)
             x = name
         else:
             source = mapped
         if not isinstance(x, str) or x not in source:
-            raise ValueError("For a dataframe/table, x must name an existing column")
+            raise ValueError(_column_error("x", x, mapped))
         result = Chart(data=source, definition=define_chart(), title=title, height=height)
-        result = result._add_series(kind, x=x, y=y, **options)
+        result = result._add_series(kind, x=x, y=ys[0], **options)
+        for name in ys[1:]:
+            result = result.add_series(type=kind, x=x, y=name, **{"label": name, **options})
     else:
         if x is not None and data is not None:
             raise TypeError("Use plot(x_values, y_values) or plot(y=y_values, x=x_values)")

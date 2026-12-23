@@ -3,9 +3,11 @@
 Helpers leave structural validation to the chart boundary, as the web helpers do.
 Typed IDs and column references are Python's adaptation of literal-type checks.
 """
-from . import _spec
+from . import _spec, _validate
 from ._fields import Column
 from ._references import XAxisId, YAxisId, PaneId, SeriesId
+
+FIELD_CHANNELS = ('x2', 'color_field', 'colorField', 'value', 'baseline_field', 'baselineField', 'open', 'high', 'low', 'q1', 'q3')
 
 
 class _Definition(dict):
@@ -45,6 +47,7 @@ def define_chart(*, axes=(), panes=(), series=(), theme=None):
     """
     value = {'axes': list(axes), 'panes': list(panes), 'series': list(series)}
     if theme is not None:
+        _validate.section_options('theme', theme)
         value['theme'] = _spec.options(theme)
     return _Definition(_spec.json_copy(value))
 
@@ -55,6 +58,7 @@ def add_axis(definition, axis_id, *, dimension=None, **options):
     expected = 'x' if isinstance(axis_id, XAxisId) else 'y'
     if dimension is not None and dimension != expected:
         raise ValueError('Axis dimension does not match its typed ID')
+    _validate.section_options('axis', options)
     result = _copy(definition)
     result['axes'].append({**_spec.options(options), 'id': str(axis_id), 'dimension': expected})
     return result
@@ -114,6 +118,9 @@ def _default_bindings(definition, x, y, x_axis, y_axis, pane):
 
 
 def add_series(definition, series_id=None, *, type, x, y, x_axis=None, y_axis=None, pane=None, **options):
+    # An unknown type is structural, so it fails at the chart boundary.
+    if type in _spec.SERIES_TYPES:
+        _validate.series_options(type, options)
     result = _copy(definition)
     key = _internal_id(type, result['series']) if series_id is None else _id(series_id, SeriesId)
     # Bind first so invalid field arguments fail before defaults inspect names.
@@ -124,7 +131,7 @@ def add_series(definition, series_id=None, *, type, x, y, x_axis=None, y_axis=No
     else:
         x_id, y_id, pane_id = _axis_id(x_axis, 'x'), _axis_id(y_axis, 'y'), _id(pane, PaneId)
     item = dict(options)
-    for channel in ('x2', 'color_field', 'colorField', 'value', 'baseline_field', 'baselineField', 'open', 'high', 'low', 'q1', 'q3'):
+    for channel in FIELD_CHANNELS:
         if channel in item:
             core_channel = {'color_field': 'colorField', 'baseline_field': 'baselineField'}.get(channel, channel)
             item[channel] = _field(result, key, core_channel, item[channel])

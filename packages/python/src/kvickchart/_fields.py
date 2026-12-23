@@ -127,7 +127,7 @@ class Source(Generic[S]):
             return value.name
         if isinstance(value, str) and self._schema is None:
             if value not in self._store:
-                raise ValueError(f'Missing data column: {value}')
+                raise ValueError(f'Missing data column: {value}; available: {", ".join(self._store)}')
             return value
         raise TypeError('Schema-bound charts require column references, for example chart.columns.value')
 

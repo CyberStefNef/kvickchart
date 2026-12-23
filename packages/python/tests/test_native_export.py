@@ -166,7 +166,10 @@ class NativeExportTests(unittest.TestCase):
         self.assertTrue(figure.to_bytes().startswith(b"\x89PNG"))
 
     def test_css_window_request_selects_native_with_styles(self):
-        with patch("kvickchart._native.show", return_value="native") as show:
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch("kvickchart._native.show", return_value="native") as show,
+        ):
             self.assertEqual(self.chart.show(css=".legend{gap:4px}"), "native")
             show.assert_called_once_with(self.chart, wait=False, css=".legend{gap:4px}")
 

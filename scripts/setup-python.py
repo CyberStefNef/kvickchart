@@ -17,7 +17,7 @@ def run(*args):
 if not (root / "node_modules").is_dir():
     run("npm", "ci")
 run("node", "scripts/build-python.mjs")
-run(python, "-m", "pip", "install", "-e", str(root / "packages/python") + "[notebook,export,dev,data]")
+run(python, "-m", "pip", "install", "-e", str(root / "packages/python") + "[notebook,dev,data]")
 print("Ready. In VS Code select examples/python/.venv as the interpreter/kernel.")
 print("main.py: install the companion VSIX once, then use normal Run or Debug Python File.")
 print("main.ipynb: select .venv as kernel and run its cell.")

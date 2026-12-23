@@ -2,7 +2,7 @@ import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue,
   type RendererInput, type RendererPlotRect, type RendererPickResult,
   type RendererBridgeResult} from '@kvickchart/core';
 import {createWorkerWasmRendererBridge} from '@kvickchart/wasm-renderer';
-import InlineWorker from '../../../packages/wasm-renderer/src/worker.ts?worker&inline';
+import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
 import {observePreviewColors, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
@@ -19,6 +19,10 @@ function checked<T>(result: RendererBridgeResult<T>): T {
   if (result.status === 'error') throw new Error(result.error.message);
   return result.value;
 }
+/** The worker releases its own object URL once it has started. */
+function startWorker() {
+  return new Worker(URL.createObjectURL(new Blob([workerSource],{type:'text/javascript;charset=utf-8'})));
+}
 const mounted = new WeakMap<HTMLElement,()=>void>();
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 
@@ -29,7 +33,7 @@ export function mount(element: HTMLElement, payload: Payload) {
   try {
     if (payload.version !== 2) throw new Error('Unsupported Python chart version; update the package and IDE viewer together');
     const chart = createKvickChartCore({definition:payload.definition,data:decode(payload),initialState:payload.initialState ?? {}});
-    const renderer = createWorkerWasmRendererBridge({createWorker:()=>new InlineWorker()});
+    const renderer = createWorkerWasmRendererBridge({createWorker:startWorker});
     const model = chart.model;
     const layout = payload.layout ?? {};
     const showLegend = layout.legend ?? model.definition.series.length > 1;

@@ -10,7 +10,10 @@ def linear_color(value):
         if len(raw) in (3, 4):
             raw = "".join(c * 2 for c in raw)
         if not value.startswith("#") or len(raw) not in (6, 8):
-            raise ValueError("Use #RGB, #RRGGBB, #RRGGBBAA or four RGBA channels")
+            raise ValueError(
+                f"Unknown color {value!r}. Use #RGB, #RRGGBB, #RRGGBBAA, rgb()/rgba(), "
+                "a basic CSS color name such as 'red', or four RGBA channels"
+            )
         channels = [int(raw[i : i + 2], 16) / 255 for i in range(0, len(raw), 2)]
         rgb = [
             v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
