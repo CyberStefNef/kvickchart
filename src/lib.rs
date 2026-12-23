@@ -16,6 +16,7 @@ mod coordinates;
 mod error;
 mod geometry;
 mod gpu;
+mod lanes;
 mod line_envelope;
 mod line_reduction;
 #[cfg(feature = "native")]
@@ -40,7 +41,7 @@ use geometry::{
     PaletteUniforms, PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
 };
 use line_envelope::{ChunkedMinMaxBuilder, ChunkedMinMaxPyramid, MinMax};
-use renderer::{AxisToPixelsPreview, ChartRenderer, PanToPixelsPreview, RendererFrameStats};
+use renderer::{AxisToPixelsPreview, ChartRenderer, RendererFrameStats};
 use scale::{
     interpolate_position as interpolate_scale_position, inverse_interpolate_axis_position,
     inverse_interpolate_position as inverse_interpolate_scale_position,
@@ -1085,7 +1086,6 @@ pub struct KvickFrameStats {
     pending_palette_count: usize,
     applied_palette_count: usize,
     applied_resize: bool,
-    applied_pan_to_pixels: bool,
     state_apply_ms: f64,
     palette_apply_ms: f64,
     render_ms: f64,
@@ -1367,7 +1367,7 @@ impl KvickChart {
         self.native_input = Some(input);
         self.native_layout = Some(layout);
         self.data_store.mark_prepared();
-        if !unchanged {
+        if !unchanged || self.native_scene_needs_transform() {
             self.bump_native_scene_revision();
         }
         serde_wasm_bindgen::to_value(&summary).map_err(js_error)
@@ -1633,62 +1633,6 @@ impl KvickChart {
         serde_wasm_bindgen::to_value(&result).map_err(js_error)
     }
 
-    pub fn native_preview_pan_to_pixels(
-        &mut self,
-        pane_id: String,
-        dx_pixels: f32,
-        dy_pixels: f32,
-    ) -> Result<(), JsValue> {
-        self.renderer.cancel_reveal_for_view();
-        let state_apply_start = now_ms();
-        let applied_resize = self.apply_pending_resize()?;
-        let state_apply_ms = elapsed_ms(state_apply_start);
-
-        let render_start = now_ms();
-        let renderer_stats = if let Some(native_layout) = self.native_layout.as_ref() {
-            let data_store = &self.data_store;
-            let native_axis_domain_preview = self.native_axis_domain_preview.as_ref();
-            self.renderer.render_generated_scene_pan_preview(
-                "native-scene",
-                "native-scene-cached",
-                self.native_scene_revision,
-                PanToPixelsPreview {
-                    pane_id,
-                    dx_pixels,
-                    dy_pixels,
-                },
-                |metrics| {
-                    let layout = native_layout_with_preview_domains(
-                        native_layout,
-                        native_axis_domain_preview,
-                    );
-                    native_prepared_scene(layout.as_ref(), data_store, metrics).map_err(js_error)
-                },
-            )?
-        } else {
-            self.renderer.render_generated_scene(
-                "native-empty",
-                "native-empty-cached",
-                self.native_scene_revision,
-                |metrics| Ok(native_empty_prepared_scene(metrics)),
-            )?
-        };
-        let render_ms = elapsed_ms(render_start);
-
-        self.last_frame_stats = Some(KvickFrameStats {
-            pending_palette_count: 0,
-            applied_palette_count: 0,
-            applied_resize,
-            applied_pan_to_pixels: true,
-            state_apply_ms,
-            palette_apply_ms: 0.0,
-            render_ms,
-            renderer: Some(renderer_stats),
-        });
-
-        Ok(())
-    }
-
     /// Prepare without replacing the visible scene mid-refinement.
     /// Returns 0 when complete, 1 to continue, or 2 while waiting for the GPU.
     pub fn prepare_native_scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
@@ -1727,6 +1671,7 @@ impl KvickChart {
                         &previous.scales,
                         &HashMap::new(),
                         self.renderer.scene_metrics(),
+                        self.renderer.native_scene_geometry_metrics(),
                     )
             })
             && self.renderer.reuse_native_scene(self.native_scene_revision)
@@ -1779,6 +1724,7 @@ impl KvickChart {
                                     .unwrap_or(&previous.scales),
                                 &HashMap::new(),
                                 metrics,
+                                self.renderer.native_scene_geometry_metrics(),
                             )
                     });
             let mut builder = if scatter_rebase {
@@ -1841,7 +1787,22 @@ impl KvickChart {
         let render_start = now_ms();
         let renderer_stats = if let Some(native_layout) = self.native_layout.as_ref() {
             let data_store = &self.data_store;
-            let native_axis_domain_preview = self.native_axis_domain_preview.as_ref();
+            // A frame can be due before the resized or committed view has been
+            // prepared. Show the resident scene under the live layout: an axis
+            // without a preview domain resolves to its committed one.
+            let committed_view = HashMap::new();
+            let native_axis_domain_preview =
+                self.native_axis_domain_preview.as_ref().or_else(|| {
+                    (!self.renderer.has_native_scene(self.native_scene_revision)
+                        && self.renderer.has_resident_scene()
+                        && self
+                            .native_full_scene_layout
+                            .as_ref()
+                            .is_some_and(|previous| {
+                                native_full_scene_source_unchanged(previous, native_layout)
+                            }))
+                    .then_some(&committed_view)
+                });
             let scene_basis = self.native_scene_basis.as_deref();
             if let Some(previews) = native_axis_domain_preview.and_then(|domains| {
                 // Preserve the existing dense single-pane GPU line cache.
@@ -1876,6 +1837,7 @@ impl KvickChart {
                         scene_basis.unwrap_or(&native_layout.scales),
                         native_axis_domain_preview.unwrap(),
                         self.renderer.scene_metrics(),
+                        self.renderer.native_scene_geometry_metrics(),
                     ))
                     .then_some(self.native_scene_revision),
                     &previews,
@@ -1951,7 +1913,6 @@ impl KvickChart {
             pending_palette_count: 0,
             applied_palette_count: 0,
             applied_resize,
-            applied_pan_to_pixels: false,
             state_apply_ms,
             palette_apply_ms: 0.0,
             render_ms,
@@ -2056,9 +2017,22 @@ impl KvickChart {
                         .is_none()
                 });
         self.native_axis_domain_preview = None;
-        if requires_scene_rebuild {
+        if requires_scene_rebuild || self.native_scene_needs_transform() {
             self.bump_native_scene_revision();
         }
+    }
+
+    /// Whether the scene marked current shows the live layout only through a
+    /// transform. Clearing the preview would then draw it at its old position,
+    /// so the revision must move on and preparation install the view again.
+    fn native_scene_needs_transform(&self) -> bool {
+        self.renderer.has_native_scene(self.native_scene_revision)
+            && (self.renderer.native_scene_geometry_metrics() != self.renderer.scene_metrics()
+                || self
+                    .native_scene_basis
+                    .as_ref()
+                    .zip(self.native_layout.as_ref())
+                    .is_some_and(|(basis, layout)| *basis != layout.scales))
     }
 
     fn bump_native_scene_revision(&mut self) {
@@ -2070,11 +2044,15 @@ impl KvickChart {
             return Ok(false);
         };
 
+        let previous = self.renderer.scene_metrics();
         self.renderer.resize_with_device_pixel_ratio(
             resize.width,
             resize.height,
             resize.device_pixel_ratio,
         )?;
+        if self.renderer.scene_metrics() != previous {
+            self.bump_native_scene_revision();
+        }
         Ok(true)
     }
 }
@@ -2222,25 +2200,22 @@ fn native_axis_basis_preview(
         .find(|scale| scale.pane_id == pane_id && scale.axis_id == axis_id)?;
     let basis_scale = basis
         .iter()
-        .find(|scale| scale.pane_id == pane_id && scale.axis_id == axis_id)
-        .unwrap_or(live);
-    // A scene built under a different surface geometry cannot be transformed
-    // into the current one, so fall back to the live scale and let the ordinary
-    // revision check rebuild it.
-    if basis_scale.range != live.range || basis_scale.scale != live.scale {
-        return native_axis_to_pixels_preview(live, preview_domains.get(axis_id));
+        .find(|scale| scale.pane_id == pane_id && scale.axis_id == axis_id)?;
+    // No affine map connects two scale types; such a scene must be rebuilt.
+    if basis_scale.scale != live.scale {
+        return None;
     }
     let target = preview_domains.get(axis_id).copied().unwrap_or(live.domain);
-    native_axis_to_pixels_preview(basis_scale, Some(&target))
+    native_axis_view_transform(basis_scale, target, live.range)
 }
 
-fn native_axis_to_pixels_preview(
+/// Pixel scale and translation taking geometry built for `scale` to another
+/// domain shown in another pixel range, such as a resized or shifted plot.
+fn native_axis_view_transform(
     scale: &NativePreparedScale,
-    preview_domain: Option<&[f64; 2]>,
+    preview_domain: [f64; 2],
+    preview_range: [f64; 2],
 ) -> Option<(f64, f64)> {
-    let Some(preview_domain) = preview_domain else {
-        return Some((1.0, 0.0));
-    };
     let old_domain = [
         native_scale_transform(scale.scale, scale.domain[0]),
         native_scale_transform(scale.scale, scale.domain[1]),
@@ -2259,13 +2234,16 @@ fn native_axis_to_pixels_preview(
         return None;
     }
 
-    let mut range = scale.range;
-    if scale.scale.reverse {
-        range.swap(0, 1);
-    }
+    let [old_range, range] = [scale.range, preview_range].map(|[start, end]| {
+        if scale.scale.reverse {
+            [end, start]
+        } else {
+            [start, end]
+        }
+    });
     let range_span = range[1] - range[0];
-    let preview_scale = old_span / new_span;
-    let translate = range[0] - preview_scale * range[0]
+    let preview_scale = old_span / new_span * (range_span / (old_range[1] - old_range[0]));
+    let translate = range[0] - preview_scale * old_range[0]
         + (old_domain[0] - new_domain[0]) * range_span / new_span;
     (preview_scale.is_finite() && translate.is_finite()).then_some((preview_scale, translate))
 }

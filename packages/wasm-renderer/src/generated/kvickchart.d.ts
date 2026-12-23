@@ -31,7 +31,6 @@ export class KvickChart {
     native_navigate_pick(request: any): any;
     native_pick(canvas_x: number, canvas_y: number, options: any): any;
     native_preview_axis_domains(previews: any): void;
-    native_preview_pan_to_pixels(pane_id: string, dx_pixels: number, dy_pixels: number): void;
     native_resolved_axis_domains(): any;
     native_set_axis_navigation(navigation: any): boolean;
     native_warm_pan_cache(): boolean;

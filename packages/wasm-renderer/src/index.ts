@@ -206,11 +206,6 @@ export type WasmKvickChart = {
   readonly native_preview_axis_domains: (
     previews: readonly NativeAxisDomainPreviewPayload[],
   ) => unknown;
-  readonly native_preview_pan_to_pixels: (
-    paneId: string,
-    dxPixels: number,
-    dyPixels: number,
-  ) => unknown;
   readonly native_pick: (
     x: number,
     y: number,
@@ -600,19 +595,6 @@ export function createWorkerWasmRendererBridge(
     finishReveal: async () => {
       if (!initialized) return ok(undefined);
       return await request<void>("finishReveal", undefined);
-    },
-
-    previewPanToPixels: async (panRequest) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
-      return await request<RendererFrameResult>(
-        "previewPanToPixels",
-        panRequest,
-      );
     },
 
     axisTicks: async (axisTicksRequest) => {
@@ -1124,31 +1106,6 @@ export function createWasmRendererBridge(
     finishReveal: async () => {
       finishNativeReveal();
       return ok(undefined);
-    },
-
-    previewPanToPixels: async (request) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
-      try {
-        finishNativeReveal();
-        chart.native_preview_pan_to_pixels(
-          request.paneId,
-          request.dx,
-          request.dy,
-        );
-        const stats = rendererFrameStats(chart, rendererBackend);
-        return ok(renderedFrame(stats, latestSurface));
-      } catch (cause) {
-        return error(
-          "render_failed",
-          "Renderer failed to draw a native pan preview",
-          cause,
-        );
-      }
     },
 
     axisTicks: async (request) => {
@@ -2225,7 +2182,6 @@ type RequiredNativeChartMethod =
   | "native_resolved_axis_domains"
   | "native_axis_domain_proposal"
   | "native_preview_axis_domains"
-  | "native_preview_pan_to_pixels"
   | "native_pick"
   | "native_navigate_pick"
   | "bind_stream_column"
@@ -2257,7 +2213,6 @@ function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
     "native_resolved_axis_domains",
     "native_axis_domain_proposal",
     "native_preview_axis_domains",
-    "native_preview_pan_to_pixels",
     "native_pick",
     "native_navigate_pick",
     "bind_stream_column",
@@ -2308,7 +2263,6 @@ type RendererWorkerRequestType =
   | "resize"
   | "render"
   | "finishReveal"
-  | "previewPanToPixels"
   | "axisTicks"
   | "resolvedAxisDomains"
   | "axisDomainProposal"

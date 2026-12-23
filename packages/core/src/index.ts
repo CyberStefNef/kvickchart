@@ -78,7 +78,6 @@ export {
   type RendererInput,
   type RendererRevealOptions,
   type RendererNavigatePickRequest,
-  type RendererPanToPixelsPreviewRequest,
   type RendererPickItem,
   type RendererPickRequest,
   type RendererPickResult,

@@ -298,13 +298,6 @@ export type RendererFrameResult = {
   };
 };
 
-/** Temporary pixel translation applied while a pan gesture is active. */
-export type RendererPanToPixelsPreviewRequest = {
-  readonly paneId: string;
-  readonly dx: number;
-  readonly dy: number;
-};
-
 /** Stable renderer failure shape suitable for fallback UI and diagnostics. */
 export type RendererBridgeError = {
   readonly code:
@@ -346,9 +339,6 @@ export type KvickRendererBridge = {
   ) => Promise<RendererBridgeResult<void>>;
   readonly resize: (surface: RendererSurface) => Promise<RendererBridgeResult<void>>;
   readonly render: () => Promise<RendererBridgeResult<RendererFrameResult>>;
-  readonly previewPanToPixels: (
-    request: RendererPanToPixelsPreviewRequest,
-  ) => Promise<RendererBridgeResult<RendererFrameResult>>;
   readonly axisTicks: (
     request: RendererAxisTicksRequest,
   ) => Promise<RendererBridgeResult<RendererAxisTicksResult>>;

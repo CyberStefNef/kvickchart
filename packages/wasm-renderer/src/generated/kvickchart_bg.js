@@ -202,19 +202,6 @@ export class KvickChart {
         }
     }
     /**
-     * @param {string} pane_id
-     * @param {number} dx_pixels
-     * @param {number} dy_pixels
-     */
-    native_preview_pan_to_pixels(pane_id, dx_pixels, dy_pixels) {
-        const ptr0 = passStringToWasm0(pane_id, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
-        const len0 = WASM_VECTOR_LEN;
-        const ret = wasm.kvickchart_native_preview_pan_to_pixels(this.__wbg_ptr, ptr0, len0, dx_pixels, dy_pixels);
-        if (ret[1]) {
-            throw takeFromExternrefTable0(ret[0]);
-        }
-    }
-    /**
      * @returns {any}
      */
     native_resolved_axis_domains() {

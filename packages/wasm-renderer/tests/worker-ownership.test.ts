@@ -46,7 +46,6 @@ test("worker consumes transferred sources and keeps native sample indexes across
       "set_series_emphasis",
       "set_series_styles",
       "native_preview_axis_domains",
-      "native_preview_pan_to_pixels",
       "register_range_column",
       "replace_range_column",
       "append_range_column",

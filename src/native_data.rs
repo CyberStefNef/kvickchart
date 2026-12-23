@@ -514,6 +514,63 @@ impl NativeXPickIndexBuilder {
     }
 }
 
+/// One pass over the samples of a series.
+struct NativeSeriesScan {
+    bounds: DataBounds,
+    all_x_finite: bool,
+    all_points_finite: bool,
+    x_is_monotonic: bool,
+    x_direction: i8,
+    previous_x: Option<f64>,
+    line_envelope: Option<ChunkedMinMaxBuilder>,
+    finite_runs: Vec<std::ops::Range<usize>>,
+    finite_run_start: Option<usize>,
+}
+
+impl NativeSeriesScan {
+    const CHUNK: usize = 4096;
+
+    /// Takes a chunk per call, out of line: V8 replaces its baseline WASM code
+    /// between calls, so one call for a whole series would never be optimized.
+    #[inline(never)]
+    fn extend(&mut self, x: &StoredColumn, y: &StoredColumn, samples: std::ops::Range<usize>) {
+        for index in samples {
+            let x = x.value_at(index);
+            let y = y.value_at(index);
+            if x.is_finite() {
+                if let Some(previous_x) = self.previous_x {
+                    let delta = x - previous_x;
+                    if delta.abs() > f64::EPSILON {
+                        let next_direction = if delta > 0.0 { 1 } else { -1 };
+                        if self.x_direction == 0 {
+                            self.x_direction = next_direction;
+                        } else if self.x_direction != next_direction {
+                            self.x_is_monotonic = false;
+                        }
+                    }
+                }
+                self.previous_x = Some(x);
+            } else {
+                self.all_x_finite = false;
+            }
+            if x.is_finite() && y.is_finite() {
+                self.bounds.include_point(x, y);
+                if self.finite_run_start.is_none() {
+                    self.finite_run_start = Some(index);
+                }
+            } else {
+                self.all_points_finite = false;
+                if let Some(start) = self.finite_run_start.take() {
+                    self.finite_runs.push(start..index);
+                }
+            }
+            if let Some(envelope) = &mut self.line_envelope {
+                envelope.push(y, index);
+            }
+        }
+    }
+}
+
 impl DataStore {
     pub(super) fn remove(&mut self, field_id: &str) -> bool {
         self.changes.remove(field_id);
@@ -751,52 +808,32 @@ impl DataStore {
             .columns
             .get(y_field_id)
             .ok_or_else(|| KvickError::message(format!("Column {y_field_id} is not registered")))?;
-        let mut bounds = DataBounds::empty();
         let length = length.min(x.length()).min(y.length());
-        let mut all_x_finite = true;
-        let mut all_points_finite = true;
-        let mut x_is_monotonic = true;
-        let mut x_direction = 0;
-        let mut previous_x: Option<f64> = None;
-        let mut line_envelope = (mark == MarkKind::Line).then(ChunkedMinMaxBuilder::new);
-        let mut finite_runs = Vec::new();
-        let mut finite_run_start = None;
-
-        for index in 0..length {
-            let x = x.value_at(index);
-            let y = y.value_at(index);
-            if x.is_finite() {
-                if let Some(previous_x) = previous_x {
-                    let delta = x - previous_x;
-                    if delta.abs() > f64::EPSILON {
-                        let next_direction = if delta > 0.0 { 1 } else { -1 };
-                        if x_direction == 0 {
-                            x_direction = next_direction;
-                        } else if x_direction != next_direction {
-                            x_is_monotonic = false;
-                        }
-                    }
-                }
-                previous_x = Some(x);
-            } else {
-                all_x_finite = false;
-            }
-            let point_is_finite = x.is_finite() && y.is_finite();
-            if point_is_finite {
-                bounds.include_point(x, y);
-                if finite_run_start.is_none() {
-                    finite_run_start = Some(index);
-                }
-            } else {
-                all_points_finite = false;
-                if let Some(start) = finite_run_start.take() {
-                    finite_runs.push(start..index);
-                }
-            }
-            if let Some(envelope) = &mut line_envelope {
-                envelope.push(y, index);
-            }
+        let mut scan = NativeSeriesScan {
+            bounds: DataBounds::empty(),
+            all_x_finite: true,
+            all_points_finite: true,
+            x_is_monotonic: true,
+            x_direction: 0,
+            previous_x: None,
+            line_envelope: (mark == MarkKind::Line).then(ChunkedMinMaxBuilder::new),
+            finite_runs: Vec::new(),
+            finite_run_start: None,
+        };
+        for start in (0..length).step_by(NativeSeriesScan::CHUNK) {
+            scan.extend(x, y, start..length.min(start + NativeSeriesScan::CHUNK));
         }
+        let NativeSeriesScan {
+            bounds,
+            all_x_finite,
+            all_points_finite,
+            x_is_monotonic,
+            x_direction,
+            line_envelope,
+            mut finite_runs,
+            finite_run_start,
+            ..
+        } = scan;
         if let Some(start) = finite_run_start {
             finite_runs.push(start..length);
         }
