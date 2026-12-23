@@ -227,6 +227,9 @@ pub struct PreparedScene {
     pub axis_ranges: Vec<AxisSceneRange>,
     #[allow(dead_code)]
     pub layer_ranges: Vec<LayerSceneRange>,
+    /// Series behind each layer range.
+    pub(crate) layer_ids: Vec<String>,
+    pub(crate) dimmed_layers: Vec<Option<crate::renderer::emphasis::DimmedLayer>>,
     pub draw_groups: Vec<SceneDrawGroup>,
     pub line_segments: Vec<LineSegmentInstance>,
     pub compact_line_segments: Vec<CompactLineSegmentInstance>,

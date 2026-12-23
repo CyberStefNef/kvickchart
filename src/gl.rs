@@ -173,6 +173,11 @@ impl Gl {
         }))
     }
 
+    /// The browser took the GPU away. Every call is ignored until it returns.
+    pub fn is_lost(&self) -> bool {
+        self.raw.is_context_lost()
+    }
+
     pub fn max_texture_size(&self) -> u32 {
         self.max_texture_size
     }

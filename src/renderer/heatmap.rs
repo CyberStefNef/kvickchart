@@ -121,12 +121,15 @@ impl Tile {
     fn update(&mut self, scenes: &[HeatmapScene], metrics: RenderMetrics) {
         let mut instances = Vec::with_capacity(self.lanes.len());
         for lane in &self.lanes {
-            let scene = &scenes[lane.scene_index];
-            if let Some(mut view) = tile_view(
-                scene.view, &lane.grid, lane.first, lane.count, self.width, metrics,
-            ) {
+            let view = scenes.get(lane.scene_index).and_then(|scene| {
+                let view = tile_view(
+                    scene.view, &lane.grid, lane.first, lane.count, self.width, metrics,
+                )?;
+                Some((view, scene.opacity))
+            });
+            if let Some((mut view, opacity)) = view {
                 view.texture_offset = lane.offset as u32;
-                view.opacity = scene.opacity;
+                view.opacity = opacity;
                 instances.push(view);
             } else {
                 // Keep stable lane slots for per-pane draws; an empty rectangle
@@ -230,6 +233,12 @@ impl ChartRenderer {
         false
     }
 
+    /// The displayed textures now belong to these strips, also when there are none.
+    pub(super) fn install_heatmaps(&mut self, scenes: &[HeatmapScene], tiles: Vec<Tile>) {
+        self.heatmap_tiles = tiles;
+        self.heatmap_sources = scenes.iter().map(|strip| strip.grid.clone()).collect();
+    }
+
     pub(super) fn update_heatmap_views(&mut self, scenes: &[HeatmapScene], metrics: RenderMetrics) {
         for tile in &mut self.heatmap_tiles {
             tile.update(scenes, metrics);
@@ -257,7 +266,10 @@ impl ChartRenderer {
             pass.vertices(0, &tile.instance_buffer, 0);
             let mut start = None;
             for (index, lane) in tile.lanes.iter().enumerate() {
-                let belongs = scene.heatmaps[lane.scene_index].pane_id == group.pane_id;
+                let belongs = scene
+                    .heatmaps
+                    .get(lane.scene_index)
+                    .is_some_and(|strip| strip.pane_id == group.pane_id);
                 if belongs && start.is_none() {
                     start = Some(index);
                 }

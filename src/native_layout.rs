@@ -347,6 +347,8 @@ pub(super) fn prepare_native_layout_with_previous(
                     data_store.series_data_meta(&series.x, &series.y, series.length, series.mark)
                 })?
         };
+        // Reuse starts from the source bounds; the baseline below may change without new data.
+        let data_bounds = data_meta.bounds;
         if let Some(baseline_field) = series.baseline_field.as_deref() {
             let baseline_length = data_store.column_length(baseline_field).ok_or_else(|| {
                 KvickError::message(format!("Column {baseline_field} is not registered"))
@@ -430,6 +432,7 @@ pub(super) fn prepare_native_layout_with_previous(
             x_revision,
             y_revision,
             bounds: data_meta.bounds,
+            data_bounds,
             x_direction: data_meta.x_direction,
             x_pick_index: data_meta.x_pick_index,
             line_envelope: (series.curve == LineCurve::Linear)
@@ -602,7 +605,7 @@ pub(super) fn native_reusable_series_data_meta(
         })
         .map(|previous| {
             Ok(NativeSeriesDataMeta {
-                bounds: previous.bounds,
+                bounds: previous.data_bounds,
                 x_direction: previous.x_direction,
                 x_pick_index: previous.x_pick_index.clone(),
                 line_envelope: previous.line_envelope.clone(),

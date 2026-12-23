@@ -48,6 +48,25 @@ impl GpuContext {
         Ok(context)
     }
 
+    /// The same canvas after its lost context came back, without any GPU objects.
+    pub fn restored(&self) -> Result<Self, JsValue> {
+        let (canvas, gl) = match &self.canvas {
+            CanvasTarget::Html(canvas) => {
+                (CanvasTarget::Html(canvas.clone()), Gl::from_canvas(canvas)?)
+            }
+            CanvasTarget::Offscreen(canvas) => (
+                CanvasTarget::Offscreen(canvas.clone()),
+                Gl::from_offscreen_canvas(canvas)?,
+            ),
+        };
+        Ok(Self {
+            canvas,
+            gl,
+            size: self.size,
+            device_pixel_ratio: self.device_pixel_ratio,
+        })
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         let (width, height, ratio) = bounded_surface_size(
             width,

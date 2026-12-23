@@ -2059,8 +2059,7 @@ pub(super) fn native_index_provenance(series: &NativePreparedSeries, index: usiz
     series
         .provenance
         .as_ref()
-        .and_then(|provenance| provenance.get(index))
-        .cloned()
+        .and_then(|provenance| provenance.row(index))
         .unwrap_or_else(|| vec![index])
 }
 

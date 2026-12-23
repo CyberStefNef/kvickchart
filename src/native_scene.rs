@@ -11,6 +11,8 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
         solid_vertices: Vec::new(),
         axis_ranges: Vec::new(),
         layer_ranges: Vec::new(),
+        layer_ids: Vec::new(),
+        dimmed_layers: Vec::new(),
         draw_groups: Vec::new(),
         line_segments: Vec::new(),
         compact_line_segments: Vec::new(),
@@ -36,6 +38,25 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
         clear_color: [1.0; 4],
         plot_area: [0, 0, metrics.width.max(1), metrics.height.max(1)],
     }
+}
+
+/// Millions of points need more memory than a worker may have. Report that instead of aborting.
+pub(super) fn native_reserve_markers(
+    markers: &mut Vec<MarkerInstance>,
+    additional: usize,
+) -> KvickResult<()> {
+    if markers.capacity() - markers.len() >= additional {
+        return Ok(());
+    }
+    markers
+        .try_reserve_exact(additional.max(markers.len() / 2))
+        .or_else(|_| markers.try_reserve_exact(additional))
+        .map_err(|_| {
+            KvickError::message(format!(
+                "Not enough memory to draw more than {} scatter points",
+                markers.len()
+            ))
+        })
 }
 
 /// Scene refinement advances by one series or a bounded scatter chunk so the
@@ -628,6 +649,7 @@ impl NativeSceneBuilder {
             };
             layout.series.len()
         ];
+        scene.layer_ids = layout.series.iter().map(|s| s.series_id.clone()).collect();
         for (index, series) in layout.series.iter().enumerate().take(PALETTE_CAPACITY) {
             if let Some(color) = series.color_override {
                 scene.palette.colors[index] = color;
@@ -786,6 +808,7 @@ impl NativeSceneBuilder {
                             break;
                         }
                     }
+                    native_reserve_markers(&mut scene.marker_instances, points.len())?;
                     native_add_scatter_markers(
                         &mut scene.marker_instances,
                         self.metrics,
@@ -3246,8 +3269,14 @@ pub(super) fn native_snap_stroke_center(value: f32, width: f32) -> f32 {
 pub(super) fn native_refresh_preview_overlays(
     layout: &NativePreparedLayout,
     metrics: RenderMetrics,
+    emphasis: Option<&SeriesEmphasis>,
     scene: &mut PreparedScene,
 ) {
+    // Like prepared scenes, dim nothing while the highlighted series is not shown.
+    let emphasis = emphasis.filter(|emphasis| {
+        let mut series = layout.series.iter();
+        series.any(|series| series.series_id == emphasis.series_id)
+    });
     scene.heatmaps.clear();
     // Match the builder's pane-major order even when input series interleave
     // panes. Atlas lane indices refer to that original prepared order.
@@ -3312,6 +3341,7 @@ pub(super) fn native_refresh_preview_overlays(
                 .filter(|(_, s)| s.pane_id == pane.pane_id && s.mark == MarkKind::Interval)
             {
                 if let Some(data) = native_mark_series(layout, series) {
+                    let first = scene.solid_vertices.len();
                     render_native_mark(
                         layout,
                         series,
@@ -3323,6 +3353,13 @@ pub(super) fn native_refresh_preview_overlays(
                         &mut Vec::new(),
                         index,
                     );
+                    let factor = emphasis.map_or(1.0, |e| e.factor(&series.series_id));
+                    if factor != 1.0 {
+                        for vertex in &mut scene.solid_vertices[first..] {
+                            vertex.color = native_emphasis_color(vertex.color, factor);
+                            vertex.stroke = native_emphasis_color(vertex.stroke, factor);
+                        }
+                    }
                 }
             }
         }

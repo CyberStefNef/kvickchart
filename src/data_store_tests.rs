@@ -57,6 +57,12 @@ fn range_columns_preserve_metadata_and_append_length() {
     assert_eq!(appended.step, Some(5.0));
 }
 
+fn source_rows(pair: &NativeTransformedPair) -> Vec<Vec<usize>> {
+    (0..)
+        .map_while(|index| pair.provenance.row(index))
+        .collect()
+}
+
 #[test]
 fn series_transforms_filter_calculate_and_window_with_provenance() {
     let mut store = DataStore::default();
@@ -92,7 +98,7 @@ fn series_transforms_filter_calculate_and_window_with_provenance() {
 
     assert_eq!(pair.x, vec![2.0, 3.0, 4.0]);
     assert_eq!(pair.y, vec![6.0, 7.0, 9.0]);
-    assert_eq!(pair.provenance, vec![vec![2], vec![2, 3], vec![3, 4]]);
+    assert_eq!(source_rows(&pair), vec![vec![2], vec![2, 3], vec![3, 4]]);
 }
 
 #[test]
@@ -124,7 +130,7 @@ fn series_transforms_bin_aggregate_and_histogram() {
         .unwrap();
     assert_eq!(aggregated.x, vec![0.6, 1.6]);
     assert_eq!(aggregated.y, vec![2.0, 5.0]);
-    assert_eq!(aggregated.provenance, vec![vec![0, 1], vec![2]]);
+    assert_eq!(source_rows(&aggregated), vec![vec![0, 1], vec![2]]);
 
     let histogram = store
         .transform_pair(
@@ -137,7 +143,101 @@ fn series_transforms_bin_aggregate_and_histogram() {
         )
         .unwrap();
     assert_eq!(histogram.y, vec![1.0, 2.0]);
-    assert_eq!(histogram.provenance, vec![vec![0], vec![1, 2]]);
+    assert_eq!(source_rows(&histogram), vec![vec![0], vec![1, 2]]);
+}
+
+#[test]
+fn repeated_windows_share_source_ranges_and_histogram_bins_are_limited() {
+    let window = |size| NativeDataTransform::Window {
+        field: "y".to_string(),
+        operation: "sum".to_string(),
+        size,
+    };
+    let from_two = NativeDataTransform::Filter {
+        field: "x".to_string(),
+        operator: "gte".to_string(),
+        value: 2.0,
+        max: None,
+    };
+    let histogram = |bins| NativeDataTransform::Histogram {
+        field: "x".to_string(),
+        bins: Some(bins),
+    };
+    let mut store = DataStore::default();
+    // Would need 40 GB when every row stores its own source list.
+    store
+        .register_range("x".to_string(), 0.0, 1.0, 100_000)
+        .unwrap();
+    store
+        .register_range("y".to_string(), 0.0, 1.0, 100_000)
+        .unwrap();
+    let pair = store
+        .transform_pair("x", "y", &[window(50_000), from_two, window(3)])
+        .unwrap();
+    assert_eq!(pair.provenance.row(0).unwrap(), vec![0, 1, 2]);
+    assert_eq!(pair.provenance.row(3).unwrap(), vec![0, 1, 2, 3, 4, 5]);
+    assert_eq!(pair.provenance.row(99_997).unwrap().len(), 50_002);
+
+    let binned = store
+        .transform_pair("x", "y", &[window(50_000), histogram(4)])
+        .unwrap();
+    assert_eq!(binned.provenance.row(0).unwrap().len(), 25_000);
+    assert_eq!(binned.provenance.row(3).unwrap().len(), 74_999);
+    assert!(
+        store
+            .transform_pair("x", "y", &[histogram(usize::MAX)])
+            .is_err()
+    );
+
+    // Interleaved groups cannot share ranges, so the copied sources are limited.
+    let alternating = (0..100_000)
+        .map(|index| ((index * 7_919) % 100_000) as f64)
+        .collect();
+    store
+        .register_numeric("group".to_string(), alternating)
+        .unwrap();
+    let aggregate = NativeDataTransform::Aggregate {
+        group_by: "x".to_string(),
+        operation: "sum".to_string(),
+    };
+    let aggregated = store
+        .transform_pair("group", "y", &[window(2), aggregate.clone()])
+        .unwrap();
+    assert_eq!(aggregated.provenance.row(7_919).unwrap(), vec![0, 1]);
+    assert!(
+        store
+            .transform_pair("group", "y", &[window(50_000), aggregate])
+            .is_err()
+    );
+}
+
+#[test]
+fn dropped_rows_do_not_return_through_a_window() {
+    let mut store = DataStore::default();
+    store.register_range("x".to_string(), 0.0, 1.0, 6).unwrap();
+    store
+        .register_numeric("y".to_string(), vec![1.0, 9.0, 1.0, 9.0, 9.0, 1.0])
+        .unwrap();
+    let pair = store
+        .transform_pair(
+            "x",
+            "y",
+            &[
+                NativeDataTransform::Filter {
+                    field: "y".to_string(),
+                    operator: "lt".to_string(),
+                    value: 5.0,
+                    max: None,
+                },
+                NativeDataTransform::Window {
+                    field: "y".to_string(),
+                    operation: "sum".to_string(),
+                    size: 2,
+                },
+            ],
+        )
+        .unwrap();
+    assert_eq!(source_rows(&pair), vec![vec![0], vec![0, 2], vec![2, 5]]);
 }
 
 #[test]
@@ -174,7 +274,7 @@ fn filtering_every_row_before_bin_or_histogram_yields_an_empty_series() {
             ],
         )
         .unwrap();
-    assert!(binned.x.is_empty() && binned.y.is_empty() && binned.provenance.is_empty());
+    assert!(binned.x.is_empty() && binned.y.is_empty() && source_rows(&binned).is_empty());
 
     let histogram = store
         .transform_pair(
@@ -189,7 +289,7 @@ fn filtering_every_row_before_bin_or_histogram_yields_an_empty_series() {
             ],
         )
         .unwrap();
-    assert!(histogram.x.is_empty() && histogram.y.is_empty() && histogram.provenance.is_empty());
+    assert!(histogram.x.is_empty() && histogram.y.is_empty() && source_rows(&histogram).is_empty());
 }
 
 #[test]
@@ -2876,7 +2976,7 @@ fn native_preview_refreshes_grid_without_touching_data_geometry() {
     let original_lines = bytemuck::cast_slice::<_, u8>(&scene.line_segments).to_vec();
     let domains = HashMap::from([("timeAxis".to_string(), [0.5, 1.5])]);
     let preview = native_layout_with_preview_domains(&layout, Some(&domains));
-    native_refresh_preview_overlays(&preview, metrics, &mut scene);
+    native_refresh_preview_overlays(&preview, metrics, None, &mut scene);
     let reference = native_prepared_scene(&preview, &store, metrics).unwrap();
     assert_eq!(
         bytemuck::cast_slice::<_, u8>(&scene.solid_vertices),
@@ -3411,6 +3511,149 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
 }
 
 #[test]
+fn emphasis_dims_item_colors_and_restores_them_exactly() {
+    let colors = |scene: &PreparedScene| {
+        let solids = scene
+            .solid_vertices
+            .iter()
+            .flat_map(|vertex| [vertex.color, vertex.stroke]);
+        let lines = scene.line_segments.iter().map(|segment| segment.color);
+        let markers = scene.marker_instances.iter().map(|marker| marker.color);
+        let styles = scene.resident_styles.iter().map(|style| style.color);
+        solids
+            .chain(lines)
+            .chain(markers)
+            .chain(styles)
+            .map(|color| color.map(f32::to_bits))
+            .collect::<Vec<_>>()
+    };
+    let emphasis = |series_id: &str| {
+        Some(SeriesEmphasis {
+            series_id: series_id.into(),
+            dim_opacity: 0.18,
+        })
+    };
+    for mark in [
+        MarkKind::Candlestick,
+        MarkKind::Bar,
+        MarkKind::Area,
+        MarkKind::Scatter,
+        MarkKind::Pie,
+        MarkKind::Radar,
+    ] {
+        let mut input = if mark == MarkKind::Radar {
+            polar_input(mark)
+        } else {
+            native_render_input()
+        };
+        let mut store = native_render_data_store();
+        for (field, values) in [
+            ("open", vec![8.0, 22.0, 12.0]),
+            ("low", vec![1.0, 2.0, 3.0]),
+            ("high", vec![30.0, 40.0, 50.0]),
+        ] {
+            store.register_numeric(field.into(), values).unwrap();
+            input.data.fields.push(NativeRenderDataField {
+                field_id: field.into(),
+                kind: "numeric".into(),
+                length: 3,
+                start: None,
+                step: None,
+            });
+        }
+        input.series[0].mark = mark;
+        if mark == MarkKind::Candlestick {
+            input.series[0].options = Some(NativeMarkOptions {
+                open: Some("open".into()),
+                low: Some("low".into()),
+                high: Some("high".into()),
+                ..Default::default()
+            });
+        }
+        let mut line = native_render_input().series.remove(0);
+        line.id = "line".into();
+        if mark == MarkKind::Radar {
+            line.mark = MarkKind::Radar;
+            line.options = Some(NativeMarkOptions::default());
+        }
+        if mark != MarkKind::Pie {
+            input.series.push(line);
+            input.series_visibility.insert("line".into(), true);
+        }
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let metrics = RenderMetrics::new(800, 400, 1.0);
+        let original = native_prepared_scene(&layout, &store, metrics).unwrap();
+        let mut scene = original.clone();
+        if mark == MarkKind::Pie {
+            scene.layer_ids.push("other".into());
+            scene.layer_ranges.push(crate::geometry::LayerSceneRange {
+                solid: 0..0,
+                line: 0..0,
+                compact_line: 0..0,
+                marker: 0..0,
+                marker_monotonic: false,
+                marker_uniform: false,
+            });
+            assert_eq!(scene.set_emphasis(emphasis("other").as_ref()), [0]);
+        } else {
+            assert_eq!(scene.set_emphasis(emphasis("line").as_ref()), [0]);
+            assert!(scene.set_emphasis(emphasis("line").as_ref()).is_empty());
+        }
+        assert_ne!(colors(&scene), colors(&original), "{mark:?}");
+        let layer = original.layer_ranges[0].solid.clone();
+        for (dimmed, vertex) in scene.solid_vertices[layer.clone()]
+            .iter()
+            .zip(&original.solid_vertices[layer])
+        {
+            assert_eq!(dimmed.color[..3], vertex.color[..3], "{mark:?}");
+            assert_eq!(dimmed.color[3], vertex.color[3] * 0.18, "{mark:?}");
+        }
+        if mark != MarkKind::Pie {
+            // The other side of the same highlight, then a series this scene lacks.
+            assert_eq!(scene.set_emphasis(emphasis("temperature").as_ref()), [0, 1]);
+            assert_eq!(scene.set_emphasis(emphasis("hidden").as_ref()), [1]);
+        } else {
+            scene.set_emphasis(None);
+        }
+        assert_eq!(colors(&scene), colors(&original), "{mark:?}");
+    }
+}
+
+#[test]
+fn style_updates_repaint_plain_layers_and_rebuild_item_colors() {
+    let store = native_render_data_store();
+    let metrics = RenderMetrics::new(800, 400, 1.0);
+    for (mark, gradient, plain) in [
+        (MarkKind::Line, None, true),
+        (MarkKind::Bar, None, true),
+        (MarkKind::Scatter, None, true),
+        (MarkKind::Area, None, true),
+        (MarkKind::Area, Some([0.5, 0.0]), true),
+        (MarkKind::Pie, None, false),
+    ] {
+        let mut input = native_render_input();
+        input.series[0].mark = mark;
+        let mut layout = prepare_native_layout(&input, &store).unwrap();
+        Arc::make_mut(&mut layout.series)[0].area_gradient = gradient;
+        let mut scene = native_prepared_scene(&layout, &store, metrics).unwrap();
+        let series = &layout.series[0];
+        let fill_alpha = match mark {
+            MarkKind::Bar => 0.82,
+            MarkKind::Area => 0.28,
+            _ => 1.0,
+        };
+        let fill = native_series_fill_color(&layout.theme, series, 0, fill_alpha);
+        let stroke = native_series_stroke_color(&layout.theme, series, 0, 1.0);
+        let new = [0.1, 0.2, 0.3, 0.5];
+        assert_eq!(
+            scene.recolor_layer(0, [fill, new], [stroke, new]),
+            plain,
+            "{mark:?} {gradient:?}"
+        );
+    }
+}
+
+#[test]
 fn native_multisampling_is_scoped_to_pie_panes() {
     for mark in [MarkKind::Line, MarkKind::Pie] {
         let mut input = native_render_input();
@@ -3634,6 +3877,26 @@ fn native_signed_percent_bars_and_horizontal_bounds() {
         horizontal.mark_data.as_ref().unwrap().series["temperature"].rows[1].rect[0],
         -20.0
     );
+
+    // Only heatmaps validate a cell size, so a bar can carry any value.
+    let metrics = RenderMetrics::new(800, 400, 1.0);
+    let expected = native_prepared_scene(&horizontal, &store, metrics).unwrap();
+    input.series[0].options.as_mut().unwrap().cell_height = Some(-100.0);
+    let ignored = prepare_native_layout(&input, &store).unwrap();
+    let ignored = native_prepared_scene(&ignored, &store, metrics).unwrap();
+    assert!(!expected.layer_ranges[0].solid.is_empty());
+    assert_eq!(
+        ignored.layer_ranges[0].solid,
+        expected.layer_ranges[0].solid
+    );
+}
+
+#[test]
+fn markers_beyond_the_available_memory_return_an_error() {
+    let mut markers = Vec::new();
+    native_reserve_markers(&mut markers, 1_000).unwrap();
+    assert!(markers.capacity() >= 1_000);
+    assert!(native_reserve_markers(&mut markers, usize::MAX / 2).is_err());
 }
 
 #[test]
@@ -3901,6 +4164,49 @@ fn automatic_bars_keep_zero_baselines_and_give_positive_and_negative_values_room
             assert!(domain[0] < -20.0);
             assert_eq!(domain[1], 0.0);
         }
+    }
+}
+
+#[test]
+fn automatic_domains_follow_a_changed_baseline() {
+    let mut input = native_render_input();
+    let mut store = native_render_data_store();
+    store
+        .replace_numeric("temperature".into(), vec![100.0, 200.0, 150.0])
+        .unwrap();
+    input.series[0].mark = MarkKind::Area;
+    input.series[0].baseline = Some(0.0);
+    let zero = prepare_native_layout(&input, &store).unwrap();
+    store.mark_prepared();
+    input.series[0].baseline = Some(100.0);
+    let expected = prepare_native_layout(&input, &store).unwrap();
+    let reused = prepare_native_layout_with_previous(&input, &store, Some(&zero)).unwrap();
+    assert_ne!(zero.scales[1].domain, expected.scales[1].domain);
+    assert_eq!(reused.scales[1].domain, expected.scales[1].domain);
+
+    store.append_range("time".into(), 1).unwrap();
+    store
+        .append_numeric("temperature".into(), vec![180.0])
+        .unwrap();
+    input.data.row_count = 4;
+    input.data.fields[0].length = 4;
+    input.data.fields[1].length = 4;
+    input.series[0].length = 4;
+    let appended = prepare_native_layout_with_previous(&input, &store, Some(&zero)).unwrap();
+    assert_eq!(appended.scales[1].domain, expected.scales[1].domain);
+}
+
+#[test]
+fn equal_values_beyond_exact_integers_get_a_usable_domain() {
+    for value in [9_007_199_254_740_992.0, -1e300, f64::MAX, f64::MIN] {
+        let input = native_render_input();
+        let mut store = native_render_data_store();
+        store
+            .replace_numeric("temperature".into(), vec![value; 3])
+            .unwrap();
+        let domain = prepare_native_layout(&input, &store).unwrap().axis_extents[1].domain;
+        assert!(domain[0] < domain[1] && domain.iter().all(|edge| edge.is_finite()));
+        assert!(domain.contains(&value));
     }
 }
 
@@ -4344,6 +4650,19 @@ fn fractional_pixel_ratios_preserve_radar_geometry_and_hover_alignment() {
 }
 
 #[test]
+fn radar_fill_stays_when_the_series_color_is_overridden() {
+    let mut input = polar_input(MarkKind::Radar);
+    let store = native_render_data_store();
+    let metrics = RenderMetrics::new(800, 400, 1.0);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let plain = native_prepared_scene(&layout, &store, metrics).unwrap();
+    input.series[0].color_override = Some([0.9, 0.1, 0.2, 1.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let colored = native_prepared_scene(&layout, &store, metrics).unwrap();
+    assert_eq!(colored.solid_vertices.len(), plain.solid_vertices.len());
+}
+
+#[test]
 fn radar_outlines_use_antialiased_connected_line_segments() {
     let input = polar_input(MarkKind::Radar);
     let store = native_render_data_store();
@@ -4757,6 +5076,7 @@ fn same_pane_independent_value_axes_keep_resident_preview_groups() {
         native_refresh_preview_overlays(
             &layout,
             RenderMetrics::new(800, 700, density),
+            None,
             &mut overlays,
         );
         assert!(overlays.draw_groups[1].grid_solid.is_empty());
@@ -5845,7 +6165,7 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
         let metrics = RenderMetrics::new((800.0 * dpr) as u32, (650.0 * dpr) as u32, dpr);
         let mut overlay = native_empty_prepared_scene(metrics);
         overlay.draw_groups = scene.draw_groups.clone();
-        native_refresh_preview_overlays(&zoomed, metrics, &mut overlay);
+        native_refresh_preview_overlays(&zoomed, metrics, None, &mut overlay);
         let range = overlay.draw_groups[2].data_solid.clone();
         assert_eq!(range.len(), 6);
         let pixels: Vec<_> = overlay.solid_vertices[range]
@@ -6245,7 +6565,7 @@ fn resized_surface_keeps_fills_and_markers_where_a_fresh_scene_puts_them() {
         // Clipping must follow the live rectangle, not the one the scene was built in.
         let mut overlay = native_empty_prepared_scene(after);
         overlay.draw_groups = resident.draw_groups.clone();
-        native_refresh_preview_overlays(&next, after, &mut overlay);
+        native_refresh_preview_overlays(&next, after, None, &mut overlay);
         for (group, expected) in overlay.draw_groups.iter().zip(&fresh.draw_groups) {
             assert_eq!(group.scissor, expected.scissor);
             assert_ne!(group.scissor, resident.draw_groups[0].scissor);

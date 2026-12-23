@@ -185,6 +185,7 @@ export type WasmKvickChart = {
   readonly native_commit_axis_domains: (
     previews: readonly NativeAxisDomainPreviewPayload[],
   ) => void;
+  readonly native_restore_context?: () => void;
   readonly set_series_emphasis: (
     seriesId?: string,
     dimOpacity?: number,
@@ -854,6 +855,32 @@ export function createWasmRendererBridge(
     if (chart?.native_animate_reveal()) scheduleReveal();
   }
 
+  let unwatchContext: (() => void) | undefined;
+  function watchContext(canvas: OffscreenCanvas): void {
+    unwatchContext?.();
+    // Browsers only restore a lost context when its loss event was handled.
+    const lost = (event: Event) => event.preventDefault();
+    const restored = () => void redrawRestoredContext();
+    canvas.addEventListener?.("webglcontextlost", lost);
+    canvas.addEventListener?.("webglcontextrestored", restored);
+    unwatchContext = () => {
+      canvas.removeEventListener?.("webglcontextlost", lost);
+      canvas.removeEventListener?.("webglcontextrestored", restored);
+      unwatchContext = undefined;
+    };
+  }
+  async function redrawRestoredContext(): Promise<void> {
+    const restoredChart = chart;
+    if (!restoredChart?.native_restore_context) return;
+    try {
+      restoredChart.native_restore_context();
+      if (await prepareNativeScene(restoredChart, () => chart === restoredChart))
+        restoredChart.render();
+    } catch {
+      // The next ordinary render owns error reporting.
+    }
+  }
+
   let latestInput: RendererInput | undefined;
   let latestAxisNavigation: RendererAxisNavigationState | null = null;
   let latestSeriesEmphasis: RendererSeriesEmphasis | undefined;
@@ -889,6 +916,7 @@ export function createWasmRendererBridge(
           return ok(undefined);
         }
         chart = nextChart;
+        watchContext(surface.canvas);
         rendererBackend = chart.backend?.();
         chart.native_set_axis_navigation(latestAxisNavigation);
         dataColumnSnapshots.clear();
@@ -986,9 +1014,6 @@ export function createWasmRendererBridge(
           latestPreview = [];
           pendingPreviews = [];
         }
-        if (latestSeriesEmphasis) {
-          applyNativeSeriesEmphasis(chart, latestSeriesEmphasis);
-        }
         return ok(undefined);
       } catch (cause) {
         return error("render_failed", "Failed to apply renderer input", cause);
@@ -1002,9 +1027,6 @@ export function createWasmRendererBridge(
       }
       try {
         chart.set_series_styles(updates);
-        if (latestSeriesEmphasis) {
-          applyNativeSeriesEmphasis(chart, latestSeriesEmphasis);
-        }
         return ok(undefined);
       } catch (cause) {
         return error("render_failed", "Failed to apply series styles", cause);
@@ -1238,6 +1260,7 @@ export function createWasmRendererBridge(
       cancelPanWarm();
       lifecycleSequence += 1;
       cancelRevealPump();
+      unwatchContext?.();
       chart?.free?.();
       chart = undefined;
       rendererBackend = undefined;
