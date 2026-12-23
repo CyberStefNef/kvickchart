@@ -1332,6 +1332,42 @@ describe("TanStack Store state surfaces", () => {
     ).toEqual(["temperature"]);
   });
 
+  test("an equal status does not notify subscribers", () => {
+    const chart = createKvickChartCore({ definition: chartDef, data: rows });
+    const status = chart.resolvedStore.state.status;
+    chart.setStatus((current) => ({ ...current, coreStatus: "ready", error: undefined }));
+    expect(chart.resolvedStore.state.status).toBe(status);
+    chart.setStatus({ surfaceStatus: "ready" });
+    expect(chart.resolvedStore.state.status).not.toBe(status);
+  });
+
+  test("commands build on a definitionAtom value that was set outside the chart", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
+    const chart = createKvickChartCore({ definitionAtom, data: rows });
+
+    definitionAtom.set(temperatureOnlyDef);
+    const result = await chart.addSeries("copy", {
+      ...temperatureOnlyDef.series[0],
+    });
+
+    expect(result.status).toBe("applied");
+    expect(definitionAtom.get().series.map((series) => series.id)).toEqual(["temperature", "copy"]);
+    expect([...chart.model.seriesById.keys()]).toEqual(["temperature", "copy"]);
+  });
+
+  test("a definitionAtom subscriber sees a command as already applied", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
+    const chart = createKvickChartCore({ definitionAtom, data: rows });
+    const synced: Promise<CommandResult>[] = [];
+    definitionAtom.subscribe(() => {
+      synced.push(chart.setOptions({ definitionAtom }));
+    });
+
+    await chart.removeSeries("pressure");
+
+    expect(await Promise.all(synced)).toEqual([{ status: "applied", events: [] }]);
+  });
+
   test("applies stable definitionAtom value changes", async () => {
     const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
     const chart = createKvickChartCore({

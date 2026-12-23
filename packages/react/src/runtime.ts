@@ -32,6 +32,7 @@ import {
 } from "@kvickchart/core";
 import { createDefaultWasmRendererBridge } from "@kvickchart/wasm-renderer";
 
+import { defineChartRenderer } from "./internal/chart-renderer.ts";
 import {
   clearStatusError,
   shouldRunDevelopmentDiagnostics,
@@ -85,9 +86,10 @@ export type KvickChartReactInstance<
 /**
  * Creates and reconciles a chart instance for a component lifecycle.
  *
- * Keep definitions and large input arrays referentially stable. Creation and
- * renderer failures are reported through `status`; use the suspense variant when
- * an ancestor owns asynchronous fallback UI.
+ * Keep definitions and large input arrays referentially stable. An invalid
+ * definition or invalid data throws during the first render. Later invalid updates
+ * and renderer failures are reported through `status`; the suspense variant throws
+ * invalid updates to the nearest error boundary.
  */
 export function useKvickChart<
   const Definition extends ChartDefinitionInput<any>,
@@ -124,6 +126,7 @@ export function useKvickChart<
   const defaultRendererRef = useRef<KvickRendererBridge | undefined>(undefined);
   const initialStateRef = useRef(options.initialState);
   const optionsUpdateSequenceRef = useRef(0);
+  const appliedInputsRef = useRef({ data: options.data, definition: options.definition });
 
   if (!chartRef.current) {
     const core = createKvickChartCore<Definition, Features>(options);
@@ -135,18 +138,11 @@ export function useKvickChart<
       KvickChartFeatureMethodsForFeatures<Features>,
       Definition
     >;
-    Object.defineProperties(chart, {
-      renderer: {
-        value: resolveRenderer(options.renderer, defaultRendererRef),
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      },
-      status: {
-        get: () => core.resolvedStore.state.status,
-        enumerable: true,
-        configurable: true,
-      },
+    defineChartRenderer(chart, resolveRenderer(options.renderer, defaultRendererRef));
+    Object.defineProperty(chart, "status", {
+      get: () => core.resolvedStore.state.status,
+      enumerable: true,
+      configurable: true,
     });
     chartRef.current = chart;
   }
@@ -154,10 +150,13 @@ export function useKvickChart<
   const chart = chartRef.current;
   useSelector(chart.modelAtom, (model) => model);
   useSelector(chart.resolvedStore, (state) => state.status);
+  const currentDefinition = useSelector(chart.definitionAtom, (value) => value);
 
   const data = options.data;
   const definition = options.definition;
   const definitionAtom = options.definitionAtom;
+  // Follow definitionAtom.set() calls made outside the chart's commands.
+  const editedDefinition = definitionAtom ? currentDefinition : undefined;
   const atoms = options.atoms;
   const features = options.features;
   const onChartEvent = options.onChartEvent;
@@ -180,14 +179,27 @@ export function useKvickChart<
     const updateSequence = optionsUpdateSequenceRef.current + 1;
     optionsUpdateSequenceRef.current = updateSequence;
     chart.renderer = resolveRenderer(renderer, defaultRendererRef);
-    void chart.setOptions(
-      options as KvickChartCoreSetOptions<
-        Row,
-        KvickChartFeatureKeys<Features>,
-        State,
-        Definition
-      >,
+    // Sending unchanged inputs again would undo appendData and other commands.
+    const nextOptions = { ...options };
+    if (data === appliedInputsRef.current.data) delete nextOptions.data;
+    if (definition === appliedInputsRef.current.definition) delete nextOptions.definition;
+    const apply = (inputs: typeof options) =>
+      chart.setOptions(
+        inputs as KvickChartCoreSetOptions<
+          Row,
+          KvickChartFeatureKeys<Features>,
+          State,
+          Definition
+        >,
+      );
+    void apply(nextOptions).then((result) =>
+      // Appended data keeps only the fields in use, so a new definition may need
+      // the original data for another field.
+      result.status === "failed" && data && !("data" in nextOptions)
+        ? apply(options)
+        : result,
     ).then((result) => {
+      if (result.status === "applied") appliedInputsRef.current = { data, definition };
       if (optionsUpdateSequenceRef.current !== updateSequence) {
         return;
       }
@@ -203,6 +215,7 @@ export function useKvickChart<
     data,
     definition,
     definitionAtom,
+    editedDefinition,
     features,
     onChartEvent,
     onHoverChange,

@@ -62,6 +62,11 @@ const steps = [
     args: ["run", "test:registry-consumer", "--", "--packages", ".release"],
   },
   {
+    label: "Verify bundlers",
+    command: npmCommand,
+    args: ["run", "test:bundlers", "--", "--packages", ".release"],
+  },
+  {
     label: "Build demo",
     command: npmCommand,
     args: ["run", "build:demo"],

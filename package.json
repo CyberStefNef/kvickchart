@@ -25,6 +25,7 @@
     "test:demo": "npm --workspace @kvickchart/demo run test:browser",
     "test:demo:ci": "npm --workspace @kvickchart/demo run test:browser:ci",
     "test:registry": "tsc -p registry/tsconfig.json && shadcn registry validate registry.json",
+    "test:bundlers": "node scripts/verify-bundlers.mjs",
     "test:registry-consumer": "node scripts/verify-registry-consumer.mjs",
     "test:site": "npm --workspace @kvickchart/site run test:browser",
     "test:react": "tsc -p packages/react/tsconfig.typecheck.json && vitest --run packages/react/tests",

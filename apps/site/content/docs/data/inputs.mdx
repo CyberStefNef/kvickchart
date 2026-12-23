@@ -74,5 +74,7 @@ series may have different lengths when they use separate field pairs.
 
 Packed columns omit missing values; bitmap bits are least-significant first.
 `transferOwnership: true` allows the renderer to take their buffers. Do not read
-or mutate them afterwards. Native streams also expose handles instead of arrays;
+or mutate them afterwards. The chart cannot draw them again after its renderer
+restarts, such as when the browser restores the page from its back/forward cache.
+It then reports an error status until you supply new data. Native streams also expose handles instead of arrays;
 see [Direct WASM streams](/docs/data/wasm-streams).

@@ -7,7 +7,9 @@ re-exports the core helpers and connects the chart to its WASM rendering worker.
 npm install @kvickchart/react
 ```
 
-Use React 19 and a bundler that supports module workers and WASM asset URLs.
+Use React 19 and a bundler that supports module workers and WASM asset URLs, such as
+Vite, webpack 5 or Next.js 16. The Vite 6 and 7 development servers need
+`optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] }` in the Vite config.
 The browser needs WebAssembly, Web Workers, `OffscreenCanvas`, canvas transfer,
 and WebGL2. Alpha APIs may change between releases.
 

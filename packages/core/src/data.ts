@@ -498,7 +498,12 @@ export function chunkedNumericField(
   });
 }
 
-/** Creates a compact nullable column from presence maps and packed values. */
+/**
+ * Creates a compact nullable column from presence maps and packed values.
+ *
+ * With `transferOwnership`, the renderer takes the buffers. A renderer that restarts,
+ * such as after a back/forward-cache restore, then needs new data.
+ */
 export function nullableNumericField(
   chunks: readonly NullableNumericChunkInput[],
   options: {
@@ -1853,8 +1858,10 @@ function validateSeriesLengths<Row>(
 function rowCountFromFields(
   fields: ReadonlyMap<string, NormalizedDataField>,
 ): number {
-  const first = fields.values().next();
-  return first.done ? 0 : first.value.length;
+  // Series may have different lengths; one empty series does not empty the chart.
+  let rowCount = 0;
+  for (const field of fields.values()) rowCount = Math.max(rowCount, field.length);
+  return rowCount;
 }
 
 function isSupportedNumericColumn(value: unknown): value is NumericColumnInput {

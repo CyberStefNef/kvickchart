@@ -143,3 +143,15 @@ test("completed streams retain native settings and show all data directly", asyn
   });
   binding.dispose();
 });
+
+test("a binding that never receives an input adds no listeners", async () => {
+  const f = fixture();
+  const binding = createChartRevealRenderer(f.renderer, () => f.root);
+  expect(f.media.addEventListener).not.toHaveBeenCalled();
+  expect(f.document.addEventListener).not.toHaveBeenCalled();
+  await binding.renderer.setRenderInput(f.input);
+  await binding.renderer.setRenderInput(f.input);
+  expect(f.media.addEventListener).toHaveBeenCalledOnce();
+  expect(f.document.addEventListener).toHaveBeenCalledOnce();
+  binding.dispose();
+});

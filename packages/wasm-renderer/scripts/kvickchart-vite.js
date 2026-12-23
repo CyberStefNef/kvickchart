@@ -1,9 +1,22 @@
 /* @ts-self-types="./kvickchart.d.ts" */
-import initWasm from "./kvickchart_bg.wasm?init";
 import * as bindings from "./kvickchart_bg.js";
 
+// Bundlers recognize `new URL(..., import.meta.url)` and serve the file as an asset.
+async function loadWasm(imports) {
+  const response = await fetch(new URL("./kvickchart_bg.wasm", import.meta.url));
+  if (!response.ok) {
+    throw new Error(`Could not load ${response.url}: HTTP ${response.status}`);
+  }
+  // Streaming compilation rejects every other content type.
+  const { instance } =
+    response.headers.get("Content-Type")?.toLowerCase() === "application/wasm"
+      ? await WebAssembly.instantiateStreaming(response, imports)
+      : await WebAssembly.instantiate(await response.arrayBuffer(), imports);
+  return instance;
+}
+
 // Start the download when the worker starts, not when its first message arrives.
-export const ready = initWasm({
+export const ready = loadWasm({
   "./kvickchart_bg.js": bindings,
 }).then(({ exports }) => {
   bindings.__wbg_set_wasm(exports);

@@ -253,3 +253,21 @@ test("fields that opt into ownership transfer never promise local table reads", 
   expect(view.fields).toContainEqual({ id: "y", length: 2, access: "native" });
   expect(view.getValue("y", 0)).toBeUndefined();
 });
+
+test("the row count follows the longest field when the first series is empty", () => {
+  const definition = defineChart<Record<string, number>>()({
+    axes: [
+      { id: "x", dimension: "x", type: "number" },
+      { id: "y", dimension: "y", type: "number" },
+    ],
+    panes: [{ id: "main", xAxes: ["x"], yAxes: ["y"] }],
+    series: ["empty", "filled"].map((id) => ({
+      id, type: "line" as const, x: `${id}X`, y: `${id}Y`, xAxis: "x", yAxis: "y", pane: "main",
+    })),
+  });
+  const data = normalizeChartData({
+    definition,
+    data: { emptyX: [], emptyY: [], filledX: [1, 2], filledY: [3, 4] },
+  });
+  expect(data.rowCount).toBe(2);
+});

@@ -1,7 +1,7 @@
 // Vite plugins that embed the renderer in one self-contained page. Shared by the
 // Python viewer and the MCP app.
 import {readFile} from 'node:fs/promises';
-import {resolve} from 'node:path';
+import {dirname, resolve} from 'node:path';
 import {gzipSync} from 'node:zlib';
 import {build} from 'vite';
 
@@ -26,14 +26,14 @@ const withoutDefaultWorker = {
 const compressedWasm = {
   name: 'compressed-wasm',
   enforce: 'pre',
-  async load(id) {
-    if (!id.endsWith('.wasm?init')) return;
-    const data = gzipSync(await readFile(id.slice(0, -'?init'.length)), {level: 9}).toString('base64');
-    return `export default async imports => {
-      const bytes = Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0));
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-      return (await WebAssembly.instantiate(await new Response(stream).arrayBuffer(), imports)).instance;
-    };`;
+  async transform(code, id) {
+    if (!id.endsWith('/generated/kvickchart.js')) return;
+    const data = gzipSync(await readFile(resolve(dirname(id), 'kvickchart_bg.wasm')), {level: 9}).toString('base64');
+    const result = code.replace('fetch(new URL("./kvickchart_bg.wasm", import.meta.url))', () => `new Response(
+      new Blob([Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0))]).stream()
+        .pipeThrough(new DecompressionStream('gzip')))`);
+    if (result === code) throw new Error('The WASM loader has changed; update this build');
+    return {code: result, map: null};
   },
 };
 
