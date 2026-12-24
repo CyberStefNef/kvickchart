@@ -1,0 +1,1 @@
+var e=`/kvickchart/`;function t(...e){let t=``;for(let n of e)t.length>0&&(n.startsWith(`/`)&&(n=n.slice(1)),t.endsWith(`/`)||(t+=`/`)),t+=n;return t}export{t as n,e as t};

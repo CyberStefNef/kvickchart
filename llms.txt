@@ -1,0 +1,80 @@
+# KvickChart documentation
+
+> React charts with copyable shadcn blocks and a Rust/WASM renderer.
+
+Package version: 0.5.0
+
+## Start here
+
+- [Quick start](https://cyberstefnef.github.io/kvickchart/docs/start/your-first-chart.md): install and use a chart
+- [Chart catalog](https://cyberstefnef.github.io/kvickchart/docs/components.md): all chart families
+- [Agent guide](https://cyberstefnef.github.io/kvickchart/docs/start/agents.md): integration workflow and boundaries
+- [Structured index](https://cyberstefnef.github.io/kvickchart/api/docs): titles, descriptions, and Markdown URLs
+- [Full documentation](https://cyberstefnef.github.io/kvickchart/llms-full.txt): all pages with expanded example source
+- [Registry](https://cyberstefnef.github.io/kvickchart/r/registry.json): installable source items
+
+## Pages
+
+- [API reference](https://cyberstefnef.github.io/kvickchart/docs/api.md): Generated from the public package sources on every site build.
+- [Chart primitives](https://cyberstefnef.github.io/kvickchart/docs/api/chart-primitives.md): The headless presentation primitives frozen on the React Chart namespace.
+- [@kvickchart/core](https://cyberstefnef.github.io/kvickchart/docs/api/core.md): The framework-independent engine: chart definitions, normalized data, feature state, commands, events, and the renderer contract.
+- [Chart events](https://cyberstefnef.github.io/kvickchart/docs/api/events.md): Every event the chart core emits.
+- [@kvickchart/react](https://cyberstefnef.github.io/kvickchart/docs/api/react.md): React lifecycle integration, the headless `Chart.*` primitives, and the hooks that expose chart state to components.
+- [Data transforms](https://cyberstefnef.github.io/kvickchart/docs/api/transforms.md): Every transform discriminant and its input shape.
+- [Validation errors](https://cyberstefnef.github.io/kvickchart/docs/api/validation-errors.md): Every stable validation error code and its payload.
+- [@kvickchart/wasm-renderer](https://cyberstefnef.github.io/kvickchart/docs/api/wasm-renderer.md): The worker bridge and WASM runtime that back the default renderer.
+- [Performance](https://cyberstefnef.github.io/kvickchart/docs/architecture/performance.md): Avoid redundant normalization and keep large datasets in the renderer.
+- [How rendering works](https://cyberstefnef.github.io/kvickchart/docs/architecture/rendering.md): Follow a data update and a pick through the chart.
+- [State and ownership](https://cyberstefnef.github.io/kvickchart/docs/architecture/state-ownership.md): Choose who owns data, definitions, feature atoms, and native sources.
+- [Axes and panes](https://cyberstefnef.github.io/kvickchart/docs/charts/axes-panes.md): Bind series to axes and measure one or more plot regions.
+- [Categories and native chart types](https://cyberstefnef.github.io/kvickchart/docs/charts/native-types.md): Grouped bars, polar charts, heatmaps, financial charts, and statistical intervals.
+- [Scales and domains](https://cyberstefnef.github.io/kvickchart/docs/charts/scales-domains.md): Configure scales and set, reset, or follow axis domains.
+- [Series types](https://cyberstefnef.github.io/kvickchart/docs/charts/series-types.md): Choose marks, area baselines, and stacking behavior.
+- [Styling](https://cyberstefnef.github.io/kvickchart/docs/charts/styling.md): Style canvas marks and compose the surrounding DOM.
+- [Charts](https://cyberstefnef.github.io/kvickchart/docs/components.md): Choose a chart, try it, and copy it into your React application.
+- [Area](https://cyberstefnef.github.io/kvickchart/docs/components/area.md): Area chart with editable sample data, theme support, and inspection.
+- [Bar](https://cyberstefnef.github.io/kvickchart/docs/components/bar.md): Bar chart with editable sample data, theme support, and inspection.
+- [Basic KvickChart](https://cyberstefnef.github.io/kvickchart/docs/components/basic.md): A reusable Cartesian frame with axes, navigation, inspection, help, and data access.
+- [Box plot](https://cyberstefnef.github.io/kvickchart/docs/components/boxplot.md): Box plot chart with editable sample data, theme support, and inspection.
+- [Candlestick](https://cyberstefnef.github.io/kvickchart/docs/components/candlestick.md): Candlestick chart with editable sample data, theme support, and inspection.
+- [Donut](https://cyberstefnef.github.io/kvickchart/docs/components/donut.md): Donut chart with editable sample data, theme support, and inspection.
+- [Error bars](https://cyberstefnef.github.io/kvickchart/docs/components/errorbar.md): Error bars chart with editable sample data, theme support, and inspection.
+- [Grouped bars](https://cyberstefnef.github.io/kvickchart/docs/components/grouped.md): Grouped bars chart with editable sample data, theme support, and inspection.
+- [Heatmap](https://cyberstefnef.github.io/kvickchart/docs/components/heatmap.md): Heatmap chart with editable sample data, theme support, and inspection.
+- [Horizontal bars](https://cyberstefnef.github.io/kvickchart/docs/components/horizontal.md): Horizontal bars chart with editable sample data, theme support, and inspection.
+- [Interval timeline](https://cyberstefnef.github.io/kvickchart/docs/components/interval.md): Independent start/end intervals, repeated lanes, overlaps and native inspection.
+- [Line](https://cyberstefnef.github.io/kvickchart/docs/components/line.md): Line chart with editable sample data, theme support, and inspection.
+- [OHLC](https://cyberstefnef.github.io/kvickchart/docs/components/ohlc.md): OHLC chart with editable sample data, theme support, and inspection.
+- [Percent stacked bars](https://cyberstefnef.github.io/kvickchart/docs/components/percent.md): Percent stacked bars chart with editable sample data, theme support, and inspection.
+- [Pie](https://cyberstefnef.github.io/kvickchart/docs/components/pie.md): Pie chart with editable sample data, theme support, and inspection.
+- [Radar](https://cyberstefnef.github.io/kvickchart/docs/components/radar.md): Radar chart with editable sample data, theme support, and inspection.
+- [Radial bars](https://cyberstefnef.github.io/kvickchart/docs/components/radial.md): Radial bars chart with editable sample data, theme support, and inspection.
+- [Remote signal](https://cyberstefnef.github.io/kvickchart/docs/components/remote.md): A native-source chart with cancellation, retry, source cleanup, and inspection.
+- [Scatter](https://cyberstefnef.github.io/kvickchart/docs/components/scatter.md): Scatter chart with editable sample data, theme support, and inspection.
+- [Many sensor signals](https://cyberstefnef.github.io/kvickchart/docs/components/signals.md): A dense chart with searchable series, reversible isolation, and paged readings.
+- [Stacked bars](https://cyberstefnef.github.io/kvickchart/docs/components/stacked.md): Stacked bars chart with editable sample data, theme support, and inspection.
+- [Data inputs](https://cyberstefnef.github.io/kvickchart/docs/data/inputs.md): Choose rows, typed accessors, columns, ranges, or native streams.
+- [Transforms](https://cyberstefnef.github.io/kvickchart/docs/data/transforms.md): Apply filters, arithmetic, grouping, windows, and histograms in series order.
+- [Updating and streaming](https://cyberstefnef.github.io/kvickchart/docs/data/updating-streaming.md): Append related fields together and replace data without partial commits.
+- [Direct WASM streams](https://cyberstefnef.github.io/kvickchart/docs/data/wasm-streams.md): Fetch binary columns in the worker and manage their lifetime.
+- [Hover and inspection](https://cyberstefnef.github.io/kvickchart/docs/interaction/hover-inspection.md): Display picked values and keep inspection visible after pointer movement.
+- [Keyboard and accessibility](https://cyberstefnef.github.io/kvickchart/docs/interaction/keyboard-a11y.md): Expose keyboard navigation, focus, help, and alternative data access.
+- [Pan and zoom](https://cyberstefnef.github.io/kvickchart/docs/interaction/pan-zoom.md): Configure canvas gestures and add non-drag navigation controls.
+- [Selection](https://cyberstefnef.github.io/kvickchart/docs/interaction/selection.md): Select series and axis intervals through chart state.
+- [Changelog](https://cyberstefnef.github.io/kvickchart/docs/meta/changelog.md): Track user-visible package and documentation changes.
+- [Contributing](https://cyberstefnef.github.io/kvickchart/docs/meta/contributing.md): Edit guides, examples, and generated API documentation.
+- [Touch support](https://cyberstefnef.github.io/kvickchart/docs/meta/mobile-compatibility.md): What works with touch, what is missing, and what has been tested.
+- [Python](https://cyberstefnef.github.io/kvickchart/docs/meta/python.md): Interactive charts for Python scripts and notebooks.
+- [Supported charts](https://cyberstefnef.github.io/kvickchart/docs/meta/scope.md): Check whether the current library fits your chart.
+- [Composition](https://cyberstefnef.github.io/kvickchart/docs/react/composition.md): Compose DOM primitives and preserve instance types across components.
+- [Customize the chart frame](https://cyberstefnef.github.io/kvickchart/docs/react/registry.md): Change the layout, legends, inspection, and theme of your copied chart.
+- [Runtime editing](https://cyberstefnef.github.io/kvickchart/docs/react/runtime-editing.md): Opt into structural commands and handle changes without replacing the chart.
+- [State and events](https://cyberstefnef.github.io/kvickchart/docs/react/state-events.md): Subscribe to the state a component renders and handle command outcomes.
+- [For AI agents](https://cyberstefnef.github.io/kvickchart/docs/start/agents.md): Find the right page, read working examples, and install chart source without scraping the UI.
+- [Anatomy of a chart](https://cyberstefnef.github.io/kvickchart/docs/start/anatomy.md): Understand the objects and components in the first example.
+- [Headless React](https://cyberstefnef.github.io/kvickchart/docs/start/headless.md): Build your own layout with React primitives and ordinary CSS.
+- [Install](https://cyberstefnef.github.io/kvickchart/docs/start/install.md): Install React support or the framework-independent core.
+- [Overview](https://cyberstefnef.github.io/kvickchart/docs/start/overview.md): Add an interactive chart to your application, then customize only what you need.
+- [Using the playground](https://cyberstefnef.github.io/kvickchart/docs/start/playground.md): Edit real chart code and see the result as you learn.
+- [Troubleshooting](https://cyberstefnef.github.io/kvickchart/docs/start/troubleshooting.md): Diagnose blank charts, missing interactions, and failed commands.
+- [Your first chart](https://cyberstefnef.github.io/kvickchart/docs/start/your-first-chart.md): Install a chart, connect your data, and make it your own.

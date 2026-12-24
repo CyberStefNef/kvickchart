@@ -1,0 +1,359 @@
+{
+  "$schema": "https://ui.shadcn.com/schema/registry.json",
+  "name": "kvickchart",
+  "homepage": "https://github.com/CyberStefNef/kvickchart",
+  "items": [
+    {
+      "name": "kvick-chart",
+      "type": "registry:ui",
+      "title": "KvickChart",
+      "description": "Styled, user-owned components for the headless KvickChart React primitives.",
+      "dependencies": [
+        "@kvickchart/react@0.5.0"
+      ],
+      "files": [
+        {
+          "path": "registry/default/ui/kvick-chart.tsx",
+          "type": "registry:ui",
+          "target": "components/ui/kvick-chart.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-basic",
+      "type": "registry:block",
+      "title": "Basic KvickChart",
+      "description": "A reusable Cartesian frame with axes, navigation, inspection, help, and data access.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-basic.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-basic.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-remote",
+      "type": "registry:block",
+      "title": "Remote signal",
+      "description": "A native-source chart with cancellation, retry, source cleanup, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-remote.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-remote.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-signals",
+      "type": "registry:block",
+      "title": "Many sensor signals",
+      "description": "A dense chart with searchable series, reversible isolation, and paged readings.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-signals.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-signals.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-line",
+      "type": "registry:block",
+      "title": "Line",
+      "description": "Line chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-line.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-line.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-area",
+      "type": "registry:block",
+      "title": "Area",
+      "description": "Area chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-area.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-area.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-scatter",
+      "type": "registry:block",
+      "title": "Scatter",
+      "description": "Scatter chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-scatter.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-scatter.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-bar",
+      "type": "registry:block",
+      "title": "Bar",
+      "description": "Bar chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-bar.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-bar.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-grouped",
+      "type": "registry:block",
+      "title": "Grouped bars",
+      "description": "Grouped bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-grouped.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-grouped.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-stacked",
+      "type": "registry:block",
+      "title": "Stacked bars",
+      "description": "Stacked bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-stacked.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-stacked.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-percent",
+      "type": "registry:block",
+      "title": "Percent stacked bars",
+      "description": "Percent stacked bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-percent.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-percent.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-horizontal",
+      "type": "registry:block",
+      "title": "Horizontal bars",
+      "description": "Horizontal bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-horizontal.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-horizontal.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-interval",
+      "type": "registry:block",
+      "title": "Interval timeline",
+      "description": "Independent start/end intervals, repeated lanes, overlaps and native inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-interval.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-interval.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-heatmap",
+      "type": "registry:block",
+      "title": "Heatmap",
+      "description": "Heatmap chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-heatmap.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-heatmap.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-pie",
+      "type": "registry:block",
+      "title": "Pie",
+      "description": "Pie chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-pie.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-pie.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-donut",
+      "type": "registry:block",
+      "title": "Donut",
+      "description": "Donut chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-donut.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-donut.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-radar",
+      "type": "registry:block",
+      "title": "Radar",
+      "description": "Radar chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-radar.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-radar.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-radial",
+      "type": "registry:block",
+      "title": "Radial bars",
+      "description": "Radial bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-radial.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-radial.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-candlestick",
+      "type": "registry:block",
+      "title": "Candlestick",
+      "description": "Candlestick chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-candlestick.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-candlestick.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-ohlc",
+      "type": "registry:block",
+      "title": "OHLC",
+      "description": "OHLC chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-ohlc.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-ohlc.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-boxplot",
+      "type": "registry:block",
+      "title": "Box plot",
+      "description": "Box plot chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-boxplot.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-boxplot.tsx"
+        }
+      ]
+    },
+    {
+      "name": "kvick-chart-errorbar",
+      "type": "registry:block",
+      "title": "Error bars",
+      "description": "Error bars chart with editable sample data, theme support, and inspection.",
+      "registryDependencies": [
+        "kvick-chart"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-errorbar.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-errorbar.tsx"
+        }
+      ]
+    }
+  ]
+}
