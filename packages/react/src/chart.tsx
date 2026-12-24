@@ -1165,6 +1165,18 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     });
   }, [axisDomainPreviewStore, chart, pixelRatio, renderedInputStore, revealRenderer]);
 
+  useEffect(
+    () =>
+      renderer?.onContextRestored?.(() => {
+        const { renderStatus, surfaceStatus } = chart.resolvedStore.state.status;
+        if (renderStatus !== "failed" && surfaceStatus !== "failed") return;
+        // Render again, so the status describes the current input.
+        appliedRenderInputRef.current = undefined;
+        scheduleRendererSurfaceUpdate();
+      }),
+    [chart, renderer, scheduleRendererSurfaceUpdate],
+  );
+
   useEffect(() => {
     if (pixelRatio !== "device") return;
     let query: MediaQueryList | undefined;

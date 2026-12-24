@@ -151,6 +151,12 @@ impl PreparedScene {
             self.visit_layer_colors(index, &mut dim);
             self.dimmed_layers[index] = Some(dim.0);
         }
+        // Heatmap textures hold values, so their strips dim as a whole.
+        if let Some(id) = self.layer_ids.get(index) {
+            for strip in self.heatmaps.iter_mut().filter(|s| &s.series_id == id) {
+                strip.dim = factor;
+            }
+        }
     }
 
     fn layer_dim(&self, index: usize) -> f32 {

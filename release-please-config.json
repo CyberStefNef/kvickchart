@@ -4,7 +4,7 @@
   "bump-minor-pre-major": true,
   "bump-patch-for-minor-pre-major": true,
   "include-component-in-tag": false,
-  "bootstrap-sha": "279d82126adbdb5cdaa48d7fb3b85aa63b3d1ad3",
+  "bootstrap-sha": "210d86af7b4a3a3b70855f3b86cf3d6279e415cc",
   "packages": {
     ".": {
       "package-name": "kvickchart",

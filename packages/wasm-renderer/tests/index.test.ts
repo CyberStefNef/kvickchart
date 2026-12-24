@@ -2160,14 +2160,38 @@ describe("WASM renderer bridge", () => {
       },
     });
     await bridge.initialize(target);
+    const restored = vi.fn();
+    const unsubscribe = bridge.onContextRestored!(restored);
     const preventDefault = vi.fn();
     canvas.listeners.get("webglcontextlost")!({ preventDefault } as unknown as Event);
     expect(preventDefault).toHaveBeenCalled();
     canvas.listeners.get("webglcontextrestored")!({} as Event);
     await flushPromises();
     expect(calls).toEqual(["restore", "render"]);
+    expect(restored).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    canvas.listeners.get("webglcontextrestored")!({} as Event);
+    await flushPromises();
+    expect(restored).toHaveBeenCalledTimes(1);
     bridge.destroy();
     expect(canvas.listeners.size).toBe(0);
+  });
+
+  test("forwards a restored context from the worker", () => {
+    const worker = new FakeRendererWorker();
+    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+    const restored = vi.fn();
+    const unsubscribe = bridge.onContextRestored!(restored);
+    void bridge.initialize(surface());
+    const send = () =>
+      worker.onmessage?.call(worker as unknown as Worker, {
+        data: { type: "contextRestored" },
+      } as MessageEvent);
+    send();
+    expect(restored).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    send();
+    expect(restored).toHaveBeenCalledTimes(1);
   });
 
   test("reports native render frame stats", async () => {

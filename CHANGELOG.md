@@ -8,28 +8,28 @@ the MCP server and the editor extensions.
 
 ### ⚠ BREAKING CHANGES
 
-* resize without rebuilding and draw the first frame sooner ([#18](https://github.com/CyberStefNef/kvickchart/issues/18))
+* resize without rebuilding and draw the first frame sooner
 
 ### Features
 
-* add an MCP server that shows charts in AI apps ([#17](https://github.com/CyberStefNef/kvickchart/issues/17)) ([edef413](https://github.com/CyberStefNef/kvickchart/commit/edef413be8c3f4ce173cc04626f24764dbce9011))
-* add Python wheels for macOS, Windows and ARM64 ([#19](https://github.com/CyberStefNef/kvickchart/issues/19)) ([f0d1313](https://github.com/CyberStefNef/kvickchart/commit/f0d1313139d7b4f21b40aa9d194f62e66e1addcc))
-* prepare the Python package for launch and coding agents ([#16](https://github.com/CyberStefNef/kvickchart/issues/16)) ([cc377be](https://github.com/CyberStefNef/kvickchart/commit/cc377be193afcb7b1edb6a9bd9a5403a9a9fd297))
-* release everything under one shared version ([#23](https://github.com/CyberStefNef/kvickchart/issues/23)) ([852e43e](https://github.com/CyberStefNef/kvickchart/commit/852e43e956d55c8d610cca98dab45ba2bebd45e3))
+* add an MCP server that shows charts in AI apps ([f0d7a12](https://github.com/CyberStefNef/kvickchart/commit/f0d7a12a206997ce3afee2c0552801cfedc8d3ae))
+* add Python wheels for macOS, Windows and ARM64 ([295c80f](https://github.com/CyberStefNef/kvickchart/commit/295c80fb74bc79fb384a53cf6b84f98836107c38))
+* prepare the Python package for launch and coding agents ([d47a45f](https://github.com/CyberStefNef/kvickchart/commit/d47a45f268303aa24ab9576b2689eb7b6acfe03a))
+* release everything under one shared version ([9581073](https://github.com/CyberStefNef/kvickchart/commit/9581073f98d0be4d78ad8c24eddcb81d1e35028b))
 
 
 ### Bug Fixes
 
-* **python:** validate charts early and show times in their own zone ([#27](https://github.com/CyberStefNef/kvickchart/issues/27)) ([11093b8](https://github.com/CyberStefNef/kvickchart/commit/11093b8d98e40ad0ba5863015c53a18a652ac610))
-* recover lost contexts and keep frames, domains and highlights correct ([#26](https://github.com/CyberStefNef/kvickchart/issues/26)) ([876a347](https://github.com/CyberStefNef/kvickchart/commit/876a347e563e919a5dabdbefa9cc34321e87fc0f))
-* resize without rebuilding and draw the first frame sooner ([#18](https://github.com/CyberStefNef/kvickchart/issues/18)) ([ca9a48e](https://github.com/CyberStefNef/kvickchart/commit/ca9a48e7b596a48a683c51684d07308b06014d23))
-* support Vite 6 to 8, webpack and Next.js, and keep chart data across renders ([#28](https://github.com/CyberStefNef/kvickchart/issues/28)) ([dfa5b0a](https://github.com/CyberStefNef/kvickchart/commit/dfa5b0a83a3d7ea4dcbd7000747b5176637af452))
-* update PyO3 in the Python package ([#25](https://github.com/CyberStefNef/kvickchart/issues/25)) ([b726352](https://github.com/CyberStefNef/kvickchart/commit/b726352419e982c4ff2642204b2c500c9f78ea68))
+* **python:** validate charts early and show times in their own zone ([54f06b7](https://github.com/CyberStefNef/kvickchart/commit/54f06b7d726d12e20f3f76b2f31fe553b08f2406))
+* recover lost contexts and keep frames, domains and highlights correct ([44343bc](https://github.com/CyberStefNef/kvickchart/commit/44343bc594b9018c1562014ba1f9a29248d4f744))
+* resize without rebuilding and draw the first frame sooner ([4da4af5](https://github.com/CyberStefNef/kvickchart/commit/4da4af5dea23fa287f5b804383211c1d05c6efb3))
+* support Vite 6 to 8, webpack and Next.js, and keep chart data across renders ([1e862ec](https://github.com/CyberStefNef/kvickchart/commit/1e862ecca293d157fe1bde00d298205f1b22c713))
+* update PyO3 in the Python package ([0c171f9](https://github.com/CyberStefNef/kvickchart/commit/0c171f9b409ae3925cd28468c39eb51371444956))
 
 
 ### Performance Improvements
 
-* draw with a small WebGL2 layer instead of wgpu ([#22](https://github.com/CyberStefNef/kvickchart/issues/22)) ([a671ac7](https://github.com/CyberStefNef/kvickchart/commit/a671ac71c54e31206c8b8e506757dbe2c21a01c9))
+* draw with a small WebGL2 layer instead of wgpu ([1206abf](https://github.com/CyberStefNef/kvickchart/commit/1206abf78417475a7796320cb307a358ff855258))
 
 ## 0.4.0 and earlier
 

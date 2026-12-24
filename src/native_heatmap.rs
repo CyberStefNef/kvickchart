@@ -252,8 +252,10 @@ pub(super) fn scene(
     };
     crate::geometry::HeatmapScene {
         pane_id: pane.pane_id.clone(),
+        series_id: series.series_id.clone(),
         grid,
         opacity: series.opacity.unwrap_or(1.0),
+        dim: 1.0,
         view,
     }
 }

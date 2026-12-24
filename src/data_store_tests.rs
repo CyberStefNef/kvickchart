@@ -3957,6 +3957,30 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
     assert!(scene.resident_full_coverage);
     assert!(scene.marker_instances.is_empty());
     assert_eq!(scene.heatmaps.len(), 1);
+    // Texture strips dim with their layer, in new scenes and in previews.
+    let highlight = SeriesEmphasis {
+        series_id: "other".into(),
+        dim_opacity: 0.18,
+    };
+    let mut dimmed = scene.clone();
+    dimmed.layer_ids.push("other".into());
+    dimmed.layer_ranges.push(dimmed.layer_ranges[0].clone());
+    assert_eq!(dimmed.set_emphasis(Some(&highlight)), [0]);
+    assert_eq!(dimmed.heatmaps[0].dim, 0.18);
+    dimmed.set_emphasis(None);
+    assert_eq!(dimmed.heatmaps[0].dim, 1.0);
+    let mut preview_layout = layout.clone();
+    let mut other = preview_layout.series[0].clone();
+    other.series_id = "other".into();
+    other.mark = MarkKind::Line;
+    std::sync::Arc::make_mut(&mut preview_layout.series).push(other);
+    native_refresh_preview_overlays(
+        &preview_layout,
+        RenderMetrics::new(800, 400, 1.0),
+        Some(&highlight),
+        &mut dimmed,
+    );
+    assert_eq!(dimmed.heatmaps[0].dim, 0.18);
     for (index, expected) in [(1, Some(4.0)), (2, None)] {
         let x = interpolate_scale_position(10.0 + index as f64, &layout.scales[0]);
         let y = interpolate_scale_position(17.0, &layout.scales[1]);
