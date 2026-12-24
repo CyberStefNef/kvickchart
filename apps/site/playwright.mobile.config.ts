@@ -3,7 +3,7 @@ import base from "./playwright.config";
 
 export default defineConfig({
   ...base,
-  testMatch: "mobile-audit.spec.ts",
+  testMatch: "mobile.spec.ts",
   testIgnore: [],
   workers: 1,
   timeout: 120_000,

@@ -9,7 +9,7 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:browser": "playwright test --project=chromium",
-    "test:browser:ci": "playwright test --project=chromium tests/demo-smoke.spec.ts tests/demo-compat.spec.ts && $KVICKCHART_COMPAT_DISPLAY playwright test --project=firefox tests/demo-compat.spec.ts"
+    "test:browser:ci": "playwright test --project=chromium tests/demo-smoke.spec.ts tests/demo-compat.spec.ts tests/marks.spec.ts tests/marks-hover.spec.ts && $KVICKCHART_COMPAT_DISPLAY playwright test --project=firefox tests/demo-compat.spec.ts"
   },
   "dependencies": {
     "@kvickchart/react": "*",

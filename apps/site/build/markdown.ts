@@ -1,0 +1,155 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+
+/** Reads the guides and turns their three small extensions into plain Markdown. */
+
+export const root = resolve(import.meta.dirname, "../../..");
+const guideDir = resolve(root, "docs/guide");
+export const apiDir = resolve(root, "apps/site/.generated/api");
+export const siteUrl = "https://cyberstefnef.github.io/kvickchart";
+
+/** Navigation order. The first guide is `/docs/`, the others `/docs/<slug>/`. */
+export const guideSlugs = [
+  "get-started", "charts", "data", "axes", "interaction", "styling", "state",
+  "python", "performance", "troubleshooting",
+] as const;
+export const apiSlugs = ["index", "react", "core", "wasm-renderer"] as const;
+
+export type Page = {
+  /** Source name, which relative links use: `data.md` or `api/react.md`. */
+  readonly file: string;
+  /** Address below the site root, with a trailing slash. */
+  readonly path: string;
+  readonly title: string;
+  readonly description: string;
+  readonly body: string;
+};
+
+function readPage(directory: string, name: string, file: string, path: string): Page {
+  const text = readFileSync(resolve(directory, `${name}.md`), "utf8");
+  const match = /^---\ntitle: (.+)\ndescription: (.+)\n---\n+/.exec(text);
+  if (!match) throw new Error(`${file}: expected a title and a description at the top.`);
+  return { file, path, title: match[1], description: match[2], body: text.slice(match[0].length) };
+}
+
+export function readGuides(): Page[] {
+  return guideSlugs.map((slug) =>
+    readPage(guideDir, slug, `${slug}.md`, slug === "get-started" ? "docs/" : `docs/${slug}/`));
+}
+
+export function readApiPages(): Page[] {
+  return apiSlugs.map((slug) =>
+    readPage(apiDir, slug, `api/${slug}.md`, slug === "index" ? "docs/api/" : `docs/api/${slug}/`));
+}
+
+export type Example = {
+  readonly file: string;
+  readonly code: string;
+  readonly live: boolean;
+};
+
+/**
+ * A code block that names a file, such as "tsx first-chart.tsx live", is a module. The
+ * site compiles it, so the chart below a `live` block is always the code above it.
+ */
+export function namedExamples(page: Page): Example[] {
+  return [...page.body.matchAll(/^```tsx ([\w-]+\.tsx)( live)?\n([\s\S]*?)^```$/gm)]
+    .map(([, file, live, code]) => ({ file, code, live: Boolean(live) }));
+}
+
+type RegistryItem = {
+  readonly name: string;
+  readonly type: string;
+  readonly files: readonly { readonly path: string }[];
+};
+export type Block = {
+  readonly kind: string;
+  /** Name of the component that the block file exports. */
+  readonly component: string;
+  /** Markdown shown below the chart: install command, fields, and source. */
+  readonly details: string;
+};
+
+const fieldMeanings: Record<string, string> = {
+  category: "ID of a category on the axis",
+  session: "ID of a category on the y axis",
+  position: "Position on the x axis",
+  value: "Value",
+  other: "Value of the second series",
+  intensity: "Value that sets the color",
+  start: "Start, in epoch milliseconds",
+  end: "End, in epoch milliseconds",
+  lane: "ID of the lane",
+  state: "Index of the color",
+  open: "Opening price",
+  low: "Lowest value",
+  high: "Highest value",
+  q1: "Lower quartile",
+  q3: "Upper quartile",
+};
+const valueMeanings: Record<string, string> = {
+  candlestick: "Closing price", ohlc: "Closing price", boxplot: "Median", errorbar: "Estimate",
+};
+
+export function readBlocks(): Block[] {
+  const registry = JSON.parse(readFileSync(resolve(root, "registry.json"), "utf8")) as { items: RegistryItem[] };
+  return registry.items.filter((item) => item.type === "registry:block").map((item) => {
+    const kind = item.name.replace("kvick-chart-", "");
+    const source = readFileSync(resolve(root, item.files[0].path), "utf8");
+    const component = /export function (\w+)/.exec(source)?.[1];
+    if (!component) throw new Error(`${item.name}: no exported component.`);
+    const datum = /export type \w+Datum = \{([^}]+)\}/.exec(source)?.[1];
+    const fields = datum?.split(";").map((field) => field.trim()).filter(Boolean).map((field) => {
+      const [name, type] = field.split(":").map((part) => part.trim());
+      const meaning = (name === "value" && valueMeanings[kind]) || fieldMeanings[name];
+      if (!meaning) throw new Error(`${item.name}: describe the field "${name}" in build/markdown.ts.`);
+      return `| \`${name}\` | \`${type.replaceAll("|", "\\|")}\` | ${meaning} |`;
+    });
+    const table = fields ? `\n\n| Field | Type | Meaning |\n| --- | --- | --- |\n${fields.join("\n")}` : "";
+    return {
+      kind,
+      component,
+      details: `\`\`\`bash\nnpx shadcn@latest add ${siteUrl}/r/${item.name}.json\n\`\`\`${table}\n\n`
+        + `[Source of ${component}](https://github.com/CyberStefNef/kvickchart/blob/main/${item.files[0].path})`,
+    };
+  });
+}
+
+/** Replaces `<!-- block: line -->` with whatever `render` returns for that chart. */
+export function expandBlocks(body: string, blocks: readonly Block[], render: (block: Block) => string): string {
+  return body.replace(/^<!-- block: ([\w-]+) -->$/gm, (_, kind: string) => {
+    const block = blocks.find((candidate) => candidate.kind === kind);
+    if (!block) throw new Error(`charts.md: there is no chart block named "${kind}".`);
+    return render(block);
+  });
+}
+
+/** Heading IDs match the ones GitHub makes, so links work in both places. */
+export function headingId(text: string): string {
+  return text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+}
+
+export type Section = { readonly level: number; readonly id: string; readonly title: string; readonly text: string };
+
+/** Splits a page into its headings, for navigation, link checks, and search. */
+export function sectionsOf(page: Page): Section[] {
+  const seen = new Map<string, number>();
+  const parts: { level: number; id: string; title: string; text: string }[] = [];
+  let fenced = false;
+  for (const line of page.body.split("\n")) {
+    if (line.startsWith("```")) fenced = !fenced;
+    const heading = fenced ? null : /^(#{2,4}) (.+)$/.exec(line);
+    if (heading) {
+      const title = heading[2].replaceAll("`", "");
+      const base = headingId(title);
+      const count = seen.get(base) ?? 0;
+      seen.set(base, count + 1);
+      parts.push({ level: heading[1].length, id: count ? `${base}-${count}` : base, title, text: "" });
+    } else if (!fenced && !line.startsWith("```")) {
+      const text = line.replace(/<!--.*?-->/g, "").replace(/\]\([^)]*\)/g, "").replace(/[`*|[\]]|---/g, "").trim();
+      const part = parts.at(-1);
+      if (text && part) part.text = `${part.text} ${text}`.trim();
+    }
+  }
+  return parts;
+}

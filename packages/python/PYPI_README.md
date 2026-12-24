@@ -48,4 +48,4 @@ browser; the older screenshot exporter is available through `backend="browser"`
 with the `browser-export` extra. Optional companions that embed script charts in
 VS Code and PyCharm are separate and not published yet.
 
-See the [Python documentation](https://cyberstefnef.github.io/kvickchart/docs/meta/python/).
+See the [Python documentation](https://cyberstefnef.github.io/kvickchart/docs/python/).

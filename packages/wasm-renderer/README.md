@@ -43,7 +43,7 @@ Snapshots share immutable native chunks and carry metadata only across the worke
 boundary. There is no batch timer; updates publish as correlated prefixes arrive.
 The caller owns one worker lifetime, shared by all snapshots.
 
-The [stream guide](https://cyberstefnef.github.io/kvickchart/docs/data/wasm-streams) includes
+The [stream guide](https://cyberstefnef.github.io/kvickchart/docs/data/#stream-from-a-server) includes
 the response format and a React example with cancellation and cleanup.
 
 ## Renderer integration

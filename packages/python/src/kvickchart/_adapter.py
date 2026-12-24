@@ -16,7 +16,7 @@ from ._display import _LOCAL_HTTP
 
 
 _EXTENSION_ID = 'kvickchart.kvickchart-viewer'
-_GUIDE = 'https://cyberstefnef.github.io/kvickchart/docs/meta/python'
+_GUIDE = 'https://github.com/CyberStefNef/kvickchart/blob/main/docs/ide-extensions.md'
 _setup_suggested = False
 _host_health = {}
 

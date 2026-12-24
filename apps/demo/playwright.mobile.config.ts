@@ -3,8 +3,9 @@ import base from "./playwright.config";
 
 export default defineConfig({
   ...base,
-  testMatch: "mobile-audit.spec.ts",
+  testMatch: ["mobile-audit.spec.ts", "marks-mobile.spec.ts"],
   testIgnore: [],
+  timeout: 120_000,
   projects: [
     {
       name: "chromium-touch",

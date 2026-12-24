@@ -4,10 +4,8 @@ node_modules/
 /packages/*/dist/
 /apps/*/dist/
 /apps/*/dist-types/
-/apps/site/.source/
-/apps/site/.tanstack/
+/apps/site/.generated/
 /.release/
-/apps/site/content/docs/api/
 *.tsbuildinfo
 
 # Tests and diagnostics
@@ -45,14 +43,6 @@ Thumbs.db
 __pycache__/
 /tests/replay/tests/replay/report/
 /tests/replay/tests/replay/results/
-
-# Built registry items and public sample
-/apps/site/public/r/
-/apps/site/public/examples/signal.columns
-
-# Chart docs and preview catalog are generated from registry sources.
-/apps/site/content/docs/components/
-/apps/site/src/components/registry-chart-catalog.tsx
 
 # Local render diagnostics
 /output/

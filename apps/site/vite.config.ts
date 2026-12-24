@@ -1,63 +1,54 @@
-import { readFileSync } from "node:fs";
-import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import { resolve } from "node:path";
 import tailwindcss from "@tailwindcss/vite";
 import viteReact from "@vitejs/plugin-react";
-import mdx from "fumadocs-mdx/vite";
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
+import { generatePages, pagesDir, publicDir } from "./build/pages.ts";
 
-const deploymentOutDir = process.env.KVICKCHART_SITE_OUT_DIR;
-const testPort = Number(process.env.KVICKCHART_SITE_TEST_PORT ?? 59608);
+const workspace = resolve(import.meta.dirname, "../..");
+const base = process.env.KVICKCHART_SITE_BASE_PATH ?? "/";
+const port = Number(process.env.KVICKCHART_SITE_TEST_PORT ?? 59608);
 
-export default defineConfig({
-  base: process.env.KVICKCHART_SITE_BASE_PATH ?? "/",
-  define: { "import.meta.env.KVICKCHART_PACKAGE_VERSION": JSON.stringify(JSON.parse(readFileSync(new URL("../../packages/react/package.json", import.meta.url), "utf8")).version), "import.meta.env.KVICKCHART_DOCS_ORIGIN": JSON.stringify(process.env.KVICKCHART_DOCS_ORIGIN ? new URL(process.env.KVICKCHART_DOCS_ORIGIN).origin : "") },
-  build: deploymentOutDir
-    ? {
-        emptyOutDir: true,
-        outDir: deploymentOutDir,
-      }
-    : undefined,
-  ssr: deploymentOutDir
-    ? {
-        noExternal: true,
-      }
-    : undefined,
-  server: {
-    host: "127.0.0.1",
-    port: testPort,
-    strictPort: true,
-  },
-  preview: {
-    host: "127.0.0.1",
-    port: testPort,
-    strictPort: true,
-  },
-  worker: {
-    format: "es",
-  },
-  resolve: {
-    alias: {
-      "@": new URL("./src", import.meta.url).pathname,
-      "@kvickchart/core": new URL("../../packages/core/src/index.ts", import.meta.url).pathname,
-      "@kvickchart/react": new URL("../../packages/react/src/index.ts", import.meta.url).pathname,
-      "@kvickchart/wasm-renderer": new URL(
-        "../../packages/wasm-renderer/src/index.ts",
-        import.meta.url,
-      ).pathname,
+/** Rebuilds the pages and reloads the browser when a guide changes. */
+function guides(): Plugin {
+  const directory = resolve(workspace, "docs/guide");
+  return {
+    name: "kvickchart-guides",
+    configureServer(server) {
+      server.watcher.add(directory);
+      server.watcher.on("change", async (file) => {
+        if (!file.startsWith(directory)) return;
+        try {
+          await generatePages(base);
+          server.ws.send({ type: "full-reload" });
+        } catch (error) {
+          server.config.logger.error(String(error));
+        }
+      });
     },
-    tsconfigPaths: true,
+  };
+}
+
+export default defineConfig(async () => ({
+  root: pagesDir,
+  publicDir,
+  base,
+  appType: "mpa" as const,
+  build: {
+    outDir: resolve(import.meta.dirname, "dist"),
+    emptyOutDir: true,
+    rolldownOptions: { input: await generatePages(base) },
   },
-  plugins: [
-    mdx(),
-    tailwindcss(),
-    tanstackStart({
-      pages: [{ path: "/api/docs-data.json" }, { path: "/api/search" }],
-      prerender: {
-        enabled: true,
-        crawlLinks: true,
-        failOnError: true,
-      },
-    }),
-    viteReact(),
-  ],
-});
+  server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [workspace] } },
+  preview: { host: "127.0.0.1", port, strictPort: true },
+  worker: { format: "es" as const },
+  resolve: {
+    alias: [
+      { find: /^@site\//, replacement: `${resolve(import.meta.dirname, "src")}/` },
+      { find: /^@\/lib\/utils$/, replacement: resolve(import.meta.dirname, "src/lib/utils.ts") },
+      { find: /^@\/components\/ui\//, replacement: `${workspace}/registry/default/ui/` },
+      { find: /^@\/components\//, replacement: `${workspace}/registry/default/blocks/` },
+      { find: /^@kvickchart\/(core|react|wasm-renderer)$/, replacement: `${workspace}/packages/$1/src/index.ts` },
+    ],
+  },
+  plugins: [guides(), tailwindcss(), viteReact()],
+}));

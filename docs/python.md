@@ -1,5 +1,8 @@
 # Python integration (alpha)
 
+Start with the [Python guide](guide/python.md). This page adds the details: typed schemas,
+editor extensions, coding agents, figure lifetime, and how to build the package.
+
 KvickChart uses the same web renderer in Python scripts, notebook output and
 embedded editor previews. The Python package needs Python 3.10 or newer; its
 prebuilt wheel needs neither Rust nor Node. The preview uses standard browser

@@ -168,12 +168,12 @@ change series data or add shapes to exported raster images.
 
 ## Next steps
 
-- [Data formats and row accessors](https://cyberstefnef.github.io/kvickchart/docs/data/inputs)
-- [Appending and replacing data](https://cyberstefnef.github.io/kvickchart/docs/data/updating-streaming)
-- [Direct WASM streams and source lifetime](https://cyberstefnef.github.io/kvickchart/docs/data/wasm-streams)
-- [Component composition](https://cyberstefnef.github.io/kvickchart/docs/react/composition)
-- [Copying shadcn-style components](https://cyberstefnef.github.io/kvickchart/docs/react/registry)
-- [Troubleshooting](https://cyberstefnef.github.io/kvickchart/docs/start/troubleshooting)
+- [Data and streaming](https://cyberstefnef.github.io/kvickchart/docs/data/)
+- [Axes and panes](https://cyberstefnef.github.io/kvickchart/docs/axes/)
+- [Interaction](https://cyberstefnef.github.io/kvickchart/docs/interaction/)
+- [Styling and layout](https://cyberstefnef.github.io/kvickchart/docs/styling/)
+- [State and commands](https://cyberstefnef.github.io/kvickchart/docs/state/)
+- [Troubleshooting](https://cyberstefnef.github.io/kvickchart/docs/troubleshooting/)
 
 ## Axis navigation
 

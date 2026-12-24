@@ -1,0 +1,114 @@
+.stage {
+  --stage-ground: #0b0d11;
+  --stage-line: #181c24;
+  --stage-ink: #e8ebf1;
+  --stage-dim: #8f97a6;
+  background: var(--stage-ground);
+  color: var(--stage-ink);
+  border-bottom: 1px solid var(--border);
+  font-feature-settings: "tnum" 1;
+}
+
+/* Numbers first, label under: two properties of the data and three the machine
+   reading the page measured while drawing it. Tabular figures so the live ones
+   change value without changing width. */
+.stage-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px clamp(24px, 4vw, 56px);
+  padding: 12px clamp(16px, 3vw, 34px) 13px;
+  border-bottom: 1px solid var(--stage-line);
+}
+
+.stage-readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px clamp(24px, 4vw, 56px);
+  font-variant-numeric: tabular-nums;
+}
+
+/* The one control on the stage: it makes the numbers beside it move. */
+.stage-add {
+  flex: none;
+  padding: 8px 14px;
+  border: 1px solid color-mix(in srgb, var(--stage-ink) 22%, transparent);
+  background: transparent;
+  color: var(--stage-ink);
+  font: 12px var(--sans);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: border-color .15s ease, background-color .15s ease;
+}
+
+.stage-add:hover:not(:disabled) { border-color: var(--stage-ink); background: color-mix(in srgb, var(--stage-ink) 8%, transparent); }
+.stage-add:focus-visible { outline: 2px solid var(--stage-ink); outline-offset: 2px; }
+.stage-add:disabled { color: var(--stage-dim); border-color: var(--stage-line); cursor: default; }
+
+.stage-readout > div { display: flex; flex-direction: column-reverse; gap: 2px; }
+.stage-readout dt { font-size: 11px; letter-spacing: .01em; color: var(--stage-dim); }
+.stage-readout dd { margin: 0; font-size: 19px; font-weight: 500; letter-spacing: -.02em; line-height: 1.15; color: var(--stage-ink); }
+
+/* Poster and canvas occupy the same box, so the handover moves nothing. */
+.stage-frame { position: relative; height: clamp(430px, 70vh, 780px); }
+.stage-chart { position: absolute; inset: 0; z-index: 1; background: var(--stage-ground); border: 0; border-radius: 0; height: auto; color: var(--stage-ink); }
+
+.stage-poster { position: absolute; inset: 0; z-index: 3; pointer-events: none; transition: opacity .45s ease .1s, visibility 0s linear .55s; }
+.stage-poster[data-hidden] { opacity: 0; visibility: hidden; }
+.stage-poster svg { display: block; width: 100%; height: 100%; }
+
+/* One grid owns the pane stack in both layers, so the shared time axis always
+   has its lane at the bottom whatever else renders as a sibling. */
+.stage-panes {
+  position: absolute;
+  inset: 0 0 30px;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: 2.1fr 1fr 1fr;
+  pointer-events: none;
+}
+
+.stage-pane { position: relative; min-height: 0; padding: 12px clamp(20px, 2vw, 34px) 0 clamp(58px, 5vw, 78px); }
+.stage-pane-label { display: block; margin-bottom: 6px; font: 500 11px var(--sans); letter-spacing: .01em; color: var(--stage-dim); }
+.stage-plot { position: relative; width: 100%; height: calc(100% - 1.25rem); border-left: 1px solid var(--stage-line); border-bottom: 1px solid var(--stage-line); }
+
+/* Channel identity, never carried by colour alone: the swatch sits next to its
+   own name, and hovering a name emphasises that trace. */
+.stage-legend {
+  position: absolute;
+  z-index: 4;
+  top: 10px;
+  right: clamp(20px, 2vw, 34px);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 6px 14px;
+  max-width: 60%;
+  padding: 0;
+  font: 11px var(--sans);
+  letter-spacing: .01em;
+  color: var(--stage-dim);
+}
+
+.stage-legend > * { display: flex; align-items: center; gap: 6px; }
+.stage-legend button:hover, .stage-legend button[data-emphasized="true"] { color: var(--stage-ink); }
+.stage-legend :is(.stage-legend-swatch, span[style*="background"]) { width: 8px; height: 8px; border-radius: 2px; }
+
+.stage-ticks { z-index: 2; font: 11px var(--sans); font-variant-numeric: tabular-nums; color: var(--stage-dim); }
+.stage-cursor { color: color-mix(in srgb, var(--stage-ink) 55%, transparent); }
+.stage-overlay { border-color: color-mix(in srgb, var(--stage-ink) 45%, transparent); background: color-mix(in srgb, var(--stage-ink) 8%, transparent); color: var(--stage-ink); }
+.stage-status { background: color-mix(in srgb, var(--stage-ground) 88%, transparent); color: var(--stage-dim); }
+.stage-tooltip { border: 1px solid var(--stage-line); background: #12151b; color: var(--stage-ink); border-radius: 0; }
+.stage-tooltip :is(.font-mono, [class*="font-mono"]) { font-family: var(--sans); font-variant-numeric: tabular-nums; }
+
+.stage-hint { padding: 10px clamp(16px, 3vw, 34px); border-top: 1px solid var(--stage-line); font: 12px var(--sans); letter-spacing: 0; color: var(--stage-dim); }
+
+@media (max-width: 720px) {
+  /* Three panes do not fit a phone well: temperature gets the room. */
+  .stage-frame { height: auto; aspect-ratio: 3 / 4; }
+  .stage-panes { inset: 30px 0; grid-template-rows: 2.6fr 1fr 1fr; }
+  .stage-pane { padding-inline: 46px 16px; }
+  .stage-pane-label { font-size: 10px; }
+  .stage-legend { top: 8px; right: 16px; left: 16px; max-width: none; justify-content: flex-start; gap: 4px 12px; font-size: 10px; }
+}

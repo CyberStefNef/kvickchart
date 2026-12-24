@@ -11,6 +11,7 @@
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as DenseRouteImport } from './routes/dense'
+import { Route as MarksRouteImport } from './routes/marks'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -22,31 +23,40 @@ const DenseRoute = DenseRouteImport.update({
   path: '/dense',
   getParentRoute: () => rootRouteImport,
 } as any)
+const MarksRoute = MarksRouteImport.update({
+  id: '/marks',
+  path: '/marks',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dense': typeof DenseRoute
+  '/marks': typeof MarksRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dense': typeof DenseRoute
+  '/marks': typeof MarksRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/dense': typeof DenseRoute
+  '/marks': typeof MarksRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dense'
+  fullPaths: '/' | '/dense' | '/marks'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dense'
-  id: '__root__' | '/' | '/dense'
+  to: '/' | '/dense' | '/marks'
+  id: '__root__' | '/' | '/dense' | '/marks'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   DenseRoute: typeof DenseRoute
+  MarksRoute: typeof MarksRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -65,12 +75,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof DenseRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/marks': {
+      id: '/marks'
+      path: '/marks'
+      fullPath: '/marks'
+      preLoaderRoute: typeof MarksRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   DenseRoute: DenseRoute,
+  MarksRoute: MarksRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
