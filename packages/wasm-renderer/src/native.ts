@@ -226,6 +226,7 @@ export function createWasmRendererBridge(
     if (chart?.native_animate_reveal()) scheduleReveal();
   }
 
+  const contextListeners = new Set<() => void>();
   let unwatchContext: (() => void) | undefined;
   function watchContext(canvas: OffscreenCanvas): void {
     unwatchContext?.();
@@ -250,6 +251,8 @@ export function createWasmRendererBridge(
     } catch {
       // The next ordinary render owns error reporting.
     }
+    if (chart !== restoredChart) return;
+    for (const listener of [...contextListeners]) listener();
   }
 
   let latestInput: RendererInput | undefined;
@@ -625,6 +628,11 @@ export function createWasmRendererBridge(
           cause,
         );
       }
+    },
+
+    onContextRestored: (listener) => {
+      contextListeners.add(listener);
+      return () => void contextListeners.delete(listener);
     },
 
     destroy: () => {

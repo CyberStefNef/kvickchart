@@ -1,24 +1,47 @@
 # KvickChart
 
-KvickChart renders line, scatter, bar, area, interval, heatmap, pie/donut, radar, radial, financial, and
-statistical charts in a Rust/WASM worker. Bar charts support categories, grouping,
-signed stacks, percentage stacks, and horizontal layouts.
-A TypeScript core manages definitions, data, atoms, and commands. React primitives
-provide layout, axis labels, controls, and inspection UI. The renderer owns axis
-baselines, tick marks, and hover/drag colors. Axis lanes support independent
-panning, pointer-anchored zoom, and reset without application gesture handlers. Styled components can be
-copied from the registry and composed in your application.
+Interactive charts for React and Python that stay fast with millions of points. A
+Rust/WebAssembly renderer draws in a Web Worker with WebGL2, so your page stays responsive.
 
-## Install and use
+![Three stacked panes with 20 million battery telemetry samples](docs/images/telemetry.png)
+
+- **Chart types:** line, area, scatter, bar, interval, heatmap, pie and donut, radar, radial,
+  candlestick, OHLC, box plot and error bars.
+- **Interaction:** pan, zoom, hover, selection and keyboard inspection.
+- **Your design:** headless React parts, or styled components you copy and edit.
+
+[Documentation](https://cyberstefnef.github.io/kvickchart/docs/start/overview) ·
+[Chart catalog](https://cyberstefnef.github.io/kvickchart/docs/components) ·
+[Playground](https://cyberstefnef.github.io/kvickchart/playground)
+
+KvickChart is an alpha: APIs may change between releases.
+
+## React
+
+In a React 19 app that is
+[set up for shadcn](https://cyberstefnef.github.io/kvickchart/docs/start/install), add a chart:
 
 ```bash
-npm install @kvickchart/react
+npx shadcn@latest add https://cyberstefnef.github.io/kvickchart/r/kvick-chart-line.json
 ```
 
-For a complete starter, choose a block from the
-[chart catalog](https://cyberstefnef.github.io/kvickchart/docs/components).
+```tsx
+import { KvickChartLine } from "@/components/kvick-chart-line";
 
-Use React 19. Alpha APIs may change between releases.
+const readings = [
+  { position: 0, value: 12 },
+  { position: 1, value: 24 },
+  { position: 2, value: 18 },
+  { position: 3, value: 30 },
+];
+
+export function MyChart() {
+  return <KvickChartLine data={readings} />;
+}
+```
+
+Without shadcn, run `npm install @kvickchart/react` and follow
+[Headless React](https://cyberstefnef.github.io/kvickchart/docs/start/headless).
 
 - [Install and browser requirements](apps/site/content/docs/start/install.mdx)
 - [First chart: complete example](apps/site/content/docs/start/your-first-chart.mdx)
@@ -37,8 +60,16 @@ See [supported charts and limits](apps/site/content/docs/meta/scope.mdx).
 pip install kvickchart
 ```
 
-The optional [Python integration](docs/python.md) shows charts from scripts and
-notebooks with the same renderer, and exports PNG and SVG without a browser.
+```python
+import kvickchart as kc
+
+chart = kc.plot({"day": [1, 2, 3, 4], "sales": [12, 24, 18, 30]}, x="day", y="sales")
+chart.show()             # window, notebook or browser
+chart.save("sales.png")  # also .svg and .html
+```
+
+The [Python package](docs/python.md) uses the same renderer. PNG and SVG export needs no
+browser.
 Prebuilt wheels support Linux, macOS and Windows on x86-64 and ARM64. The VS Code and
 PyCharm companions are not published yet.
 

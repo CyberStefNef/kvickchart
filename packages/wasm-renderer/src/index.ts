@@ -226,6 +226,7 @@ export function createWorkerWasmRendererBridge(
   const renderInputIdleWaiters: Array<() => void> = [];
   let dataColumnSnapshots = new Map<string, WorkerRendererDataColumnSnapshot>();
   const pendingRequests = new Map<number, PendingWorkerRequest<unknown>>();
+  const contextListeners = new Set<() => void>();
 
   const ensureWorker = () => {
     if (sourceDisposed) return undefined;
@@ -268,6 +269,10 @@ export function createWorkerWasmRendererBridge(
       }
       if (event.data?.type === "streamProgress") {
         options.onStreamProgress?.(event.data.pointCount);
+        return;
+      }
+      if (event.data?.type === "contextRestored") {
+        for (const listener of [...contextListeners]) listener();
         return;
       }
       const response = event.data as RendererWorkerResponse<unknown>;
@@ -544,6 +549,11 @@ export function createWorkerWasmRendererBridge(
         [],
         "pick_failed",
       );
+    },
+
+    onContextRestored: (listener) => {
+      contextListeners.add(listener);
+      return () => void contextListeners.delete(listener);
     },
 
     destroy: () => {

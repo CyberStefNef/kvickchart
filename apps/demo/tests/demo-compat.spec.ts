@@ -92,6 +92,41 @@ test("loads the production worker and renders through WebGL", async ({
   expect(consoleErrors).toEqual([]);
 });
 
+test("recovers its status after the browser restores a lost WebGL context", async ({
+  context,
+  page,
+}) => {
+  // The canvas belongs to the worker, so its script has to expose the context.
+  await context.route(/\/worker-[^/]+\.js$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({
+      response,
+      body: `const getContext = OffscreenCanvas.prototype.getContext;
+OffscreenCanvas.prototype.getContext = function (...args) {
+  const context = getContext.apply(this, args);
+  if (context?.getExtension) self.testContext = context.getExtension("WEBGL_lose_context") ?? self.testContext;
+  return context;
+};
+${await response.text()}`,
+    });
+  });
+  await page.goto("/");
+  const root = page.locator(".chart-root");
+  await expect(root).toHaveAttribute("data-render-status", "rendered", { timeout: 20_000 });
+
+  type TestWorker = { testContext: { loseContext(): void; restoreContext(): void } };
+  const [worker] = page.workers();
+  await worker!.evaluate(() => (self as unknown as TestWorker).testContext.loseContext());
+  // Anything that draws now fails.
+  await page.setViewportSize({ width: 900, height: 900 });
+  await expect(root).toHaveAttribute("data-render-status", "failed");
+
+  await worker!.evaluate(() => (self as unknown as TestWorker).testContext.restoreContext());
+  await expect(root).toHaveAttribute("data-render-status", "rendered");
+  await expect(root).toHaveAttribute("data-surface-status", "ready");
+  await expectCanvasPainted(page);
+});
+
 async function expectCanvasPainted(page: Page): Promise<void> {
   await expect
     .poll(

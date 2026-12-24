@@ -5,6 +5,11 @@ and the editor extensions. Release Please prepares one release pull request from
 Conventional Commit titles and raises the version in every place at once. Review its
 version, API changes, and release notes before merging. Never change a version by hand.
 
+CI has no GPU, so it cannot check speed. Before merging the release pull request, run
+`npm run test:replay:performance` on a computer with a GPU and nothing else running, and
+name the result in the pull request. Other programs that use the CPU or GPU make cases
+miss their budgets: repeat a failed case alone before treating it as a regression.
+
 `scripts/check-versions.mjs` fails in CI when a version differs. A new place that holds
 the version belongs in that script and in `extra-files` in `release-please-config.json`.
 

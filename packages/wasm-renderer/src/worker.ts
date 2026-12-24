@@ -81,6 +81,9 @@ const renderer = createWasmRendererBridge({
     return loadedSource.source;
   },
 } satisfies WasmRendererBridgeOptions);
+renderer.onContextRestored?.(() =>
+  workerGlobal.postMessage({ type: "contextRestored" }),
+);
 let currentCanvas: OffscreenCanvas | undefined;
 const numericColumns = new Map<
   string,
