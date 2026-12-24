@@ -25,8 +25,8 @@ Do not hide the root or plot while waiting for layout: the renderer needs their 
 The surface releases its worker and GPU resources on `pagehide`. When the page
 returns from the back/forward cache, it mounts a new canvas and renders again.
 
-When the browser takes the GPU away, the chart reports an error. It draws again by itself
-once the browser restores the WebGL context.
+When the browser takes the GPU away, the chart reports an error. Once the browser
+restores the WebGL context, the chart draws again and its status recovers by itself.
 
 A worker crash or another GPU failure is not retried automatically: pending requests fail,
 the worker is terminated, and `chart.status` reports the error. To recover, remount

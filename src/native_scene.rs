@@ -3289,12 +3289,9 @@ pub(super) fn native_refresh_preview_overlays(
             if let Some(grid) =
                 native_mark_series(layout, series).and_then(|data| data.grid.as_ref())
             {
-                scene.heatmaps.push(super::native_heatmap::scene(
-                    layout,
-                    pane,
-                    series,
-                    grid.clone(),
-                ));
+                let mut strip = super::native_heatmap::scene(layout, pane, series, grid.clone());
+                strip.dim = emphasis.map_or(1.0, |emphasis| emphasis.factor(&series.series_id));
+                scene.heatmaps.push(strip);
             }
         }
     }

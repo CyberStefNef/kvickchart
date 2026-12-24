@@ -125,7 +125,7 @@ impl Tile {
                 let view = tile_view(
                     scene.view, &lane.grid, lane.first, lane.count, self.width, metrics,
                 )?;
-                Some((view, scene.opacity))
+                Some((view, scene.opacity * scene.dim))
             });
             if let Some((mut view, opacity)) = view {
                 view.texture_offset = lane.offset as u32;

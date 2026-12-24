@@ -355,5 +355,10 @@ export type KvickRendererBridge = {
   readonly navigatePick: (
     request: RendererNavigatePickRequest,
   ) => Promise<RendererBridgeResult<RendererPickResult>>;
+  /**
+   * Calls the listener after the browser restored a lost GPU context and the renderer
+   * drew its last input again. Returns a function that removes the listener.
+   */
+  readonly onContextRestored?: (listener: () => void) => () => void;
   readonly destroy: () => void;
 };

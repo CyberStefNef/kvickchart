@@ -251,8 +251,11 @@ pub struct PreparedScene {
 #[derive(Clone, Debug)]
 pub(crate) struct HeatmapScene {
     pub(crate) pane_id: String,
+    pub(crate) series_id: String,
     pub(crate) grid: std::sync::Arc<crate::native_heatmap::HeatmapGrid>,
     pub(crate) opacity: f32,
+    /// 1.0 unless another series is highlighted.
+    pub(crate) dim: f32,
     pub(crate) view: HeatmapView,
 }
 
