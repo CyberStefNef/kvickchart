@@ -5031,20 +5031,35 @@ function assignRef<T>(ref: Ref<T> | undefined, value: T | null): void {
 
 /** Headless React primitives. Styling and higher-level composition live in source registries. */
 export const Chart = Object.freeze({
+  /** Connects a chart to the parts inside it. It adds a `div` and draws nothing itself. */
   Root: ChartRoot,
+  /** The canvas that draws every pane and handles mouse, touch, and keyboard input. */
   Surface: ChartSurface,
+  /** The area of one pane. It holds the plot, tick labels, and overlays of that pane. */
   Pane: ChartPane,
+  /** The drawing area of a pane, inside the axes. Children are placed on top of the marks. */
   Plot: ChartPlot,
+  /** Tick labels for one axis, as text elements next to the plot. */
   AxisTicks: ChartAxisTicks,
+  /** A tooltip that follows the pointer or the selected point. */
   Tooltip: ChartTooltip,
+  /** The title of an axis. */
   AxisLabel: ChartAxisLabel,
+  /** The rectangle shown while someone zooms or selects. */
   InteractionOverlay: ChartInteractionOverlay,
+  /** The selected ranges of one axis, as elements over the plot. */
   SelectionOverlay: ChartSelectionOverlay,
+  /** Rectangles and lines at data positions. They follow pan and zoom and can be selected. */
   Annotations: ChartAnnotationOverlay,
+  /** Point markers at the inspected values, with optional guide lines. */
   Cursor: ChartCursor,
+  /** Passes the inspected values to a render function, for a tooltip of your own. */
   Inspection: ChartInspection,
+  /** Renders one selected value of a chart store and updates only when it changes. */
   Subscribe: ChartSubscribe,
+  /** Passes the chart status, such as loading, empty, or error, to a render function. */
   Status: ChartStatus,
+  /** Passes the hovered mark to a render function. */
   Hover: ChartHover,
 });
 

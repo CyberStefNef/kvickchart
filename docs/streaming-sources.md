@@ -1,8 +1,8 @@
 # Streaming sources
 
 How `loadWasmStream` brings numeric columns from a server into the renderer without
-JavaScript arrays. The [site guide](../apps/site/content/docs/data/wasm-streams.mdx) shows
-its use in React; this page covers the design and the wire format. There is no ready-made
+JavaScript arrays. The [guide](guide/data.md#stream-from-a-server) shows its use in
+React; this page covers the design and the wire format. There is no ready-made
 server-side encoder.
 
 `loadWasmStream` creates the rendering worker before any chart canvas is mounted. That worker fetches the response, decodes only the JSON metadata in JavaScript, and passes incoming bytes directly to `WasmStreamSource`. Rust validates frame boundaries, logical extents, bitmaps, the final observation count, and end-of-stream. It computes column domains during ingestion. Only one unfinished frame is staged, and the worker finishes each native write before reading another network chunk.

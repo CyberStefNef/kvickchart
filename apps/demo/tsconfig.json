@@ -12,7 +12,7 @@
     "strict": true,
     "skipLibCheck": true,
     "composite": true,
-    "rootDir": "src",
+    "rootDir": "../..",
     "outDir": "dist-types",
     "baseUrl": ".",
     "paths": {
@@ -32,6 +32,7 @@
     }
   ],
   "include": [
-    "src"
+    "src",
+    "../../registry/default/ui/kvick-chart.tsx"
   ]
 }

@@ -7,7 +7,7 @@ const { version } = JSON.parse(await readFile(resolve(root, "packages/react/pack
 for (const item of registry.items) {
   item.dependencies = item.dependencies?.map(dependency => dependency === "@kvickchart/react" ? `@kvickchart/react@${version}` : dependency);
 }
-const output = resolve(root, "apps/site/public/r");
+const output = resolve(root, "apps/site/.generated/public/r");
 await mkdir(output, { recursive: true });
 
 // Bundle local dependencies into each downloadable item. This keeps the output
@@ -57,5 +57,5 @@ const end = Buffer.alloc(20);
 end.writeUInt32LE(0xffffffff);
 end.writeBigUInt64LE(BigInt(length * 2), 12);
 parts.push(end);
-await mkdir(resolve(root, "apps/site/public/examples"), { recursive: true });
-await writeFile(resolve(root, "apps/site/public/examples/signal.columns"), Buffer.concat(parts));
+await mkdir(resolve(root, "apps/site/.generated/public/examples"), { recursive: true });
+await writeFile(resolve(root, "apps/site/.generated/public/examples/signal.columns"), Buffer.concat(parts));

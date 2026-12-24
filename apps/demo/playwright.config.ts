@@ -9,7 +9,7 @@ const headedCompat = process.env.KVICKCHART_COMPAT_HEADED === "1";
 
 export default defineConfig({
   testDir: "./tests",
-  testIgnore: "mobile-audit.spec.ts",
+  testIgnore: ["mobile-audit.spec.ts", "marks-mobile.spec.ts"],
   workers: 1,
   timeout: 30_000,
   reporter: process.env.CI

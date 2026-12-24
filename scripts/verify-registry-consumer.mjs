@@ -265,7 +265,7 @@ async function installRegistryFiles() {
   const addresses = [];
   for (const item of blocks) {
     if (publicRegistry) { addresses.push(new URL(`${item.name}.json`, publicRegistry).href); continue; }
-    const built = JSON.parse(await readFile(resolve(workspaceRoot, `apps/site/public/r/${item.name}.json`), "utf8"));
+    const built = JSON.parse(await readFile(resolve(workspaceRoot, `apps/site/.generated/public/r/${item.name}.json`), "utf8"));
     const version = JSON.parse(await readFile(resolve(workspaceRoot, "packages/react/package.json"), "utf8")).version;
     if (!built.dependencies.includes(`@kvickchart/react@${version}`)) throw new Error(`Registry version mismatch: ${item.name}`);
     // The unpublished candidate is already installed from the retained tarballs.
@@ -281,7 +281,7 @@ async function installRegistryFiles() {
     "--yes", "--overwrite", "--cwd", fixtureRoot,
   ]);
   await mkdir(resolve(fixtureRoot, "public"), { recursive: true });
-  await writeFile(resolve(fixtureRoot, "public/signal.columns"), await readFile(resolve(workspaceRoot, "apps/site/public/examples/signal.columns")));
+  await writeFile(resolve(fixtureRoot, "public/signal.columns"), await readFile(resolve(workspaceRoot, "apps/site/.generated/public/examples/signal.columns")));
 }
 
 async function writeConsumerFiles() {

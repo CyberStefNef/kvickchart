@@ -3,47 +3,26 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": [
-      "ES2022",
-      "DOM",
-      "DOM.Iterable"
-    ],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "jsx": "react-jsx",
     "strict": true,
     "skipLibCheck": true,
     "composite": true,
     "noEmit": true,
+    "allowImportingTsExtensions": true,
     "baseUrl": ".",
     "paths": {
-      "@/*": [
-        "./src/*"
-      ],
-      "collections/*": [
-        "./.source/*"
-      ]
+      "@/lib/utils": ["./src/lib/utils.ts"],
+      "@/components/ui/*": ["../../registry/default/ui/*"],
+      "@/components/*": ["../../registry/default/blocks/*"]
     },
-    "types": [
-      "vite/client"
-    ],
+    "types": ["vite/client", "node"],
     "isolatedModules": true,
     "moduleDetection": "force",
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
-    "resolveJsonModule": true,
-    "esModuleInterop": true
+    "noFallthroughCasesInSwitch": true
   },
-  "references": [
-    {
-      "path": "../../packages/react"
-    }
-  ],
-  "include": [
-    "src/**/*.ts",
-    "src/**/*.tsx",
-    "source.config.ts",
-    ".source/**/*.ts",
-    "../../registry/default/ui/kvick-chart.tsx",
-    "../../registry/default/blocks/*.tsx"
-  ]
+  "references": [{ "path": "../../packages/react" }],
+  "include": ["build", "src", "vite.config.ts", "../../registry/default"]
 }
