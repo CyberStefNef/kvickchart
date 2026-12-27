@@ -491,12 +491,143 @@ fn dashed_native_reference_annotations_share_the_series_stroke_pattern() {
         path.elements.len() > 4,
         "dash gaps must be real native path geometry"
     );
-    assert!(
-        chart
-            .frame()
-            .unwrap()
-            .png(1.0)
-            .unwrap()
-            .starts_with(b"\x89PNG")
-    );
+    let svg = chart.frame().unwrap().svg;
+    let dashes = svg
+        .split("<path ")
+        .find(|path| path.contains("stroke=\"#ff0000\""));
+    assert!(dashes.unwrap().matches('M').count() > 4);
+}
+
+#[test]
+fn a_legend_keeps_the_colors_of_the_series_that_it_shows() {
+    let (metadata, bytes) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let series = &mut m["definition"]["series"];
+    let mut second = series[0].clone();
+    second["id"] = json!("second");
+    second["color"] = json!([0, 0, 1, 1]);
+    series[0]["color"] = json!([1, 0, 0, 1]);
+    series[0]["showLegend"] = json!(false);
+    series.as_array_mut().unwrap().push(second);
+    let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+    let svg = chart.frame().unwrap().svg;
+    let swatch = svg
+        .split("width=\"12\" height=\"8\" fill=\"")
+        .nth(1)
+        .unwrap();
+    assert!(swatch.starts_with("#0000ff"));
+}
+
+#[test]
+fn a_line_over_points_stays_above_them_in_every_export() {
+    let (metadata, bytes) = fixture("scatter");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let series = &mut m["definition"]["series"];
+    let mut line = series[0].clone();
+    line["id"] = json!("fit");
+    line["type"] = json!("line");
+    line["color"] = json!([0, 0, 1, 1]);
+    series[0]["color"] = json!([1, 0, 0, 1]);
+    series.as_array_mut().unwrap().push(line);
+    let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+    let svg = chart.frame().unwrap().svg;
+    let marks = &svg[svg.find("<g clip-path").unwrap()..];
+    let points = marks.rfind("<circle").unwrap();
+    let line = marks.find("fill=\"none\" stroke=\"#0000ff\"").unwrap();
+    assert!(points < line);
+}
+
+#[test]
+fn a_lane_of_a_heatmap_has_its_own_axis_gaps_and_a_color_for_equal_values() {
+    let mut bytes = Vec::new();
+    for value in [2.0, 2.0, 2.0, 2.0, 7.0, 7.0, 7.0, 7.0] {
+        bytes.extend_from_slice(&f64::to_le_bytes(value));
+    }
+    let lane = |id: &str, y_axis: &str| {
+        json!({"id":id,"type":"heatmap","x":"x","y":"lane","value":"value","xAxis":"x",
+            "yAxis":y_axis,"pane":"main","cellWidth":1,"cellHeight":1,
+            "colorScale":{"colors":[[1,0,0,1],[0,0,1,1]]}})
+    };
+    let metadata = json!({"version":2,"columns":[
+        {"name":"x","kind":"range","length":4,"start":0,"step":1},
+        {"name":"lane","kind":"numeric","length":4,"offset":0,"byteLength":32},
+        {"name":"value","kind":"numeric","length":4,"offset":32,"byteLength":32}],
+        "definition":{"axes":[{"id":"x","dimension":"x"},{"id":"y","dimension":"y"},
+            {"id":"y2","dimension":"y","side":"right"}],
+            "panes":[{"id":"main","xAxes":["x"],"yAxes":["y","y2"]}],
+            "series":[lane("a", "y"), lane("b", "y2")],
+            "theme":{"marks":{"heatmap":{"gap":4}}}},
+        "initialState":{"axisDomains":{"y":{"source":"fixed","domain":[0,4]},
+            "y2":{"source":"fixed","domain":[1,9]}}}});
+    let mut chart = NativeChart::from_snapshot(&metadata.to_string(), &bytes, 800, 440).unwrap();
+    let (_, _, scene) = chart.prepare_scene().unwrap();
+    assert_eq!(scene.heatmaps.len(), 2, "both lanes are regular");
+    let plot = scene.draw_groups[0].scissor.map(f64::from);
+    let shapes = chart.presentation().unwrap().panes.remove(0).shapes;
+    let tiles: Vec<_> = shapes
+        .iter()
+        .filter_map(|shape| match shape {
+            PresentationShape::Tile { rect, fill } => Some((*rect, *fill)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tiles.len(), 8);
+    // One unit is a quarter of the first axis and an eighth of the second one.
+    for (tiles, height) in [(&tiles[..4], plot[3] / 4.0), (&tiles[4..], plot[3] / 8.0)] {
+        for (rect, fill) in tiles {
+            assert!((rect[3] - (height - 4.0)).abs() < 0.5, "{rect:?}");
+            assert_eq!(*fill, [0.5, 0.0, 0.5, 1.0]);
+        }
+        assert!((tiles[1].0[0] - tiles[0].0[0] - tiles[0].0[2] - 4.0).abs() < 0.01);
+    }
+    assert!(!chart.frame().unwrap().svg.contains("NaN"));
+}
+
+#[test]
+fn time_ticks_say_as_much_as_it_takes_to_tell_them_apart() {
+    let (metadata, bytes) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    m["definition"]["axes"][0]["type"] = json!("time");
+    let start = 1_767_225_600_000.0_f64;
+    for (hours, example) in [
+        (1e-3, "00:00:01"),
+        (10.0 / 3600.0, "00:00:02"),
+        (1.0, "00:10"),
+        (48.0, "01 Jan 12:00"),
+        (24.0 * 200.0, "Feb 2026"),
+        (24.0 * 730.0, "2027"),
+    ] {
+        let end = start + hours * 3.6e6;
+        m["initialState"] = json!({"axisDomains":{"x":{"source":"fixed","domain":[start, end]}}});
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+        let labels = chart.presentation().unwrap().labels;
+        let ticks: Vec<_> = labels
+            .into_iter()
+            .filter(|label| {
+                label.kind == LabelKind::Tick && label.axis.as_ref().unwrap().axis_id == "x"
+            })
+            .map(|label| label.text)
+            .collect();
+        let different: std::collections::HashSet<_> = ticks.iter().collect();
+        assert!(
+            ticks.len() > 2 && different.len() == ticks.len(),
+            "{ticks:?}"
+        );
+        let found = ticks.iter().any(|tick| tick.contains(example));
+        assert!(found, "{example} in {ticks:?}");
+    }
+}
+
+#[test]
+fn text_on_a_transparent_background_is_dark() {
+    let (metadata, bytes) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    for (background, dark) in [([0, 0, 0, 0], true), ([0, 0, 0, 1], false)] {
+        m["definition"]["theme"]["background"] = json!(background);
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+        let labels = chart.presentation().unwrap().labels;
+        assert_eq!(labels[0].color[0] < 0.5, dark);
+        let svg = chart.frame().unwrap().svg;
+        assert_eq!(svg.contains("fill=\"#20252b\">"), dark);
+    }
 }

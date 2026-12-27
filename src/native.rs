@@ -36,6 +36,20 @@ pub struct NativeChart {
     layout: Option<NativePreparedLayout>,
 }
 
+/// A series in the legend.
+#[cfg_attr(not(feature = "native-window"), allow(dead_code))]
+struct LegendEntry {
+    /// Among all series, also those that the legend leaves out.
+    index: usize,
+    id: String,
+    label: String,
+    visible: bool,
+    x: f64,
+    /// Of the baseline.
+    y: f64,
+    width: f64,
+}
+
 /// Complete presentation, including typography, not just a marks canvas.
 pub struct Frame {
     pub svg: String,
@@ -122,6 +136,14 @@ pub fn srgb8([red, green, blue, alpha]: Color) -> [u8; 4] {
         })
     };
     [encoded(red), encoded(green), encoded(blue), byte(alpha)]
+}
+/// How light a linear color is on white, which shows through where it is transparent.
+pub fn lightness([red, green, blue, alpha]: Color) -> f32 {
+    (red * 0.2126 + green * 0.7152 + blue * 0.0722) * alpha + 1.0 - alpha
+}
+/// Whether dark text would be hard to read on a background.
+pub fn needs_light_text(background: Color) -> bool {
+    lightness(background) < 0.4
 }
 /// Only the font that comes along, so that a chart looks the same on every computer.
 fn fonts() -> &'static usvg::FontdbResolver {
@@ -553,7 +575,7 @@ impl NativeChart {
         let header = self
             .legend_entries()
             .last()
-            .map(|e| e.4 + font * 0.7)
+            .map(|entry| entry.y + font * 0.7)
             .unwrap_or_else(|| {
                 if self.title.is_empty() {
                     0.0
@@ -711,7 +733,7 @@ impl NativeChart {
         }
         .with_theme())
     }
-    fn legend_entries(&self) -> Vec<(String, String, bool, f64, f64, f64)> {
+    fn legend_entries(&self) -> Vec<LegendEntry> {
         if !self.legend() {
             return Vec::new();
         }
@@ -723,7 +745,7 @@ impl NativeChart {
             font * 3.0
         };
         let mut result = Vec::new();
-        for (id, label, visible) in self.series() {
+        for (index, (id, label, visible)) in self.series().into_iter().enumerate() {
             if self.metadata["definition"]["series"]
                 .as_array()
                 .is_some_and(|series| {
@@ -739,7 +761,15 @@ impl NativeChart {
                 x = 16.0;
                 y += font * 1.4;
             }
-            result.push((id, label, visible, x, y, width));
+            result.push(LegendEntry {
+                index,
+                id,
+                label,
+                visible,
+                x,
+                y,
+                width,
+            });
             x += width;
         }
         result
@@ -748,13 +778,13 @@ impl NativeChart {
     fn legend_hit(&self, x: f64, y: f64) -> Option<String> {
         self.legend_entries()
             .into_iter()
-            .find(|(_, _, _, left, baseline, width)| {
-                x >= *left
-                    && x <= left + width
-                    && y >= baseline - self.font_size().unwrap_or(14.0)
-                    && y <= baseline + 4.0
+            .find(|entry| {
+                x >= entry.x
+                    && x <= entry.x + entry.width
+                    && y >= entry.y - self.font_size().unwrap_or(14.0)
+                    && y <= entry.y + 4.0
             })
-            .map(|entry| entry.0)
+            .map(|entry| entry.id)
     }
     fn legend(&self) -> bool {
         self.metadata

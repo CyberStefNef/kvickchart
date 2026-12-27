@@ -2,9 +2,18 @@
 //! Explicit tick labels bypass automatic formatting; unsupported options fail.
 use super::*;
 
+/// The smallest distance between two neighbors.
+pub(super) fn tick_step(ticks: &[NativeAxisTick]) -> Option<f64> {
+    let steps = ticks
+        .windows(2)
+        .map(|pair| (pair[1].value - pair[0].value).abs());
+    steps.filter(|step| *step > 0.0).reduce(f64::min)
+}
+
 pub(super) fn format_tick(
     axis: &Value,
     value: f64,
+    step: Option<f64>,
     layout: &NativePreparedLayout,
 ) -> Result<String> {
     if let (Some(values), Some(labels)) =
@@ -68,15 +77,27 @@ pub(super) fn format_tick(
         let span = scale
             .map(|s| s.domain[1] - s.domain[0])
             .unwrap_or(86_400_000.0 * 31.0);
-        return Ok(time
-            .format(if span < 86_400_000.0 {
-                "%H:%M"
-            } else if span > 86_400_000.0 * 180.0 {
-                "%b %Y"
-            } else {
-                "%d %b %Y"
-            })
-            .to_string());
+        const SECOND: f64 = 1_000.0;
+        const DAY: f64 = 86_400.0 * SECOND;
+        // Without a second tick only the span tells how much a label has to say.
+        let step = step.unwrap_or(if span < DAY {
+            3_600.0 * SECOND
+        } else if span > 180.0 * DAY {
+            28.0 * DAY
+        } else {
+            DAY
+        });
+        let pattern = match step {
+            step if step < SECOND => "%H:%M:%S%.3f",
+            step if step < 60.0 * SECOND => "%H:%M:%S",
+            // With the clock set forward or back, a day has 23 or 25 hours.
+            step if step < 23.0 * 3_600.0 * SECOND && span < DAY => "%H:%M",
+            step if step < 23.0 * 3_600.0 * SECOND => "%d %b %H:%M",
+            step if step < 28.0 * DAY => "%d %b %Y",
+            step if step < 365.0 * DAY => "%b %Y",
+            _ => "%Y",
+        };
+        return Ok(time.format(pattern).to_string());
     }
     let notation = format["notation"].as_str().unwrap_or("standard");
     if !["standard", "si", "percent"].contains(&notation) {
