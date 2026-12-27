@@ -5,17 +5,17 @@ recorder are published through `@kvickchart/react/replay`; `support/` reexports
 that same implementation for the test fixture.
 
 ```sh
-pnpm test:replay:unit
-pnpm test:replay
-pnpm test:replay:performance
-pnpm test:replay --case /path/to/recording.replay.json
-pnpm test:replay --grep raw-sensor --repeat 3
+pnpm vp run test:replay
+pnpm test:replay:speed
+node --test tests/replay/case.test.mjs
+node scripts/replay.mjs test --case /path/to/recording.replay.json
+node scripts/replay.mjs test --grep raw-sensor --repeat 3
 pnpm replay:import /path/to/recording.replay.json
 ```
 
 Correctness runs check behavior and report input cadence. Performance runs enforce
 input cadence, worker, request, browser-frame, and chart-frame budgets; they require a real GPU
-and reject software fallback. Runs use one worker and no automatic retries.
+and reject software fallback. They use one worker. No run is retried automatically.
 The three dense scatter navigation cases belong to the hardware-GPU performance
 suite, retaining their complete source populations and input-window rendering
 requirements. `scatter-navigation-smoke` checks XY wheel navigation, a held pan

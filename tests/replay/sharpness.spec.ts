@@ -1,14 +1,13 @@
 import {test, expect} from "@playwright/test";
-import {readFileSync, writeFileSync} from "node:fs";
-import {parseReplay, stringifyReplay} from "./support/case.ts";
+import {writeFileSync} from "node:fs";
 import {rangeField, nullableNumericField} from "../../packages/core/dist/index.js";
-import {installProbe, settle, dispatchInputs} from "./runner.mjs";
+import {dispatchInputs, openReplay, settle, smokeCase} from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "Explicit cases exclude framework contracts");
 test.use({viewport: {width: 800, height: 600}, deviceScaleFactor: 1});
 
 test("[correctness] dense vertical strokes keep screen width through fractional zoom", async ({page}, info) => {
-  const replay = parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
+  const replay = smokeCase();
   // Long monotonic lines and 32 series deliberately enter the dense resident
   // renderer. An isolated near-vertical edge exposes image scaling without
   // confusing stroke width with the density of different source curves.
@@ -26,13 +25,7 @@ test("[correctness] dense vertical strokes keep screen width through fractional 
     surface: {wheelZoom: "focused", wheelZoomMode: "x", dragPan: true},
     layout: {width: 700, height: 500, plots: [{paneId: "main", x: 50, y: 40, width: 600, height: 420}]},
   }};
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", r => r.fulfill({contentType: "application/json", body: stringifyReplay(replay)}));
-  if (process.env.SHARPNESS_REFERENCE_WASM) {
-    const body = readFileSync(process.env.SHARPNESS_REFERENCE_WASM);
-    await page.route("**/*.wasm", r => r.fulfill({contentType: "application/wasm", body}));
-  }
-  await page.goto("/");
+  await openReplay(page, replay, {wasm: process.env.SHARPNESS_REFERENCE_WASM});
   await settle(page);
   const canvas = page.getByLabel("Replay chart");
   await canvas.focus();

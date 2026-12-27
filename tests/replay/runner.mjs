@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { createReadStream } from "node:fs";
+import { createReadStream, readFileSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
 import { readFile, writeFile } from "node:fs/promises";
@@ -7,6 +7,7 @@ import { createHash } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import {
   assertReplayObservation,
+  parseReplay,
   stringifyReplay,
 } from "./support/case.ts";
 import {
@@ -17,11 +18,10 @@ import {
   countLiveRenders,
 } from "./metrics.mjs";
 
-export function installProbe() {
+function installProbe() {
   const probe = (window.__probe = {
     pending: 0,
     requests: [],
-    activeRequests: {},
     delivered: [],
     errors: [],
     lastActivity: performance.now(),
@@ -45,7 +45,6 @@ export function installProbe() {
             preview: data.type === "axisDomainProposal" && data.payload?.preview === true && ["wheel", "pan", "pinch"].includes(data.payload.type),
             start: performance.now(),
           });
-          probe.activeRequests[`${id}:${data.id}`] = pending.get(data.id);
           probe.pending++;
           probe.lastActivity = performance.now();
         }
@@ -73,7 +72,6 @@ export function installProbe() {
             data.error ??
             (data.result?.status === "error" ? data.result.error : undefined),
         });
-        delete probe.activeRequests[`${id}:${data.id}`];
         pending.delete(data.id);
         probe.pending--;
         probe.lastActivity = end;
@@ -108,6 +106,19 @@ export function installProbe() {
     requestAnimationFrame(frame);
   }
   requestAnimationFrame(frame);
+}
+/** A small valid case, for tests that bring their own fixture or phases. */
+export function smokeCase() {
+  return parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
+}
+/** Opens the fixture page with a case. `wasm` is the file of another renderer to compare with. */
+export async function openReplay(page, replay, { path = "/", wasm } = {}) {
+  await page.addInitScript(installProbe);
+  await page.route("**/case.json", (route) =>
+    route.fulfill({ contentType: "application/json", body: stringifyReplay(replay) }),
+  );
+  if (wasm) await page.route("**/*.wasm", (route) => route.fulfill({ contentType: "application/wasm", path: wasm }));
+  await page.goto(path);
 }
 export async function settle(page) {
   await page.waitForFunction(
@@ -268,7 +279,6 @@ export async function runReplay(page, replay, info, step, sourceFile) {
           probe: window.__probe,
           error: window.__replay.error(),
         }));
-        final.end = browserEnd;
         const requests = final.probe.requests.filter(
           (r) => r.start >= browserStart,
         );
@@ -376,7 +386,7 @@ export async function runReplay(page, replay, info, step, sourceFile) {
           metrics,
           failures,
           browserStart,
-          browserEnd: final.end,
+          browserEnd,
           lastInputAt,
         });
         await info.attach(`${index}-${phase.name}-measurements`, {

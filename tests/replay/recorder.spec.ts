@@ -1,21 +1,14 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseReplay, stringifyReplay } from "./support/case.ts";
-import { installProbe, settle, dispatchInputs, runReplay } from "./runner.mjs";
+import { parseReplay } from "./support/case.ts";
+import { dispatchInputs, openReplay, runReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
 test("[correctness] a captured session becomes a self-contained case with checkpoints", async ({
   page,
 }, info) => {
-  const source = parseReplay(
-    readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"),
-  );
+  const source = smokeCase();
   await page.setViewportSize(source.viewport);
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", (r) =>
-    r.fulfill({ contentType: "application/json", body: stringifyReplay(source) }),
-  );
-  await page.goto("/?record=1");
+  await openReplay(page, source, { path: "/?record=1" });
   await settle(page);
   const canvas = page.getByLabel("Replay chart");
   await canvas.focus();

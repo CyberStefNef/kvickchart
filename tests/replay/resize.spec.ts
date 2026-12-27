@@ -1,7 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseReplay, stringifyReplay } from "./support/case.ts";
-import { installProbe, settle } from "./runner.mjs";
+import { openReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
 test.use({ viewport: { width: 1200, height: 700 } });
@@ -16,8 +14,8 @@ const series = {
   ],
 } as const;
 
-function source(kind: keyof typeof series, growth: number): string {
-  const replay = parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
+function source(kind: keyof typeof series, growth: number) {
+  const replay = smokeCase();
   replay.fixture = {
     kind: "snapshot",
     snapshot: {
@@ -42,18 +40,7 @@ function source(kind: keyof typeof series, growth: number): string {
       },
     },
   } as typeof replay.fixture;
-  return stringifyReplay(replay);
-}
-
-async function open(page: Page, body: string): Promise<void> {
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", (r) => r.fulfill({ contentType: "application/json", body }));
-  if (process.env.REPLAY_REFERENCE_WASM) {
-    const wasm = readFileSync(process.env.REPLAY_REFERENCE_WASM);
-    await page.route("**/*.wasm", (r) => r.fulfill({ contentType: "application/wasm", body: wasm }));
-  }
-  await page.goto("/");
-  await settle(page);
+  return replay;
 }
 
 /** Counts drawn pixels of the second chart and pixels that differ from the first. */
@@ -81,7 +68,9 @@ async function compare(evaluator: Page, charts: Page[]) {
 for (const kind of ["line", "mixed"] as const) {
   test(`[correctness] resizing a dense ${kind} chart transforms the resident scene`, async ({ page, context }) => {
     const growth = 240;
-    await open(page, source(kind, 0));
+    const wasm = process.env.REPLAY_REFERENCE_WASM;
+    await openReplay(page, source(kind, 0), { wasm });
+    await settle(page);
     const start = await page.evaluate(() => window.__probe.requests.length);
     for (let step = 1; step <= 12; step++) {
       await page.evaluate((delta) => {
@@ -114,7 +103,8 @@ for (const kind of ["line", "mixed"] as const) {
     for (const stats of renders) expect(stats.path).toMatch(/^native-(axis|pane-zoom|pane-pan)-preview/);
 
     const fresh = await context.newPage();
-    await open(fresh, source(kind, growth));
+    await openReplay(fresh, source(kind, growth), { wasm });
+    await settle(fresh);
     // A completed render is submitted, but the browser may display it later.
     await expect(async () => {
       const result = await compare(fresh, [page, fresh]);

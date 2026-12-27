@@ -87,31 +87,19 @@ export function checkBudgets(budget, metrics, performanceRun) {
     failures.push(
       `dispatch p95 ${metrics.dispatch.p95.toFixed(1)} ms > ${budget.dispatchP95Ms} ms; input cadence invalid`,
     );
-  for (const [metric, limit] of [
-    ["p95", budget.inputFrameP95Ms],
-    ["max", budget.inputFrameMaxMs],
+  const input = metrics.inputFrameIntervals;
+  const chart = metrics.chartFrameIntervals;
+  for (const [name, stats, samples, metric, limit] of [
+    ["input frame", input, input?.count, "p95", budget.inputFrameP95Ms],
+    ["input frame", input, input?.count, "max", budget.inputFrameMaxMs],
+    ["chart GPU frame", chart, chart?.completedFrames, "p95", budget.chartFrameP95Ms],
+    ["chart GPU frame", chart, chart?.completedFrames, "max", budget.chartFrameMaxMs],
   ]) {
     if (limit === undefined) continue;
-    const actual = metrics.inputFrameIntervals;
-    if (!actual?.count || !Number.isFinite(actual[metric]))
-      failures.push(`missing input frame ${metric} measurements`);
-    else if (actual[metric] > limit)
-      failures.push(
-        `input frame ${metric}: ${actual[metric].toFixed(1)} ms > ${limit} ms`,
-      );
-  }
-  for (const [metric, limit] of [
-    ["p95", budget.chartFrameP95Ms],
-    ["max", budget.chartFrameMaxMs],
-  ]) {
-    if (limit === undefined) continue;
-    const actual = metrics.chartFrameIntervals;
-    if (!actual?.completedFrames || !Number.isFinite(actual[metric]))
-      failures.push(`missing chart GPU frame ${metric} measurements`);
-    else if (actual[metric] > limit)
-      failures.push(
-        `chart GPU frame ${metric}: ${actual[metric].toFixed(1)} ms > ${limit} ms`,
-      );
+    if (!samples || !Number.isFinite(stats[metric]))
+      failures.push(`missing ${name} ${metric} measurements`);
+    else if (stats[metric] > limit)
+      failures.push(`${name} ${metric}: ${stats[metric].toFixed(1)} ms > ${limit} ms`);
   }
   for (const [type, limits] of Object.entries(budget.requests ?? {})) {
     const actual = metrics.requests[type];
