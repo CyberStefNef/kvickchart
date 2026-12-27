@@ -146,6 +146,43 @@ test("renders a pane moved above the main workspace before resize", async ({ pag
   await expectPowerLine(page, '[data-demo-pane-id="pane-1"] .plot-area');
 });
 
+test("changes the data of one series without touching the others", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  const surface = page.locator("canvas").first();
+  /** The first temperature and the first pressure, as the keyboard reads them. */
+  const firstReadings = async () => {
+    await surface.focus();
+    for (const key of ["Enter", "Home"]) await page.keyboard.press(key);
+    const row = page.locator(".hover-row");
+    await expect(row).toContainText("temperature1");
+    const temperature = await row.innerText();
+    for (const series of ["temperature2", "pressure"]) {
+      await page.keyboard.press("ArrowDown");
+      await expect(row.locator("span")).toHaveText(series);
+    }
+    const pressure = await row.innerText();
+    await page.keyboard.press("Escape");
+    return { temperature, pressure };
+  };
+  const before = await firstReadings();
+  await expect(page.locator(".rendered-points-meter")).toHaveAttribute("data-rendered-points", "960");
+
+  await page.getByRole("tab", { name: "Data" }).click();
+  await page.getByRole("button", { name: "Append temp 1 data" }).click();
+  await expect(page.getByText("Append temp 1 data: applied")).toBeVisible();
+  await expect(page.locator(".rendered-points-meter")).toHaveAttribute("data-rendered-points", "984");
+  await expectRendererReady(page);
+  expect(await firstReadings()).toEqual(before);
+
+  await page.getByRole("button", { name: "Replace temp 1 data" }).click();
+  await expect(page.getByText("Replace temp 1 data: applied")).toBeVisible();
+  await expectRendererReady(page);
+  const after = await firstReadings();
+  expect(after.temperature).not.toBe(before.temperature);
+  expect(after.pressure).toBe(before.pressure);
+});
+
 test("can hide axes that have no visible series contributors", async ({ page }) => {
   await page.goto("/");
   await expectRendererReady(page);

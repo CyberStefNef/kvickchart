@@ -93,14 +93,6 @@ type DemoRow = {
   power: number;
 };
 
-type DemoDataShape = {
-  readonly temperature1Length: number;
-  readonly temperature2Length: number;
-  readonly pressureLength: number;
-  readonly powerLength: number;
-  readonly revision: number;
-};
-
 type DemoPanel = "state" | "layout" | "data";
 type HoverGuide = "cross" | "vertical" | "horizontal" | "point" | "none";
 type HoverMode = "x" | "nearest";
@@ -334,11 +326,9 @@ function Demo() {
   );
 
   const [definitionAtom] = useState(() => createAtom<ChartDefinitionInput<DemoRow>>(chartDef));
-  const dataShapeRef = useRef(defaultDataShape());
-  const dataRef = useRef<ColumnData<DemoRow> | undefined>(undefined);
-  if (!dataRef.current) {
-    dataRef.current = buildDemoData(dataShapeRef.current);
-  }
+  // The commands change the data later on, so the chart gets it as an option only once.
+  const [initialData] = useState(() => buildDemoData(INITIAL_SAMPLE_COUNT, 0));
+  const temperature1Ref = useRef({ length: INITIAL_SAMPLE_COUNT, revision: 0 });
   const [atoms] = useState(() => ({
     axisDomains: createAtom<Record<string, AxisDomainState>>({
       timeAxis: { source: "data" },
@@ -349,7 +339,7 @@ function Demo() {
   }));
 
   const chart = useKvickChart({
-    data: dataRef.current,
+    data: initialData,
     definitionAtom,
     atoms,
   });
@@ -673,72 +663,44 @@ function Demo() {
 
   const replaceTemperature1 = () =>
     runCommand("Replace temp 1 data", async () => {
-      const nextShape = {
-        ...dataShapeRef.current,
-        revision: dataShapeRef.current.revision + 1,
-      };
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.replaceFieldData("temperature1", nextData.temperature1!, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-      }
+      const { length, revision } = temperature1Ref.current;
+      const next = { length, revision: revision + 1 };
+      const result = await chart.replaceFieldData(
+        "temperature1",
+        buildTemperature1Column(0, length, next.revision),
+        "api",
+      );
+      if (result.status === "applied") temperature1Ref.current = next;
       return result;
     });
 
   const appendTemperature1 = () =>
     runCommand("Append temp 1 data", async () => {
-      const current = dataShapeRef.current;
-      const nextShape = {
-        ...current,
-        temperature1Length: current.temperature1Length + APPEND_SAMPLE_COUNT,
-        revision: current.revision + 1,
-      };
-      const appended = buildTemperature1Column(
-        current.temperature1Length,
-        APPEND_SAMPLE_COUNT,
-        nextShape.revision,
-      );
+      const { length, revision } = temperature1Ref.current;
+      const appended = buildTemperature1Column(length, APPEND_SAMPLE_COUNT, revision);
       const result = await chart.appendFieldData("temperature1", appended, "api");
       if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = buildDemoData(nextShape);
+        temperature1Ref.current = { length: length + APPEND_SAMPLE_COUNT, revision };
       }
       return result;
     });
 
-  const resetDataset = () =>
-    runCommand("Reset dataset", async () => {
-      const nextShape = defaultDataShape(dataShapeRef.current.revision + 1);
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.setData(nextData, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-        setTargetSampleCount(INITIAL_SAMPLE_COUNT);
-      }
-      return result;
-    });
+  const loadDataset = async (length: number) => {
+    const revision = temperature1Ref.current.revision + 1;
+    const result = await chart.setData(buildDemoData(length, revision), "api");
+    if (result.status === "applied") {
+      temperature1Ref.current = { length, revision };
+      setTargetSampleCount(length);
+    }
+    return result;
+  };
+
+  const resetDataset = () => runCommand("Reset dataset", () => loadDataset(INITIAL_SAMPLE_COUNT));
 
   const applySampleCount = () =>
-    runCommand("Set sample count", async () => {
-      const length = Math.max(1, Math.round(targetSampleCount));
-      const nextShape = {
-        temperature1Length: length,
-        temperature2Length: length,
-        pressureLength: length,
-        powerLength: length,
-        revision: dataShapeRef.current.revision + 1,
-      };
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.setData(nextData, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-        setTargetSampleCount(length);
-      }
-      return result;
-    });
+    runCommand("Set sample count", () =>
+      loadDataset(Math.max(1, Math.round(targetSampleCount))),
+    );
 
   const selectTimeWindow = () =>
     runCommand("Select window", () =>
@@ -2150,34 +2112,24 @@ function axisLabel(axisId: string): string {
     .replace(/^./, (char) => char.toUpperCase());
 }
 
-function defaultDataShape(revision = 0): DemoDataShape {
+function buildDemoData(length: number, revision: number): ColumnData<DemoRow> {
   return {
-    temperature1Length: INITIAL_SAMPLE_COUNT,
-    temperature2Length: INITIAL_SAMPLE_COUNT,
-    pressureLength: INITIAL_SAMPLE_COUNT,
-    powerLength: INITIAL_SAMPLE_COUNT,
-    revision,
-  };
-}
-
-function buildDemoData(shape: DemoDataShape): ColumnData<DemoRow> {
-  return {
-    timeTemperature1: timeRange(shape.temperature1Length),
-    timeTemperature2: timeRange(shape.temperature2Length),
-    timePressure: timeRange(shape.pressureLength),
-    timePower: timeRange(shape.powerLength),
-    temperature1: buildTemperature1Column(0, shape.temperature1Length, shape.revision),
-    temperature2: numericColumn(shape.temperature2Length, (index) => {
+    timeTemperature1: timeRange(length),
+    timeTemperature2: timeRange(length),
+    timePressure: timeRange(length),
+    timePower: timeRange(length),
+    temperature1: buildTemperature1Column(0, length, revision),
+    temperature2: numericColumn(length, (index) => {
       const t = index / 12;
-      return 20 + Math.cos(t * 0.7 + shape.revision * 0.16) * 3;
+      return 20 + Math.cos(t * 0.7 + revision * 0.16) * 3;
     }),
-    pressure: numericColumn(shape.pressureLength, (index) => {
+    pressure: numericColumn(length, (index) => {
       const t = index / 12;
-      return 7 + Math.sin(t * 0.35 + shape.revision * 0.08) * 0.6;
+      return 7 + Math.sin(t * 0.35 + revision * 0.08) * 0.6;
     }),
-    power: numericColumn(shape.powerLength, (index) => {
+    power: numericColumn(length, (index) => {
       const t = index / 12;
-      return 42 + Math.cos(t * 0.5 + shape.revision * 0.1) * 8;
+      return 42 + Math.cos(t * 0.5 + revision * 0.1) * 8;
     }),
   };
 }
