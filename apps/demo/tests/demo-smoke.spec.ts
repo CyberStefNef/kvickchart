@@ -146,6 +146,28 @@ test("renders a pane moved above the main workspace before resize", async ({ pag
   await expectPowerLine(page, '[data-demo-pane-id="pane-1"] .plot-area');
 });
 
+test("moves a pane down to the gap where it is dropped", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  for (const pane of ["pane-1", "pane-2"]) {
+    await page.getByRole("button", { name: "Add pane" }).click();
+    await expect(page.locator(`[data-demo-pane-id="${pane}"]`)).toBeVisible();
+    await expectRendererReady(page);
+  }
+  const paneIds = () =>
+    page
+      .locator("[data-demo-pane-id]")
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-demo-pane-id")));
+
+  await dragPaneToDropIndex(page, "main", 2);
+  await expect.poll(paneIds).toEqual(["pane-1", "main", "pane-2"]);
+  // The gap right below a pane is where it already is.
+  await dragPaneToDropIndex(page, "pane-1", 1);
+  await expect(page.locator("[data-pane-drag-preview]")).toHaveCount(0);
+  expect(await paneIds()).toEqual(["pane-1", "main", "pane-2"]);
+});
+
 test("changes the data of one series without touching the others", async ({ page }) => {
   await page.goto("/");
   await expectRendererReady(page);
@@ -742,12 +764,11 @@ async function dragPaneToDropIndex(page: Page, paneId: string, dropIndex: number
   const targetDropZone = page.locator(`.chart-root [data-pane-drop-index="${dropIndex}"]`);
   await targetDropZone.scrollIntoViewIfNeeded();
   await expect(targetDropZone.getByText("Drop pane here")).toBeVisible();
-  const targetDropZoneBox = await targetDropZone.boundingBox();
-  expect(targetDropZoneBox).not.toBeNull();
-  await page.mouse.move(
-    targetDropZoneBox!.x + targetDropZoneBox!.width / 2,
-    targetDropZoneBox!.y + targetDropZoneBox!.height / 2,
-    { steps: 12 },
-  );
+  // The zones grow while the drag starts, so the target can still move away.
+  await expect(async () => {
+    const box = (await targetDropZone.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    await expect(targetDropZone).toHaveClass(/bg-teal-50/, { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
   await page.mouse.up();
 }

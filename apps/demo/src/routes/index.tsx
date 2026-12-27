@@ -1014,7 +1014,7 @@ function ChartPaneView({
         id={paneId}
         data-demo-pane-id={pane.id}
         className={cn(
-          "pane-grid pointer-events-none relative z-[1] grid grid-rows-[minmax(0,1fr)_40px] gap-0 p-5 max-[720px]:p-3",
+          "pane-grid pointer-events-none relative z-[3] grid grid-rows-[minmax(0,1fr)_40px] gap-0 p-5 max-[720px]:p-3",
           isDragged && "bg-teal-50/30 opacity-80 ring-2 ring-inset ring-teal-400",
           pane.id !== "main" && "border-t border-slate-200",
         )}
@@ -1969,8 +1969,9 @@ function reorderPaneIdsToIndex(
     return currentPaneOrder;
   }
   const nextVisibleOrder = visiblePaneOrder.filter((paneId) => paneId !== sourcePaneId);
-  const boundedDropIndex = clamp(dropIndex, 0, nextVisibleOrder.length);
-  nextVisibleOrder.splice(boundedDropIndex, 0, sourcePaneId);
+  // The gaps are numbered with the moved pane still in its old place.
+  const isMovedDown = visiblePaneOrder.indexOf(sourcePaneId) < dropIndex;
+  nextVisibleOrder.splice(isMovedDown ? dropIndex - 1 : dropIndex, 0, sourcePaneId);
   const hiddenPaneIds = currentPaneOrder.filter((paneId) => !nextVisibleOrder.includes(paneId));
   return [...nextVisibleOrder, ...hiddenPaneIds];
 }
