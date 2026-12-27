@@ -893,7 +893,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const interactionTool = useSelector(interactionStore, (state) => state.tool);
   const selectionMode = useSelector(interactionStore, (state) => state.selectionMode);
   const exploring = useSelector(interactionStore, (state) => state.exploring);
-  const emphasizedSeriesId = useSelector(inspectionStore, (state) => state.emphasizedSeriesId);
+  const namedSeriesId = useSelector(inspectionStore, (state) => state.emphasizedSeriesId);
+  // The renderer does not know a hidden series, which has no marks to stand out.
+  const emphasizedSeriesId = useSelector(chart.resolvedStore, (state) =>
+    namedSeriesId !== undefined && state.renderInput?.seriesVisibility[namedSeriesId] !== false ? namedSeriesId : undefined);
   const plotRects = useSelector(chart.resolvedStore, (state) => state.renderInput?.plotRects);
   const localRef = useRef<HTMLCanvasElement | null>(null);
   const renderer = useChartRenderer(chart);
@@ -951,6 +954,13 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const keyboardActiveRef = useRef(false);
   const keyboardRequestSequenceRef = useRef(0);
   const keyboardStepsRef = useRef<Promise<void>>(Promise.resolve());
+  const moveKeyboardReadingRef = useRef<((from: RendererInput | undefined, to: RendererInput | undefined) => void) | undefined>(undefined);
+  /** Zooming and moving by keys that the renderer has not answered yet. */
+  const keyboardMoveRef = useRef<
+    { readonly kind: string; readonly basis: unknown; readonly amount: readonly [number, number] } | undefined
+  >(undefined);
+  /** The tool to go back to after a selection by keys. */
+  const toolBeforeSelectionRef = useRef<KvickChartInteractionTool | undefined>(undefined);
   const dragStateRef = useRef<DragInteractionState | undefined>(undefined);
   const dragProposalIdRef = useRef(0);
   const latestDragPointRef = useRef<InteractionPoint | undefined>(undefined);
@@ -1228,7 +1238,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             clearAxisDomainPreview(axisDomainPreviewStore);
           }
           if (frame.rendered) {
+            const before = renderedInputStore.get();
             renderedInputStore.set(appliedRenderInputRef.current);
+            if (keyboardActiveRef.current) moveKeyboardReadingRef.current?.(before, appliedRenderInputRef.current);
             // Other marks can be under a pointer that has not moved.
             if (latestHoverPointRef.current && !keyboardActiveRef.current) scheduleHoverPickRef.current?.();
           }
@@ -2088,6 +2100,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     }
     event.currentTarget.focus({ preventScroll: true });
     keyboardBoxStateRef.current = undefined;
+    toolBeforeSelectionRef.current = undefined;
     if (interactionTool !== "pan") {
       if (!startBox(input, point, event.pointerId, event.shiftKey)) return;
       capturePointer(event.currentTarget, event.pointerId);
@@ -2223,6 +2236,28 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     [announceKeyboardMessage, chart, resetKeyboardCursor],
   );
 
+  moveKeyboardReadingRef.current = (from, to) => {
+    const hover = chart.resolvedStore.state.hover;
+    if (!hover.active || !from || !to || (from.axisDomains === to.axisDomains && from.plotRects === to.plotRects)) return;
+    const moved = from.plotRects === to.plotRects ? moveReading(hover, from, to) : undefined;
+    const rect = to.plotRects.find((candidate) => candidate.paneId === hover.paneId);
+    if (!moved || !rect || !rectContainsPoint(rect, { x: moved.canvasX, y: moved.canvasY })) {
+      clearKeyboardCursor();
+    } else if (moved.canvasX !== hover.canvasX || moved.canvasY !== hover.canvasY) {
+      keyboardCursorStore.set({ active: true, hover: moved });
+      chart.setHover(moved, "keyboard");
+    }
+  };
+
+  /** Adds to what earlier keys have asked for, since a new request replaces one without an answer. */
+  const addKeyboardMove = (kind: string, basis: unknown, [x, y]: readonly [number, number]) => {
+    const waiting = keyboardMoveRef.current;
+    const more = waiting?.kind === kind && waiting.basis === basis ? waiting.amount : [0, 0] as const;
+    const move = { kind, basis, amount: [more[0] + x, more[1] + y] as const };
+    keyboardMoveRef.current = move;
+    return { amount: move.amount, answered: () => { if (keyboardMoveRef.current === move) keyboardMoveRef.current = undefined; } };
+  };
+
   const navigateKeyboardCursor = useCallback(
     (action: Extract<KvickChartKeyboardAction, { readonly type: "navigate" }>) => {
       const requestSequence = keyboardRequestSequenceRef.current;
@@ -2282,6 +2317,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       if (!point || !hasInteractionTarget(input, point, action.mode)) {
         return;
       }
+      const { amount: [x, y], answered } = addKeyboardMove(
+        `${action.type} ${action.mode}`,
+        input.axisDomains,
+        action.type === "zoom" ? [0, action.deltaY] : action.type === "pan" ? [action.dx, action.dy] : [0, 0],
+      );
       const request: RendererAxisDomainProposalRequest =
         action.type === "zoom"
           ? {
@@ -2291,7 +2331,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
               ),
               x: point.x,
               y: point.y,
-              deltaY: action.deltaY,
+              deltaY: y,
               deltaMode: 0,
               mode: action.mode,
             }
@@ -2301,8 +2341,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
                 interactionId: `keyboard-${interactionProposalSequenceRef.current + 1}`,
                 startX: point.x,
                 startY: point.y,
-                x: point.x + action.dx,
-                y: point.y + action.dy,
+                x: point.x + x,
+                y: point.y + y,
                 mode: action.mode,
               }
             : {
@@ -2313,6 +2353,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
               };
       const shouldApply = nextInteractionProposalGuard();
       void renderer.axisDomainProposal(request).then((result) => {
+        answered();
         if (!shouldApply()) {
           return;
         }
@@ -2331,6 +2372,12 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     [announceKeyboardMessage, chart, nextInteractionProposalGuard],
   );
 
+  const restoreToolAfterSelection = () => {
+    const tool = toolBeforeSelectionRef.current;
+    toolBeforeSelectionRef.current = undefined;
+    if (tool && interactionStore.get().tool === "select") setInteractionTool(tool);
+  };
+
   const handleKeyDown = (event: ReactKeyboardEvent<HTMLCanvasElement>) => {
     onKeyDown?.(event);
     if (!automaticKeyboard || event.defaultPrevented) {
@@ -2341,6 +2388,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     if (keyboardBox) {
       if (event.key === "Escape") {
         event.preventDefault();
+        restoreToolAfterSelection();
         cancelBoxInteraction("Interval selection cancelled");
         return;
       }
@@ -2439,7 +2487,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           "Interval selection started. Use arrow keys to position the start, then hold Space and use arrows to size it",
         );
       };
+      const before = toolBeforeSelectionRef.current ?? interactionStore.get().tool;
       setInteractionTool("select");
+      toolBeforeSelectionRef.current = before === "select" ? undefined : before;
       // The app can refuse the tool. If it takes it, React has rendered that before this runs.
       if (interactionStore.get().tool === "select") start();
       else queueMicrotask(start);
@@ -2484,19 +2534,24 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         announceKeyboardMessage(keyboardInstructions);
       }
     } else if (action.type === "toggle-pin") {
-      const inspection = inspectionStore.get();
-      if (inspection.pinned) {
-        clearPinnedInspection();
-        announceKeyboardMessage("Pinned chart reading cleared");
-      } else {
-        const hover = chart.resolvedStore.state.hover;
-        const target = hover.active ? hover : inspection.candidateResult;
-        if (target) {
-          pinReading(target);
+      const toggle = () => {
+        const inspection = inspectionStore.get();
+        if (!mountedRef.current) return;
+        if (inspection.pinned) {
+          clearPinnedInspection();
+          announceKeyboardMessage("Pinned chart reading cleared");
         } else {
-          announceKeyboardMessage("No chart reading is available to pin");
+          const hover = chart.resolvedStore.state.hover;
+          const target = hover.active ? hover : inspection.candidateResult;
+          if (target) {
+            pinReading(target);
+          } else {
+            announceKeyboardMessage("No chart reading is available to pin");
+          }
         }
-      }
+      };
+      // The arrow keys before it may still be on their way to their reading.
+      keyboardStepsRef.current = keyboardStepsRef.current.then(toggle, toggle);
     } else if (action.type === "navigate") {
       if (inspectionStore.get().plain) clearPinnedInspection();
       navigateKeyboardCursor(action);
@@ -2528,6 +2583,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     patchStore(interactionStore, {
       preview: { active: false },
     });
+    restoreToolAfterSelection();
     commitBoxInteraction(
       chart,
       keyboardBox,
@@ -2543,6 +2599,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       exploring: false,
       focused: false,
     });
+    if (keyboardBoxStateRef.current) restoreToolAfterSelection();
     cancelBoxInteraction();
     if (!automaticKeyboard || event.defaultPrevented) {
       return;
@@ -2666,6 +2723,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
                 : 0;
         if (!delta || !chart.renderer) return false;
         pendingWheelRef.current = [];
+        const { amount: [moved], answered } = addKeyboardMove(`axis ${target.paneId} ${target.axisId}`, input!.axisDomains, [delta, 0]);
         const shouldApply = nextInteractionProposalGuard();
         void chart.renderer
           .axisDomainProposal({
@@ -2675,11 +2733,12 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             interactionId: ++dragProposalIdRef.current,
             startX: point.x,
             startY: point.y,
-            x: point.x + (mode === "x" ? delta : 0),
-            y: point.y + (mode === "y" ? delta : 0),
+            x: point.x + (mode === "x" ? moved : 0),
+            y: point.y + (mode === "y" ? moved : 0),
             preview: true,
           })
           .then((result) => {
+            answered();
             if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "keyboard");
           });
         return true;
