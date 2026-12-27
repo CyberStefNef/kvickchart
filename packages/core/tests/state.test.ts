@@ -1275,6 +1275,37 @@ describe("TanStack Store state surfaces", () => {
     expect([...chart.model.seriesById.keys()]).toEqual(["temperature", "copy"]);
   });
 
+  test("commands do not write over an invalid definitionAtom value", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const events: ChartEvent[] = [];
+    const chart = createKvickChartCore({
+      definitionAtom,
+      data: { time: [0, 1], temperature: [1, 2] } as ColumnData<Row>,
+      onChartEvent: (event) => events.push(event),
+    });
+    const error = { code: "data_field_missing", field: "pressure" };
+    const rejected = { type: "commandFailed", command: "setOptions", error };
+    definitionAtom.set(chartDef);
+
+    expect(await chart.addAxis("other", { dimension: "y" })).toMatchObject({ status: "failed", error });
+    expect(events).toMatchObject([rejected]);
+    expect(await chart.batch((tx) => tx.removeSeries("temperature"))).toMatchObject({ status: "failed", error });
+    expect(definitionAtom.get()).toBe(chartDef);
+
+    // What does not change the definition still works.
+    events.length = 0;
+    expect(await chart.batch((tx) => tx.setAxisDomain("timeAxis", [0, 5]))).toMatchObject({ status: "applied" });
+    expect(await chart.appendData({ time: [2], temperature: [3] })).toMatchObject({ status: "applied" });
+    expect(events.filter((event) => event.type === "commandFailed")).toMatchObject([rejected, rejected]);
+    expect(chart.data.rowCount).toBe(3);
+
+    events.length = 0;
+    expect(await chart.setData(rows)).toMatchObject({ status: "applied" });
+    expect(events.some((event) => event.type === "commandFailed")).toBe(false);
+    expect([...chart.model.seriesById.keys()]).toEqual(["temperature", "pressure"]);
+    expect(await chart.addAxis("other", { dimension: "y" })).toMatchObject({ status: "applied" });
+  });
+
   test("a definitionAtom subscriber sees a command as already applied", async () => {
     const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
     const chart = createKvickChartCore({ definitionAtom, data: rows });

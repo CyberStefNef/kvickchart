@@ -1480,10 +1480,32 @@ export function createKvickChartCore<
       rawData = data;
     },
   });
-  /** Commands start from a definitionAtom value that was set outside the chart. */
-  const syncedContext = () => {
-    if (definitionSource.atom.get() !== currentDefinition) void instance.setOptions({});
-    return currentContext();
+  /** Commands start from a definitionAtom value that was set outside the chart, if it is valid. */
+  const syncedContext = (): CommitContext<Row> => {
+    const nextDefinition = definitionSource.atom.get();
+    if (nextDefinition === currentDefinition) return currentContext();
+    const result = commitChartUpdate(currentContext(), {
+      command: "setOptions",
+      nextDefinition,
+      nextRawData: rawData,
+      source: "api",
+    });
+    if (result.status !== "failed") return currentContext();
+    emitChartEvents(currentOnChartEvent, result.events);
+    return { ...currentContext(), definitionError: result.error };
+  };
+  const replaceData = async (
+    command: string,
+    nextRawData: ChartData<Row>,
+    source: ChangeSource,
+  ): Promise<CommandResult> => {
+    const nextDefinition = definitionSource.atom.get();
+    if (nextDefinition !== currentDefinition) {
+      // The new data can have what this definition needs.
+      const result = commitChartUpdate(currentContext(), { command, nextDefinition, nextRawData, source });
+      if (result.status === "applied") return result;
+    }
+    return setChartData(syncedContext(), { command, nextRawData, source });
   };
   const editDefinition = (
     command: string,
@@ -1620,7 +1642,7 @@ export function createKvickChartCore<
       emitChartEvents(currentOnChartEvent, events);
       return { status: "applied", events };
     },
-    setOptions: (nextOptionsOrUpdater, source = "api") => {
+    setOptions: async (nextOptionsOrUpdater, source = "api") => {
       const currentOptions: KvickChartCoreSetOptions<Row, any, any> = {
         ...(definitionSource.ownership === "atom"
           ? { definitionAtom: definitionSource.atom }
@@ -1640,10 +1662,14 @@ export function createKvickChartCore<
         if (hasOwn(nextOptions, "onHoverChange")) currentOnHoverChange = nextOptions.onHoverChange;
       });
     },
-    setData: (data, source = "data") =>
-      setChartData(syncedContext(), { command: "setData", nextRawData: data, source }),
-    replaceFieldData: (field, data, source = "data") =>
-      replaceFieldData(syncedContext(), field, data, source),
+    setData: (data, source = "data") => replaceData("setData", data, source),
+    replaceFieldData: async (field, data, source = "data") => {
+      if (!instance.data.fields.has(field)) {
+        return failed("replaceFieldData", { code: "data_field_missing", field }, source);
+      }
+      const columns = { ...normalizedDataAsColumns(instance.data), [field]: data };
+      return replaceData("replaceFieldData", columns as ColumnData<Row>, source);
+    },
     appendFieldData: (field, data, source = "data") =>
       appendChartData(syncedContext(), {
         command: "appendFieldData",
@@ -2097,6 +2123,8 @@ function createDefinitionSource<
 type CommitContext<Row> = {
   readonly chart: AnyKvickChartCoreInstance<Row>;
   readonly currentDefinition: ChartDefinitionInput<Row>;
+  /** Why the definitionAtom has another definition than this one. */
+  readonly definitionError?: ChartValidationError;
   readonly rawData: ChartData<Row> | undefined;
   readonly dataAtom: Atom<NormalizedChartData>;
   readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
@@ -2109,12 +2137,12 @@ type CommitContext<Row> = {
   ) => void;
 };
 
-async function updateChartOptions<Row>(
+function updateChartOptions<Row>(
   context: CommitContext<Row>,
   nextOptions: KvickChartCoreSetOptions<Row, any, any>,
   source: ChangeSource,
   applyHandlers: () => void,
-): Promise<CommandResult> {
+): CommandResult {
   const stableOptionsError = validateStableUpdateOptions(context, nextOptions);
   if (stableOptionsError) {
     return failed("setOptions", stableOptionsError, source);
@@ -2144,7 +2172,7 @@ async function updateChartOptions<Row>(
   });
 }
 
-async function setChartData<Row>(
+function setChartData<Row>(
   context: CommitContext<Row>,
   params: {
     readonly command: string;
@@ -2152,31 +2180,13 @@ async function setChartData<Row>(
     readonly nextNormalizedData?: NormalizedChartData;
     readonly source: ChangeSource;
   },
-): Promise<CommandResult> {
+): CommandResult {
   if (params.nextRawData === context.rawData) {
     return { status: "applied", events: [] };
   }
   return commitChartUpdate(context, {
     ...params,
     nextDefinition: context.currentDefinition,
-  });
-}
-
-async function replaceFieldData<Row>(
-  context: CommitContext<Row>,
-  field: FieldKey<Row>,
-  data: ReplaceFieldDataInput,
-  source: ChangeSource,
-): Promise<CommandResult> {
-  if (!context.chart.data.fields.has(field)) {
-    return failed("replaceFieldData", { code: "data_field_missing", field }, source);
-  }
-  const nextRawData = normalizedDataAsColumns(context.chart.data);
-  nextRawData[String(field)] = data;
-  return setChartData(context, {
-    command: "replaceFieldData",
-    nextRawData: nextRawData as ColumnData<Row>,
-    source,
   });
 }
 
@@ -2331,6 +2341,9 @@ async function commitDefinitionEdit<Row>(
   if (context.chart.definitionOwnership !== "atom") {
     return blockedReadonlyDefinition(command, source);
   }
+  if (context.definitionError) {
+    return failed(command, context.definitionError, source);
+  }
   const nextDefinition = edit(context.currentDefinition);
   if ("code" in nextDefinition) {
     return failed(command, nextDefinition, source);
@@ -2367,7 +2380,7 @@ async function runBatch<Row>(
       stopped = blockedReadonlyDefinition(name, source);
       return;
     }
-    const next = change(nextDefinition);
+    const next = context.definitionError ?? change(nextDefinition);
     if ("code" in next) stopped = failed(name, next, source);
     else nextDefinition = next;
   };
@@ -2499,7 +2512,7 @@ async function runBatch<Row>(
   });
 }
 
-async function commitChartUpdate<Row>(
+function commitChartUpdate<Row>(
   context: CommitContext<Row>,
   params: {
     readonly command: string;
@@ -2510,7 +2523,7 @@ async function commitChartUpdate<Row>(
     readonly statePatches?: BatchStatePatches;
     readonly applyHandlers?: () => void;
   },
-): Promise<CommandResult> {
+): CommandResult {
   const { chart, currentDefinition, features } = context;
   const definitionChanged = params.nextDefinition !== currentDefinition;
   const rawDataChanged = params.nextRawData !== context.rawData;
