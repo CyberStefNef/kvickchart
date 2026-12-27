@@ -66,6 +66,8 @@ class NumPyTests(unittest.TestCase):
         import numpy as np
         c = kc.plot(np.ma.array(['A', 'B', 'C'], mask=[False, True, False]), [1, 2, 3], kind='bar')
         self.assertEqual(c._snapshot()[0]['definition']['axes'][0]['categories'], ['A', 'C'])
+        c = kc.plot(np.ma.array([b'A', b'\xff', b'C'], mask=[False, True, False]), [1, 2, 3], kind='bar')
+        self.assertEqual(c._snapshot()[0]['definition']['axes'][0]['categories'], ['A', 'C'])
         values = np.array(['2025-01-01T00:00:00.123456', '2025-01-01T00:00:00.123457'], dtype='datetime64[us]')
         c = kc.plot(values, [1, 2])
         self.assertGreater(numeric(c, 'x')[1], numeric(c, 'x')[0])

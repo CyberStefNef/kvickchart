@@ -107,7 +107,8 @@ def _numpy_column(values):
             return AdaptedColumn(np.asarray(values.astype('float64').filled(np.nan)))
         raw = np.asarray(values.data, dtype=object).tolist()
         mask = np.ma.getmaskarray(values).tolist()
-        return AdaptedColumn([None if hidden else item for item, hidden in zip(raw, mask)], text=kind in 'SU')
+        items = [None if hidden else item.decode('utf8') if kind == 'S' else item for item, hidden in zip(raw, mask)]
+        return AdaptedColumn(items, text=kind in 'SU')
     if kind in 'biuf':
         # Native float64 contiguous inputs retain their backing storage.
         return AdaptedColumn(np.ascontiguousarray(values, dtype='float64'))
