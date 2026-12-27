@@ -1,19 +1,20 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { BasicMark, type MarkGallerySeries } from "../marks/basic-marks";
-import { NativeMark } from "../marks/native-marks";
+import { NativeMark, type NativeKind } from "../marks/native-marks";
 
 /**
  * Every mark with fixed data, ranges, and layout, so browser tests can check pixels,
  * hover positions, and touch input. `/marks` lists all of them. `/marks?switch=1` shows
  * one chart that changes type in place, to check what a previous chart leaves behind.
  */
-const kinds = [
-  "line", "area", "bar", "scatter",
+const basicKinds: readonly MarkGallerySeries[] = ["line", "area", "bar", "scatter"];
+const nativeKinds: readonly NativeKind[] = [
   "grouped", "stacked", "percent", "horizontal", "radar", "radial", "pie", "donut",
   "interval", "heatmap", "candlestick", "ohlc", "boxplot", "errorbar",
-] as const;
-const basic: ReadonlySet<string> = new Set(["line", "area", "bar", "scatter"]);
+];
+type Kind = MarkGallerySeries | NativeKind;
+const isBasic = (kind: Kind): kind is MarkGallerySeries => basicKinds.some((basic) => basic === kind);
 type Theme = "light" | "dark";
 
 export const Route = createFileRoute("/marks")({
@@ -43,19 +44,19 @@ function MarksRoute() {
       <h1 className="mb-4 text-lg font-semibold">Marks</h1>
       {switchInPlace
         ? <SwitchedMark theme={theme} />
-        : kinds.map((kind) => <MarkSection key={kind} kind={kind} theme={theme} />)}
+        : [...basicKinds, ...nativeKinds].map((kind) => <MarkSection key={kind} kind={kind} theme={theme} />)}
     </main>
   );
 }
 
 function SwitchedMark({ theme }: { theme: Theme }) {
-  const [kind, setKind] = useState("grouped");
+  const [kind, setKind] = useState<NativeKind>("grouped");
   return (
     <section data-mark="switch">
       <label>
         Mark{" "}
-        <select value={kind} onChange={(event) => setKind(event.target.value)}>
-          {kinds.filter((candidate) => !basic.has(candidate)).map((candidate) => (
+        <select value={kind} onChange={(event) => setKind(event.target.value as NativeKind)}>
+          {nativeKinds.map((candidate) => (
             <option key={candidate}>{candidate}</option>
           ))}
         </select>
@@ -66,7 +67,7 @@ function SwitchedMark({ theme }: { theme: Theme }) {
 }
 
 /** Browsers limit live WebGL contexts, so only charts near the viewport are mounted. */
-function MarkSection({ kind, theme }: { kind: string; theme: Theme }) {
+function MarkSection({ kind, theme }: { kind: Kind; theme: Theme }) {
   const ref = useRef<HTMLElement>(null);
   const [visible, setVisible] = useState(false);
   const [cornerRadius, setCornerRadius] = useState(4);
@@ -105,8 +106,8 @@ function MarkSection({ kind, theme }: { kind: string; theme: Theme }) {
         </label>
       )}
       <div className="min-h-[360px] sm:min-h-[420px]">
-        {visible && (basic.has(kind)
-          ? <BasicMark series={kind as MarkGallerySeries} cornerRadius={cornerRadius} gradient={gradient} theme={theme} />
+        {visible && (isBasic(kind)
+          ? <BasicMark series={kind} cornerRadius={cornerRadius} gradient={gradient} theme={theme} />
           : <NativeMark kind={kind} fixedDomains cornerRadius={cornerRadius} barGap={barGap} theme={theme} />)}
       </div>
     </section>

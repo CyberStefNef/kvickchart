@@ -7,7 +7,7 @@ import { useMemo } from "react";
 import { domainsFor } from "./domains";
 import { nativeExample } from "./samples";
 
-const nativeExampleCaptions: Record<string, [string, string, string]> = {
+const nativeExampleCaptions = {
   radar: ["Service profile", "Actual and forecast across four dimensions", "Shared scale · 0–40"],
   radial: ["Traffic by channel", "Visits on a shared circular scale", "Each full track represents 40 visits"],
   grouped: ["Revenue overview", "Actual and forecast by month", "January–April 2026"],
@@ -23,10 +23,11 @@ const nativeExampleCaptions: Record<string, [string, string, string]> = {
   boxplot: ["Monthly distribution", "Median, quartiles, and full range", "January–April 2026"],
   errorbar: ["Monthly estimates", "Central estimate and uncertainty range", "January–April 2026"],
 };
+export type NativeKind = keyof typeof nativeExampleCaptions;
 
 /** One category, polar, or multi-field mark, inside the card layout the browser tests measure. */
 export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: {
-  kind: string; fixedDomains: boolean; cornerRadius: number; barGap: number; theme: "light" | "dark";
+  kind: NativeKind; fixedDomains: boolean; cornerRadius: number; barGap: number; theme: "light" | "dark";
 }) {
   const { definition, data } = useMemo(() => {
     const sample = nativeExample(kind, theme);
@@ -41,7 +42,7 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
   const chart = useKvickChart({ definition, data, initialState });
   const first = definition.series[0];
   const pie = ["pie", "donut", "radar", "radial"].includes(kind);
-  const [title, description, footer] = nativeExampleCaptions[kind] ?? nativeExampleCaptions.grouped;
+  const [title, description, footer] = nativeExampleCaptions[kind];
   const total = (data.value as number[]).reduce((sum, value) => sum + value, 0);
   return (
     <Chart.Root

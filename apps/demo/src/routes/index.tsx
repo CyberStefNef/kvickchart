@@ -374,13 +374,7 @@ function Demo() {
 
   const registerPaneView = (paneId: string, style: DemoPaneStyle) => {
     setPaneOrder((current) => addPaneToOrder(current, paneId));
-    setPaneStyles((current) => ({
-      ...current,
-      [paneId]: {
-        ...current[paneId],
-        ...style,
-      },
-    }));
+    updatePaneStyle(paneId, style);
   };
 
   const unregisterPaneView = (paneId: string) => {
