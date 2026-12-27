@@ -63,7 +63,7 @@ export type ReplaySnapshot<Row = any> = {
 export function redactReplayCredentials<
   T extends Pick<ReplaySnapshot, "stream">,
 >(source: T): T {
-  const copy = structuredClone(source);
+  const copy = { ...source, stream: structuredClone(source.stream) };
   const headers = copy.stream?.request.init?.headers;
   if (headers) {
     for (const name of Object.keys(headers)) {
@@ -158,22 +158,10 @@ const typed = {
   Int16Array,
   Int32Array,
 };
-const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
-function swapByteOrder<T extends ArrayBufferLike>(
-  bytes: Uint8Array<T>,
-  width: number,
-) {
-  if (littleEndian || width === 1) return bytes;
-  for (let i = 0; i < bytes.length; i += width)
-    bytes.subarray(i, i + width).reverse();
-  return bytes;
-}
+/** Base64 of the little-endian values, which is the byte order of every browser that draws a chart. */
 function encodeColumn(item: ArrayBufferView): string {
-  const Type = typed[item.constructor.name as keyof typeof typed];
-  if (!Type) throw new Error(`Unsupported buffer ${item.constructor.name}`);
-  let bytes = new Uint8Array(item.buffer, item.byteOffset, item.byteLength);
-  if (!littleEndian)
-    bytes = swapByteOrder(bytes.slice(), Type.BYTES_PER_ELEMENT);
+  if (!(item.constructor.name in typed)) throw new Error(`Unsupported buffer ${item.constructor.name}`);
+  const bytes = new Uint8Array(item.buffer, item.byteOffset, item.byteLength);
   const chunks: string[] = [];
   // Multiples of three avoid base64 padding between chunks. Avoid numeric
   // JSON arrays: they multiply memory use for real multi-million-point cases.
@@ -189,8 +177,6 @@ export function stringifyReplay(value: unknown): string {
         if (typeof item === "function" || typeof item === "bigint")
           throw new Error("Replay snapshots must be serializable");
         if (ArrayBuffer.isView(item)) {
-          if (!(item.constructor.name in typed))
-            throw new Error(`Unsupported buffer ${item.constructor.name}`);
           return {
             $typed: item.constructor.name,
             base64: encodeColumn(item),
@@ -214,8 +200,7 @@ export function parseReplay(text: string): ReplayCase {
     if (item?.$typed) {
       const Type = typed[item.$typed as keyof typeof typed];
       if (
-        !Object.prototype.hasOwnProperty.call(typed, item.$typed) ||
-        !Type ||
+        !Object.hasOwn(typed, item.$typed) ||
         typeof item.base64 !== "string" ||
         item.base64.length % 4 !== 0 ||
         /[^A-Za-z0-9+/=]/.test(item.base64)
@@ -226,7 +211,7 @@ export function parseReplay(text: string): ReplayCase {
         throw new Error("Invalid typed column byte length");
       const bytes = new Uint8Array(decoded.length);
       for (let i = 0; i < decoded.length; i++) bytes[i] = decoded.charCodeAt(i);
-      return new Type(swapByteOrder(bytes, Type.BYTES_PER_ELEMENT).buffer);
+      return new Type(bytes.buffer);
     }
     if (item?.kind === "residentNumeric")
       return residentNumericField(item.source, item.length, item.domain);
