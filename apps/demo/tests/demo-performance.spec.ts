@@ -167,12 +167,8 @@ test("large data interactions keep numeric columns resident in the worker", asyn
     contentType: "application/json",
   });
 
-  const interactionTransfers = interactionProbe.workerPosts.filter(
-    (post) => post.type === "setRenderInput",
-  );
-  const interactionResponses = interactionWorkerResponses(interactionProbe);
-  expect(maxTransferredBytes(interactionTransfers)).toBe(0);
-  expectInteractionWorkerPerf(interactionProbe, interactionResponses);
+  expect(maxTransferredBytes(interactionProbe.workerPosts)).toBe(0);
+  expectInteractionWorkerPerf(interactionProbe);
   expect(maxLongTaskMs(interactionProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
 
   await resetPerfProbe(page);
@@ -182,11 +178,10 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   }
   await page.waitForTimeout(500);
   const deepZoomProbe = await readPerfProbe(page);
-  const deepZoomResponses = interactionWorkerResponses(deepZoomProbe);
   await expectFrameLineSegments(page);
   expect(maxTransferredBytes(deepZoomProbe.workerPosts)).toBe(0);
   expect(maxLongTaskMs(deepZoomProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
-  expectInteractionWorkerPerf(deepZoomProbe, deepZoomResponses);
+  expectInteractionWorkerPerf(deepZoomProbe);
 
   await waitForWorkerQuiet(page);
   await resetPerfProbe(page);
@@ -242,14 +237,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
     responses: hoverProbe.workerResponses,
   });
   expect(hoverPickCount).toBe(2);
-  expect(
-    hoverProbe.workerPosts.some((post) => post.type === "setRenderInput"),
-    hoverDiagnostic,
-  ).toBe(false);
-  expect(
-    hoverProbe.workerPosts.some((post) => post.type === "render"),
-    hoverDiagnostic,
-  ).toBe(false);
+  expect(committed(hoverProbe.workerPosts), hoverDiagnostic).toEqual([]);
   expect(maxLongTaskMs(hoverProbe.longTasks), hoverDiagnostic).toBeLessThan(
     MAX_INTERACTION_LONG_TASK_MS,
   );
@@ -282,14 +270,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   expect(maxResponseDuration(blankPickResponses), blankHoverDiagnostic).toBeLessThan(
     MAX_PICK_RESPONSE_MS,
   );
-  expect(
-    blankHoverProbe.workerPosts.some((post) => post.type === "setRenderInput"),
-    blankHoverDiagnostic,
-  ).toBe(false);
-  expect(
-    blankHoverProbe.workerPosts.some((post) => post.type === "render"),
-    blankHoverDiagnostic,
-  ).toBe(false);
+  expect(committed(blankHoverProbe.workerPosts), blankHoverDiagnostic).toEqual([]);
   expect(maxLongTaskMs(blankHoverProbe.longTasks), blankHoverDiagnostic).toBeLessThan(
     MAX_INTERACTION_LONG_TASK_MS,
   );
@@ -316,8 +297,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   );
   expect(nearestPickResponses.length).toBeGreaterThan(0);
   expect(maxResponseDuration(nearestPickResponses)).toBeLessThan(MAX_PICK_RESPONSE_MS);
-  expect(nearestHoverProbe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
-  expect(nearestHoverProbe.workerPosts.some((post) => post.type === "render")).toBe(false);
+  expect(committed(nearestHoverProbe.workerPosts)).toEqual([]);
   expect(maxLongTaskMs(nearestHoverProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
 
   await resetPerfProbe(page);
@@ -333,17 +313,17 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   await waitForCurrentWorkerRequests(page);
   await page.waitForTimeout(250);
   const panProbe = await readPerfProbe(page);
-  expect(
-    panProbe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
-    ),
-  ).toBe(true);
+  const panProposals = panProbe.workerPosts.filter(
+    (post) =>
+      post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
+  );
+  const panDomainCommits = panProbe.workerPosts.filter((post) => post.type === "setAxisDomains");
+  expect(panProposals.length).toBeGreaterThan(0);
   expect(panProbe.workerPosts.some((post) => post.type === "render")).toBe(true);
-  const panRenderInputCount = panProbe.workerPosts.filter(
-    (post) => post.type === "setRenderInput",
-  ).length;
-  expect(panRenderInputCount).toBeLessThanOrEqual(2);
+  // Every accepted proposal is committed, and nothing else is.
+  expect(panDomainCommits.length).toBeGreaterThan(0);
+  expect(panDomainCommits.length).toBeLessThanOrEqual(panProposals.length);
+  expect(panProbe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
   expect(maxTransferredBytes(panProbe.workerPosts)).toBe(0);
 
   await page.goto("about:blank");
@@ -881,14 +861,14 @@ function summarizeProbe(probe: PerfProbeSnapshot) {
 }
 
 function summarizePanProbe(probe: PerfProbeSnapshot) {
-  const commits = panCommittedResponses(probe);
+  const commits = committed(probe.workerResponses);
   return {
     ...summarizeProbe(probe),
     previewPostCount: probe.workerPosts.filter(
       (post) => post.type === "axisDomainProposal" && post.preview === true,
     ).length,
     renderPostCount: probe.workerPosts.filter((post) => post.type === "render").length,
-    setRenderInputPostCount: probe.workerPosts.filter((post) => post.type === "setRenderInput")
+    setAxisDomainsPostCount: probe.workerPosts.filter((post) => post.type === "setAxisDomains")
       .length,
     maxCommittedHandledMs: maxHandledDuration(commits),
     maxCommittedResponseMs: maxResponseDuration(commits),
@@ -910,12 +890,10 @@ function maxLongTaskMs(tasks: readonly LongTaskSample[]): number {
   return Math.max(0, ...tasks.map((task) => task.duration));
 }
 
-function interactionWorkerResponses(probe: PerfProbeSnapshot): readonly WorkerResponseSample[] {
-  return probe.workerResponses.filter(
-    (response) =>
-      response.type === "axisDomainProposal" ||
-      response.type === "setRenderInput" ||
-      response.type === "render",
+/** The messages that change what the chart shows, instead of only previewing or reading it. */
+function committed<T extends { readonly type: string | undefined }>(samples: readonly T[]): readonly T[] {
+  return samples.filter(({ type }) =>
+    type === "setAxisDomains" || type === "setRenderInput" || type === "render",
   );
 }
 
@@ -925,12 +903,6 @@ function panPreviewResponses(probe: PerfProbeSnapshot): readonly WorkerResponseS
       response.type === "axisDomainProposal" &&
       response.mode === "xy" &&
       response.preview === true,
-  );
-}
-
-function panCommittedResponses(probe: PerfProbeSnapshot): readonly WorkerResponseSample[] {
-  return probe.workerResponses.filter(
-    (response) => response.type === "setRenderInput" || response.type === "render",
   );
 }
 
@@ -951,7 +923,11 @@ function expectPanMeasurement(measurement: PanGestureMeasurement): void {
   expect(probe.workerPosts.some((post) => post.type === "render"), diagnostic).toBe(true);
   expect(maxTransferredBytes(probe.workerPosts), diagnostic).toBe(0);
   expect(maxLongTaskMs(probe.longTasks), diagnostic).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
-  expect(maxHandledDuration(panCommittedResponses(probe)), diagnostic).toBeLessThan(
+  expect(
+    probe.workerResponses.some((response) => response.type === "setAxisDomains"),
+    diagnostic,
+  ).toBe(true);
+  expect(maxHandledDuration(committed(probe.workerResponses)), diagnostic).toBeLessThan(
     MAX_PAN_COMMIT_WORKER_HANDLED_MS,
   );
 }
@@ -964,20 +940,20 @@ function panDiagnostic(probe: PerfProbeSnapshot): string {
   });
 }
 
-function expectInteractionWorkerPerf(
-  probe: PerfProbeSnapshot,
-  responses: readonly WorkerResponseSample[],
-): void {
+function expectInteractionWorkerPerf(probe: PerfProbeSnapshot): void {
   const diagnostic = JSON.stringify({
     posts: probe.workerPosts,
     responses: probe.workerResponses,
   });
-  const previewResponses = responses.filter(
+  const previewResponses = probe.workerResponses.filter(
     (response) => response.type === "axisDomainProposal" && response.preview === true,
   );
-  const committedResponses = responses.filter(
-    (response) => !(response.type === "axisDomainProposal" && response.preview === true),
-  );
+  const committedResponses = committed(probe.workerResponses);
+  expect(previewResponses.length, diagnostic).toBeGreaterThan(0);
+  expect(
+    committedResponses.some((response) => response.type === "setAxisDomains"),
+    diagnostic,
+  ).toBe(true);
   expect(maxHandledDuration(previewResponses), diagnostic).toBeLessThan(
     MAX_PREVIEW_WORKER_HANDLED_MS,
   );
