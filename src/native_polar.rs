@@ -3,6 +3,7 @@ use super::native_mark_rows::MarkReader;
 use super::native_marks::{
     NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point, scale_color,
 };
+use super::round_detail::{gap_angle, slice_tip};
 use super::shown_bars::{self, BarView};
 use super::*;
 use std::f64::consts::{FRAC_PI_2, TAU};
@@ -281,15 +282,21 @@ pub(super) fn arc(
     start: f64,
     sweep: f64,
     corner: f64,
+    // How far the sides stay away from the lines at both angles.
+    gap: f64,
     color: Color,
 ) {
+    // Both sides are inside of these angles by this much.
+    let side = |radius: f64| gap_angle(gap, radius).min(sweep * 0.5);
+    let hole = inner;
+    let inner = inner.max(slice_tip(gap, sweep));
     if sweep <= 0.0 || outer <= inner || (color[3] <= 0.0 && !(color[0] < 0.0 && color[2] < 0.0)) {
         return;
     }
-    let corner = if sweep >= TAU - 1e-10 {
+    let corner = if sweep - 2.0 * side(outer) >= TAU - 1e-10 {
         0.0
     } else {
-        corner_radius(inner, outer, sweep, corner)
+        corner_radius(hole, outer, sweep - 2.0 * side(inner), corner)
     };
     let at = |radius: f64, angle: f64| pixel(point(center, radius, start + angle), metrics);
     let mut quad = |p: [f32; 2], q: [f32; 2], r: [f32; 2], t: [f32; 2]| {
@@ -298,9 +305,20 @@ pub(super) fn arc(
     };
     if corner <= 0.0 {
         let steps = arc_steps(sweep, outer, metrics);
+        let at = |radius: f64, i: usize| {
+            let side = side(radius);
+            at(
+                radius,
+                side + (sweep - 2.0 * side) * i as f64 / steps as f64,
+            )
+        };
         for i in 0..steps {
-            let [t0, t1] = [i, i + 1].map(|i| sweep * i as f64 / steps as f64);
-            quad(at(inner, t0), at(outer, t0), at(outer, t1), at(inner, t1));
+            quad(
+                at(inner, i),
+                at(outer, i),
+                at(outer, i + 1),
+                at(inner, i + 1),
+            );
         }
         return;
     }
@@ -314,7 +332,7 @@ pub(super) fn arc(
     }
     radii.push(outer);
     radii.dedup_by(|b, a| *b - *a < 1e-10);
-    let inset = |radius: f64| end_inset(radius, inner, outer, corner);
+    let inset = |radius: f64| side(radius) + end_inset(radius, inner, outer, corner);
     // Behind this angle both edges are plain. The roundings of a short arc meet in its middle.
     let cap = inset(inner).max(inset(outer)).min(sweep * 0.5);
     for pair in radii.windows(2) {
@@ -380,7 +398,7 @@ pub(super) fn render_polar_mark(
                 .unwrap_or(layout.theme.grid_color());
             let corner = f64::from(s.corner_radius);
             arc(
-                out, metrics, center, inner, outer, start, sweep, corner, track,
+                out, metrics, center, inner, outer, start, sweep, corner, 0.0, track,
             );
             let mut color = data.options.slice_color(&layout.theme, row.x as usize);
             color[3] *= s.opacity.unwrap_or(1.0);
@@ -393,6 +411,7 @@ pub(super) fn render_polar_mark(
                 start,
                 sweep * polar_fraction(layout, s, row.y),
                 corner,
+                0.0,
                 color,
             );
         }
@@ -843,6 +862,7 @@ fn render_polar_bars(
             start,
             sweep,
             0.0,
+            0.0,
             fill,
         );
         if let Some(stroke) = sector.stroke {
@@ -913,6 +933,7 @@ fn render_polar_bars(
             a.max(b) * radius,
             start,
             sweep,
+            0.0,
             0.0,
             color,
         );
@@ -1097,14 +1118,21 @@ mod stroke_tests {
     #[test]
     fn an_arc_covers_each_of_its_places_once_with_few_triangles() {
         let metrics = RenderMetrics::new(400, 400, 1.0);
-        let (center, inner, outer, start) = ([200.0, 200.0], 100.0, 130.0, 0.7);
-        for (sweep, corner, most) in [
-            (4.0, 0.0, 250),
-            (4.0, 6.0, 330),
-            (TAU, 6.0, 350),
+        let (center, start) = ([200.0, 200.0], 0.7);
+        for (inner, sweep, corner, gap, most) in [
+            (100.0, 4.0, 0.0, 0.0, 250),
+            (100.0, 4.0, 6.0, 0.0, 330),
+            (100.0, TAU, 6.0, 0.0, 350),
             // Its roundings take the whole arc.
-            (0.09, 15.0, 70),
+            (100.0, 0.09, 15.0, 0.0, 70),
+            // Slices with a gap beside them, of a donut and of a pie.
+            (100.0, 1.2, 0.0, 3.0, 80),
+            (100.0, 1.2, 6.0, 3.0, 160),
+            (0.0, 0.8, 0.0, 3.0, 50),
+            (0.0, 2.5, 6.0, 3.0, 150),
+            (0.0, 6.1, 0.0, 3.0, 350),
         ] {
+            let outer = inner + 30.0;
             let mut vertices = Vec::new();
             arc(
                 &mut vertices,
@@ -1115,6 +1143,7 @@ mod stroke_tests {
                 start,
                 sweep,
                 corner,
+                gap,
                 RED,
             );
             let triangles = triangles(&vertices);
@@ -1137,8 +1166,12 @@ mod stroke_tests {
             for radial in 0..60 {
                 for along in 0..200 {
                     let radius = inner - 3.13 + f64::from(radial) * 0.6217;
+                    // Around the center, the sides of two arcs are not told apart by their angle.
+                    if radius < gap + 0.5 {
+                        continue;
+                    }
                     let angle = (f64::from(along) + 0.37) / 200.0 * TAU;
-                    let inset = end_inset(radius, inner, outer, corner);
+                    let inset = end_inset(radius, inner, outer, corner) + gap_angle(gap, radius);
                     // How far inside the arc in pixels.
                     let depth = (radius - inner)
                         .min(outer - radius)
