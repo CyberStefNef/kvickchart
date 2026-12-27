@@ -124,7 +124,7 @@ test("623 signals can be searched, isolated, restored, and read in pages", async
     await page.waitForTimeout(250);
     expect(await pinned.isVisible()).toBe(true);
   }).toPass({ timeout: 40_000 });
-  await expect(block.getByRole("button", { name: /^Highlight signal-/ })).toHaveCount(12);
+  await expect(pinned.getByRole("button", { name: /^signal-\d+\s*[−-]?\d/ })).toHaveCount(12);
   await block.getByRole("button", { name: "Next readings" }).click();
   await expect(block.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("13–24 of 623");
 });
