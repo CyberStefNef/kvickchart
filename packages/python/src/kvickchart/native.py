@@ -56,8 +56,10 @@ class NativeFigure:
         size(self, self.width, self.height, self.scale)
         if format not in ("png", "svg"):
             raise ValueError("Native export supports png and svg")
+        if ignore_css and format != "svg":
+            raise ValueError("ignore_css applies to SVG only")
         metadata = json.dumps(self._metadata, allow_nan=False)
-        if format == "svg" and ignore_css:
+        if ignore_css:
             return extension().render_plain_svg(
                 metadata, self._data, self.width, self.height
             )

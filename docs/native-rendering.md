@@ -73,7 +73,7 @@ visible text remains sharp but is not selectable/searchable as PDF text. Title
 and description metadata retain the document's text for accessibility.
 
 `ignore_css=True` is retained on frozen jobs for explicit access to the older
-chart-settings-only representation. It is not needed for normal SVG exports.
+chart-settings-only representation. It works for SVG only and is not needed for normal SVG exports.
 
 Conic gradients, filtered/non-normal compositing layers, stroked glyph runs,
 renderer-specific resources and padded/mirrored image textures currently fail
