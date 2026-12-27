@@ -95,7 +95,7 @@ export default defineConfig({
       "test:rust": task([
         "cargo fmt --check",
         "cargo clippy --workspace --all-targets --features kvickchart/native --locked -- -D warnings",
-        // The native feature only adds to the default ones, so one run has the tests of both.
+        // The native feature only adds tests, so one run has them all.
         "cargo test --locked -p kvickchart -p kvickchart-native-css --features kvickchart/native --lib",
       ], [...rust, "examples/*.rs", "packages/{native-css,python-native}/**", "extensions/mcp/render/**"]),
       "test:unit": task("vp test run", tracked, { needs: ["packages"] }),

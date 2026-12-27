@@ -179,6 +179,8 @@ pnpm install
 pnpm setup:python
 pnpm vp run test:python
 node packages/python/tests/check_preview.mjs
+# Runs charts in the real JupyterLab and Notebook. Needs the frontend-test extra.
+examples/python/.venv/bin/python packages/python/tests/check_frontends.py
 pnpm pack:python
 # Optional PyCharm companion build, using an existing installation:
 python extensions/jetbrains/build.py --ide /path/to/pycharm
