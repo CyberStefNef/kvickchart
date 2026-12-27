@@ -145,7 +145,10 @@ export function buildChart(input: unknown, options: {background?: string; height
   // Bars over a long time range stay on a time axis; otherwise each bar gets its own label.
   const longest = Math.max(...series.map(item => column(item.x, 'x').length));
   const xAxis = position(series.map(item => item.x), 'x', series.some(item => NAMED_X.has(item.type) && !(item.type === 'bar' && longest > 100)));
-  if (series.some(item => item.type === 'interval')) position(series.map(item => item.x2!), 'x2', false);
+  const spans = series.filter(item => item.type === 'interval');
+  if (spans.some(item => column(item.x2, 'x2').some(value => value !== null))
+    && position(spans.map(item => item.x2!), 'x2', false).kind !== position(spans.map(item => item.x), 'x', false).kind)
+    throw new Error('x2 must hold the same kind of values as x: numbers or ISO dates');
   const lanes = series.some(item => ['heatmap', 'interval'].includes(item.type));
   const yAxis: Axis = lanes ? position(series.map(item => item.y), 'y', true) : {kind: 'number', categories: new Set()};
   const right = series.some(item => item.axis === 'right');

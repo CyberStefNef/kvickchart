@@ -53,6 +53,7 @@ try {
     [{...charts.line, data: {day: ['2026-01-01'], north: [1, 2]}, series: [{y: 'north'}]}, /different lengths/],
     [{...charts.candlestick, series: [{type: 'candlestick', y: 'close'}]}, /needs a "open" column/],
     [{...charts.pie, series: [{type: 'pie', y: 'share'}, {type: 'bar', y: 'share'}]}, /cannot be combined/],
+    [{...charts.interval, data: {...charts.interval.data, end: [3, 22]}}, /x2 must hold the same kind of values as x/],
     [{...charts.line, y_min: 3}, /both y_min and y_max/], [undefined, /data must map/],
   ];
   for (const [chart, message] of mistakes) {
