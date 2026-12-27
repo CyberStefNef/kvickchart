@@ -66,6 +66,8 @@ def parse_color(value):
     }
     value = names.get(value, value)
     if value.startswith(("rgb(", "rgba(")):
+        if not value.endswith(")"):
+            raise ValueError("Expected a closing parenthesis in the color")
         parts = [float(v.strip()) for v in value[value.index("(") + 1 : -1].split(",")]
         if len(parts) not in (3, 4):
             raise ValueError("Expected RGB or RGBA color")

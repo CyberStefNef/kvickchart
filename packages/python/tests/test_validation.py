@@ -122,6 +122,11 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(kc.plot(frame, y=0).definition['series'][0]['y'], '0')
         self.assertEqual([s['y'] for s in kc.plot(frame, x=0, y=[1, 2]).definition['series']], ['1', '2'])
 
+    def test_unfinished_color_functions_are_rejected(self):
+        for color in ('rgb(1,2,33', 'rgba(1,2,3,0.55'):
+            with self.subTest(color=color), self.assertRaises(ValueError):
+                kc.color(color)
+
     def test_companion_reason_reaches_the_caller(self):
         error = HTTPError('http://127.0.0.1:1', 413, 'Too large', {}, io.BytesIO(json.dumps({'error': 'Figure exceeds protocol limit'}).encode()))
         with patch.object(_adapter._LOCAL_HTTP, 'open', side_effect=error), self.assertRaisesRegex(RuntimeError, 'Figure exceeds protocol limit'):
