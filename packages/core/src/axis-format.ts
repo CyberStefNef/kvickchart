@@ -1,8 +1,5 @@
-import type {
-  AxisLocale,
-  AxisSiPrefix,
-  NormalizedAxisDefinition,
-} from "./types.ts";
+import { SI_PREFIX_EXPONENTS } from "./si-prefix.ts";
+import type { AxisLocale, NormalizedAxisDefinition } from "./types.ts";
 
 const SECOND = 1_000;
 const MINUTE = 60 * SECOND;
@@ -19,46 +16,9 @@ export type KvickChartAxisValueFormatOptions = {
   readonly ticks?: readonly number[];
 };
 
-type FixedAxisSiPrefix = Exclude<AxisSiPrefix, "auto">;
-
-const SI_PREFIX_EXPONENTS: Readonly<Record<FixedAxisSiPrefix, number>> = {
-  y: -24,
-  z: -21,
-  a: -18,
-  f: -15,
-  p: -12,
-  n: -9,
-  µ: -6,
-  m: -3,
-  k: 3,
-  M: 6,
-  G: 9,
-  T: 12,
-  P: 15,
-  E: 18,
-  Z: 21,
-  Y: 24,
-};
-
-const SI_EXPONENT_PREFIXES = new Map<number, string>([
-  [-24, "y"],
-  [-21, "z"],
-  [-18, "a"],
-  [-15, "f"],
-  [-12, "p"],
-  [-9, "n"],
-  [-6, "µ"],
-  [-3, "m"],
-  [0, ""],
-  [3, "k"],
-  [6, "M"],
-  [9, "G"],
-  [12, "T"],
-  [15, "P"],
-  [18, "E"],
-  [21, "Z"],
-  [24, "Y"],
-]);
+const SI_EXPONENT_PREFIXES = new Map(
+  Object.entries(SI_PREFIX_EXPONENTS).map(([prefix, exponent]) => [exponent, prefix]),
+);
 
 /**
  * Formats one numeric or temporal tick and returns an em dash when formatting fails.
@@ -258,18 +218,10 @@ function tickDateTimeOptions(
   };
 }
 
-function tickStep(ticks: readonly number[] | undefined): number | undefined {
-  if (!ticks || ticks.length < 2) {
-    return undefined;
-  }
+function tickStep(ticks: readonly number[]): number | undefined {
   let step = Number.POSITIVE_INFINITY;
   for (let index = 1; index < ticks.length; index += 1) {
-    const previous = ticks[index - 1];
-    const current = ticks[index];
-    if (previous === undefined || current === undefined) {
-      continue;
-    }
-    const difference = Math.abs(current - previous);
+    const difference = Math.abs(ticks[index] - ticks[index - 1]);
     if (difference > 0 && Number.isFinite(difference)) {
       step = Math.min(step, difference);
     }
@@ -301,7 +253,6 @@ function disambiguateWallTimes(
   for (let index = 0; index < values.length; index += 1) {
     const value = values[index];
     if (
-      value === undefined ||
       !Number.isFinite(value) ||
       !isAmbiguousWallTime(value, timeZone, wallTimeFormatter)
     ) {
