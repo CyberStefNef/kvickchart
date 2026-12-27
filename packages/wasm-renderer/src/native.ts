@@ -364,7 +364,8 @@ export function createWasmRendererBridge(
       try {
         if (chart.native_animate_reveal()) scheduleReveal();
         else scheduleIdleWork();
-      } catch {
+      } catch (cause) {
+        if (cause instanceof WebAssembly.RuntimeError) throw cause;
         chart.native_finish_reveal();
         // The next ordinary render owns error reporting and presentation recovery.
       }
@@ -405,7 +406,8 @@ export function createWasmRendererBridge(
       restoredChart.native_restore_context();
       if (await prepareNativeScene(restoredChart, () => chart === restoredChart))
         restoredChart.render();
-    } catch {
+    } catch (cause) {
+      if (cause instanceof WebAssembly.RuntimeError) throw cause;
       // The next ordinary render owns error reporting.
     }
     if (chart !== restoredChart) return;

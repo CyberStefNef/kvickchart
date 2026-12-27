@@ -22,17 +22,16 @@ vi.mock("../src/native.ts", async (importOriginal) => {
 });
 afterEach(() => vi.unstubAllGlobals());
 
-test("worker consumes transferred sources and keeps native sample indexes across zoom and append", async () => {
+/** Runs the worker script with this module as its global scope. */
+async function startWorker() {
   class Canvas {
     getContext() {
       return null;
     }
   }
   vi.stubGlobal("OffscreenCanvas", Canvas);
-  let receive!: (event: { data: unknown }) => void;
-  vi.stubGlobal("addEventListener", (_: string, callback: typeof receive) => {
-    receive = callback;
-  });
+  const listeners = new Map<string, (event: any) => void>();
+  vi.stubGlobal("addEventListener", (type: string, listener: (event: any) => void) => listeners.set(type, listener));
   const replies = new Map<number, (value: any) => void>();
   const notices: unknown[] = [];
   vi.stubGlobal("postMessage", (message: any) => {
@@ -43,8 +42,15 @@ test("worker consumes transferred sources and keeps native sample indexes across
   const send = (type: string, payload?: unknown) =>
     new Promise<any>((resolve) => {
       replies.set(++id, resolve);
-      receive({ data: { id, type, payload } });
+      listeners.get("message")!({ data: { id, type, payload } });
     });
+  vi.resetModules();
+  await import("../src/worker.ts");
+  return { canvas: new Canvas(), listeners, notices, send };
+}
+
+test("worker consumes transferred sources and keeps native sample indexes across zoom and append", async () => {
+  const { canvas, notices, send } = await startWorker();
   const sources = new Map<string, number[]>();
   let ingestions = 0;
   state.chart = nativeChart({
@@ -77,17 +83,7 @@ test("worker consumes transferred sources and keeps native sample indexes across
       ],
     }) as unknown as RendererPickResult,
   });
-  await import("../src/worker.ts");
-  expect(
-    (
-      await send("initialize", {
-        canvas: new Canvas(),
-        width: 800,
-        height: 400,
-        devicePixelRatio: 1,
-      })
-    ).result.status,
-  ).toBe("ok");
+  expect((await send("initialize", { canvas, width: 800, height: 400, devicePixelRatio: 1 })).result.status).toBe("ok");
   const sparseChunks = [
     { length: 100_000, presence: "none", values: new Float64Array() },
     {
@@ -172,4 +168,40 @@ test("worker consumes transferred sources and keeps native sample indexes across
   await send("render");
   await vi.waitFor(() => expect(notices).toEqual([{ type: "frameNeeded" }]));
   await send("destroy");
+});
+
+test.each(["native_idle_step", "native_animate_reveal"] as const)("reports a trap in %s as a crash", async (method) => {
+  const { canvas, listeners, notices, send } = await startWorker();
+  // A browser gives what a timer or a frame throws to the global error listeners.
+  const wait = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (run: () => void, ms: number) =>
+    wait(() => {
+      try {
+        run();
+      } catch (error) {
+        listeners.get("error")?.({ error, preventDefault: () => {} });
+      }
+    }, ms),
+  );
+  const finishReveal = vi.fn();
+  state.chart = nativeChart({ native_finish_reveal: finishReveal });
+  await send("initialize", { canvas, width: 800, height: 400, devicePixelRatio: 1 });
+  await send("setRenderInput", {
+    definition: { axes: [], panes: [], series: [] },
+    data: { fields: new Map(), fieldUses: new Map(), rowCount: 0, revision: 1 },
+    axisDomains: {},
+    seriesVisibility: {},
+    seriesStyleOverrides: {},
+    plotRects: {},
+    reveal: { durationMs: 100 },
+  });
+  finishReveal.mockClear();
+  Object.assign(state.chart, {
+    [method]: () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    },
+  });
+  await send("render");
+  await vi.waitFor(() => expect(notices).toEqual([{ type: "crashed", message: "unreachable" }]));
+  expect(finishReveal).not.toHaveBeenCalled();
 });

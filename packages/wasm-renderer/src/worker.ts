@@ -31,10 +31,11 @@ import type {
 import type { RendererSurfaceConfigPayload, RendererWorkerRequest } from "./protocol.ts";
 
 type WorkerGlobalLike = {
-  readonly addEventListener: (
-    type: "message",
-    listener: (event: { readonly data: unknown }) => void,
-  ) => void;
+  readonly addEventListener: {
+    (type: "message", listener: (event: { readonly data: unknown }) => void): void;
+    (type: "error", listener: (event: ErrorEvent) => void): void;
+    (type: "unhandledrejection", listener: (event: PromiseRejectionEvent) => void): void;
+  };
   readonly postMessage: (message: unknown) => void;
 };
 
@@ -66,6 +67,14 @@ const numericColumns = new Map<
 >();
 let serializedQueue: Promise<void> = Promise.resolve();
 let currentSourceInput: RendererInput | undefined;
+
+// Idle work, animation frames and a restored context run outside of a request.
+workerGlobal.addEventListener("error", (event) => {
+  if (reportCrash(event.error)) event.preventDefault();
+});
+workerGlobal.addEventListener("unhandledrejection", (event) => {
+  if (reportCrash(event.reason)) event.preventDefault();
+});
 
 workerGlobal.addEventListener("message", (event) => {
   const message = event.data as RendererWorkerRequest;
