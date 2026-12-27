@@ -4934,6 +4934,7 @@ function sameRuntimeStatus(
     left.coreStatus === right.coreStatus &&
     left.surfaceStatus === right.surfaceStatus &&
     left.renderStatus === right.renderStatus &&
+    left.replacing === right.replacing &&
     left.error === right.error
   );
 }

@@ -1248,6 +1248,13 @@ describe("TanStack Store state surfaces", () => {
     expect(chart.resolvedStore.state.status).not.toBe(status);
   });
 
+  test("a renderer that has drawn is no longer being replaced", () => {
+    const chart = createKvickChartCore({ definition: chartDef, data: rows });
+    chart.setStatus({ replacing: true });
+    chart.setStatus({ replacing: false });
+    expect(chart.resolvedStore.state.status.replacing).toBe(false);
+  });
+
   test("commands build on a definitionAtom value that was set outside the chart", async () => {
     const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
     const chart = createKvickChartCore({ definitionAtom, data: rows });
