@@ -657,6 +657,37 @@ fn time_ticks_say_as_much_as_it_takes_to_tell_them_apart() {
 }
 
 #[test]
+fn number_ticks_say_as_much_as_it_takes_to_tell_them_apart() {
+    let (metadata, bytes) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    for (domain, format, example) in [
+        ([100.0, 100.001], json!({}), "100.001"),
+        ([0.0, 0.00002], json!({}), "0.00002"),
+        ([0.5, 0.500002], json!({"notation": "percent"}), "50.0002%"),
+        ([1e6, 1e6 + 2.0], json!({"notation": "si"}), "1.000002M"),
+        ([0.0, 0.8], json!({}), "0.8"),
+    ] {
+        m["definition"]["axes"][1]["format"] = format;
+        m["initialState"] = json!({"axisDomains":{"y":{"source":"fixed","domain":domain}}});
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+        let labels = chart.presentation().unwrap().labels;
+        let ticks: Vec<_> = labels
+            .into_iter()
+            .filter(|label| {
+                label.kind == LabelKind::Tick && label.axis.as_ref().unwrap().axis_id == "y"
+            })
+            .map(|label| label.text)
+            .collect();
+        let different: std::collections::HashSet<_> = ticks.iter().collect();
+        assert!(
+            ticks.len() > 2 && different.len() == ticks.len(),
+            "{ticks:?}"
+        );
+        assert!(ticks.iter().any(|tick| tick == example), "{ticks:?}");
+    }
+}
+
+#[test]
 fn text_on_a_transparent_background_is_dark() {
     let (metadata, bytes) = fixture("line");
     let mut m: Value = serde_json::from_str(&metadata).unwrap();
