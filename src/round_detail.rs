@@ -95,8 +95,8 @@ pub(super) fn radar_corners(
         };
         part.sort_by(|a, b| a.x.total_cmp(&b.x));
         corners.extend(part.into_iter().map(Some));
-        corners.dedup_by_key(|corner| corner.map(|row| row.index));
     }
+    corners.dedup_by_key(|corner| corner.map(|row| row.index));
     corners
 }
 
