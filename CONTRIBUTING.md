@@ -120,9 +120,10 @@ pnpm vp run test:rust     # or test:unit, test:types, test:docs, test:site, test
 pnpm test axis            # unit tests whose file name contains "axis"
 ```
 
-`vite.config.ts` lists all tasks, the files each depends on, and what it needs first. A new
-check belongs there: [Vite+](https://viteplus.dev) then caches it, and CI runs the same tasks. If a
-task was skipped although something it uses changed, that file is missing from its list.
+`vite.config.ts` lists all tasks and what each needs first. A new check belongs there:
+[Vite+](https://viteplus.dev) then caches it, and CI runs the same tasks. Vite+ records by itself which
+files most checks read. Builds, Rust and browser tests have a list instead: if one was skipped although
+something it uses changed, that file is missing from its list.
 
 The WebAssembly file is a quick build that runs a little slower than the published one. Set
 `KVICKCHART_WASM_PROFILE=wasm` to measure speed. `pnpm check:release` builds that file and also checks the
