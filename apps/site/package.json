@@ -10,8 +10,7 @@
     "dev": "vp dev",
     "prebuild": "pnpm run generate",
     "build": "vp build",
-    "preview": "vp preview",
-    "typecheck": "pnpm run generate && tsc --noEmit"
+    "preview": "vp preview"
   },
   "dependencies": {
     "@fontsource-variable/familjen-grotesk": "^6.0.0",

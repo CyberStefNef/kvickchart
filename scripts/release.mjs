@@ -8,7 +8,6 @@ import { bindingGenerator } from "./wasm-bindgen.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const names = ["core", "wasm-renderer", "react"];
-const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const sha512 = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 const run = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8" });
 
@@ -32,7 +31,7 @@ async function pack(directory) {
   const version = checkVersions();
   for (const name of names) {
     const pkg = JSON.parse(await readFile(resolve(root, `packages/${name}/package.json`), "utf8"));
-    const packed = JSON.parse(run(pnpm, ["--filter", pkg.name, "pack", "--ignore-scripts", "--json", "--pack-destination", directory]));
+    const packed = JSON.parse(run("pnpm", ["--filter", pkg.name, "pack", "--ignore-scripts", "--json", "--pack-destination", directory]));
     packages.push({ name: pkg.name, version, file: basename(packed.filename), integrity: packed.integrity });
   }
   const manifest = {
@@ -41,7 +40,7 @@ async function pack(directory) {
     dirty: Boolean(run("git", ["status", "--porcelain"]).trim()),
     toolchain: {
       node: process.version,
-      pnpm: run(pnpm, ["--version"]).trim(),
+      pnpm: run("pnpm", ["--version"]).trim(),
       rust: run("rustc", ["--version"]).trim(),
       bindgen,
     },
@@ -67,7 +66,7 @@ async function publish(directory) {
   for (const pkg of manifest.packages) {
     if (missing.includes(pkg)) {
       // The debug log says why GitHub's OIDC token was not accepted. No npm token is configured.
-      execFileSync(pnpm, ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--no-git-checks", "--loglevel=debug",
+      execFileSync("pnpm", ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--no-git-checks", "--loglevel=debug",
         "--access", "public", "--tag", tag], { cwd: root, stdio: "inherit" });
     }
     await waitForDownload(pkg);
@@ -115,7 +114,6 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   const [command, output = ".release"] = process.argv.slice(2);
   const directory = resolve(root, output);
   if (command === "pack") await pack(directory);
-  else if (command === "check") { await readRelease(directory); console.log("Release artifact integrity verified."); }
   else if (command === "publish") await publish(directory);
-  else throw new Error("Usage: node scripts/release.mjs pack|check|publish [artifact-directory]");
+  else throw new Error("Usage: node scripts/release.mjs pack|publish [artifact-directory]");
 }

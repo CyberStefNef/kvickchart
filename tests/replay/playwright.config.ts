@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
-const port = Number(process.env.REPLAY_PORT || 59741);
+import { testPort } from "../../scripts/test-port.ts";
+
+const port = await testPort("REPLAY_PORT");
 export default defineConfig({
   testDir: ".",
   testMatch: /.*\.spec\.ts/,
