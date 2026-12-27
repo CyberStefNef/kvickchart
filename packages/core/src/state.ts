@@ -1384,10 +1384,8 @@ export function createKvickChartCore<
   const configuredInitialState = options.initialState as
     | Partial<State>
     | undefined;
-  let currentExternalAtoms: AnyAtomMap =
-    (options.atoms as AnyAtomMap | undefined) ?? {};
+  const externalAtoms = (options.atoms as AnyAtomMap | undefined) ?? {};
   const externalAtomsRevisionAtom = createAtom(0);
-  const refreshExternalAtoms = () => externalAtomsRevisionAtom.set((version) => version + 1);
   const plotRectsAtom = createAtom<readonly RendererPlotRect[]>([]);
   const modelAtom = createAtom(initialModel);
   const dataAtom = createAtom(initialData);
@@ -1407,7 +1405,7 @@ export function createKvickChartCore<
 
   for (const feature of features) {
     const key = feature.key;
-    const externalAtom = currentExternalAtoms[key];
+    const externalAtom = externalAtoms[key];
     const inputState = externalAtom
       ? externalAtom.get()
       : configuredInitialState?.[key];
@@ -1426,8 +1424,7 @@ export function createKvickChartCore<
     baseAtoms[key] = createAtom(normalized.state);
     atoms[key] = createAtom(() => {
       externalAtomsRevisionAtom.get();
-      const external = currentExternalAtoms[key];
-      return external ? external.get() : baseAtoms[key].get();
+      return (externalAtom ?? baseAtoms[key]).get();
     });
   }
 
@@ -1435,8 +1432,8 @@ export function createKvickChartCore<
     throw new ChartValidationException(errors);
   }
   // They stay the same for the life of the chart, so one subscription is enough.
-  for (const atom of new Set(Object.values(currentExternalAtoms))) {
-    if (atom) followExternalAtom(atom, refreshExternalAtoms);
+  for (const atom of new Set(Object.values(externalAtoms))) {
+    if (atom) followExternalAtom(atom, externalAtomsRevisionAtom);
   }
 
   errors.push(
@@ -1532,9 +1529,7 @@ export function createKvickChartCore<
     definitionOwnership: definitionSource.ownership,
     baseAtoms: baseAtoms as KvickChartBaseAtoms<Keys, State>,
     atoms: atoms as KvickChartAtoms<Keys, State>,
-    get externalAtoms() {
-      return currentExternalAtoms;
-    },
+    externalAtoms,
     store,
     get data() {
       return dataAtom.get();
@@ -1651,7 +1646,7 @@ export function createKvickChartCore<
           ? { definitionAtom: definitionSource.atom }
           : { definition: currentDefinition }),
         data: rawData,
-        atoms: currentExternalAtoms,
+        atoms: externalAtoms,
         onChartEvent: currentOnChartEvent,
         onHoverChange: currentOnHoverChange,
         features,
@@ -1660,19 +1655,9 @@ export function createKvickChartCore<
         typeof nextOptionsOrUpdater === "function"
           ? nextOptionsOrUpdater(currentOptions)
           : nextOptionsOrUpdater;
-      return updateChartOptions(currentContext(), {
-        nextOptions,
-        source,
-        setExternalAtoms: (nextAtoms) => {
-          currentExternalAtoms = nextAtoms as AnyAtomMap;
-          refreshExternalAtoms();
-        },
-        setOnChartEvent: (handler) => {
-          currentOnChartEvent = handler;
-        },
-        setOnHoverChange: (handler) => {
-          currentOnHoverChange = handler;
-        },
+      return updateChartOptions(currentContext(), nextOptions, source, () => {
+        if (hasOwn(nextOptions, "onChartEvent")) currentOnChartEvent = nextOptions.onChartEvent;
+        if (hasOwn(nextOptions, "onHoverChange")) currentOnHoverChange = nextOptions.onHoverChange;
       });
     },
     setData: (data, source = "data") =>
@@ -2272,76 +2257,36 @@ type CommitContext<Row> = {
 
 async function updateChartOptions<Row>(
   context: CommitContext<Row>,
-  params: {
-    readonly nextOptions: KvickChartCoreSetOptions<Row, any, any>;
-    readonly source: ChangeSource;
-    readonly setExternalAtoms: (atoms: AnyAtomMap) => void;
-    readonly setOnChartEvent: (handler: ChartEventHandler | undefined) => void;
-    readonly setOnHoverChange: (
-      handler: ChartHoverChangeHandler | undefined,
-    ) => void;
-  },
+  nextOptions: KvickChartCoreSetOptions<Row, any, any>,
+  source: ChangeSource,
+  applyHandlers: () => void,
 ): Promise<CommandResult> {
-  const { chart } = context;
-  const stableOptionsError = validateStableUpdateOptions(context, params.nextOptions);
+  const stableOptionsError = validateStableUpdateOptions(context, nextOptions);
   if (stableOptionsError) {
-    return failed("setOptions", stableOptionsError, params.source);
+    return failed("setOptions", stableOptionsError, source);
   }
 
   const nextDefinition =
-    chart.definitionOwnership === "atom"
+    context.chart.definitionOwnership === "atom"
       ? context.definitionAtom.get()
-      : (params.nextOptions.definition ?? context.currentDefinition);
-  const nextRawData = hasOwn(params.nextOptions, "data")
-    ? params.nextOptions.data
+      : (nextOptions.definition ?? context.currentDefinition);
+  const nextRawData = hasOwn(nextOptions, "data")
+    ? nextOptions.data
     : context.rawData;
-  const nextExternalAtoms = hasOwn(params.nextOptions, "atoms")
-    ? (params.nextOptions.atoms ?? {})
-    : chart.externalAtoms;
-  const onChartEventChanged = hasOwn(params.nextOptions, "onChartEvent");
-  const nextOnChartEvent = onChartEventChanged
-    ? params.nextOptions.onChartEvent
-    : chart.onChartEvent;
-  const onHoverChangeChanged = hasOwn(params.nextOptions, "onHoverChange");
-  const nextOnHoverChange = onHoverChangeChanged
-    ? params.nextOptions.onHoverChange
-    : chart.onHoverChange;
-  const externalAtomsChanged = !sameExternalAtoms(
-    chart.externalAtoms,
-    nextExternalAtoms,
-    chart.registeredFeatureKeys,
-  );
-
   if (
     nextDefinition === context.currentDefinition &&
-    nextRawData === context.rawData &&
-    !externalAtomsChanged
+    nextRawData === context.rawData
   ) {
-    if (onChartEventChanged) {
-      params.setOnChartEvent(nextOnChartEvent);
-    }
-    if (onHoverChangeChanged) {
-      params.setOnHoverChange(nextOnHoverChange);
-    }
+    applyHandlers();
     return { status: "applied", events: [] };
   }
 
   return commitChartUpdate(context, {
     command: "setOptions",
     nextDefinition,
-    nextExternalAtoms,
     nextRawData,
-    source: params.source,
-    setExternalAtoms: externalAtomsChanged
-      ? params.setExternalAtoms
-      : undefined,
-    setOnChartEvent: onChartEventChanged ? params.setOnChartEvent : undefined,
-    setOnHoverChange: onHoverChangeChanged
-      ? params.setOnHoverChange
-      : undefined,
-    validateExternalAtoms: externalAtomsChanged,
-    eventHandler: nextOnChartEvent,
-    hoverChangeHandler: nextOnHoverChange,
+    source,
+    applyHandlers,
   });
 }
 
@@ -2721,19 +2666,11 @@ async function commitChartUpdate<Row>(
   params: {
     readonly command: string;
     readonly nextDefinition: ChartDefinitionInput<Row>;
-    readonly nextExternalAtoms?: AnyAtomMap;
     readonly nextRawData: ChartData<Row> | undefined;
     readonly nextNormalizedData?: NormalizedChartData;
     readonly source: ChangeSource;
     readonly statePatches?: BatchStatePatches;
-    readonly setExternalAtoms?: (atoms: AnyAtomMap) => void;
-    readonly setOnChartEvent?: (handler: ChartEventHandler | undefined) => void;
-    readonly setOnHoverChange?: (
-      handler: ChartHoverChangeHandler | undefined,
-    ) => void;
-    readonly validateExternalAtoms?: boolean;
-    readonly eventHandler?: ChartEventHandler;
-    readonly hoverChangeHandler?: ChartHoverChangeHandler;
+    readonly applyHandlers?: () => void;
   },
 ): Promise<CommandResult> {
   const { chart, currentDefinition, features } = context;
@@ -2769,24 +2706,10 @@ async function commitChartUpdate<Row>(
   const normalizedDataChanged = nextData !== chart.data;
   const dataChanged = rawDataChanged && normalizedDataChanged;
 
-  const nextExternalAtoms =
-    params.nextExternalAtoms ?? chart.externalAtoms;
-  if (params.validateExternalAtoms) {
-    const externalAtomsError = validateExternalAtomValues(
-      nextModel,
-      features,
-      nextExternalAtoms,
-    );
-    if (externalAtomsError) {
-      return failed(params.command, externalAtomsError, params.source);
-    }
-  }
-
   const reconciliationResult = reconcileFeatureStates(
     chart,
     nextModel,
     features,
-    nextExternalAtoms,
   );
   if (reconciliationResult.errors[0]) {
     return failed(
@@ -2858,7 +2781,7 @@ async function commitChartUpdate<Row>(
     }
     for (const feature of features) {
       const key = feature.key;
-      const target = (nextExternalAtoms[key] ?? chart.baseAtoms[key]) as
+      const target = (chart.externalAtoms[key] ?? chart.baseAtoms[key]) as
         | Atom<unknown>
         | undefined;
       // An equal copy would look like a change to everything that watches this state.
@@ -2866,10 +2789,8 @@ async function commitChartUpdate<Row>(
         target.set(reconciledState[key]);
       }
     }
-    params.setExternalAtoms?.(nextExternalAtoms);
   });
-  params.setOnChartEvent?.(params.eventHandler);
-  params.setOnHoverChange?.(params.hoverChangeHandler);
+  params.applyHandlers?.();
   const resolvedStateEvent = resolvedAxisDomainsChangedEvent(
     previousResolvedAxisDomains,
     nextResolvedAxisDomains,
@@ -2878,12 +2799,7 @@ async function commitChartUpdate<Row>(
   if (resolvedStateEvent) {
     events.push(resolvedStateEvent);
   }
-  emitChartEvents(
-    hasOwn(params, "eventHandler")
-      ? params.eventHandler
-      : chart.onChartEvent,
-    events,
-  );
+  emitChartEvents(chart.onChartEvent, events);
 
   return { status: "applied", events };
 }
@@ -3495,43 +3411,10 @@ function validateStableExternalAtoms<Row>(
   return undefined;
 }
 
-function validateExternalAtomValues(
-  model: CoreChartModel,
-  features: readonly AnyChartFeature[],
-  externalAtoms: AnyAtomMap,
-): ChartValidationError | undefined {
-  const ctx: ChartFeatureContext = { model };
-  for (const feature of features) {
-    const externalAtom = externalAtoms[feature.key];
-    if (!externalAtom) {
-      continue;
-    }
-    const normalized = feature.normalizeState(
-      ctx,
-      externalAtom.get(),
-      "external",
-    );
-    if (normalized.errors[0]) {
-      return normalized.errors[0];
-    }
-    const validationError = validateNormalizedFeatureState(
-      feature,
-      ctx,
-      normalized.state,
-      "external",
-    )[0];
-    if (validationError) {
-      return validationError;
-    }
-  }
-  return undefined;
-}
-
 function reconcileFeatureStates<Row>(
   chart: KvickChartCoreInstance<Row, any, any>,
   nextModel: CoreChartModel,
   features: readonly AnyChartFeature[],
-  nextExternalAtoms: AnyAtomMap = chart.externalAtoms,
 ): {
   readonly state: MutablePartialState;
   readonly summary: StateReconciliationSummary;
@@ -3557,12 +3440,8 @@ function reconcileFeatureStates<Row>(
 
   for (const feature of features) {
     const key = feature.key;
-    const current = (
-      nextExternalAtoms[key] ??
-      chart.externalAtoms[key] ??
-      chart.baseAtoms[key]
-    )?.get();
-    const ownership = nextExternalAtoms[key] ? "external" : "internal";
+    const current = (chart.externalAtoms[key] ?? chart.baseAtoms[key])?.get();
+    const ownership = chart.externalAtoms[key] ? "external" : "internal";
     if (key === "axisDomains") {
       reconciled.axisDomains = reconcileAxisDomainsState(nextModel, current);
       addSummary(key, axisDomainsReconciliationSummary(nextModel, current));
@@ -5158,18 +5037,18 @@ function isValidAxisDomainTuple(
 }
 
 /**
- * Calls `refresh` when the atom changes.
+ * Raises `revision` when the atom changes.
  *
  * An app can have its own copy of `@tanstack/store`. A computed atom from our
  * copy does not notice changes to an atom from another copy, but `subscribe`
  * works for both. The weak reference lets a long-lived atom outlive the chart
  * without keeping it in memory.
  */
-function followExternalAtom(atom: Atom<any>, refresh: () => void) {
-  const target = new WeakRef(refresh);
+function followExternalAtom(atom: Atom<any>, revision: Atom<number>) {
+  const target = new WeakRef(revision);
   const subscription = atom.subscribe(() => {
-    const notify = target.deref();
-    if (notify) notify();
+    const revisionAtom = target.deref();
+    if (revisionAtom) revisionAtom.set((version) => version + 1);
     else subscription.unsubscribe();
   });
 }
@@ -5556,17 +5435,4 @@ function hasOwn<ObjectType extends object, Key extends PropertyKey>(
   key: Key,
 ): value is ObjectType & Record<Key, unknown> {
   return Object.prototype.hasOwnProperty.call(value, key);
-}
-
-function sameExternalAtoms(
-  left: AnyAtomMap,
-  right: AnyAtomMap,
-  keys: readonly string[],
-): boolean {
-  for (const key of keys) {
-    if (left[key] !== right[key]) {
-      return false;
-    }
-  }
-  return true;
 }
