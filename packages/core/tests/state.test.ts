@@ -2,7 +2,6 @@ import { createAtom } from "@tanstack/store";
 import { describe, expect, test } from "vite-plus/test";
 
 import {
-  ChartValidationException,
   axisDomainsFeature,
   chartFeatures,
   createKvickChartCore,
@@ -365,7 +364,7 @@ describe("TanStack Store state surfaces", () => {
           threshold: { threshold: -1 },
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/threshold must be non-negative/);
   });
 
   test("custom feature commands write internal feature state slices", async () => {
@@ -485,7 +484,7 @@ describe("TanStack Store state surfaces", () => {
           threshold: invalidThresholdAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/threshold must be non-negative/);
   });
 
   test("custom feature createChart installs instance methods", async () => {
@@ -517,7 +516,7 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createChart method batch conflicts/);
   });
 
   test("custom feature createResolvedAtoms installs derived resolved atoms", async () => {
@@ -556,7 +555,7 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createResolvedAtoms atom status conflicts/);
   });
 
   test("custom feature createAtoms provides private atoms to methods and resolved atoms", async () => {
@@ -596,19 +595,17 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createAtoms atom threshold conflicts/);
   });
 
   test("requires exactly one definition owner", () => {
-    expect(() => createKvickChartCore({} as never)).toThrow(
-      ChartValidationException,
-    );
+    expect(() => createKvickChartCore({} as never)).toThrow(/exactly one of definition/);
     expect(() =>
       createKvickChartCore({
         definition: chartDef,
         definitionAtom: createAtom(chartDef),
       } as never),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/exactly one of definition/);
   });
 
   test("creates internal base atoms, readonly atoms, and aggregate store", () => {
@@ -2552,7 +2549,7 @@ describe("TanStack Store state surfaces", () => {
           axisDomains: { temperatureAxis: { source: "fixed", domain: [-1, 100] } },
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/log scale domain must be positive/);
 
     // Imperative zoom uses the same scale space as native wheel zoom.
     await chart.zoomAxisDomain("temperatureAxis", 10, 0.5);
@@ -2973,7 +2970,7 @@ describe("TanStack Store state surfaces", () => {
           axisDomains: axisDomainsAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/Duplicate ownership for axisDomains/);
   });
 
   test("rejects incomplete externally owned atoms", () => {
@@ -2988,7 +2985,7 @@ describe("TanStack Store state surfaces", () => {
           seriesVisibility: visibilityAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/Missing seriesVisibility state ID: pressure/);
   });
 
   test("state commands update the owning internal atom", async () => {
