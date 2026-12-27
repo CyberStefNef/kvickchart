@@ -19,7 +19,7 @@ test("many signals can be searched, isolated, restored, and read by touch", asyn
   const point = await firstPoint(chart);
   const box = (await canvas.boundingBox())!;
   await page.touchscreen.tap(box.x + point.x, box.y + point.y);
-  const reading = block.getByRole("group", { name: "Pinned chart reading" });
+  const reading = block.getByRole("group", { name: "Chart reading", exact: true });
   await expect(reading).toBeVisible();
   await reading.getByRole("button", { name: "Next readings" }).tap();
   await expect(reading.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("13–24");

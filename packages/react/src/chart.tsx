@@ -194,7 +194,7 @@ type KvickChartContextValue = {
   readonly interactionStore: WritableExternalStore<KvickChartInteractionState>;
   readonly interactionActionsRef: MutableRefObject<KvickChartInteractionActions>;
   readonly clearPinnedInspection: () => void;
-  readonly pinInspection: (result: ActivePickResult, fromTouch?: boolean) => void;
+  readonly pinInspection: (result: ActivePickResult, fromTouch?: boolean, plain?: boolean) => void;
   readonly setEmphasizedSeries: (seriesId: string | undefined) => void;
   readonly setInteractionTool: (tool: KvickChartInteractionTool) => void;
   readonly setSelectionMode: (mode: KvickChartSelectionMode) => void;
@@ -279,7 +279,10 @@ export type KvickChartInspectionState = {
   readonly emphasizedSeriesId?: string;
   /** A finger pinned the reading. It hides what is below it, and leaves no pointer behind that could hover. */
   readonly fromTouch?: boolean;
+  /** The reading stays in place, although no pointer is there. */
   readonly pinned: boolean;
+  /** It only shows values, as after a tap without `pinning`, and has nothing to press. */
+  readonly plain?: boolean;
   readonly pinnedResult?: Extract<RendererPickResult, { readonly active: true }>;
 };
 
@@ -402,9 +405,10 @@ const BOX_GESTURE_THRESHOLD_PX = 4;
 /** Stands for the finger that draws a box. The keyboard has -1. */
 const TOUCH_BOX_POINTER = -2;
 const DEFAULT_KEYBOARD_INSTRUCTIONS =
-  "Press Enter to explore the chart. While exploring, use left and right arrow keys to inspect samples, up and down to change series, Enter or Space to select, P to pin or unpin the current reading, plus and minus to zoom, Control or Command with arrow keys to pan, 0 to reset, and Escape to leave chart exploration. Press S to start interval selection, use arrows to position it, then hold Space and use arrows to size it. Press Shift and Enter to view chart data.";
+  "Press Enter to explore the chart. While exploring, use left and right arrow keys to inspect samples, up and down to change series, Enter or Space to select, plus and minus to zoom, Control or Command with arrow keys to pan, 0 to reset, and Escape to leave chart exploration. Press S to start interval selection, use arrows to position it, then hold Space and use arrows to size it. Press Shift and Enter to view chart data.";
+const PINNING_INSTRUCTIONS = " Press P to pin or unpin the current reading.";
 const DEFAULT_KEYBOARD_SHORTCUTS =
-  "Enter Shift+Enter P S ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Space Escape Control+ArrowLeft Control+ArrowRight Control+ArrowUp Control+ArrowDown + - 0";
+  "Enter Shift+Enter S ArrowLeft ArrowRight ArrowUp ArrowDown Home End PageUp PageDown Space Escape Control+ArrowLeft Control+ArrowRight Control+ArrowUp Control+ArrowDown + - 0";
 const VISUALLY_HIDDEN_STYLE: CSSProperties = {
   position: "absolute",
   width: 1,
@@ -601,20 +605,23 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
   >(undefined);
   const clearPinnedInspection = useCallback(() => {
     const store = inspectionStoreRef.current;
+    const { pinned, plain } = store.get();
     patchStore(store, {
       pinned: false,
+      plain: false,
       pinnedResult: undefined,
       // Its rows highlight their series. They get no event any more when they disappear.
-      ...(store.get().pinned ? { emphasizedSeriesId: undefined } : {}),
+      ...(pinned && !plain ? { emphasizedSeriesId: undefined } : {}),
     });
   }, []);
   const pinInspection = useCallback(
-    (result: ActivePickResult, fromTouch = false) => {
+    (result: ActivePickResult, fromTouch = false, plain = false) => {
       pinRef.current = { result, shown: result, input: renderedInputStoreRef.current.get() };
       patchStore(inspectionStoreRef.current, {
         candidateResult: result,
         fromTouch,
         pinned: true,
+        plain,
         pinnedResult: result,
       });
     },
@@ -712,7 +719,7 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
       patchStore(inspectionStoreRef.current, {
         ...(inputChanged ? { candidateResult: undefined } : {}),
         ...(readingLost
-          ? { pinned: false, pinnedResult: undefined, emphasizedSeriesId: undefined }
+          ? { pinned: false, plain: false, pinnedResult: undefined, emphasizedSeriesId: undefined }
           : {}),
         ...(hover.active ? { candidateResult: hover } : {}),
       });
@@ -803,6 +810,11 @@ export type ChartSurfaceProps = Omit<CanvasHTMLAttributes<HTMLCanvasElement>, "c
   readonly reveal?: ChartRevealOptions;
   readonly onRenderFrame?: (frame: RendererFrameResult) => void;
   readonly onViewDataRequest?: () => void;
+  /**
+   * Lets readers pin a reading with the P key or a tap, to highlight single series in it. Off by default,
+   * because few need it: a tap shows the values anyway.
+   */
+  readonly pinning?: boolean;
   /** Physical pixels rendered per CSS pixel. Defaults to 1; use `device` for native display density. */
   readonly pixelRatio?: number | "device";
   /** Cooperative touch preserves vertical page scrolling; true claims every drag. */
@@ -827,7 +839,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     hoverTolerancePx,
     inspectionDimOpacity = 0.18,
     keyboardAnnouncementFormatter = defaultKeyboardAnnouncement,
-    keyboardInstructions = DEFAULT_KEYBOARD_INSTRUCTIONS,
+    pinning = false,
+    keyboardInstructions = pinning ? DEFAULT_KEYBOARD_INSTRUCTIONS + PINNING_INSTRUCTIONS : DEFAULT_KEYBOARD_INSTRUCTIONS,
     keyboardPageStep = 10,
     keyboardPanStep = 48,
     keyboardSelectionStep = 8,
@@ -1691,7 +1704,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
 
   const pinReading = useCallback(
     (reading: ActivePickResult, touch = false) => {
-      pinInspection(reading, touch);
+      const plain = touch && !pinning;
+      pinInspection(reading, touch, plain);
+      // The reading itself is read out.
+      if (plain) return;
       const item = reading.items[0];
       announceKeyboardMessage(
         item
@@ -1699,7 +1715,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           : "Pinned chart reading",
       );
     },
-    [announceKeyboardMessage, pinInspection],
+    [announceKeyboardMessage, pinInspection, pinning],
   );
 
   const finishDrag = useCallback((event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1800,7 +1816,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             "renderer",
           );
           if (!result.value.active) {
-            announceKeyboardMessage("No nearby chart value to pin");
+            announceKeyboardMessage("No chart value nearby");
             return;
           }
           pinReading({ ...result.value, pointerX: point.x, pointerY: point.y }, touch);
@@ -1880,7 +1896,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       if (!mountedRef.current || !heldPointRef.current || result.status !== "ok" || !result.value.active) return;
       const reading = { ...result.value, pointerX: point.x, pointerY: point.y };
       chart.setHover(reading, "renderer");
-      pinInspection(reading, true);
+      pinInspection(reading, true, !pinning);
     }).finally(() => {
       heldPickInFlightRef.current = false;
       const next = heldPointRef.current;
@@ -2129,6 +2145,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       return;
     }
     resetKeyboardCursor();
+    // On a computer with both, the mouse takes over from the finger.
+    if (inspectionStore.get().plain) clearPinnedInspection();
     const rect = canvas.getBoundingClientRect();
     latestHoverPointRef.current = {
       x: event.clientX - rect.left,
@@ -2377,8 +2395,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     }
     if (event.key === "Escape" && inspectionStore.get().pinned) {
       event.preventDefault();
+      announceKeyboardMessage(inspectionStore.get().plain ? "Chart reading closed" : "Pinned chart reading cleared");
       clearPinnedInspection();
-      announceKeyboardMessage("Pinned chart reading cleared");
       return;
     }
     if (event.key.toLowerCase() === "s" && !event.altKey && !event.ctrlKey && !event.metaKey) {
@@ -2431,6 +2449,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       exploring,
       pageStep: keyboardPageStep,
       panStep: keyboardPanStep,
+      pinning,
       zoomDelta: keyboardZoomDelta,
     });
     if (!action && event.key === "Escape" && interactionStore.get().preview.active) {
@@ -2479,6 +2498,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         }
       }
     } else if (action.type === "navigate") {
+      if (inspectionStore.get().plain) clearPinnedInspection();
       navigateKeyboardCursor(action);
     } else if (action.type === "zoom" || action.type === "pan" || action.type === "reset") {
       applyKeyboardViewportAction(action);
@@ -2747,7 +2767,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         }
         aria-keyshortcuts={
           automaticKeyboard
-            ? (props["aria-keyshortcuts"] ?? DEFAULT_KEYBOARD_SHORTCUTS)
+            ? (props["aria-keyshortcuts"] ?? (pinning ? `${DEFAULT_KEYBOARD_SHORTCUTS} P` : DEFAULT_KEYBOARD_SHORTCUTS))
             : props["aria-keyshortcuts"]
         }
         aria-label={props["aria-label"] ?? (automaticKeyboard ? "Interactive chart" : undefined)}
@@ -3598,6 +3618,7 @@ const ChartCursor = forwardRef<HTMLDivElement, ChartCursorProps>(function ChartC
   const plotRects = useChartRendererInput((input) => input?.plotRects);
   const definitions = useChartRendererInput((input) => input?.definition.series);
   const series = useChartSeries();
+  const held = inspection.pinned || inspection.fromTouch;
   const hover = inspection.result;
   const xGuides = useRef(new Map<string, HTMLSpanElement>());
   const yGuide = useRef<HTMLSpanElement>(null);
@@ -3608,7 +3629,7 @@ const ChartCursor = forwardRef<HTMLDivElement, ChartCursorProps>(function ChartC
       if (!plot) return;
       const followsPointer =
         smooth &&
-        !inspection.pinned &&
+        !held &&
         position &&
         ["line", "area"].includes(hover.items[0]?.mark ?? "");
       const x = followsPointer ? position.x : hover.canvasX;
@@ -3620,7 +3641,7 @@ const ChartCursor = forwardRef<HTMLDivElement, ChartCursorProps>(function ChartC
       if (yGuide.current)
         yGuide.current.style.transform = `translateY(${Math.max(0, Math.min(plot.height, y - plot.y))}px)`;
     },
-    smooth && guide !== "none" && !children && !inspection.pinned && hover.active,
+    smooth && guide !== "none" && !children && !held && hover.active,
   );
   if (!hover.active) return null;
   const item = hover.items[0];
@@ -3839,9 +3860,10 @@ export type KvickChartInspectionController = {
   readonly canPin: boolean;
   readonly clearPinned: () => void;
   readonly emphasizedSeriesId?: string;
-  /** A finger pinned the reading. Leave room for the hand when you place it. */
+  /** The reading comes from a finger and stays until the next tap. Leave room for the hand when you place it. */
   readonly fromTouch: boolean;
   readonly pin: () => void;
+  /** The reader has pinned the reading, which needs `pinning` on `Chart.Surface` or a call of `pin`. */
   readonly pinned: boolean;
   readonly result: RendererPickResult;
   readonly setEmphasizedSeries: (seriesId: string | undefined) => void;
@@ -3855,6 +3877,7 @@ export function useChartInspection(): KvickChartInspectionController {
   const state = useSelector(context.inspectionStore, (value) => value);
   const result = state.pinnedResult ?? hover;
   const pinTarget = result.active ? result : state.candidateResult;
+  const fromTouch = state.pinned && state.fromTouch === true;
   return useMemo(
     () => ({
       canPin: Boolean(pinTarget),
@@ -3862,22 +3885,22 @@ export function useChartInspection(): KvickChartInspectionController {
       emphasizedSeriesId: state.emphasizedSeriesId,
       pin: () => {
         if (pinTarget) {
-          context.pinInspection(pinTarget);
+          context.pinInspection(pinTarget, fromTouch);
         }
       },
-      pinned: state.pinned && Boolean(state.pinnedResult),
-      fromTouch: state.pinned && state.fromTouch === true,
+      pinned: state.pinned && !state.plain && Boolean(state.pinnedResult),
+      fromTouch,
       result,
       setEmphasizedSeries: context.setEmphasizedSeries,
       togglePinned: () => {
-        if (state.pinned) {
+        if (state.pinned && !state.plain) {
           context.clearPinnedInspection();
         } else if (pinTarget) {
-          context.pinInspection(pinTarget);
+          context.pinInspection(pinTarget, fromTouch);
         }
       },
     }),
-    [context, pinTarget, result, state.emphasizedSeriesId, state.fromTouch, state.pinned],
+    [context, pinTarget, result, state.emphasizedSeriesId, fromTouch, state.pinned, state.plain],
   );
 }
 

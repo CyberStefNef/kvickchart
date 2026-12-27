@@ -376,6 +376,10 @@
     font: inherit;
     text-align: left;
   }
+  /* The box lets fingers through to the chart, except here. */
+  .kvick-reading-pages button {
+    pointer-events: auto;
+  }
   .kvick-reading-pages {
     display: grid;
     gap: 8px;
@@ -406,8 +410,7 @@
     margin: 0;
     overflow: auto;
   }
-  .kvick-button,
-  .kvick-unpin {
+  .kvick-button {
     flex: none;
     margin: 0;
     padding: 4px 8px !important;
@@ -419,17 +422,39 @@
     font: inherit;
     cursor: pointer;
   }
-  .kvick-button:hover:enabled,
-  .kvick-unpin:hover {
+  .kvick-button:hover:enabled {
     background-color: color-mix(in srgb, currentColor 8%, transparent) !important;
   }
   .kvick-button:disabled {
     opacity: 0.4;
     cursor: default;
   }
+  /* In the corner beside the title, with its padding as room for the finger. */
   .kvick-unpin {
-    padding: 0 4px !important;
-    box-shadow: none;
+    position: absolute;
+    top: 0;
+    right: 0;
+    display: flex;
+    justify-content: flex-end;
+    margin: 0;
+    padding: 9px 12px !important;
+    border: 0;
+    background: none;
+    color: var(--kvick-soft);
+    font: inherit;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+  }
+  .kvick-unpin:hover {
+    color: inherit;
+  }
+  .kvick-frame .kvick-unpin:focus-visible {
+    outline-offset: -4px;
+  }
+  .kvick-tooltip[data-pinned="true"] .kvick-readings-title,
+  .kvick-tooltip[data-pinned="true"]:not(:has(.kvick-readings-title)) {
+    padding-right: 32px;
   }
   .kvick-series-button {
     display: block;

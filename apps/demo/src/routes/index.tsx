@@ -845,6 +845,7 @@ function Demo() {
               hoverMode={hoverMode}
               hoverScope={hoverScope}
               hoverTolerancePx={hoverTolerancePx}
+              pinning
               onRenderFrame={(frame) => {
                 writeFrameDataset(chartRootRef.current, frame);
                 const nextPointCount = frameRawPointCount(frame);

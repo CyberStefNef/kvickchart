@@ -75,6 +75,7 @@ export async function useTool(root: Locator, tool: "pan" | "zoom" | "select", mo
   if (mode) await root.getByRole("button", { name: mode, exact: true }).tap();
 }
 
+export const reading = (root: Locator) => root.getByRole("group", { name: "Chart reading", exact: true });
 export const pinned = (root: Locator) => root.getByRole("group", { name: "Pinned chart reading" });
 export const preview = (root: Locator) => root.locator('[data-slot="kvick-chart-interaction-overlay"]');
 export const scrolled = (page: Page) => page.evaluate(() => Math.round(scrollY));
@@ -84,10 +85,7 @@ export const tapAt = (page: Page, { x, y }: Point) => page.touchscreen.tap(x, y)
 export async function resetByDoubleTap(
   page: Page, point: Point, domain: () => Promise<readonly [number, number]>, wanted: readonly [number, number],
 ): Promise<void> {
-  const close = page.getByRole("button", { name: "Unpin chart reading" });
   await expect(async () => {
-    // Two slow taps open a reading, which can cover the place.
-    if (await close.count()) await close.first().tap();
     await tapAt(page, point);
     await tapAt(page, { x: point.x + 4, y: point.y + 3 });
     await expect.poll(domain, { timeout: 2000 }).toEqual(wanted);

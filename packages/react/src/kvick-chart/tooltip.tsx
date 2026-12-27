@@ -16,7 +16,7 @@ export type KvickChartTooltipContentProps = Omit<ComponentProps<"div">, "content
   readonly indicator?: "dot" | "line" | "dashed";
   readonly icons?: KvickChartIcons;
   readonly locale?: string;
-  /** Readings shown at once. A pinned tooltip has buttons for the rest. */
+  /** Readings shown at once. After a tap, or in a pinned tooltip, there are buttons for the rest. */
   readonly pageSize?: number;
 };
 
@@ -36,22 +36,19 @@ export function KvickChartTooltip({
       className={cx("kvick-tooltip", className)}
       content={<>
         {inspection.pinned && (
-          <div className="kvick-between kvick-quiet">
-            <span>Pinned reading</span>
-            <button
-              type="button"
-              aria-label="Unpin chart reading"
-              className="kvick-unpin"
-              onClick={(event) => {
-                const canvas = event.currentTarget.closest('[data-slot="kvick-chart"], .kvick-chart')?.querySelector("canvas");
-                inspection.setEmphasizedSeries(undefined);
-                inspection.clearPinned();
-                canvas?.focus({ preventScroll: true });
-              }}
-            >
-              ×
-            </button>
-          </div>
+          <button
+            type="button"
+            aria-label="Unpin chart reading"
+            className="kvick-unpin"
+            onClick={(event) => {
+              const canvas = event.currentTarget.closest('[data-slot="kvick-chart"], .kvick-chart')?.querySelector("canvas");
+              inspection.setEmphasizedSeries(undefined);
+              inspection.clearPinned();
+              canvas?.focus({ preventScroll: true });
+            }}
+          >
+            ×
+          </button>
         )}
         {content ?? (
           <KvickChartTooltipContent
@@ -78,13 +75,14 @@ export function KvickChartTooltipContent({
   icons, locale, pageSize = 12, ...props
 }: KvickChartTooltipContentProps) {
   const inspection = useChartInspection();
+  const held = inspection.pinned || inspection.fromTouch;
   const definition = useChartRendererInput((input) => input?.definition);
   const styles = useChartSeries();
   const seriesById = useMemo(() => new Map(definition?.series.map((series) => [series.id, series])), [definition]);
   const axesById = useMemo(() => new Map(definition?.axes.map((axis) => [axis.id, axis])), [definition]);
   const hover = inspection.result;
   const [page, setPage] = useState(0);
-  useEffect(() => { setPage(0); }, [inspection.pinned, hover.active ? hover.x : undefined]);
+  useEffect(() => { setPage(0); }, [held, hover.active ? hover.x : undefined]);
   if (!hover.active || !hover.items.length) return null;
 
   const isHorizontal = (item: RendererPickItem) => {
@@ -93,7 +91,7 @@ export function KvickChartTooltipContent({
   };
   const size = pageLength(pageSize, 12);
   const pageCount = Math.ceil(hover.items.length / size);
-  const currentPage = inspection.pinned ? Math.min(page, pageCount - 1) : 0;
+  const currentPage = held ? Math.min(page, pageCount - 1) : 0;
   const start = currentPage * size;
 
   const first = hover.items[0]!;
@@ -177,14 +175,12 @@ export function KvickChartTooltipContent({
       {pageCount > 1 && (
         <div className="kvick-reading-pages kvick-quiet" data-slot="kvick-chart-reading-pages">
           <span>Readings {start + 1}–{Math.min(start + size, hover.items.length)} of {hover.items.length}</span>
-          {inspection.pinned
-            ? (
-              <div className="kvick-between">
-                <button type="button" className="kvick-button" aria-label="Previous readings" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
-                <button type="button" className="kvick-button" aria-label="Next readings" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</button>
-              </div>
-            )
-            : <div>Press P to pin and browse all readings.</div>}
+          {held && (
+            <div className="kvick-between">
+              <button type="button" className="kvick-button" aria-label="Previous readings" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}>Previous</button>
+              <button type="button" className="kvick-button" aria-label="Next readings" disabled={currentPage === pageCount - 1} onClick={() => setPage(currentPage + 1)}>Next</button>
+            </div>
+          )}
         </div>
       )}
     </div>

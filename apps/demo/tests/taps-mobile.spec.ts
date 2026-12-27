@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { collectErrors, span } from "./charts";
-import { openTouch, pinned, preview, resetByDoubleTap, tapAt, useTool, type Point } from "./fingers";
+import { openTouch, preview, reading, resetByDoubleTap, tapAt, useTool, type Point } from "./fingers";
 
 // These run in WebKit too, the engine of every browser on an iPhone. It takes real taps, but tests
 // cannot move real fingers there: those events only reach the chart, so nothing here scrolls.
@@ -19,9 +19,10 @@ test("taps and moving fingers reach a chart on an iPhone", async ({ page }) => {
     await canvas.dispatchEvent("touchend", { touches: [], targetTouches: [], changedTouches: fingers(steps[steps.length - 1]!) });
   };
 
-  await tapAt(page, await at(0.3, 0.5));
-  await expect(pinned(root)).toBeVisible();
-  await pinned(root).getByRole("button", { name: "Unpin chart reading" }).tap();
+  // Far from the next tap on the plot. A fast computer would make a double tap of the two.
+  await tapAt(page, await at(0.6, 0.5));
+  await expect(reading(root)).toBeVisible();
+  await page.getByRole("heading").tap();
   await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
 
   await useTool(root, "select", "x");
@@ -41,6 +42,6 @@ test("taps and moving fingers reach a chart on an iPhone", async ({ page }) => {
 
   await useTool(root, "pan");
   await move([[await at(0.2, 0.5)], [await at(0.7, 0.4)]], 500);
-  await expect(pinned(root)).toBeVisible();
+  await expect(reading(root)).toBeVisible();
   expect(errors).toEqual([]);
 });

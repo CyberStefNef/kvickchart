@@ -2,7 +2,7 @@ import {rangeField, type ChartDefinitionInput, type KvickChartState, type ChartD
 
 type Column = {name: string; kind: "numeric" | "text" | "range"; length: number; offset?: number; byteLength?: number; start?: number; step?: number};
 export type Layout = {direction?: "vertical" | "horizontal"; gap?: number; paneWeights?: Record<string, number>; legend?: boolean; margin?: Partial<Record<"left" | "right" | "top" | "bottom", number>>};
-export type Interaction = {wheelZoom?: boolean | "focused"; wheelZoomMode?: "x" | "y" | "xy"; dragPan?: boolean; dragPanMode?: "x" | "y" | "xy"; hoverMode?: "auto" | "nearest" | "x" | "x-interpolate"; tooltip?: boolean};
+export type Interaction = {wheelZoom?: boolean | "focused"; wheelZoomMode?: "x" | "y" | "xy"; dragPan?: boolean; dragPanMode?: "x" | "y" | "xy"; hoverMode?: "auto" | "nearest" | "x" | "x-interpolate"; tooltip?: boolean; pinning?: boolean};
 export type Payload = {version: 2; definition: ChartDefinitionInput; columns: Column[]; data: string; title: string; height: number; layout?: Layout; initialState?: Partial<KvickChartState>; interaction?: Interaction};
 
 export function decode(payload: Payload): ChartData<Record<string, unknown>> {

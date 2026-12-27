@@ -13,7 +13,7 @@ import json
 class Data(kc.Schema):
     time: kc.Column[float]
     value: kc.Column[float]
-c=kc.Chart(data={'time':[0.,1.,2.,3.],'value':[1.,4.,2.,3.]},schema=Data,title='Clipboard labels',height=440)
+c=kc.Chart(data={'time':[0.,1.,2.,3.],'value':[1.,4.,2.,3.]},schema=Data,title='Clipboard labels',height=440,interaction={'pinning':True})
 c=c.add_series(type='line',x=c.columns.time,y=c.columns.value,label='Signal',color='#2563eb')
 c=c.add_series(type='scatter',x=c.columns.time,y=c.columns.value,label='Samples',color='#db2777')
 print(c._repr_html_())

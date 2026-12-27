@@ -6,6 +6,7 @@ const options = {
   exploring: true,
   pageStep: 25,
   panStep: 48,
+  pinning: true,
   zoomDelta: 120,
 };
 
@@ -64,6 +65,7 @@ describe("keyboard interaction controller", () => {
     });
     expect(keyboardAction(key("?"), inactive)).toEqual({ type: "help" });
     expect(keyboardAction(key("p"), inactive)).toEqual({ type: "toggle-pin" });
+    expect(keyboardAction(key("p"), { ...options, pinning: false })).toBeUndefined();
   });
 
   test("maps zoom axis modifiers and viewport panning", () => {

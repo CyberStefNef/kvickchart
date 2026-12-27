@@ -357,6 +357,7 @@ class InteractionOptions(TypedDict, total=False):
     drag_pan_mode: InteractionMode
     hover_mode: Literal['auto', 'nearest', 'x', 'x-interpolate']
     tooltip: bool
+    pinning: bool
 
 
 class AxisDataDomain(TypedDict):

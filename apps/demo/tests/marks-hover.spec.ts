@@ -64,7 +64,7 @@ test("scatter needs a nearby point and heatmap includes both coordinates", async
   await heatmap.screenshot({ path: test.info().outputPath("heatmap-hover.png") });
 });
 
-test("pinned inspection remains usable on a narrow chart", async ({ page }) => {
+test("a keyboard reading fits a narrow chart, and P does not pin it", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/marks");
   const { chart } = await markFor(page, "candlestick");
@@ -72,15 +72,11 @@ test("pinned inspection remains usable on a narrow chart", async ({ page }) => {
   await page.keyboard.press("Enter");
   await expect(chart.getByRole("tooltip")).toBeVisible();
   await page.keyboard.press("p");
-  const tooltip = chart.getByRole("group", { name: "Pinned chart reading" });
-  await expect(tooltip).toBeVisible();
+  const tooltip = chart.getByRole("tooltip");
   for (const label of ["Open", "Close", "Low", "High"]) await expect(tooltip.getByText(label, { exact: true })).toBeVisible();
-  await page.mouse.move(0, 0);
-  await expect(tooltip).toBeVisible();
   const outer = (await chart.boundingBox())!, inner = (await tooltip.boundingBox())!;
   expect(inner.x).toBeGreaterThanOrEqual(outer.x);
   expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
-  await tooltip.getByRole('button', { name: 'Unpin chart reading' }).click();
   await expect(chart.locator('[data-pinned="true"]')).toHaveCount(0);
 });
 

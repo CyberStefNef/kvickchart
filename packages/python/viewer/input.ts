@@ -146,7 +146,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     const key=event.key;
     if (['=','+','-','_'].includes(key)) {event.preventDefault();zoom(key==='-'||key==='_'?120:-120,center,event.shiftKey?'xy':'x');}
     else if (key==='Home'&&!event.ctrlKey) {event.preventDefault();queueProposal('reset',{type:'reset',...center,mode:'xy'},'keyboard');}
-    else if (key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned&&current.active;}
+    else if (interaction.pinning&&key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned&&current.active;}
     else if ((event.ctrlKey||event.metaKey)&&key.startsWith('Arrow')) {
       event.preventDefault();const dx=key==='ArrowLeft'?48:key==='ArrowRight'?-48:0,dy=key==='ArrowUp'?48:key==='ArrowDown'?-48:0;
       queueProposal('pan',{type:'pan',interactionId:performance.now(),startX:center.x,startY:center.y,x:center.x+dx,y:center.y+dy,mode:event.shiftKey?'xy':dx?'x':'y'},'keyboard');
