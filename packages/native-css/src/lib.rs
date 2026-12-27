@@ -259,10 +259,10 @@ impl CssChart {
         // Resolve palette tokens independently of optional legend DOM.
         let mut probes = String::new();
         let series = self.metadata["definition"]["series"].as_array().unwrap();
-        let palette = self.metadata["definition"]["theme"]["palette"].as_array();
-        let paint = |i: usize, series: &Value| {
-            let explicit =
-                rgba(&series["color"]).or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
+        let theme = &self.metadata["definition"]["theme"];
+        let palette = theme["palette"].as_array();
+        let paint = |i: usize, color: Option<[f32; 4]>| {
+            let explicit = color.or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
             let fallback = hex(explicit.unwrap_or_else(|| look_color(self.dark, i)));
             if explicit.is_some() || palette.is_some() {
                 fallback
@@ -273,7 +273,7 @@ impl CssChart {
         for (i, s) in series.iter().enumerate() {
             probes += &format!(
                 "<span id=\"paint-{i}\" style=\"display:none;color:{}\"></span>",
-                paint(i, s)
+                paint(i, rgba(&s["color"]))
             );
         }
         for (name, token) in [
@@ -334,7 +334,7 @@ impl CssChart {
                 "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
                 if hidden { " hidden" } else { "" },
                 escape(id),
-                paint(i, s),
+                paint(i, NativeChart::explicit_series_color(s, theme)),
                 escape(label)
             );
         }

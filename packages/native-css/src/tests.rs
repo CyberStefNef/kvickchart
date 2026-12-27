@@ -86,6 +86,23 @@ fn legend_positions_and_trace_glyphs_follow_metadata() {
 }
 
 #[test]
+fn the_legend_shows_the_color_of_the_stroke() {
+    let (mut m, data) = fixture();
+    m["definition"]["series"][0]["type"] = json!("line");
+    m["definition"]["series"][0]["stroke"] = json!({"color": [0, 0, 1, 1]});
+    let c = CssChart::new(&m.to_string(), &data, "", 800, 500).unwrap();
+    let html = c.html();
+    let entry = html.split("id=\"legend-0\"").nth(1).unwrap();
+    assert!(
+        entry
+            .split('>')
+            .next()
+            .unwrap()
+            .contains("--series-color:#0000ffff")
+    );
+}
+
+#[test]
 fn zero_reference_line_remains_visible_when_grid_and_axis_borders_are_disabled() {
     let (mut m, data) = fixture();
     m["definition"]["theme"] = json!({"grid":{"width":0},"axisLine":{"width":0}});

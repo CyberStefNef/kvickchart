@@ -130,9 +130,10 @@ pub(super) fn present(
     }
     for entry in chart.legend_entries() {
         let LegendEntry { index, x, y, .. } = entry;
-        let paint = input.series[index]
-            .color
-            .unwrap_or_else(|| input.theme.palette_color(index));
+        let definition = &chart.metadata["definition"];
+        let paint =
+            NativeChart::explicit_series_color(&definition["series"][index], &definition["theme"])
+                .unwrap_or_else(|| input.theme.palette_color(index));
         let _ = write!(
             out,
             "<g opacity=\"{}\"><rect x=\"{x:.2}\" y=\"{:.2}\" width=\"12\" height=\"8\" fill=\"{}\"/>",

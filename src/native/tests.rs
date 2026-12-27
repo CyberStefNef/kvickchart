@@ -519,6 +519,44 @@ fn a_legend_keeps_the_colors_of_the_series_that_it_shows() {
 }
 
 #[test]
+fn a_legend_shows_the_color_of_the_marks_wherever_it_is_set() {
+    let blue = json!([0, 0, 1, 1]);
+    for (kind, series, theme) in [
+        ("line", json!({"stroke": {"color": blue}}), json!({})),
+        (
+            "scatter",
+            json!({"marker": {"fill": {"color": blue}}}),
+            json!({}),
+        ),
+        ("area", json!({"fill": {"color": blue}}), json!({})),
+        ("bar", json!({"fill": {"color": blue}}), json!({})),
+        (
+            "line",
+            json!({}),
+            json!({"marks": {"line": {"stroke": {"color": blue}}}}),
+        ),
+    ] {
+        let (metadata, bytes) = fixture(kind);
+        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        let own = &mut m["definition"]["series"][0];
+        // The color of the part goes before that of the series.
+        if series != json!({}) {
+            own["color"] = json!([1, 0, 0, 1]);
+        }
+        for (name, value) in series.as_object().unwrap() {
+            own[name] = value.clone();
+        }
+        m["definition"]["theme"] = theme;
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+        let svg = chart.frame().unwrap().svg;
+        let (_, marks) = svg.split_once("<g clip-path").unwrap();
+        assert!(marks.contains("#0000ff"), "marks of a {kind}");
+        let swatch = svg.split("height=\"8\" fill=\"").nth(1).unwrap();
+        assert!(swatch.starts_with("#0000ff"), "legend of a {kind}");
+    }
+}
+
+#[test]
 fn a_line_over_points_stays_above_them_in_every_export() {
     let (metadata, bytes) = fixture("scatter");
     let mut m: Value = serde_json::from_str(&metadata).unwrap();
