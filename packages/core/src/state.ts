@@ -4189,7 +4189,6 @@ function primarySeriesColor(
       );
     case "radar":
       return series.stroke?.color ?? series.color ?? series.fill?.color;
-    case "polar-bar":
     case "radial":
       return series.color;
     case "scatter":
@@ -4199,9 +4198,14 @@ function primarySeriesColor(
         theme?.marks?.scatter?.marker?.fill?.color
       );
     case "bar":
+    case "interval":
+    case "polar-bar":
       return (
         series.fill?.color ?? series.color ?? theme?.marks?.bar?.fill?.color
       );
+    case "boxplot":
+    case "errorbar":
+      return series.color ?? theme?.marks?.bar?.fill?.color;
     case "area":
       return (
         series.fill?.color ?? series.color ?? theme?.marks?.area?.fill?.color
