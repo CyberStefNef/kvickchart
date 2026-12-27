@@ -16,6 +16,8 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   const pointers=new Map<number,Point>();
   let drag: {id:number;interactionId:number;start:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
   let pinch: {id:number;start:Point;distance:number}|undefined;
+  /** A finger that may only tap. */
+  let touched: {id:number;start:Point}|undefined;
   let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0,cancels=0;
   let current: RendererPickResult={active:false};
   const wheels=new Map<string,{deltaY:number;point:Point;mode:Interaction['wheelZoomMode'];target?:RendererAxisNavigationTarget}>();
@@ -86,6 +88,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     if (!accepted(e)||e.button!==0||!isReady()) return;
     canvas.focus({preventScroll:true});cancels++;
     const p=point(e);pointers.set(e.pointerId,p);
+    touched=e.pointerType==='touch'&&pointers.size===1&&!target(e)?{id:e.pointerId,start:p}:undefined;
     if (e.pointerType==='touch' && pointers.size===2) {
       const pair=touchPair();pinch={id:performance.now(),start:pair.center,distance:pair.distance};drag=undefined;
     } else if (interaction.dragPan!==false||e.shiftKey||target(e)) drag={id:e.pointerId,interactionId:++gestureId,start:p,box:e.shiftKey,target:target(e)};
@@ -103,7 +106,8 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
         Object.assign(selection.style,{left:`${Math.min(p.x,drag.start.x)}px`,top:`${Math.min(p.y,drag.start.y)}px`,width:`${Math.abs(p.x-drag.start.x)}px`,height:`${Math.abs(p.y-drag.start.y)}px`});
       } else {
         const basis=drag;
-        if (Math.hypot(p.x-basis.start.x,p.y-basis.start.y)>=3) queueProposal('pan',{type:'pan',interactionId:basis.interactionId,startX:basis.start.x,startY:basis.start.y,...p,mode:interaction.dragPanMode ?? 'x',target:basis.target,preview:true},'drag');
+        // A finger never stays on one pixel.
+        if (Math.hypot(p.x-basis.start.x,p.y-basis.start.y)>=(e.pointerType==='touch'?8:3)) queueProposal('pan',{type:'pan',interactionId:basis.interactionId,startX:basis.start.x,startY:basis.start.y,...p,mode:interaction.dragPanMode ?? 'x',target:basis.target,preview:true},'drag');
       }
     } else if (e.target===canvas&&!pinned) hover(p);
   },{signal});
@@ -116,10 +120,17 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     pointers.delete(e.pointerId);drag=undefined;pinch=undefined;selection.hidden=true;
     if (canvas.hasPointerCapture(e.pointerId)) canvas.releasePointerCapture(e.pointerId);
   }
-  figure.addEventListener('pointerup',e=>release(e as PointerEvent),{signal});
+  figure.addEventListener('pointerup',event=>{
+    const e=event as PointerEvent,p=point(e);
+    const tapped=touched?.id===e.pointerId&&Math.hypot(p.x-touched.start.x,p.y-touched.start.y)<8;
+    release(e);
+    // A tap shows the values, which a finger cannot get by hovering. The next touch takes them away.
+    if (tapped) {hideHover();hover(p);}
+  },{signal});
+  document.addEventListener('pointerdown',e=>{if (e.pointerType==='touch'&&!pinned&&!e.composedPath().includes(figure)) hideHover();},{signal});
   figure.addEventListener('pointercancel',e=>release(e as PointerEvent,true),{signal});
   canvas.addEventListener('lostpointercapture',e=>{pointers.delete(e.pointerId);drag=undefined;pinch=undefined;selection.hidden=true;},{signal});
-  canvas.addEventListener('pointerleave',()=>{if(!pinned&&!drag&&!pinch) hideHover();},{signal});
+  canvas.addEventListener('pointerleave',e=>{if(e.pointerType!=='touch'&&!pinned&&!drag&&!pinch) hideHover();},{signal});
   figure.addEventListener('dblclick',event=>{
     if (!accepted(event)) return;
     const p=point(event as MouseEvent),axis=target(event);

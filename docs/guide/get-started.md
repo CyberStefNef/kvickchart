@@ -51,7 +51,7 @@ export default function MyChart() {
 }
 ```
 
-Drag to move. Click, then scroll to zoom.
+Drag to move. Click, then scroll to zoom. On a phone, [use your fingers](options.md#on-a-phone).
 
 The definition says which axes there are and what to draw on them. [Customize](customize.md) shows what you can change, and [Charts](charts.md) has every type to copy.
 

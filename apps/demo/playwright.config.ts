@@ -42,7 +42,7 @@ export default defineConfig({
   projects: [
     {
       name: "chromium",
-      testIgnore: ["demo-performance.spec.ts", "marks-mobile.spec.ts"],
+      testIgnore: ["demo-performance.spec.ts", "*-mobile.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
         launchOptions: gpu,
@@ -50,7 +50,7 @@ export default defineConfig({
     },
     {
       name: "phone",
-      testMatch: "marks-mobile.spec.ts",
+      testMatch: "*-mobile.spec.ts",
       timeout: 120_000,
       use: {
         ...devices["Pixel 7"],
@@ -92,6 +92,12 @@ export default defineConfig({
       use: {
         ...devices["Desktop Safari"],
       },
+    },
+    {
+      name: "webkit-phone",
+      testMatch: "taps-mobile.spec.ts",
+      outputDir: "./test-results/webkit-phone",
+      use: { ...devices["iPhone 13"] },
     },
   ],
 });

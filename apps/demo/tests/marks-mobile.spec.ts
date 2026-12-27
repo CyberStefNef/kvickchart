@@ -1,6 +1,7 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { firstPoint } from "../../../scripts/first-point";
 import { collectErrors, markFor, span, xDomain } from "./charts";
+import { trustedGesture } from "./fingers";
 
 const kinds = [
   "line",
@@ -22,21 +23,6 @@ const kinds = [
   "boxplot",
   "errorbar",
 ];
-
-async function trustedGesture(page: Page, points: { x: number; y: number }[][]) {
-  const session = await page.context().newCDPSession(page);
-  try {
-    for (let i = 0; i < points.length; i++) {
-      await session.send("Input.dispatchTouchEvent", {
-        type: i === 0 ? "touchStart" : "touchMove",
-        touchPoints: points[i].map((point, id) => ({ ...point, id })),
-      });
-    }
-    await session.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
-  } finally {
-    await session.detach();
-  }
-}
 
 // Chromium sends real touch input, rather than resizing desktop mouse tests.
 test("every chart family renders, accepts tap inspection, and keeps its reading inside the mobile frame", async ({

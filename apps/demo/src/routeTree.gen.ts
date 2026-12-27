@@ -15,6 +15,7 @@ import { Route as CellsRouteImport } from './routes/cells'
 import { Route as DenseRouteImport } from './routes/dense'
 import { Route as GrowingRouteImport } from './routes/growing'
 import { Route as MarksRouteImport } from './routes/marks'
+import { Route as TouchRouteImport } from './routes/touch'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -46,6 +47,11 @@ const MarksRoute = MarksRouteImport.update({
   path: '/marks',
   getParentRoute: () => rootRouteImport,
 } as any)
+const TouchRoute = TouchRouteImport.update({
+  id: '/touch',
+  path: '/touch',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -54,6 +60,7 @@ export interface FileRoutesByFullPath {
   '/dense': typeof DenseRoute
   '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
+  '/touch': typeof TouchRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -62,6 +69,7 @@ export interface FileRoutesByTo {
   '/dense': typeof DenseRoute
   '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
+  '/touch': typeof TouchRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -71,13 +79,23 @@ export interface FileRoutesById {
   '/dense': typeof DenseRoute
   '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
+  '/touch': typeof TouchRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
+  fullPaths:
+    '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks' | '/touch'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
-  id: '__root__' | '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
+  to: '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks' | '/touch'
+  id:
+    | '__root__'
+    | '/'
+    | '/areas'
+    | '/cells'
+    | '/dense'
+    | '/growing'
+    | '/marks'
+    | '/touch'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -87,6 +105,7 @@ export interface RootRouteChildren {
   DenseRoute: typeof DenseRoute
   GrowingRoute: typeof GrowingRoute
   MarksRoute: typeof MarksRoute
+  TouchRoute: typeof TouchRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -133,6 +152,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof MarksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/touch': {
+      id: '/touch'
+      path: '/touch'
+      fullPath: '/touch'
+      preLoaderRoute: typeof TouchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
@@ -143,6 +169,7 @@ const rootRouteChildren: RootRouteChildren = {
   DenseRoute: DenseRoute,
   GrowingRoute: GrowingRoute,
   MarksRoute: MarksRoute,
+  TouchRoute: TouchRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

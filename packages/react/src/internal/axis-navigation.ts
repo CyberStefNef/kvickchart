@@ -12,6 +12,8 @@ import type { InteractionPoint } from "../controllers/interaction-controller.ts"
 import { useTouchNavigation, type TouchNavigationGesture } from "./touch-navigation.ts";
 
 export type AxisNavigationActions = {
+  /** Whether a movement of one or two fingers on an axis belongs to the chart. */
+  touchTakes: (target: RendererAxisNavigationTarget, contacts: 1 | 2, dx: number, dy: number) => boolean;
   touchStart: (gesture: TouchNavigationGesture, target: RendererAxisNavigationTarget) => boolean;
   touchMove: (gesture: TouchNavigationGesture) => void;
   touchEnd: (gesture?: TouchNavigationGesture) => void;
@@ -58,8 +60,8 @@ export function useAxisNavigation({
   const [dragging, setDragging] = useState(false);
   useTouchNavigation({
     elementRef: ref, rootElementRef,
-    mode: enabled,
-    horizontalPan: true,
+    takes: (contacts, dx, dy) => enabled && (actionsRef.current.axis?.touchTakes(target, contacts, dx, dy) ?? false),
+    doubleTap: (position) => enabled && (actionsRef.current.axis?.reset(target, position) ?? false),
     start: (gesture) => {
       const accepted = actionsRef.current.axis?.touchStart(gesture, target) ?? false;
       if (accepted) { setDragging(true); setHovered(false); setFocused(false); }
@@ -109,7 +111,7 @@ export function useAxisNavigation({
     "aria-description":
       props["aria-description"] ??
       (enabled
-        ? "Drag to pan. Scroll to zoom. Double-click or press 0 to reset. Arrow keys pan; plus and minus zoom."
+        ? "Drag to pan. Scroll or pinch to zoom. Double-click or press 0 to reset. Arrow keys pan; plus and minus zoom."
         : undefined),
     "aria-keyshortcuts":
       props["aria-keyshortcuts"] ??
@@ -206,7 +208,8 @@ export function useAxisNavigation({
   const style: CSSProperties = enabled
     ? {
         pointerEvents: "auto",
-        touchAction: "none",
+        // The gestures above stop the page themselves, and only for what the chart takes.
+        touchAction: "manipulation",
         userSelect: "none",
         outline: "none",
       }

@@ -4,6 +4,7 @@ import {
   useChartRendererInput,
   useChartPointerPosition,
 } from "./chart.tsx";
+import { DOUBLE_TAP_MS } from "./internal/touch-navigation.ts";
 
 /** Tooltip content, chart-relative anchoring, measured placement and motion options. */
 export type ChartTooltipProps = Omit<
@@ -19,6 +20,9 @@ export type ChartTooltipProps = Omit<
   anchor?: { readonly x: number; readonly y: number };
 };
 
+/** How far a finger hides the chart around the point it touches. */
+const FINGER_PX = 28;
+
 function useTooltipPosition(
   ref: React.RefObject<HTMLDivElement | null>,
   anchorX: number,
@@ -27,6 +31,7 @@ function useTooltipPosition(
   fixed: boolean,
   offset: number,
   pinned: boolean,
+  fromTouch: boolean,
   plot?: { x: number; y: number; width: number },
 ) {
   const [size, setSize] = React.useState({
@@ -64,12 +69,12 @@ function useTooltipPosition(
   }, [ref, revision]);
   const place = (anchorX: number, anchorY: number) => {
     if (pinned && size.parentWidth > 0 && size.parentWidth <= 480) {
-      const right =
-        plot && size.width + 16 <= plot.width
-          ? plot.x + plot.width
-          : size.parentWidth;
+      const inside = plot && size.width + 16 <= plot.width ? plot : undefined;
+      const right = inside ? inside.x + inside.width : size.parentWidth;
+      // On the other side of the reading, so that it does not hide what the reader points at.
+      const onLeft = inside !== undefined && anchorX > inside.x + inside.width / 2;
       return {
-        left: Math.max(8, right - size.width - 8),
+        left: onLeft ? inside.x + 8 : Math.max(8, right - size.width - 8),
         top: Math.max(
           8,
           Math.min((plot?.y ?? 0) + 8, size.parentHeight - size.height - 8),
@@ -77,9 +82,10 @@ function useTooltipPosition(
         placement: "fixed",
       };
     }
-    const gap = Math.max(0, offset);
+    const gap = Math.max(fromTouch ? FINGER_PX : 0, offset);
     const leftSide = anchorX + gap + size.width > size.parentWidth - 8;
-    const above = anchorY + gap + size.height > size.parentHeight - 8;
+    // The hand is below the finger.
+    const above = fromTouch || anchorY + gap + size.height > size.parentHeight - 8;
     return {
       left: Math.max(
         8,
@@ -157,6 +163,15 @@ export function ChartTooltip({
       cancelAnimationFrame(nextFrame);
     };
   }, [visible, smooth, inspection.pinned, animationDuration, reducedMotion]);
+  React.useEffect(() => {
+    const element = ref.current;
+    if (!visible || !inspection.fromTouch || !element) return;
+    // The box can open below the finger, and must not catch the second half of a double tap.
+    const before = element.style.pointerEvents;
+    element.style.pointerEvents = "none";
+    const timeout = setTimeout(() => { element.style.pointerEvents = before; }, DOUBLE_TAP_MS);
+    return () => clearTimeout(timeout);
+  }, [visible, inspection.fromTouch]);
   const plot = hover.active
     ? plotRects?.find((rect) => rect.paneId === hover.paneId)
     : undefined;
@@ -182,6 +197,7 @@ export function ChartTooltip({
     position === "fixed",
     offset,
     inspection.pinned,
+    inspection.fromTouch,
     plot,
   );
   useChartPointerPosition(
