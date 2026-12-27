@@ -1,6 +1,6 @@
 {
   "name": "@kvickchart/wasm-renderer",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Web Worker and WebAssembly renderer bridge for KvickChart.",
   "type": "module",
   "license": "MIT",

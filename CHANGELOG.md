@@ -3,6 +3,36 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.0](https://github.com/CyberStefNef/kvickchart/compare/v0.5.0...v0.6.0) (2026-12-27)
+
+
+### Features
+
+* **export:** write exported pictures in Familjen Grotesk, the font of the library ([6d5887d](https://github.com/CyberStefNef/kvickchart/commit/6d5887d92eb455a74c8d423ada022af31c9a9923))
+* give charts a new default look for light and dark pages ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **python:** send columns to a browser as a stream with `encode_columns` ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **react:** add the `KvickChart` component, a complete chart with axes, legend, tooltip and toolbar ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **react:** load streamed data with `useWasmStream` ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **react:** read the colors of the page with `usePageTheme` ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+
+
+### Bug Fixes
+
+* **core:** report an invalid definition once instead of for each command ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* end axis ticks and heatmaps that could freeze the chart ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **export:** make exported pictures match the live chart ([6d5887d](https://github.com/CyberStefNef/kvickchart/commit/6d5887d92eb455a74c8d423ada022af31c9a9923))
+* find steep lines, wide bars and points between gaps below the pointer ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* keep the points that arrived when a stream fills the memory ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **python:** keep charts readable on a see-through background ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **react:** follow changes of the tool, selection mode and page colors ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* **react:** pan at the deepest zoom ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+* recover chart status after a lost context and dim texture heatmaps ([#2](https://github.com/CyberStefNef/kvickchart/issues/2)) ([491c166](https://github.com/CyberStefNef/kvickchart/commit/491c16645932586bacd7a0d558604dcd3ed531a4))
+
+
+### Performance Improvements
+
+* draw, zoom and search charts with millions of points faster ([9226530](https://github.com/CyberStefNef/kvickchart/commit/922653068e16eaf5d49bf70b2fdd2421525d96db))
+
 ## [0.5.0](https://github.com/CyberStefNef/kvickchart/releases/tag/v0.5.0) (2026-12-23)
 
 
