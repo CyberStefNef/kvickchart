@@ -41,7 +41,12 @@ export type ReplaySurface = Pick<
 >;
 export type ReplaySnapshot<Row = any> = {
   /** Re-fetchable source descriptor; use --stream-file for an immutable offline fixture. */
-  stream?: { id: string; request: Omit<StreamRequest, "id"> };
+  stream?: {
+    id: string;
+    request: Omit<StreamRequest, "id">;
+    /** Headers that were left out. A source that needs them cannot be loaded again. */
+    droppedHeaders?: string[];
+  };
   data: ChartData<Row>;
   definition: ChartDefinitionInput<Row>;
   initialState?: Partial<KvickChartState>;
@@ -59,23 +64,20 @@ export type ReplaySnapshot<Row = any> = {
   };
 };
 
-/** Replay exports may be shared. Keep request credentials out of the fixture. */
+const sharedHeaders = ["accept", "content-type"];
+
+/**
+ * Replay exports may be shared, so they keep only headers that cannot hold a credential.
+ * The address and the body of the request stay as they are.
+ */
 export function redactReplayCredentials<
   T extends Pick<ReplaySnapshot, "stream">,
 >(source: T): T {
   const copy = { ...source, stream: structuredClone(source.stream) };
-  const headers = copy.stream?.request.init?.headers;
-  if (headers) {
-    for (const name of Object.keys(headers)) {
-      if (
-        ["authorization", "proxy-authorization", "cookie"].includes(
-          name.toLowerCase(),
-        )
-      ) {
-        delete headers[name];
-      }
-    }
-  }
+  const headers = copy.stream?.request.init?.headers ?? {};
+  const dropped = Object.keys(headers).filter((name) => !sharedHeaders.includes(name.toLowerCase()));
+  for (const name of dropped) delete headers[name];
+  if (copy.stream && dropped.length > 0) copy.stream.droppedHeaders = dropped;
   return copy;
 }
 export type ReplayObservation = {
