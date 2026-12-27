@@ -31,6 +31,7 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
     q3: [18, 28, 24, 36],
     intensity: [10, 35, 60, 90],
   };
+  const categories = (...labels: string[]) => labels.map((label, index) => ({ id: data.category[index], label }));
   const base = {
     id: "readings",
     pane: "main",
@@ -44,7 +45,7 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
       id: "x",
       dimension: "x",
       type: "category",
-      categories: ["Jan", "Feb", "Mar", "Apr"].map((label, index) => ({ id: ["a", "b", "c", "d"][index], label })),
+      categories: categories("Jan", "Feb", "Mar", "Apr"),
     },
     { id: "y", dimension: "y" },
   ];
@@ -58,19 +59,19 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
       series = [{...base,type:"interval",x:"position",x2:"other",y:"categoryY",colorField:"intensity",colors:examplePalette,cellHeight:0.7}];
       break;
     case "radar":
-      axes[0] = { ...axes[0], categories: ["Quality", "Speed", "Reliability", "Support"].map((label, i) => ({ id: data.category[i], label })) };
+      axes[0] = { ...axes[0], categories: categories("Quality", "Speed", "Reliability", "Support") };
       series = [
         { ...base, type: "radar", color: examplePalette[0], fill: { opacity: 0.2 }, stroke: { width: 1.5 } },
         { ...base, id: "comparison", type: "radar", y: "other", color: examplePalette[1], fill: { opacity: 0.2 }, stroke: { width: 1.5 } },
       ];
       break;
     case "radial":
-      axes[0] = { ...axes[0], categories: ["Direct", "Search", "Referral", "Social"].map((label, i) => ({ id: data.category[i], label })) };
+      axes[0] = { ...axes[0], categories: categories("Direct", "Search", "Referral", "Social") };
       series = [{ ...base, type: "radial", colors: examplePalette, innerRadius: 0.3, barGap: 4, cornerRadius: 4 }];
       break;
     case "pie":
     case "donut":
-      axes[0] = { ...axes[0], categories: ["Direct", "Search", "Referral", "Social"].map((label, index) => ({ id: ["a", "b", "c", "d"][index], label })) };
+      axes[0] = { ...axes[0], categories: categories("Direct", "Search", "Referral", "Social") };
       series = [
         {
           ...base,
@@ -152,7 +153,7 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
             id: "y",
             dimension: "y",
             type: "category",
-            categories: ["Jan", "Feb", "Mar", "Apr"].map((label, index) => ({ id: ["a", "b", "c", "d"][index], label })),
+            categories: categories("Jan", "Feb", "Mar", "Apr"),
             scale: { reverse: true },
           },
         ];
@@ -168,14 +169,13 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
           ? ("horizontal" as const)
           : ("vertical" as const),
         stack,
-        stackMode: kind === "percent" ? ("percent" as const) : ("sum" as const),
+        stackMode: kind === "percent" ? ("percent" as const) : stack && ("sum" as const),
       };
       series = [
         {
           ...bar,
           x: horizontal ? "value" : "category",
           y: horizontal ? "category" : "value",
-          stackMode: stack ? bar.stackMode : undefined,
           color: examplePalette[0],
         },
         {
@@ -183,13 +183,12 @@ export function nativeExample(kind: string, theme: "light" | "dark" = "light"): 
           id: "comparison",
           x: horizontal ? "other" : "category",
           y: horizontal ? "category" : "other",
-          stackMode: stack ? bar.stackMode : undefined,
           color: examplePalette[1],
         },
       ];
     }
   }
-  const labels: Record<string, string> = { radar: "Actual", radial: "Visits", heatmap: "Intensity", pie: "Visits", candlestick: "Price", ohlc: "Price", boxplot: "Distribution", errorbar: "Estimate", bar: "Actual" };
+  const labels: Record<string, string> = { radar: "Actual", radial: "Visits", interval: "Activity", heatmap: "Intensity", pie: "Visits", candlestick: "Price", ohlc: "Price", boxplot: "Distribution", errorbar: "Estimate", bar: "Actual" };
   series = series.map((item) => ({ ...item, label: item.id === "comparison" ? "Forecast" : labels[item.type] }));
   return {
     definition: {

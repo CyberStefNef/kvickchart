@@ -245,7 +245,7 @@ test("native chart families render and expose keyboard inspection", async ({
   await page.goto("/marks?switch=1");
   const example = page.locator('[data-mark="switch"]');
   const chart = example.locator('[data-slot="kvick-chart"]');
-  for (const kind of ["grouped", "stacked", "percent", "horizontal", "pie", "donut", "heatmap", "candlestick", "ohlc", "boxplot", "errorbar"]) {
+  for (const kind of ["grouped", "stacked", "percent", "horizontal", "pie", "donut", "interval", "heatmap", "candlestick", "ohlc", "boxplot", "errorbar"]) {
     await example.getByRole("combobox").selectOption(kind);
     await expect(chart).toHaveAttribute("data-kind", kind);
     await expect(chart).toHaveAttribute("data-render-status", "rendered");
@@ -259,6 +259,7 @@ test("native chart families render and expose keyboard inspection", async ({
     await page.keyboard.press("Enter");
     const tooltip = chart.locator('[data-slot="kvick-chart-tooltip"]');
     await expect(tooltip).toBeVisible();
+    if (kind === "interval") await expect(tooltip).toContainText("Activity");
     if (kind === "heatmap") await expect(tooltip).toContainText("Intensity");
     if (kind === "donut") await expect(tooltip).toContainText("Share");
     if (kind === "candlestick") await expect(tooltip).toContainText("Open");

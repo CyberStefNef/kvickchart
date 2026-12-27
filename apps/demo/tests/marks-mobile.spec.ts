@@ -15,6 +15,7 @@ const kinds = [
   "horizontal",
   "pie",
   "donut",
+  "interval",
   "heatmap",
   "candlestick",
   "ohlc",

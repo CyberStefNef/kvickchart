@@ -5,7 +5,7 @@ import {
 import "@kvickchart/react/styles.css";
 import { useMemo } from "react";
 import { exampleMarkStyles, examplePalette, exampleTheme } from "./theme";
-import { comparisonDomains } from "./domains";
+import { domainsFor } from "./domains";
 
 
 type MarkPoint = {
@@ -116,7 +116,7 @@ export function BasicMark({ gradient, cornerRadius, series, theme }: {
     [series, theme, gradient, cornerRadius],
   );
   const initialState = useMemo(() => {
-    const { x, y } = comparisonDomains(series);
+    const { x, y } = domainsFor(series);
     return { axisDomains: { x: { source: "fixed" as const, domain: x }, value: { source: "fixed" as const, domain: y } } };
   }, [series]);
   const chart = useKvickChart({ data, definition: focusedDefinition, initialState });

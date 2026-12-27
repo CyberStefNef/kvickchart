@@ -4,7 +4,7 @@ import {
 } from "@kvickchart/react";
 import "@kvickchart/react/styles.css";
 import { useMemo } from "react";
-import { comparisonDomains } from "./domains";
+import { domainsFor } from "./domains";
 import { nativeExample } from "./samples";
 
 const nativeExampleCaptions: Record<string, [string, string, string]> = {
@@ -35,7 +35,7 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
   const initialState = useMemo(() => {
     if (kind === "radar" || kind === "radial") return { axisDomains: { y: { source: "fixed" as const, domain: [0, 40] as const } } };
     if (!fixedDomains || kind === "pie" || kind === "donut") return undefined;
-    const { x, y } = comparisonDomains(kind);
+    const { x, y } = domainsFor(kind);
     return { axisDomains: { x: { source: "fixed" as const, domain: x }, y: { source: "fixed" as const, domain: y } } };
   }, [fixedDomains, kind]);
   const chart = useKvickChart({ definition, data, initialState });

@@ -11,7 +11,7 @@ import { NativeMark } from "../marks/native-marks";
 const kinds = [
   "line", "area", "bar", "scatter",
   "grouped", "stacked", "percent", "horizontal", "radar", "radial", "pie", "donut",
-  "heatmap", "candlestick", "ohlc", "boxplot", "errorbar",
+  "interval", "heatmap", "candlestick", "ohlc", "boxplot", "errorbar",
 ] as const;
 const basic: ReadonlySet<string> = new Set(["line", "area", "bar", "scatter"]);
 type Theme = "light" | "dark";
