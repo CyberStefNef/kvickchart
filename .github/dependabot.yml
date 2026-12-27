@@ -10,6 +10,7 @@ updates:
       # The browser images in ci.yml must have the same version.
       - dependency-name: '@playwright/test'
       - dependency-name: playwright
+  # Works only while the root Cargo.toml inherits nothing from its own workspace.
   - package-ecosystem: cargo
     directory: /
     schedule: {interval: monthly}

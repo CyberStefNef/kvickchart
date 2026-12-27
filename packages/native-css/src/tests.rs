@@ -765,13 +765,20 @@ fn native_batch_preserves_order_matches_serial_and_reuses_workers() {
             .unwrap()
             <= 128 * 1024 * 1024
     );
+    // On a busy computer a worker can get no job, so it has nothing to reuse yet.
+    let used: Vec<_> = first.metrics["jobs"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|m| &m["worker"])
+        .collect();
     let next = pool.render(&jobs);
     assert!(
         next.metrics["jobs"]
             .as_array()
             .unwrap()
             .iter()
-            .all(|m| m["reused_renderer"] == true)
+            .all(|m| m["reused_renderer"] == true || !used.contains(&&m["worker"]))
     );
 }
 

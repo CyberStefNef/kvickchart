@@ -38,8 +38,11 @@ class NativeBatchTests(unittest.TestCase):
                 self.assertTrue(
                     any(m["reused_renderer"] for m in pool.last_metrics["jobs"])
                 )
+                # On a busy computer a worker can get no job, so it has nothing to reuse yet.
+                used = {m["worker"] for m in pool.last_metrics["jobs"]}
                 pool.render_many({"again": chart})
-                self.assertTrue(pool.last_metrics["jobs"][0]["reused_renderer"])
+                again = pool.last_metrics["jobs"][0]
+                self.assertEqual(again["reused_renderer"], again["worker"] in used)
             with self.assertRaisesRegex(RuntimeError, "closed"):
                 pool.render_many({"closed": chart})
 
