@@ -58,8 +58,11 @@ test("linked charts zoom and reset together, whichever one is used", async ({ pa
   for (const [used, other] of [[0, 1], [1, 0]] as const) {
     await example.locator("canvas").nth(used).focus();
     await page.keyboard.press("Enter");
-    for (let i = 0; i < 3; i += 1) await page.keyboard.press("+");
-    await expect.poll(() => labels(other)).not.toEqual(start);
+    // Presses that come faster than the chart answers count as one, which can leave the labels as they are.
+    await expect.poll(async () => {
+      await page.keyboard.press("+");
+      return labels(other);
+    }).not.toEqual(start);
     await expect.poll(async () => (await labels(used)).join()).toBe((await labels(other)).join());
     await page.keyboard.press("0");
     await expect.poll(() => labels(other)).toEqual(start);
