@@ -324,6 +324,9 @@ impl PreparedScene {
 /// The colors that a heatmap can keep on the GPU.
 pub(crate) const CELL_COLORS: usize = 256;
 
+/// The same for a heatmap in regular lanes. `heatmap.frag` has this length too.
+pub(crate) const GRID_COLORS: usize = 64;
+
 /// A heatmap cell that does not lie in a regular lane.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]

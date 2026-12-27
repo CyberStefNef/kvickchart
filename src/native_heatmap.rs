@@ -176,7 +176,7 @@ impl HeatmapGrid {
         let colors = scale_colors(scale).to_vec();
         // The uniform palette is bounded; longer user palettes retain the
         // existing generic path rather than silently truncating their colors.
-        if colors.len() > 64 {
+        if colors.len() > crate::geometry::GRID_COLORS {
             return Ok(None);
         }
         Ok(Some((

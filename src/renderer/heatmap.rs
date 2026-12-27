@@ -1,7 +1,7 @@
 //! Texture-backed regular heatmaps. Interaction work scales with lanes and
 //! displayed pixels, not the number of retained source observations.
 use super::*;
-use crate::geometry::{HeatmapScene, HeatmapView};
+use crate::geometry::{GRID_COLORS, HeatmapScene, HeatmapView};
 use crate::native_heatmap::HeatmapGrid;
 
 const TILE_SAMPLES: usize = 1024 * 1024;
@@ -23,7 +23,7 @@ pub(super) struct CellView {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct StyleUniform {
-    colors: [[f32; 4]; 64],
+    colors: [[f32; 4]; GRID_COLORS],
     count: u32,
     padding: [u32; 3],
 }
@@ -147,7 +147,7 @@ impl Tile {
         let height = fractions.len().div_ceil(width as usize) as u32;
         fractions.resize(width as usize * height as usize, -1.0);
         let mut style = StyleUniform {
-            colors: [[0.0; 4]; 64],
+            colors: [[0.0; 4]; GRID_COLORS],
             count: colors.len() as u32,
             padding: [0; 3],
         };
