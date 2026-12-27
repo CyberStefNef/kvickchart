@@ -66,6 +66,32 @@ test("charts scrolled out of reach are removed and drawn again on return", async
   await openBlock(page, "line");
 });
 
+test("the wind rose fits a phone and follows the documentation theme", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.goto("/docs/charts/");
+  const example = page.locator('[data-example="wind-rose.tsx"]');
+  await example.scrollIntoViewIfNeeded();
+  const chart = example.locator('[data-render-status="rendered"]');
+  await expect(chart).toBeVisible();
+  const ticks = chart.locator("[data-polar] .kvick-axis-tick-label");
+  await expect(ticks).toHaveText(["N", "NE", "E", "SE", "S", "SW", "W", "NW", "10%", "20%", "30%", "40%"]);
+  const ground = () => chart.evaluate((element) => element.style.getPropertyValue("--kvick-ground"));
+  const surface = () => example.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const dark = await surface();
+  await expect.poll(ground).toBe(dark);
+  await page.getByRole("button", { name: "Switch between light and dark" }).click();
+  const light = await surface();
+  expect(light).not.toBe(dark);
+  await expect.poll(ground).toBe(light);
+  const bounds = (await chart.boundingBox())!;
+  for (const tick of await ticks.all()) {
+    const label = (await tick.boundingBox())!;
+    expect(label.x).toBeGreaterThanOrEqual(bounds.x);
+    expect(label.x + label.width).toBeLessThanOrEqual(bounds.x + bounds.width);
+  }
+});
+
 test("a chart whose code does not load says so, and tries again on return", async ({ page }) => {
   let blocked = true;
   await page.route(/kvick-chart-line-.*\.js$/, (route) => (blocked ? route.abort() : route.continue()));

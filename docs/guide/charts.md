@@ -135,33 +135,35 @@ Data streamed from a server.
 
 Values by direction, such as a wind rose. This one is code to [build on](build-your-own.md).
 
-```tsx wind-rose.tsx live show=21-27
-import { Chart, colorFromHex, defineChart, useKvickChart } from "@kvickchart/react";
+```tsx wind-rose.tsx live show=21-29
+import { Chart, KvickChart, KvickChartTooltip, defineChart, useKvickChart } from "@kvickchart/react";
+import "@kvickchart/react/styles.css";
 
 type Wind = { direction: number; share: number };
 
-const data: readonly Wind[] = [2, 3, 2, 1, 4, 9, 6, 3].map((share, i) => ({
+const directions = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] as const;
+const data: readonly Wind[] = [7, 8, 9, 3, 13, 30, 20, 10].map((share, i) => ({
   direction: i * 45,
   share,
 }));
+const compass = (degrees: number) => directions[degrees / 45] ?? `${degrees}°`;
+const percent = (value: number) => `${value}%`;
 
 const definition = defineChart<Wind>()({
-  theme: {
-    background: colorFromHex("#ffffff"),
-    grid: { color: colorFromHex("#ebe6d8") },
-  },
   axes: [
     { id: "direction", dimension: "x" },
-    { id: "share", dimension: "y" },
+    { id: "share", dimension: "y", label: "Share" },
   ],
   panes: [{ id: "main", xAxes: ["direction"], yAxes: ["share"] }],
   series: [
     {
-      id: "wind", type: "polar-bar", pane: "main",
+      id: "wind", label: "Share", type: "polar-bar", pane: "main",
       x: "direction", xAxis: "direction",
       y: "share", yAxis: "share",
-      angularWidth: 40,
-      color: colorFromHex("#c8452f"),
+      angularWidth: 38,
+      outerRadius: 0.95,
+      gridLevels: 4,
+      angularTicks: data.map(({ direction }) => direction),
     },
   ],
 });
@@ -170,23 +172,33 @@ export default function WindRose() {
   const chart = useKvickChart({
     data,
     definition,
-    initialState: { axisDomains: { share: { source: "fixed", domain: [0, 10] } } },
+    initialState: { axisDomains: { share: { source: "fixed", domain: [0, 40] } } },
   });
   return (
-    <Chart.Root chart={chart} style={{ position: "relative", height: 320 }}>
-      <Chart.Surface
-        aria-label="Share of time by wind direction"
-        style={{ position: "absolute", inset: 0, width: "100%", height: "100%" }}
-      />
-      <Chart.Pane id={chart.ids.panes.main} style={{ height: "100%", pointerEvents: "none" }}>
-        <Chart.Plot style={{ height: "100%" }} />
-      </Chart.Pane>
+    <KvickChart
+      chart={chart}
+      aria-label="Share of observations by wind direction"
+      tooltip={<KvickChartTooltip formatX={compass} formatValue={percent} />}
+    >
       <Chart.AxisTicks
         axisId={chart.ids.axes.direction}
         paneId={chart.ids.panes.main}
-        format={(degrees) => ["N", "E", "S", "W"][degrees / 90]}
+        navigation={false}
+        format={compass}
+        className="kvick-axis-numbers"
       />
-    </Chart.Root>
+      <Chart.AxisTicks
+        axisId={chart.ids.axes.share}
+        paneId={chart.ids.panes.main}
+        navigation={false}
+        format={(value) => (
+          <span style={{ background: "var(--kvick-ground)", borderRadius: 3, padding: "0 3px" }}>
+            {percent(value)}
+          </span>
+        )}
+        className="kvick-axis-numbers"
+      />
+    </KvickChart>
   );
 }
 ```

@@ -362,7 +362,7 @@ export type PieSeriesDefinitionInput<Field extends string = string, Id extends s
   readonly type: "pie";
   /** Inner radius as a fraction of outer radius. Zero produces a pie. */
   readonly innerRadius?: number;
-  /** Gap between slices in radians. Defaults to 0.015. */
+  /** Gap between slices in radians at the outer edge, and as wide everywhere else. Defaults to 0.015. */
   readonly padAngle?: number;
   /** Radius of the corners of slices in CSS pixels. Defaults to that of bars in the theme (2 in `kvickTheme`), or 0. */
   readonly cornerRadius?: number;

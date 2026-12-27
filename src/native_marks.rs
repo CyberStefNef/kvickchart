@@ -1363,7 +1363,7 @@ fn render_pie(
     let (cx, cy, outer, inner) = pie_frame(pane, &data.options);
     let pad = data.options.pad_angle;
     let pixel = round_detail::pixel_angle(outer, f64::from(dpr));
-    for (row, [start, end]) in round_detail::pie_slices(&data.rows, pad, pixel) {
+    for (row, [start, end], gap) in round_detail::pie_slices(&data.rows, pad, pixel) {
         let mut color = data.options.slice_color(&layout.theme, row.x as usize);
         color[3] *= series.opacity.unwrap_or(1.0);
         super::native_polar::arc(
@@ -1372,9 +1372,10 @@ fn render_pie(
             [cx, cy],
             inner,
             outer,
-            start,
-            end - start,
+            start - gap * 0.5,
+            end - start + gap,
             f64::from(series.corner_radius),
+            round_detail::gap_distance(gap, outer),
             color,
         );
     }
@@ -1515,7 +1516,10 @@ pub(super) fn native_extended_point(
     } else if series.mark == MarkKind::Pie {
         let (x, y, r, inner) = pie_frame(pane(), &data.options);
         let a = (row.values[3] + row.values[4]) * 0.5;
-        let radius = (r + inner) * 0.5;
+        let size = row.values[4] - row.values[3];
+        let gap = round_detail::slice_gap(data.options.pad_angle, size);
+        let tip = round_detail::slice_tip(round_detail::gap_distance(gap, r), size);
+        let radius = (r + inner.max(tip).min(r)) * 0.5;
         (x + radius * a.cos(), y + radius * a.sin())
     } else {
         let rect = mark_rect(layout, series, data, row);
@@ -1576,7 +1580,8 @@ pub(super) fn native_extended_pick(
             let i = data.rows.partition_point(|row| row.values[4] <= angle);
             if let Some(row) = data.rows.get(i) {
                 let size = row.values[4] - row.values[3];
-                let gap = round_detail::slice_gap(data.options.pad_angle, size) * 0.5;
+                let gap = round_detail::slice_gap(data.options.pad_angle, size);
+                let gap = round_detail::gap_angle(round_detail::gap_distance(gap, r), distance);
                 if angle >= row.values[3] + gap && angle <= row.values[4] - gap {
                     return Some(native_extended_point(layout, series, data, row, 0.0));
                 }
