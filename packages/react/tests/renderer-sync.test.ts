@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vite-plus/test";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   normalizeChartData,
   normalizeChartDefinition,
@@ -12,6 +12,8 @@ import {
   type RendererSurfaceConfig,
 } from "../src/internal/renderer-sync.ts";
 import { createLatestTaskController } from "../src/controllers/latest-task-controller.ts";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -248,25 +250,10 @@ describe("renderer surface resolution", () => {
   });
 
   test("supports explicit and native display pixel ratios", () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      globalThis,
-      "devicePixelRatio",
-    );
-    Object.defineProperty(globalThis, "devicePixelRatio", {
-      configurable: true,
-      value: 2,
-    });
-    try {
-      expect(resolvedRendererPixelRatio(1.5)).toBe(1.5);
-      expect(resolvedRendererPixelRatio("device")).toBe(2);
-      expect(resolvedRendererPixelRatio(Number.NaN)).toBe(1);
-    } finally {
-      if (descriptor) {
-        Object.defineProperty(globalThis, "devicePixelRatio", descriptor);
-      } else {
-        Reflect.deleteProperty(globalThis, "devicePixelRatio");
-      }
-    }
+    vi.stubGlobal("devicePixelRatio", 2);
+    expect(resolvedRendererPixelRatio(1.5)).toBe(1.5);
+    expect(resolvedRendererPixelRatio("device")).toBe(2);
+    expect(resolvedRendererPixelRatio(Number.NaN)).toBe(1);
   });
 });
 

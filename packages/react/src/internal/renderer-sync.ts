@@ -5,13 +5,13 @@ import type {
   RendererBridgeError,
   RendererFrameResult,
   RendererInput,
-  RendererPlotRect,
   RendererSeriesStyleUpdate,
   ResolvedAxisDomain,
 } from "@kvickchart/core";
 
 import type { KvickChartReactInstance } from "../runtime.ts";
 import { clearStatusError } from "./runtime-status.ts";
+import { sameValue } from "./stable-input.ts";
 
 type RendererSyncChart = Pick<
   KvickChartReactInstance<any, any>,
@@ -218,10 +218,7 @@ function sameRendererInput(
   return Boolean(
     previous &&
     sameRendererInputStructure(previous, next) &&
-    sameRendererSeriesStyleOverrides(
-      previous.seriesStyleOverrides,
-      next.seriesStyleOverrides,
-    ),
+    sameValue(previous.seriesStyleOverrides, next.seriesStyleOverrides),
   );
 }
 
@@ -232,31 +229,10 @@ function sameRendererInputStructure(
   return (
     previous.definition === next.definition &&
     previous.data === next.data &&
-    sameRendererAxisDomains(previous.axisDomains, next.axisDomains) &&
-    sameRendererSeriesVisibility(
-      previous.seriesVisibility,
-      next.seriesVisibility,
-    ) &&
-    sameRendererPlotRects(previous.plotRects, next.plotRects) &&
-    sameRendererReveal(previous.reveal, next.reveal)
-  );
-}
-
-function sameRendererReveal(
-  a: RendererInput["reveal"],
-  b: RendererInput["reveal"],
-): boolean {
-  return (
-    a === b ||
-    Boolean(
-      a &&
-      b &&
-      a.axisId === b.axisId &&
-      a.mode === b.mode &&
-      a.duration === b.duration &&
-      a.easing === b.easing &&
-      a.complete === b.complete,
-    )
+    sameValue(previous.axisDomains, next.axisDomains) &&
+    sameValue(previous.seriesVisibility, next.seriesVisibility) &&
+    sameValue(previous.plotRects, next.plotRects) &&
+    sameValue(previous.reveal, next.reveal)
   );
 }
 
@@ -278,7 +254,7 @@ function changedRendererSeriesStyles(
     }
     const previousColor = previous.seriesStyleOverrides[seriesId]?.color;
     const nextColor = next.seriesStyleOverrides[seriesId]?.color;
-    if (!sameRendererColor(previousColor, nextColor)) {
+    if (!sameValue(previousColor, nextColor)) {
       updates.push({
         seriesId,
         ...(nextColor === undefined ? {} : { color: nextColor }),
@@ -286,101 +262,4 @@ function changedRendererSeriesStyles(
     }
   }
   return updates;
-}
-
-function sameRendererSeriesStyleOverrides(
-  previous: RendererInput["seriesStyleOverrides"],
-  next: RendererInput["seriesStyleOverrides"],
-): boolean {
-  const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const id of ids) {
-    if (!sameRendererColor(previous[id]?.color, next[id]?.color)) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sameRendererColor(
-  previous: readonly [number, number, number, number] | undefined,
-  next: readonly [number, number, number, number] | undefined,
-): boolean {
-  return Boolean(
-    previous === next ||
-    (previous &&
-      next &&
-      previous[0] === next[0] &&
-      previous[1] === next[1] &&
-      previous[2] === next[2] &&
-      previous[3] === next[3]),
-  );
-}
-
-function sameRendererAxisDomains(
-  previous: RendererInput["axisDomains"],
-  next: RendererInput["axisDomains"],
-): boolean {
-  const axisIds = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const axisId of axisIds) {
-    const previousAxis = previous[axisId];
-    const nextAxis = next[axisId];
-    if (
-      !previousAxis ||
-      !nextAxis ||
-      previousAxis.source !== nextAxis.source ||
-      previousAxis.domain[0] !== nextAxis.domain[0] ||
-      previousAxis.domain[1] !== nextAxis.domain[1] ||
-      ("sourceDetail" in previousAxis
-        ? previousAxis.sourceDetail
-        : undefined) !==
-        ("sourceDetail" in nextAxis ? nextAxis.sourceDetail : undefined)
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sameRendererSeriesVisibility(
-  previous: RendererInput["seriesVisibility"],
-  next: RendererInput["seriesVisibility"],
-): boolean {
-  const seriesIds = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const seriesId of seriesIds) {
-    if (previous[seriesId] !== next[seriesId]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sameRendererPlotRects(
-  previous: readonly RendererPlotRect[],
-  next: readonly RendererPlotRect[],
-): boolean {
-  if (previous.length !== next.length) {
-    return false;
-  }
-  for (let index = 0; index < previous.length; index += 1) {
-    if (!sameRendererPlotRect(previous[index], next[index])) {
-      return false;
-    }
-  }
-  return true;
-}
-
-export function sameRendererPlotRect(
-  previous: RendererPlotRect | undefined,
-  next: RendererPlotRect | undefined,
-): boolean {
-  if (!previous || !next) {
-    return previous === next;
-  }
-  return (
-    previous.paneId === next.paneId &&
-    previous.x === next.x &&
-    previous.y === next.y &&
-    previous.width === next.width &&
-    previous.height === next.height
-  );
 }

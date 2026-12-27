@@ -92,7 +92,6 @@ import {
   formatSize,
   measuredRendererSurfaceConfig,
   sameMeasuredSurface,
-  sameRendererPlotRect,
   sameRendererSurfaceConfig,
   type MeasuredSurface,
   type RendererSurfaceConfig,
@@ -2743,7 +2742,7 @@ const ChartPlot = forwardRef<HTMLDivElement, ChartPlotProps>(function ChartPlot(
       else nextClips.delete(plotIdRef.current);
       plotClipStore.set(nextClips);
     }
-    if (sameRendererPlotRect(lastPlotRectRef.current, measuredRect)) {
+    if (sameParts(lastPlotRectRef.current, measuredRect)) {
       return;
     }
     lastPlotRectRef.current = measuredRect;
