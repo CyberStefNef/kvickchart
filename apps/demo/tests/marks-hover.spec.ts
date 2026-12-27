@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { mountedChart } from "../../../scripts/first-point";
+import { firstPoint, mountedChart } from "../../../scripts/first-point";
 import { markFor } from "./charts";
 
 test("categorical hover shares readings and horizontal bars use category labels", async ({ page }) => {
@@ -48,6 +48,10 @@ test("line markers stay on data without default guides while tooltip follows poi
 test("scatter needs a nearby point and heatmap includes both coordinates", async ({ page }) => {
   await page.goto("/marks");
   const { chart: scatter } = await markFor(page, "scatter");
+  const canvas = (await scatter.locator("canvas").boundingBox())!;
+  const point = await firstPoint(scatter);
+  await page.mouse.move(canvas.x + point.x, canvas.y + point.y);
+  await expect(scatter.getByRole("tooltip")).toBeVisible();
   const plot = (await scatter.locator('[data-example-plot]').boundingBox())!;
   await page.mouse.move(plot.x + plot.width * 0.5, plot.y + 5);
   await expect(scatter.getByRole("tooltip")).toHaveCount(0);

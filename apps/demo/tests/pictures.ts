@@ -11,20 +11,25 @@ export async function pictureOf(chart: Locator, path?: string): Promise<JSHandle
   }, png);
 }
 
-/** The share of pixels that differ between the pictures of two charts, and that have a color at all. */
-export async function difference([first, second]: Locator[]) {
-  return (await pictureOf(first!)).evaluate((first, second) => {
+/** The share of pixels that have a color. A chart that shows nothing but its axes and its text is gray. */
+export async function colored(picture: JSHandle<ImageData>): Promise<number> {
+  return picture.evaluate(({ data }) => {
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      const [red, green, blue] = [data[i]!, data[i + 1]!, data[i + 2]!];
+      if (Math.max(red, green, blue) - Math.min(red, green, blue) > 40) count += 1;
+    }
+    return count / (data.length / 4);
+  });
+}
+
+/** The share of pixels that differ between two pictures. */
+export async function difference(first: JSHandle<ImageData>, second: JSHandle<ImageData>): Promise<number> {
+  return first.evaluate((first, second) => {
+    if (first.width !== second.width || first.height !== second.height) throw new Error("The pictures differ in size");
     const [a, b] = [first, second].map((picture) => new Uint32Array(picture.data.buffer));
-    // A chart that shows nothing but its axes and its text is gray.
-    const isColored = (color: number) => {
-      const channels = [color & 255, (color >> 8) & 255, (color >> 16) & 255];
-      return Math.max(...channels) - Math.min(...channels) > 40;
-    };
-    return {
-      differ: a!.filter((color, index) => color !== b![index]).length / a!.length,
-      colored: a!.filter(isColored).length / a!.length,
-    };
-  }, await pictureOf(second!));
+    return a!.filter((color, index) => color !== b![index]).length / a!.length;
+  }, second);
 }
 
 /** The pixels of the first canvas, or of the part of it behind `selector`. There are none before it is mounted. */

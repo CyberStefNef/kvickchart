@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 
-import { collectErrors } from "./charts";
-import { difference } from "./pictures";
+import { collectErrors, span, xDomain } from "./charts";
+import { colored, difference, pictureOf } from "./pictures";
 
 // Both charts fit in the window, and there is room for the mouse beside them.
 test.use({ viewport: { width: 1200, height: 900 } });
@@ -30,29 +30,33 @@ for (const { kind, rows } of kinds) {
       await page.mouse.move(1150, 450);
       // A view that moved gets all of its detail once it rests.
       await expect(async () => {
-        const { differ, colored } = await difference(charts);
-        expect(colored, view).toBeGreaterThan(0.05);
-        expect(differ, view).toBeLessThan(0.001);
+        const [pieces, atOnce] = [await pictureOf(charts[0]!), await pictureOf(charts[1]!)];
+        expect(await colored(pieces), view).toBeGreaterThan(0.05);
+        expect(await difference(pieces, atOnce), view).toBeLessThan(0.001);
       }).toPass({ timeout: 20_000, intervals: [250, 500, 1000] });
     };
-    const onEach = async (act: (x: number, y: number) => Promise<void>) => {
+    type Domain = readonly [number, number];
+    /** Does the same on each chart, and waits until its view has moved. */
+    const onEach = async (act: (x: number, y: number) => Promise<void>, hasMoved: (before: Domain, after: Domain) => boolean) => {
       for (const chart of charts) {
         const box = (await chart.boundingBox())!;
+        const before = await xDomain(chart);
         await act(box.x + 500, box.y + 200);
+        await expect.poll(async () => hasMoved(before, await xDomain(chart))).toBe(true);
       }
     };
     await look("all rows");
     await onEach(async (x, y) => {
       await page.mouse.move(x, y);
       for (let step = 0; step < 5; step += 1) await page.mouse.wheel(0, -200);
-    });
+    }, (before, after) => span(after) < span(before) / 2);
     await look("closer");
     await onEach(async (x, y) => {
       await page.mouse.move(x, y);
       await page.mouse.down();
       for (let step = 1; step <= 6; step += 1) await page.mouse.move(x + step * 20, y);
       await page.mouse.up();
-    });
+    }, ([before], [after]) => after < before);
     await look("beside");
     expect(errors).toEqual([]);
   });
@@ -82,7 +86,7 @@ test("charts on one page grow together, and new ones can take their place", asyn
       await expect(page.locator("[data-rows]").nth(index)).toHaveAttribute("data-rows", String(kinds[index]!.rows), { timeout: 60_000 });
       await expect(chart).toHaveAttribute("data-render-status", "rendered");
       await expect(async () => {
-        expect((await difference([chart, chart])).colored, kinds[index]!.kind).toBeGreaterThan(0.05);
+        expect(await colored(await pictureOf(chart)), kinds[index]!.kind).toBeGreaterThan(0.05);
       }).toPass({ timeout: 20_000 });
     }
   }

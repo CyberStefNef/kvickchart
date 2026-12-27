@@ -1,6 +1,6 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { firstPoint, mountedChart } from "../../../scripts/first-point";
-import { collectErrors, markFor } from "./charts";
+import { expect, test, type Page } from "@playwright/test";
+import { firstPoint } from "../../../scripts/first-point";
+import { collectErrors, markFor, span, xDomain } from "./charts";
 
 const kinds = [
   "line",
@@ -22,13 +22,6 @@ const kinds = [
   "boxplot",
   "errorbar",
 ];
-
-async function xDomain(chart: Locator): Promise<readonly [number, number]> {
-  return (await mountedChart(chart)).evaluate(({ resolvedStore: { state } }) => {
-    const axis = state.renderInput.definition.axes.find((axis: any) => axis.dimension === "x");
-    return state.axisDomains[axis.id].domain;
-  });
-}
 
 async function trustedGesture(page: Page, points: { x: number; y: number }[][]) {
   const session = await page.context().newCDPSession(page);
@@ -52,6 +45,7 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
   const errors = collectErrors(page);
   await page.goto("/marks");
   for (const kind of kinds) {
+    const isRound = ["pie", "donut", "radar", "radial"].includes(kind);
     try {
       const { chart: root } = await markFor(page, kind);
       const point = await firstPoint(root);
@@ -63,7 +57,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
         const bounds = element.getBoundingClientRect();
         const tooltip = element.querySelector<HTMLElement>('[data-slot="kvick-chart-tooltip"]')!;
         const reading = tooltip.getBoundingClientRect();
-        const clippedTicks = Array.from(element.querySelectorAll(".kvick-axis-tick-label"))
+        const ticks = Array.from(element.querySelectorAll(".kvick-axis-tick-label"));
+        const clippedTicks = ticks
           .filter((label) => {
             const range = document.createRange();
             range.selectNodeContents(label);
@@ -78,17 +73,18 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
             reading.right <= bounds.right + 1 &&
             reading.top >= bounds.top - 1 &&
             reading.bottom <= bounds.bottom + 1,
+          axesWithTicks: new Set(ticks.map((tick) => tick.closest("[data-axis-id]")?.getAttribute("data-axis-id"))).size,
           clippedTicks,
         };
       });
       expect.soft(layout.withinFrame, `${kind}: reading fits root`).toBe(true);
       expect.soft(layout.tooltipOverflow, `${kind}: reading content fits`).toBe(false);
+      expect.soft(layout.axesWithTicks, `${kind}: axes with labels`).toBe(isRound ? 0 : 2);
       expect.soft(layout.clippedTicks, `${kind}: labels fit root`).toEqual([]);
       await root.screenshot({ path: info.outputPath(`${kind}-tap.png`) });
       await tooltip.getByRole("button", { name: "Unpin chart reading" }).tap();
       await expect(tooltip).toHaveCount(0);
-      if (!["pie", "donut", "radar", "radial"].includes(kind)) {
-        const span = ([start, end]: readonly [number, number]) => end - start;
+      if (!isRound) {
         const before = span(await xDomain(root));
         const plot = (await root.locator("[data-example-plot]").boundingBox())!;
         const center = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };

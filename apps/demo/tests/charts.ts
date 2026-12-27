@@ -1,4 +1,5 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Locator, type Page } from "@playwright/test";
+import { mountedChart } from "../../../scripts/first-point";
 
 /** Scrolls to a chart of `/marks` and waits until the renderer has drawn it. */
 export async function markFor(page: Page, kind: string) {
@@ -24,6 +25,16 @@ export async function expectRendererReady(page: Page): Promise<void> {
     expect(status).toEqual({ core: "ready", surface: "ready", render: "rendered", error: null });
   }).toPass({ timeout: 20_000 });
 }
+
+/** The part of the x axis that a chart shows. */
+export async function xDomain(chart: Locator): Promise<readonly [number, number]> {
+  return (await mountedChart(chart)).evaluate(({ resolvedStore: { state } }) => {
+    const axis = state.renderInput.definition.axes.find((axis: any) => axis.dimension === "x");
+    return state.axisDomains[axis.id].domain;
+  });
+}
+
+export const span = ([start, end]: readonly [number, number]) => end - start;
 
 /** The errors that the page throws, and with `logged` also those in its console. */
 export function collectErrors(page: Page, { logged = false } = {}): string[] {

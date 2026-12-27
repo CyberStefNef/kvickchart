@@ -413,7 +413,6 @@ test("supports explicit box zoom and pointer interval selection tools", async ({
     "select",
   );
   await page.mouse.up();
-  await page.waitForTimeout(250);
   await expectRendererReady(page);
   await expect(
     page.locator(".kvick-selection-overlay [data-selection-id]"),
@@ -718,6 +717,8 @@ async function expectAxisLabelsClearTicks(page: Page, paneId: string) {
         .filter((rect) => rect.height > 0);
 
     return {
+      labeledAxes: labelRects.map((rect) => rect.axisId),
+      axesWithTicks: [...new Set(tickRects.map((rect) => rect.axisId))],
       labelLaneMismatches: labelRects.filter((labelRect) => {
         const tickContainerRect = tickContainerRects.find(
           (candidate) => candidate.axisId === labelRect.axisId,
@@ -757,6 +758,9 @@ async function expectAxisLabelsClearTicks(page: Page, paneId: string) {
     }
   }, paneId);
 
+  const axes = ["temperatureAxis", "pressureAxis", "powerAxis"];
+  expect(result.labeledAxes).toEqual(axes);
+  expect(result.axesWithTicks).toEqual(axes);
   expect(result.overlaps).toEqual([]);
   expect(result.labelLaneMismatches).toEqual([]);
 }

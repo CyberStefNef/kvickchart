@@ -32,24 +32,25 @@ function wild(index: number): number {
   return ((bits ^ (bits >>> 13)) >>> 0) / 4_294_967_296;
 }
 
-type Columns = Record<"x" | "a" | "b", Float64Array<ArrayBuffer>>;
+/** Only the lines have a second series. */
+type Columns = { x: Float64Array<ArrayBuffer>; a: Float64Array<ArrayBuffer>; b?: Float64Array<ArrayBuffer> };
 
 function columnsOf(kind: Kind): Columns {
   const rows = ROWS[kind];
   const column = (value: (index: number) => number) => Float64Array.from({ length: rows }, (_, index) => value(index));
   if (kind === "points") {
-    return { x: column((i) => wild(i) * 100), a: column((i) => wild(i + 7) ** 2 * 100), b: column(() => 0) };
+    return { x: column((i) => wild(i) * 100), a: column((i) => wild(i + 7) ** 2 * 100) };
   }
   if (kind === "loop") {
     const turn = (i: number) => (i / rows) * 300;
     return {
       x: column((i) => Math.cos(turn(i)) * (60 + wild(i) * 20)),
       a: column((i) => Math.sin(turn(i) * 1.01) * (60 + wild(i + 3) * 20)),
-      b: column(() => 0),
     };
   }
   const wave = (i: number, shift: number) => Math.sin((i / rows) * 40 + shift) * 20 + wild(i + shift) * 6;
-  return { x: column((i) => i), a: column((i) => 30 + wave(i, 0)), b: column((i) => 80 + wave(i, 2)) };
+  const columns = { x: column((i) => i), a: column((i) => 30 + wave(i, 0)) };
+  return kind === "lines" ? { ...columns, b: column((i) => 80 + wave(i, 2)) } : columns;
 }
 
 function definitionOf(kind: Kind) {
@@ -99,7 +100,7 @@ function Twice({ kind }: { kind: Kind }) {
 
 function cut(columns: Columns, start: number, end: number): Columns {
   const part = (values: Float64Array<ArrayBuffer>) => values.slice(start, end);
-  return { x: part(columns.x), a: part(columns.a), b: part(columns.b) };
+  return { x: part(columns.x), a: part(columns.a), ...(columns.b && { b: part(columns.b) }) };
 }
 
 function Growing({ label, kind, data, all, size = { width: 900, height: 420 } }: {
@@ -122,9 +123,10 @@ function Growing({ label, kind, data, all, size = { width: 900, height: 420 } }:
       let done = data.x.length;
       for (const piece of [...PIECES, 1]) {
         const end = Math.min(all.x.length, done + Math.ceil((all.x.length - done) * piece));
-        await chart.appendData(cut(all, done, end));
+        const result = await chart.appendData(cut(all, done, end));
         await new Promise(requestAnimationFrame);
         if (stopped) return;
+        if (result.status !== "applied") throw new Error(`${kind}: rows ${done} to ${end} were ${result.status}`);
         done = end;
         setRows(done);
       }
@@ -132,7 +134,7 @@ function Growing({ label, kind, data, all, size = { width: 900, height: 420 } }:
     return () => {
       stopped = true;
     };
-  }, [all, chart, data]);
+  }, [all, chart, data, kind]);
   return (
     <div data-rows={rows}>
       <KvickChart

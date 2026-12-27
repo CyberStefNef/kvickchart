@@ -369,6 +369,8 @@ test("large data pan uses domain preview and reports committed costs", async ({ 
 // Dense zoom/pan regression cases live in tests/replay/cases.
 
 async function installPerfProbe(page: Page): Promise<void> {
+  // Without them, every long task would count as none.
+  expect(await page.evaluate(() => PerformanceObserver.supportedEntryTypes)).toContain("longtask");
   await page.addInitScript(() => {
     const win = window as Window & {
       __kvickPerfProbe?: {
@@ -410,24 +412,18 @@ async function installPerfProbe(page: Page): Promise<void> {
       };
     };
 
-    if ("PerformanceObserver" in window) {
-      try {
-        new PerformanceObserver((list) => {
-          const resetTime = win.__kvickPerfProbeResetTime ?? 0;
-          win.__kvickPerfProbe?.longTasks.push(
-            ...list
-              .getEntries()
-              .filter((entry) => entry.startTime >= resetTime)
-              .map((entry) => ({
-                startTime: entry.startTime,
-                duration: entry.duration,
-              })),
-          );
-        }).observe({ type: "longtask", buffered: true });
-      } catch {
-        // Long Task entries are unavailable in some browser/test environments.
-      }
-    }
+    new PerformanceObserver((list) => {
+      const resetTime = win.__kvickPerfProbeResetTime ?? 0;
+      win.__kvickPerfProbe?.longTasks.push(
+        ...list
+          .getEntries()
+          .filter((entry) => entry.startTime >= resetTime)
+          .map((entry) => ({
+            startTime: entry.startTime,
+            duration: entry.duration,
+          })),
+      );
+    }).observe({ type: "longtask", buffered: true });
 
     const OriginalWorker = window.Worker;
     window.Worker = class InstrumentedWorker extends OriginalWorker {
@@ -590,7 +586,7 @@ async function installPerfProbe(page: Page): Promise<void> {
 async function resetPerfProbe(page: Page): Promise<void> {
   await page.evaluate(() => {
     const win = window as Window & { __resetKvickPerfProbe?: () => void };
-    win.__resetKvickPerfProbe?.();
+    win.__resetKvickPerfProbe!();
   });
 }
 
@@ -642,14 +638,7 @@ async function measurePanGesture(
 async function readPerfProbe(page: Page): Promise<PerfProbeSnapshot> {
   return page.evaluate(() => {
     const win = window as Window & { __kvickPerfProbe?: PerfProbeSnapshot };
-    return (
-      win.__kvickPerfProbe ?? {
-        longTasks: [],
-        workerPosts: [],
-        workerResponses: [],
-        pendingRequestIds: [],
-      }
-    );
+    return win.__kvickPerfProbe!;
   });
 }
 
