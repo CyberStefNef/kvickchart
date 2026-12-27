@@ -52,6 +52,21 @@ export function keepsReading(previous: RendererInput | undefined, next: Renderer
   );
 }
 
+type Rect = { readonly x: number; readonly y: number; readonly width: number; readonly height: number };
+
+const sameRect = (left: Rect, right: Rect) =>
+  left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height;
+
+/** Whether the axes of a reading show the same in the same place. */
+export function sameReadingPlace(reading: ActivePickResult, previous: RendererInput, next: RendererInput): boolean {
+  const [rect, into] = [previous, next].map(({ plotRects }) => plotRects?.find(({ paneId }) => paneId === reading.paneId));
+  return Boolean(rect && into && sameRect(rect, into)) &&
+    [reading.xAxisId, ...reading.items.map((item) => item.yAxisId)].every((id) => {
+      const [from, to] = [previous, next].map((input) => input.axisDomains[id]?.domain);
+      return from?.[0] === to?.[0] && from?.[1] === to?.[1];
+    });
+}
+
 /** The reading where its marks are in `next`, or undefined where that cannot be derived from the axes. */
 export function moveReading(
   reading: ActivePickResult,
@@ -60,17 +75,19 @@ export function moveReading(
 ): ActivePickResult | undefined {
   const move = (paneId: string, axisId: string, dimension: "x" | "y", pixel: number) => {
     const rect = previous.plotRects?.find((candidate) => candidate.paneId === paneId);
+    const into = next.plotRects?.find((candidate) => candidate.paneId === paneId);
     const scale = previous.definition.axes.find((axis) => axis.id === axisId)?.scale;
     const from = previous.axisDomains[axisId]?.domain;
     const to = next.axisDomains[axisId]?.domain;
-    if (!rect || !from || !to) return Number.NaN;
-    if (from[0] === to[0] && from[1] === to[1]) return pixel;
+    if (!rect || !into || !from || !to) return Number.NaN;
     const [first, last] = scale?.reverse ? [from[1], from[0]] : from;
-    const start = axisValueFraction(scale, to, first);
-    const span = axisValueFraction(scale, to, last) - start;
+    const sameDomain = from[0] === to[0] && from[1] === to[1];
+    if (sameDomain && sameRect(rect, into)) return pixel;
+    const start = sameDomain ? 0 : axisValueFraction(scale, to, first);
+    const span = sameDomain ? 1 : axisValueFraction(scale, to, last) - start;
     return dimension === "x"
-      ? rect.x + (start + ((pixel - rect.x) / rect.width) * span) * rect.width
-      : rect.y + (1 - start - (1 - (pixel - rect.y) / rect.height) * span) * rect.height;
+      ? into.x + (start + ((pixel - rect.x) / rect.width) * span) * into.width
+      : into.y + (1 - start - (1 - (pixel - rect.y) / rect.height) * span) * into.height;
   };
   const moveItem = (item: RendererPickItem): RendererPickItem => ({
     ...item,

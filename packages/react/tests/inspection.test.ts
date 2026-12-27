@@ -1,7 +1,7 @@
 import { describe, expect, test } from "vite-plus/test";
 import type { RendererInput } from "@kvickchart/core";
 
-import { keepsReading, moveReading, type ActivePickResult } from "../src/internal/inspection.ts";
+import { keepsReading, moveReading, sameReadingPlace, type ActivePickResult } from "../src/internal/inspection.ts";
 
 const history = { length: 4 };
 const values = (length: number) => ({ kind: "numeric", history, length });
@@ -53,5 +53,15 @@ describe("pinned readings", () => {
     } finally {
       scale.reverse = false;
     }
+  });
+
+  test("move with the plot when the space around it changes", () => {
+    const before = input([0, 10]);
+    const after = { ...before, plotRects: [{ paneId: "main", x: 90, y: 20, width: 200, height: 100 }] } as unknown as RendererInput;
+    const moved = moveReading(reading, before, after)!;
+    expect([moved.canvasX, moved.canvasY]).toEqual([190, 70]);
+    expect(sameReadingPlace(reading, before, after)).toBe(false);
+    expect(sameReadingPlace(reading, before, input([0, 10]))).toBe(true);
+    expect(sameReadingPlace(reading, before, input([0, 20]))).toBe(false);
   });
 });

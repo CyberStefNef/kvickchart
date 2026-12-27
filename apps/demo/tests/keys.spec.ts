@@ -74,6 +74,18 @@ test("the reading follows the view, and quick keys all count", async ({ page }) 
   await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
 });
 
+test("the reading stays when the chart gets another size", async ({ page }) => {
+  const { state, reading } = await open(page);
+  await page.keyboard.press("Enter");
+  for (let step = 0; step < 3; step++) await page.keyboard.press("PageDown");
+  await expect.poll(reading).toBe(30);
+  const { right } = await state();
+  await page.setViewportSize({ width: 600, height: 700 });
+  await expect.poll(async () => (await state()).right).toBeLessThan(right - 50);
+  await expect.poll(async () => { const { canvasX, place } = await state(); return Math.abs(canvasX - place); }).toBeLessThan(1);
+  expect(await reading()).toBe(30);
+});
+
 test("a selection by keys gives the tool back", async ({ page }) => {
   const { root } = await open(page);
   const canvas = root.locator("canvas");
