@@ -376,6 +376,9 @@ test("a stream that fills the memory keeps what arrived and stops the request", 
 });
 
 test("a stream that arrives faster than it is stored lets the worker answer in between", async () => {
+  // Node serves the older of two channels first. A stream before this one may have opened that of the reader.
+  vi.resetModules();
+  const { readWasmStream } = await import("../src/stream.ts");
   const bytes = fixture();
   let writes = 0;
   let answered = 0;
