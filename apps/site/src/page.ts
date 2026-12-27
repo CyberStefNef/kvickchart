@@ -2,7 +2,6 @@ import { toggleTheme } from "./theme.ts";
 
 type Entry = { readonly page: string; readonly title: string; readonly url: string; readonly text: string };
 
-const base = document.body.dataset.base ?? "/";
 
 /** Adds the controls that need JavaScript: theme, copy buttons, search, and TOC highlight. */
 export function startPage(): void {
@@ -73,7 +72,7 @@ function startSearch(open: HTMLButtonElement): void {
     input.select();
     if (entries) return;
     try {
-      entries = (await (await fetch(`${base}search.json`)).json()) as Entry[];
+      entries = (await (await fetch("/search.json")).json()) as Entry[];
       update();
     } catch {
       status.textContent = "Search could not be loaded.";
@@ -86,7 +85,7 @@ function startSearch(open: HTMLButtonElement): void {
     results.replaceChildren(...matches.map((entry) => {
       const item = document.createElement("li");
       const link = document.createElement("a");
-      link.href = base + entry.url;
+      link.href = `/${entry.url}`;
       link.className = "block rounded-lg px-3 py-2 transition-colors hover:bg-muted focus:bg-muted focus:outline-none";
       const title = document.createElement("strong");
       title.className = "block truncate text-sm font-semibold text-foreground";

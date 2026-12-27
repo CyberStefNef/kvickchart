@@ -129,8 +129,7 @@ export default defineConfig({
       ),
       "test:consumer": task("node scripts/verify-registry-consumer.mjs --packages .release", packed, { needs: ["pack"] }),
       "test:bundlers": task("node scripts/verify-bundlers.mjs --packages .release", packed, { needs: ["pack"] }),
-      // Writes `.generated` again, with the links of the published address, so never while the site is built.
-      "test:pages": task("node scripts/verify-pages.mjs", [...tracked, "!apps/site/.generated/**"], {
+      "test:pages": task("node scripts/verify-pages.mjs", [...siteInput, "scripts/verify-pages.mjs"], {
         needs: ["site"], output: [".release/site/**"],
       }),
 

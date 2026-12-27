@@ -60,5 +60,5 @@ The definition says which axes there are and what to draw on them. [Customize](c
 Give it this link. It holds the rules that agents get wrong and leads to the rest.
 
 ```text
-https://cyberstefnef.github.io/kvickchart/llms.txt
+https://kvickchart.com/llms.txt
 ```

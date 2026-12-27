@@ -7,11 +7,11 @@
 Charts for millions of points, in React and Python. A Rust/WebAssembly renderer draws in a
 Web Worker with WebGL2, so your page stays responsive.
 
-**[Live demo with 10 million points](https://cyberstefnef.github.io/kvickchart/)** ·
-[Documentation](https://cyberstefnef.github.io/kvickchart/docs/) ·
-[Charts](https://cyberstefnef.github.io/kvickchart/docs/charts/)
+**[Live demo with 10 million points](https://kvickchart.com/)** ·
+[Documentation](https://kvickchart.com/docs/) ·
+[Charts](https://kvickchart.com/docs/charts/)
 
-[![A line of 10 million measurements that opens into the bands of a forecast](docs/images/demo.png)](https://cyberstefnef.github.io/kvickchart/)
+[![A line of 10 million measurements that opens into the bands of a forecast](docs/images/demo.png)](https://kvickchart.com/)
 
 - **Chart types:** line, area, fan, scatter, bar, interval, heatmap, pie and donut, radar, radial,
   candlestick, OHLC, box plot and error bars.
@@ -55,7 +55,7 @@ export default function MyChart() {
 }
 ```
 
-Prefer to own the source? Every [chart type](https://cyberstefnef.github.io/kvickchart/docs/charts/)
+Prefer to own the source? Every [chart type](https://kvickchart.com/docs/charts/)
 can be copied into your project with one shadcn command.
 
 ## Python (alpha)
@@ -72,7 +72,7 @@ chart.show()             # window, notebook or browser
 chart.save("sales.png")  # also .svg and .html
 ```
 
-The [Python package](https://cyberstefnef.github.io/kvickchart/docs/python/) uses the same
+The [Python package](https://kvickchart.com/docs/python/) uses the same
 renderer. PNG and SVG export needs no browser. Prebuilt wheels support Linux, macOS and
 Windows on x86-64 and ARM64.
 
@@ -83,7 +83,7 @@ AI apps are in progress.
 
 Charts need WebAssembly, Web Workers, `OffscreenCanvas`, and WebGL2. Current versions of
 Chrome, Edge, Firefox, and Safari have them. See
-[browsers and limits](https://cyberstefnef.github.io/kvickchart/docs/help/#browsers-and-nextjs).
+[browsers and limits](https://kvickchart.com/docs/help/#browsers-and-nextjs).
 
 ## Contributing
 

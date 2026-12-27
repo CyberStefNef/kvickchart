@@ -64,7 +64,7 @@ members = ["packages/native-css", "packages/python-native", "extensions/mcp/rend
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/CyberStefNef/kvickchart"
-homepage = "https://cyberstefnef.github.io/kvickchart/"
+homepage = "https://kvickchart.com/"
 
 [workspace.dependencies]
 kvickchart = { path = "." }

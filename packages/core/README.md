@@ -52,8 +52,8 @@ Use `defineSource` for named row accessors and original-row inspection. Use
 `readFieldValue` or `createChartDataView` for optional local reads. Native
 WASM fields expose handles, not JavaScript value arrays.
 
-- [Data](https://cyberstefnef.github.io/kvickchart/docs/data/)
-- [Commands](https://cyberstefnef.github.io/kvickchart/docs/options/#commands)
+- [Data](https://kvickchart.com/docs/data/)
+- [Commands](https://kvickchart.com/docs/options/#commands)
 - [Rendering architecture](https://github.com/CyberStefNef/kvickchart/blob/main/docs/architecture.md)
 
 Alpha APIs may change between releases.
