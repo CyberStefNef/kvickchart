@@ -600,7 +600,10 @@ pub(super) fn prepare_native_marks(
             slots.len() - 1
         });
         group.gap = group.gap.max(gap);
-        let width = o.width.or(theme.width.map(f64::from)).unwrap_or(f64::INFINITY);
+        let width = o
+            .width
+            .or(theme.width.map(f64::from))
+            .unwrap_or(f64::INFINITY);
         group.widths[index] = group.widths[index].min(width);
         bar_slots.insert(&s.id, (key.clone(), index));
         let (field, axis) = if horizontal {
