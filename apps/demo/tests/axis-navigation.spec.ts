@@ -1,6 +1,6 @@
 import { expect, test, type Locator } from "@playwright/test";
 
-import { collectErrors } from "./charts";
+import { collectErrors, settled } from "./charts";
 
 async function ticks(lane: Locator) {
   return lane.locator(".kvick-axis-tick").evaluateAll((elements) =>
@@ -28,9 +28,7 @@ test("native axis lanes pan independently, retain capture and reset without appl
   const left = lane("temperatureAxis");
   const right = lane("pressureAxis");
   await expect(left.locator(".kvick-axis-tick-label").first()).toBeVisible();
-  const leftBefore = await ticks(left);
-  const rightBefore = await ticks(right);
-  const timeBefore = await ticks(time);
+  const [leftBefore, rightBefore, timeBefore] = await settled(() => Promise.all([left, right, time].map(ticks)));
   await right.hover();
   await expect(right).toHaveCSS("cursor", "auto");
   await expect(right).toHaveAttribute("data-navigation-state", "hover");

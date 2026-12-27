@@ -26,6 +26,21 @@ export async function expectRendererReady(page: Page): Promise<void> {
   }).toPass({ timeout: 20_000 });
 }
 
+/** Reads until nothing changes any more. Axis labels are coarser before the first drawing has arrived. */
+export async function settled<Value>(read: () => Promise<Value>): Promise<Value> {
+  let last = JSON.stringify(await read());
+  let since = Date.now();
+  let value!: Value;
+  await expect(async () => {
+    value = await read();
+    const next = JSON.stringify(value);
+    if (next !== last) since = Date.now();
+    last = next;
+    expect(Date.now() - since).toBeGreaterThan(300);
+  }).toPass({ intervals: [100] });
+  return value;
+}
+
 /** The part of the x axis that a chart shows. */
 export async function xDomain(chart: Locator): Promise<readonly [number, number]> {
   return (await mountedChart(chart)).evaluate(({ resolvedStore: { state } }) => {

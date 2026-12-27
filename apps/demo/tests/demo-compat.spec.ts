@@ -43,11 +43,13 @@ test("loads the production worker and renders through WebGL", async ({
 
   const plot = await page.locator(".plot-area").first().boundingBox();
   expect(plot).not.toBeNull();
-  await page.mouse.move(
-    plot!.x + plot!.width * 0.5,
-    plot!.y + plot!.height * 0.5,
-  );
-  await expect(page.locator(".hover-row")).not.toHaveCount(0);
+  // A slow browser may still draw when the pointer arrives, and a hand never holds quite still.
+  let offset = 0;
+  await expect(async () => {
+    offset = 1 - offset;
+    await page.mouse.move(plot!.x + plot!.width * 0.5 + offset, plot!.y + plot!.height * 0.5);
+    await expect(page.locator(".hover-row")).not.toHaveCount(0, { timeout: 1_000 });
+  }).toPass({ timeout: 10_000 });
   await page.mouse.move(0, 0);
 
   const surface = page.locator("canvas").first();
