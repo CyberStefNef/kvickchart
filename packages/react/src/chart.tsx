@@ -627,22 +627,22 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
       interactionActionsRef.current.cancel?.();
       patchStore(interactionStoreRef.current, {
         preview: { active: false },
-        tool,
+        ...(interactionTool === undefined ? { tool } : {}),
       });
       onInteractionToolChange?.(tool);
     },
-    [onInteractionToolChange],
+    [interactionTool, onInteractionToolChange],
   );
   const setSelectionMode = useCallback(
     (mode: KvickChartSelectionMode) => {
       interactionActionsRef.current.cancel?.();
       patchStore(interactionStoreRef.current, {
         preview: { active: false },
-        selectionMode: mode,
+        ...(selectionMode === undefined ? { selectionMode: mode } : {}),
       });
       onSelectionModeChange?.(mode);
     },
-    [onSelectionModeChange],
+    [onSelectionModeChange, selectionMode],
   );
   const contextValue = useMemo<KvickChartContextValue>(
     () => ({
@@ -2264,29 +2264,35 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         announceKeyboardMessage("Interval selection is not available");
         return;
       }
+      const start = () => {
+        if (interactionStore.get().tool !== "select") return;
+        patchStore(interactionStore, { exploring: false });
+        clearKeyboardCursor();
+        const point = {
+          x: plotRect.x + plotRect.width / 2,
+          y: plotRect.y + plotRect.height / 2,
+        };
+        const nextState = {
+          additive: false,
+          drawing: false,
+          endPoint: point,
+          kind: "select" as const,
+          mode: selectionMode,
+          paneId: plotRect.paneId,
+          plotRect,
+          pointerId: -1,
+          startPoint: point,
+        };
+        keyboardBoxStateRef.current = nextState;
+        publishInteractionPreview(interactionStore, nextState, point, point, true);
+        announceKeyboardMessage(
+          "Interval selection started. Use arrow keys to position the start, then hold Space and use arrows to size it",
+        );
+      };
       setInteractionTool("select");
-      patchStore(interactionStore, { exploring: false });
-      clearKeyboardCursor();
-      const point = {
-        x: plotRect.x + plotRect.width / 2,
-        y: plotRect.y + plotRect.height / 2,
-      };
-      const nextState = {
-        additive: false,
-        drawing: false,
-        endPoint: point,
-        kind: "select" as const,
-        mode: selectionMode,
-        paneId: plotRect.paneId,
-        plotRect,
-        pointerId: -1,
-        startPoint: point,
-      };
-      keyboardBoxStateRef.current = nextState;
-      publishInteractionPreview(interactionStore, nextState, point, point, true);
-      announceKeyboardMessage(
-        "Interval selection started. Use arrow keys to position the start, then hold Space and use arrows to size it",
-      );
+      // The app can refuse the tool. If it takes it, React has rendered that before this runs.
+      if (interactionStore.get().tool === "select") start();
+      else queueMicrotask(start);
       return;
     }
     const action = keyboardAction(event, {
