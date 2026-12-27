@@ -38,7 +38,7 @@ function backgroundOf(element: Element): { css: string; dark: boolean } {
 }
 
 /** Calls back when something changes that usually switches a page between light and dark. */
-function watchPage(element: Element, onChange: () => void): () => void {
+export function watchPage(element: Element, onChange: () => void): () => void {
   const observer = new MutationObserver(onChange);
   for (let current: Element | null = element; current; current = parentOf(current)) {
     observer.observe(current, { attributes: true, attributeFilter: ["class", "style", "data-theme", "data-mode"] });

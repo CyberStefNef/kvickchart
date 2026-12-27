@@ -1,9 +1,10 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import type { Color } from "@kvickchart/core";
 import { colorsFromCss } from "@kvickchart/wasm-renderer";
+import { watchPage } from "./kvick-chart/page-theme.ts";
 export { colorsFromCss, themeFromCss } from "@kvickchart/wasm-renderer";
 
-/** Resolve a palette on mount and when ancestor theme classes or inline variables change. */
+/** Resolve a palette on mount and when the page switches its colors, as `KvickChart` does. */
 export function useCssColors(values: readonly string[], scope?: RefObject<Element | null>): readonly Color[] | undefined {
   const [colors, setColors] = useState<readonly Color[]>();
   useLayoutEffect(() => {
@@ -13,11 +14,7 @@ export function useCssColors(values: readonly string[], scope?: RefObject<Elemen
       setColors(previous => previous?.length === next.length && previous.every((color, i) => color.every((channel, j) => channel === next[i]![j])) ? previous : next);
     };
     resolve();
-    const observer = new MutationObserver(resolve);
-    for (let ancestor: Element | null = element; ancestor; ancestor = ancestor.parentElement) {
-      observer.observe(ancestor, { attributes: true, attributeFilter: ["class", "style"] });
-    }
-    return () => observer.disconnect();
+    return watchPage(element, resolve);
   }, [values, scope]);
   return colors;
 }

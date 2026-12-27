@@ -39,7 +39,7 @@ await chart.setOptions({ definition: { ...definition, theme } });
 The third argument chooses how many zero-based CSS palette entries to resolve;
 missing entries use the shared renderer fallback palette. Omit it when no CSS
 palette is needed. Existing `useCssColors` remains available for arbitrary
-application token names and observation of ancestor theme class/style changes.
+application token names. It follows the same page color changes as `KvickChart`.
 Native resolves the same standard tokens when rendering, independently of
 whether legend entries exist. Put paint tokens on the root/ancestor, not just on
 an individual plot or legend node.
