@@ -4,65 +4,22 @@ import {
   axisDomainsFeature,
   chartFeatures,
   createKvickChartCore,
-  defineChart,
   seriesVisibilityFeature,
 } from "../src";
 import type {
   AxisDomainState,
   ChartDefinitionInput,
-  ChartFeature,
-  CommandResult,
   RendererPickRequest,
   SelectionState,
 } from "../src";
-
-type Row = {
-  time: number;
-  temperature: number;
-};
-
-type ThresholdState = {
-  readonly threshold: number;
-};
-
-type ThresholdMethods = {
-  readonly setThresholdValue: (threshold: number) => Promise<CommandResult>;
-};
-
-type ThresholdResolvedState = {
-  readonly thresholdLabel: string;
-};
-
-type ThresholdInternalAtoms = {
-  readonly thresholdUpdateCount: number;
-};
-
-type ThresholdCounterMethods = ThresholdMethods & {
-  readonly setCountedThresholdValue: (threshold: number) => Promise<CommandResult>;
-};
-
-type ThresholdCounterResolvedState = ThresholdResolvedState & {
-  readonly thresholdUpdateCount: number;
-};
-
-const chartDef = defineChart<Row>()({
-  axes: [
-    { id: "timeAxis", dimension: "x" },
-    { id: "temperatureAxis", dimension: "y" },
-  ],
-  panes: [{ id: "main", xAxes: ["timeAxis"], yAxes: ["temperatureAxis"] }],
-  series: [
-    {
-      id: "temperature",
-      type: "line",
-      x: "time",
-      xAxis: "timeAxis",
-      y: "temperature",
-      yAxis: "temperatureAxis",
-      pane: "main",
-    },
-  ],
-});
+import { temperatureOnlyDef as chartDef, type Row } from "./fixtures";
+import {
+  thresholdCounterFeature,
+  thresholdFeature,
+  thresholdMethodFeature,
+  thresholdResolvedFeature,
+  type ThresholdState,
+} from "./threshold-feature";
 
 const stockChart = createKvickChartCore({ definition: chartDef });
 void stockChart.atoms.axisDomains.get().timeAxis;
@@ -193,79 +150,6 @@ createKvickChartCore({
     selection: selectionAtom,
   },
 });
-
-const thresholdFeature: ChartFeature<"threshold", ThresholdState> = {
-  key: "threshold",
-  commands: {
-    bumpThreshold: ({ tx }) => {
-      tx.setFeatureState("threshold", (state) => ({
-        threshold: state.threshold + 1,
-      }));
-    },
-  },
-  getDefaultState: () => ({ threshold: 1 }),
-  normalizeState: (_ctx, state) => ({
-    state: typeof state === "object" && state !== null && "threshold" in state
-      ? (state as ThresholdState)
-      : { threshold: 1 },
-    errors: [],
-  }),
-  validateState: (_ctx, state) =>
-    state.threshold >= 0
-      ? []
-      : [{ code: "invalid_definition_options", reason: "threshold must be non-negative" }],
-};
-
-const thresholdMethodFeature: ChartFeature<"threshold", ThresholdState, ThresholdMethods> = {
-  ...thresholdFeature,
-  createChart: ({ chart }) => ({
-    setThresholdValue: (threshold) =>
-      chart.dispatchCommand("setThreshold", { threshold }),
-  }),
-};
-
-const thresholdResolvedFeature: ChartFeature<
-  "threshold",
-  ThresholdState,
-  ThresholdMethods,
-  ThresholdResolvedState
-> = {
-  ...thresholdMethodFeature,
-  createResolvedAtoms: ({ atoms }) => ({
-    thresholdLabel: createAtom(() => {
-      const state = atoms.threshold?.get() as ThresholdState | undefined;
-      return state ? `threshold:${state.threshold}` : "threshold:1";
-    }),
-  }),
-};
-
-const thresholdCounterFeature: ChartFeature<
-  "threshold",
-  ThresholdState,
-  ThresholdCounterMethods,
-  ThresholdCounterResolvedState,
-  ThresholdInternalAtoms
-> = {
-  ...thresholdFeature,
-  createAtoms: () => ({
-    thresholdUpdateCount: createAtom(0),
-  }),
-  createResolvedAtoms: ({ atoms, featureAtoms }) => ({
-    thresholdLabel: createAtom(() => {
-      const state = atoms.threshold?.get() as ThresholdState | undefined;
-      return state ? `threshold:${state.threshold}` : "threshold:1";
-    }),
-    thresholdUpdateCount: createAtom(() => featureAtoms.thresholdUpdateCount?.get() ?? 0),
-  }),
-  createChart: ({ chart, featureAtoms }) => ({
-    setThresholdValue: (threshold) =>
-      chart.dispatchCommand("setThreshold", { threshold }),
-    setCountedThresholdValue: (threshold) => {
-      featureAtoms.thresholdUpdateCount?.set((count) => count + 1);
-      return chart.dispatchCommand("setThreshold", { threshold });
-    },
-  }),
-};
 
 const thresholdFeatures = chartFeatures({ thresholdFeature });
 const thresholdAtom = createAtom<ThresholdState>({ threshold: 3 });

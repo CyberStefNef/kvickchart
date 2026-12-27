@@ -1,31 +1,5 @@
 import { defineChart } from "../src";
-
-type Row = {
-  time: number;
-  temperature: number;
-  pressure: number;
-};
-
-const validChart = defineChart<Row>()({
-  axes: [
-    { id: "timeAxis", dimension: "x" },
-    { id: "temperatureAxis", dimension: "y" },
-  ],
-  panes: [{ id: "main", xAxes: ["timeAxis"], yAxes: ["temperatureAxis"] }],
-  series: [
-    {
-      id: "temperature",
-      type: "line",
-      x: "time",
-      xAxis: "timeAxis",
-      y: "temperature",
-      yAxis: "temperatureAxis",
-      pane: "main",
-    },
-  ],
-});
-
-void validChart;
+import type { Row } from "./fixtures";
 
 defineChart<Row>()({
   axes: [
