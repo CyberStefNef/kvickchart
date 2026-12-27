@@ -425,18 +425,8 @@ pub(super) fn render_polar_mark(
             stroke_polygon(out, metrics, &ring, width, color);
         }
     }
-    let fill = native_series_fill_color(
-        &layout.theme,
-        s,
-        index,
-        data.options.fill.and_then(|f| f.opacity).unwrap_or(0.2),
-    );
-    let stroke = native_series_stroke_color(
-        &layout.theme,
-        s,
-        index,
-        data.options.stroke.and_then(|s| s.opacity).unwrap_or(1.0),
-    );
+    let fill = native_series_fill_color(&layout.theme, s, index, 1.0);
+    let stroke = native_series_stroke_color(&layout.theme, s, index, 1.0);
     // Fill first, then the complete joined outline, then unobscured vertex markers.
     // Dictionary slots preserve missing-category gaps regardless of source order.
     let pixel_angle = round_detail::pixel_angle(outer, f64::from(metrics.device_pixel_ratio));

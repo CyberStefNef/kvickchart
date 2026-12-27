@@ -4326,8 +4326,10 @@ fn radar_outlines_use_antialiased_connected_line_segments() {
         assert_eq!(marker.stroke_width, 0.0);
         assert_eq!(marker.color[3], 1.0);
     }
+    assert_eq!(scene.solid_vertices.last().unwrap().color[3], 0.2);
     assert_eq!(scene.line_segments.len(), 3);
     for (i, line) in scene.line_segments.iter().enumerate() {
+        assert_eq!(line.width, 1.5);
         assert_eq!(line.antialias, -1.0);
         assert_eq!(line.previous, scene.line_segments[(i + 2) % 3].start);
         assert_eq!(line.end, scene.line_segments[(i + 1) % 3].start);

@@ -658,14 +658,6 @@ impl NativeChart {
                 return Err("Series columns have different lengths".into());
             }
             let mut value = json!({"id":id,"type":s["type"],"pane":s["pane"],"x":x,"y":y,"xAxis":s["xAxis"],"yAxis":s["yAxis"],"length":length,"visible":!self.hidden.contains(&id),"color":s["color"],"opacity":s["opacity"],"stroke":s.get("stroke").cloned().unwrap_or(json!({})),"fill":s.get("fill").cloned().unwrap_or(json!({})),"marker":if s["type"]=="line" {s.get("markers").filter(|m|m.is_object()).cloned().unwrap_or(json!({}))}else{s.get("marker").cloned().unwrap_or(json!({}))},"showMarkers":s["type"]=="line" && s["markers"].is_object(),"width":s["width"],"baseline":s["baseline"],"baselineField":s["baselineField"],"curve":s["curve"].as_str().unwrap_or("linear"),"options":if ["line","scatter","area"].contains(&s["type"].as_str().unwrap_or("")){Value::Null}else{s.clone()}});
-            if s["type"] == "radar" {
-                if value["fill"]["opacity"].is_null() {
-                    value["fill"]["opacity"] = json!(0.2);
-                }
-                if value["stroke"]["width"].is_null() {
-                    value["stroke"]["width"] = json!(1.5);
-                }
-            }
             value["pointStyles"] = s.get("pointStyles").cloned().unwrap_or(json!([]));
             let mut decoded: NativeRenderSeries = decode(value)?;
             if let Some(field) = s["pointStyleField"].as_str() {

@@ -585,16 +585,16 @@ fn native_resolve_series_style(
             theme.marks.bar.baseline,
         ),
         MarkKind::Radar => (
+            series.stroke,
+            series.fill,
             StrokeStyle {
-                width: Some(series.stroke.width.unwrap_or(1.5)),
-                ..series.stroke
+                width: Some(1.5),
+                ..Default::default()
             },
             FillStyle {
-                opacity: Some(series.fill.opacity.unwrap_or(0.2)),
-                ..series.fill
+                opacity: Some(0.2),
+                ..Default::default()
             },
-            StrokeStyle::default(),
-            FillStyle::default(),
             MarkerStyle::default(),
             None,
             None,

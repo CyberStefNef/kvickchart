@@ -1152,11 +1152,6 @@ function nativeSeriesStyle(
           ? {}
           : { marker: series.markers, showMarkers: true }),
       };
-    case "radar":
-      return {
-        fill: { ...series.fill, opacity: series.fill?.opacity ?? 0.2 },
-        stroke: { ...series.stroke, width: series.stroke?.width ?? 1.5 },
-      };
     case "polar-bar":
       return {
         ...(series.fill === undefined ? {} : {fill:series.fill}),
@@ -1175,6 +1170,7 @@ function nativeSeriesStyle(
         ...(series.baseline === undefined ? {} : { baseline: series.baseline }),
       };
     case "interval":
+    case "radar":
       return { ...(series.stroke ? {stroke:series.stroke} : {}), ...(series.fill ? {fill:series.fill} : {}) };
     case "heatmap":
     case "pie":
