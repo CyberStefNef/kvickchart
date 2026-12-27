@@ -69,7 +69,7 @@ import {
   type SelectionInterval,
   type SelectionState,
 } from "@kvickchart/core";
-import { keepsReading, moveReading, sameFixedDomains, type ActivePickResult } from "./internal/inspection.ts";
+import { keepsReading, moveReading, sameFixedDomains, sameReadingPlace, type ActivePickResult } from "./internal/inspection.ts";
 import {
   createLatestTaskController,
   type LatestTaskController,
@@ -954,7 +954,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const keyboardActiveRef = useRef(false);
   const keyboardRequestSequenceRef = useRef(0);
   const keyboardStepsRef = useRef<Promise<void>>(Promise.resolve());
-  const moveKeyboardReadingRef = useRef<((from: RendererInput | undefined, to: RendererInput | undefined) => void) | undefined>(undefined);
+  const moveKeyboardReadingRef = useRef<((to: RendererInput | undefined) => void) | undefined>(undefined);
+  /** What the reading was found in. Undefined is the input that was on its way to the renderer then. */
+  const keyboardReadingInputRef = useRef<RendererInput | undefined>(undefined);
   /** Zooming and moving by keys that the renderer has not answered yet. */
   const keyboardMoveRef = useRef<
     { readonly kind: string; readonly basis: unknown; readonly amount: readonly [number, number] } | undefined
@@ -1238,9 +1240,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             clearAxisDomainPreview(axisDomainPreviewStore);
           }
           if (frame.rendered) {
-            const before = renderedInputStore.get();
             renderedInputStore.set(appliedRenderInputRef.current);
-            if (keyboardActiveRef.current) moveKeyboardReadingRef.current?.(before, appliedRenderInputRef.current);
+            if (keyboardActiveRef.current) moveKeyboardReadingRef.current?.(appliedRenderInputRef.current);
             // Other marks can be under a pointer that has not moved.
             if (latestHoverPointRef.current && !keyboardActiveRef.current) scheduleHoverPickRef.current?.();
           }
@@ -2236,12 +2237,18 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     [announceKeyboardMessage, chart, resetKeyboardCursor],
   );
 
-  moveKeyboardReadingRef.current = (from, to) => {
+  moveKeyboardReadingRef.current = (to) => {
     const hover = chart.resolvedStore.state.hover;
-    if (!hover.active || !from || !to || (from.axisDomains === to.axisDomains && from.plotRects === to.plotRects)) return;
-    const moved = from.plotRects === to.plotRects ? moveReading(hover, from, to) : undefined;
+    const from = keyboardReadingInputRef.current;
+    keyboardReadingInputRef.current = to;
+    if (!hover.active || !from || !to || from === to || sameReadingPlace(hover, from, to)) return;
+    const moved = moveReading(hover, from, to);
     const rect = to.plotRects.find((candidate) => candidate.paneId === hover.paneId);
-    if (!moved || !rect || !rectContainsPoint(rect, { x: moved.canvasX, y: moved.canvasY })) {
+    // Rounding may put a mark at the edge of the view a little outside.
+    const inside = moved && rect &&
+      moved.canvasX > rect.x - 0.5 && moved.canvasX < rect.x + rect.width + 0.5 &&
+      moved.canvasY > rect.y - 0.5 && moved.canvasY < rect.y + rect.height + 0.5;
+    if (!inside) {
       clearKeyboardCursor();
     } else if (moved.canvasX !== hover.canvasX || moved.canvasY !== hover.canvasY) {
       keyboardCursorStore.set({ active: true, hover: moved });
@@ -2272,6 +2279,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         if (!request) {
           return;
         }
+        // The renderer answers in order, so it reads what it has got until now.
+        const asked = appliedRenderInputRef.current;
         const result = await renderer.navigatePick(request);
         if (cancelled()) {
           return;
@@ -2287,6 +2296,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         }
         pointerStore.set(undefined);
         keyboardActiveRef.current = true;
+        keyboardReadingInputRef.current = asked;
         keyboardCursorStore.set({ active: true, hover: result.value });
         chart.setHover(result.value, "keyboard");
         const item = result.value.items[0];
