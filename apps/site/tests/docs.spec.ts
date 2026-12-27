@@ -12,6 +12,7 @@ test("an example shows the lines that matter and keeps the whole file at hand", 
   await example.getByText("Whole file").click();
   await expect(whole).toBeVisible();
   await whole.getByRole("button", { name: "Copy" }).click();
+  await expect(whole.getByRole("button", { name: "Copied" })).toBeVisible();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   expect(copied).toMatch(/^import \{ .*KvickChart.* \} from "@kvickchart\/react";\n/);
   expect(copied).toContain("export default function AxisLabels");
@@ -93,7 +94,8 @@ test("the keyboard finds the button for the data table, and nothing covers it", 
   const button = chart.getByRole("button", { name: "View data" });
   await expect(async () => {
     await page.keyboard.press("Tab");
-    await expect(button).toBeFocused({ timeout: 100 });
+    // Read once: to wait here would lead to another key, away from the button.
+    expect(await button.evaluate((node) => node === document.activeElement)).toBe(true);
   }).toPass();
   expect(await button.evaluate((node) => {
     const { x, y, width, height } = node.getBoundingClientRect();

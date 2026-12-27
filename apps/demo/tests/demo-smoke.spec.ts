@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 
-import { collectErrors, expectRendererReady } from "./charts";
+import { collectErrors, expectRendererReady, settled } from "./charts";
 import { canvasPixels, expectPainted } from "./pictures";
 
 test("renders the worker chart and handles demo interactions", async ({ page }) => {
@@ -540,7 +540,7 @@ test("regenerates axis ticks and publishes the live domain while dragging", asyn
     "data",
   );
 
-  const initialTicks = await axisTickTexts(page, "main", "timeAxis");
+  const initialTicks = await settled(() => axisTickTexts(page, "main", "timeAxis"));
   const initialPositions = await axisTickPositions(page, "main", "timeAxis");
   expect(initialTicks.length).toBeGreaterThan(0);
   const mainPlot = await page.locator('[data-demo-pane-id="main"] .plot-area').boundingBox();
