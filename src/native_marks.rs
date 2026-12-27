@@ -1052,8 +1052,7 @@ pub(super) fn render_native_mark(
                 } else {
                     right - left
                 };
-                let upon_another = data.options.stack.is_some()
-                    && (row.values[1] - data.options.baseline.unwrap_or(0.0)).abs() > f64::EPSILON;
+                let upon_another = data.options.stack.is_some() && row.values[1] != 0.0;
                 if upon_another && across >= gap * 3.0 && (end - start).abs() >= gap * 3.0 {
                     match (data.horizontal, end > start) {
                         (true, true) => left += gap,
@@ -1259,6 +1258,10 @@ pub(super) fn native_extended_point(
     row: &NativeMarkRow,
     distance: f64,
 ) -> NativePickCandidate {
+    let pane = || {
+        let mut panes = layout.panes.iter();
+        panes.find(|pane| pane.pane_id == series.pane_id).unwrap()
+    };
     let mut values = NativeMarkValues::default();
     let geometry = match series.mark {
         MarkKind::Bar => {
@@ -1300,12 +1303,7 @@ pub(super) fn native_extended_point(
                 end_angle: start
                     + polar_sweep(&data.options) * polar_fraction(layout, series, row.y),
                 inner_radius: {
-                    let pane = layout
-                        .panes
-                        .iter()
-                        .find(|p| p.pane_id == series.pane_id)
-                        .unwrap();
-                    let radius = (pane.rect[2].min(pane.rect[3]) * 0.5 - 2.0).max(0.0);
+                    let radius = pie_frame(pane(), &data.options).2;
                     if radius > 0.0 {
                         radial_band(data, row.x, radius).0 / radius
                     } else {
@@ -1387,31 +1385,17 @@ pub(super) fn native_extended_point(
         series.mark,
         MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
     ) {
-        let pane = layout
-            .panes
-            .iter()
-            .find(|p| p.pane_id == series.pane_id)
-            .unwrap();
-        let p = polar_anchor(layout, series, data, pane, row);
+        let p = polar_anchor(layout, series, data, pane(), row);
         (p[0], p[1])
     } else if series.mark == MarkKind::Pie {
-        let pane = layout
-            .panes
-            .iter()
-            .find(|p| p.pane_id == series.pane_id)
-            .unwrap();
-        let (x, y, r, inner) = pie_frame(pane, &data.options);
+        let (x, y, r, inner) = pie_frame(pane(), &data.options);
         let a = (row.values[3] + row.values[4]) * 0.5;
         let radius = (r + inner) * 0.5;
         (x + radius * a.cos(), y + radius * a.sin())
     } else {
         let rect = mark_rect(layout, series, data, row);
         if series.mark == MarkKind::Interval {
-            let pane = layout
-                .panes
-                .iter()
-                .find(|p| p.pane_id == series.pane_id)
-                .unwrap();
+            let pane = pane();
             // Place the keyboard cursor inside the visible portion, retaining source geometry.
             (
                 (rect[0].max(pane.rect[0]) + rect[2].min(pane.rect[0] + pane.rect[2])) * 0.5,
@@ -1764,8 +1748,11 @@ fn visit_shapes(
                 continue;
             }
             for below in [false, true] {
+                let Some(found) = reader.extremes(&places, below) else {
+                    continue;
+                };
                 let Some((row, mut rect)) =
-                    widest_bar(layout, series, data, &reader, &places, below)
+                    widest_bar(layout, series, data, &reader, &found, below)
                 else {
                     continue;
                 };
@@ -1799,14 +1786,13 @@ fn widest_bar(
     series: &NativePreparedSeries,
     data: &NativeMarkSeriesData,
     reader: &MarkReader<'_>,
-    places: &Range<usize>,
+    found: &MarkExtremes,
     below: bool,
 ) -> Option<(NativeMarkRow, [f64; 4])> {
-    let MarkExtremes { low, high, rows } = reader.extremes(places, below)?;
-    let mut row = reader.row(rows[usize::from(!below)])?;
+    let mut row = reader.row(found.rows[usize::from(!below)])?;
     let value = usize::from(!data.horizontal);
-    row.rect[value] = low;
-    row.rect[value + 2] = high;
+    row.rect[value] = found.low;
+    row.rect[value + 2] = found.high;
     row.values[3] = 0.0;
     Some((row, mark_rect(layout, series, data, &row)))
 }
@@ -1860,7 +1846,7 @@ fn nearest_shape(
             let Some(found) = reader.extremes(&places, below) else {
                 continue;
             };
-            let Some((_, rect)) = widest_bar(layout, series, data, reader, &places, below) else {
+            let Some((_, rect)) = widest_bar(layout, series, data, reader, &found, below) else {
                 continue;
             };
             half_width = half_width.max((rect[along + 2] - rect[along]) * 0.5);
