@@ -2431,10 +2431,22 @@
       ],
       "expect": {
         "rendered": true,
-        "domainsChanged": [
-          "time",
-          "value"
-        ],
+        "domains": {
+          "time": {
+            "value": [
+              25.80489397208169,
+              25.80489397208169
+            ],
+            "tolerance": 0.0000000001
+          },
+          "value": {
+            "value": [
+              27.661414015616845,
+              27.661414015616845
+            ],
+            "tolerance": 0.0000000001
+          }
+        },
         "minRequests": {
           "axisDomainProposal": 1
         }
@@ -3196,6 +3208,22 @@
       ],
       "expect": {
         "rendered": true,
+        "domains": {
+          "time": {
+            "value": [
+              7.908530200591718,
+              42.09095098294714
+            ],
+            "tolerance": 0.000000001
+          },
+          "value": {
+            "value": [
+              -3.0432106830088426,
+              57.192038358118815
+            ],
+            "tolerance": 0.000000001
+          }
+        },
         "minColoredPixels": 500
       }
     }
