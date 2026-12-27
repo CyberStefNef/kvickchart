@@ -357,7 +357,7 @@ test("pins inspection and highlights a series", async ({ page }) => {
 
   await page.mouse.move(2, 2);
   await expect(page.locator('.hover-overlay[data-pinned="true"]')).toHaveCount(1);
-  const highlight = page.getByRole("button", { name: /Highlight / }).first();
+  const highlight = page.getByRole("button", { name: /^Highlight .+: .*\d/ }).first();
   await highlight.hover();
   await expect(highlight).toHaveAttribute("data-emphasized", "true");
   await expectRendererReady(page);

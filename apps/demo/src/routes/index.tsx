@@ -2208,20 +2208,17 @@ function HoverOverlay({
             const axis = renderInput.definition.axes.find(
               (candidate) => candidate.id === item.yAxisId,
             );
+            const label = seriesLabel(chart, item.seriesId);
+            const value = formatHoverValue(item.y) + (axis?.unit ? ` ${axis.unit}` : "");
             const content = (
               <>
-                <span className="min-w-0 truncate text-slate-500">
-                  {seriesLabel(chart, item.seriesId)}
-                </span>
-                <strong className="font-bold text-slate-950">
-                  {formatHoverValue(item.y)}
-                  {axis?.unit ? ` ${axis.unit}` : ""}
-                </strong>
+                <span className="min-w-0 truncate text-slate-500">{label}</span>
+                <strong className="font-bold text-slate-950">{value}</strong>
               </>
             );
             return inspection.pinned ? (
               <button
-                aria-label={`Highlight ${seriesLabel(chart, item.seriesId)}`}
+                aria-label={`Highlight ${label}: ${value}`}
                 className={cn(
                   "hover-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm text-left text-xs leading-tight outline-none focus-visible:ring-2 focus-visible:ring-teal-600",
                   inspection.emphasizedSeriesId &&

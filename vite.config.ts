@@ -141,7 +141,7 @@ export default defineConfig({
 
       // GitHub has no graphics card: Chromium runs the main tests there, Firefox the basic ones in a window.
       "test:site:ci": task(`${siteTests} --project=chromium`, siteInput, { needs: ["site"] }),
-      "test:demo:ci": task(`${demoTests} --project=chromium smoke compat marks.spec marks-hover`, demoInput, { needs: ["demo"] }),
+      "test:demo:ci": task(`${demoTests} --project=chromium smoke compat marks.spec marks-hover areas axis-navigation`, demoInput, { needs: ["demo"] }),
       "test:firefox": task(
         `KVICKCHART_TEST_PRODUCTION=1 ${process.env.KVICKCHART_COMPAT_HEADED ? "xvfb-run -a " : ""}playwright test --config apps/demo/playwright.config.ts --project=firefox`,
         demoInput, { needs: ["demo"] },
