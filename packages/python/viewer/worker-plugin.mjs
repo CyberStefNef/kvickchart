@@ -52,7 +52,7 @@ export async function rendererPlugins() {
       target: 'esnext',
       write: false,
       lib: {entry: resolve(root, 'packages/wasm-renderer/src/worker.ts'), formats: ['es']},
-      rollupOptions: {output: {inlineDynamicImports: true}},
+      rolldownOptions: {output: {codeSplitting: false}},
     },
   });
   const [chunk] = output;

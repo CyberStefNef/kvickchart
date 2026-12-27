@@ -1,0 +1,146 @@
+import { existsSync } from "node:fs";
+import { defineConfig } from "vite-plus";
+
+/**
+ * Every check and build of the repository. `vp run <task>` first runs what the task needs, and
+ * skips everything whose files did not change since it last passed.
+ */
+
+const rust = ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "src/**", "{packages/native-css,packages/python-native,extensions/mcp/render}/Cargo.toml"];
+// What other crates get from the engine: everything but its tests.
+const engine = [...rust, "!src/**/*tests.rs", "!src/**/*_bench.rs"];
+const nativeCss = [...engine, "packages/native-css/**"];
+const packages = [
+  "pnpm-lock.yaml",
+  "tsconfig*.json",
+  "packages/{core,react,wasm-renderer}/**",
+  // What earlier versions of a build left there says nothing about this one.
+  "!packages/react/docs/**", "!packages/react/AGENTS.md",
+];
+const site = [
+  "apps/site/**", "docs/**", "registry/**", "registry.json", "scripts/{build-registry,build-package-docs,generate-api-docs}.mjs",
+  "!apps/site/{dist,.generated,test-results,playwright-report}/**",
+];
+const demo = ["apps/demo/**", "!apps/demo/{dist,dist-types,test-results,playwright-report}/**"];
+const viewer = ["packages/python/viewer/**", "packages/python/package.json", "scripts/wasm-bindgen.mjs"];
+const never = ["!**/node_modules/**", "!**/target/**", "!**/*.tsbuildinfo", "!**/__pycache__/**", "!**/.venv/**"];
+
+// Chromium draws with the CPU unless it is told to use the graphics card.
+const gpu = existsSync("/dev/dri/renderD128") ? "KVICKCHART_TEST_GPU=1 " : "";
+const demoTests = `${gpu}KVICKCHART_TEST_PRODUCTION=1 playwright test --config apps/demo/playwright.config.ts`;
+const siteTests = `${gpu}playwright test --config apps/site/playwright.config.ts`;
+const demoInput = ["pnpm-lock.yaml", "scripts/test-port.ts", "apps/demo/{dist,tests}/**", "apps/demo/playwright.config.ts"];
+const siteInput = ["pnpm-lock.yaml", "scripts/test-port.ts", "apps/site/{dist,tests}/**", "apps/site/playwright.config.ts"];
+
+/** `output` is what a cached run puts back. Anything the command reads belongs in `input`. */
+function task(command: string | string[], input: string[], options: { needs?: string[]; output?: string[]; env?: string[] } = {}) {
+  return {
+    command,
+    dependsOn: options.needs ?? [],
+    cache: {
+      input: [...input, ...never],
+      output: options.output ?? [],
+      env: options.env ?? [],
+      untrackedEnv: ["CARGO_*", "RUST*", "KVICKCHART_*", "PLAYWRIGHT_*", "PYTHON*", "GITHUB_*", "RUNNER_*"],
+    },
+  };
+}
+
+/** A list of tasks under one name. */
+const all = (...needs: string[]) => ({ command: "node --version", dependsOn: needs, cache: false as const });
+
+export default defineConfig({
+  run: {
+    // One failure should not hide the others.
+    bail: false,
+    tasks: {
+      // Builds. `wasm` is quick by default; CI builds the file that is published.
+      wasm: task("bash scripts/package-wasm.sh", [
+        ...engine, "!src/native/**", "!src/bin/**", "scripts/{package-wasm.sh,wasm-bindgen.mjs}", "packages/wasm-renderer/scripts/kvickchart-vite.js",
+      ], { output: ["packages/wasm-renderer/src/generated/**"], env: ["CI", "KVICKCHART_WASM", "KVICKCHART_WASM_PROFILE"] }),
+      packages: task([
+        "pnpm run generate:site",
+        "node scripts/build-package-docs.mjs",
+        "tsc -b",
+        "node packages/wasm-renderer/scripts/copy-generated.mjs",
+      ], [...packages, "!packages/*/dist/**", ...site, ...demo], {
+        needs: ["wasm"],
+        output: [
+          "packages/{core,react,wasm-renderer}/dist/**", "packages/{core,react,wasm-renderer}/*.tsbuildinfo", "packages/react/docs/**",
+          "packages/react/AGENTS.md", "apps/site/.generated/**", "apps/demo/dist-types/**", "apps/*/*.tsbuildinfo",
+        ],
+      }),
+      site: task("pnpm --filter @kvickchart/site exec vp build", [...packages, "!packages/*/dist/**", ...site, "!apps/site/tests/**", "!apps/site/playwright.config.ts"], {
+        needs: ["packages"], output: ["apps/site/dist/**"],
+      }),
+      demo: task("pnpm --filter @kvickchart/demo exec vp build", [...packages, "!packages/*/dist/**", ...demo, "!apps/demo/tests/**", "!apps/demo/playwright.config.ts"], {
+        needs: ["packages"], output: ["apps/demo/dist/**"],
+      }),
+      mcp: task("node extensions/mcp/build.mjs", [...nativeCss, ...packages, ...viewer, "extensions/mcp/**", "!extensions/mcp/{dist,tests}/**"], {
+        needs: ["packages"], output: ["extensions/mcp/dist/**"], env: ["CI", "KVICKCHART_MCP_PROFILE"],
+      }),
+
+      // Checks without a browser.
+      "test:rust": task([
+        "cargo fmt --check",
+        "cargo clippy --workspace --all-targets --features kvickchart/native --locked -- -D warnings",
+        // The native feature only adds to the default ones, so one run has the tests of both.
+        "cargo test --locked -p kvickchart -p kvickchart-native-css --features kvickchart/native --lib",
+      ], [...rust, "examples/*.rs", "packages/{native-css,python-native}/**", "extensions/mcp/render/**"]),
+      "test:unit": task("vp test run", [
+        "vite.config.ts", ...packages, "scripts/*.{mjs,ts}", "src/chart.rs", "packages/native-css/src/look.json", "!**/*.md",
+      ], { needs: ["packages"] }),
+      "test:types": task([
+        "pnpm run typecheck",
+        "tsc -p registry/tsconfig.json",
+        "shadcn registry validate registry.json",
+      ], [...packages, "registry/**", "registry.json"], { needs: ["packages"] }),
+      "test:docs": task([
+        "node scripts/check-docs.mjs",
+        "node scripts/generate-api-docs.mjs --check",
+      ], [...packages, ...site, "scripts/check-docs.mjs", "packages/*/README.md"], { needs: ["packages"] }),
+      "test:packages": task("pnpm run lint:packages", packages, { needs: ["packages"] }),
+      "test:python": task("node scripts/test-python.mjs", [
+        ...packages, "packages/*/package.json", "packages/python/**", "extensions/{vscode,jetbrains}/**", "examples/python/**", "scripts/{test-python,check-versions}.mjs",
+      ], { needs: ["packages"], env: ["KVICKCHART_PYTHON"] }),
+
+      // Checks in a browser.
+      "test:site": task(`${siteTests} --project=chromium --project=phone`, siteInput, { needs: ["site"] }),
+      "test:demo": task(`${demoTests} --project=chromium --project=phone`, demoInput, { needs: ["demo"] }),
+      "test:replay": task([
+        "node --test tests/replay/case.test.mjs",
+        "node scripts/replay.mjs test",
+      ], [...packages, "tests/replay/**", "!tests/replay/{dist,results,report}/**", "scripts/replay.mjs"], { needs: ["packages"] }),
+      "test:mcp": task("node extensions/mcp/tests/check.mjs", ["pnpm-lock.yaml", "extensions/mcp/{dist,tests}/**"], { needs: ["mcp"] }),
+
+      // Checks of what gets published.
+      // Names the commit it was made from, so it is never taken from the cache.
+      pack: { command: "node scripts/release.mjs pack", dependsOn: ["packages"], cache: false },
+      "test:consumer": task("node scripts/verify-registry-consumer.mjs --packages .release", [
+        ".release/*.tgz", "registry/**", "registry.json", "scripts/verify-registry-consumer.mjs",
+      ], { needs: ["pack"] }),
+      "test:bundlers": task("node scripts/verify-bundlers.mjs --packages .release", [".release/*.tgz", "scripts/verify-bundlers.mjs"], { needs: ["pack"] }),
+      "test:pages": task("node scripts/verify-pages.mjs", [...packages, ...site, "scripts/verify-pages.mjs"], {
+        needs: ["packages"], output: [".release/site/**"],
+      }),
+
+      // `pnpm check` and `pnpm check:release`.
+      browsers: all("test:site", "test:demo", "test:replay"),
+      everyday: all("test:rust", "test:unit", "test:types", "test:docs", "browsers", "test:mcp", "test:python"),
+      release: all("everyday", "test:packages", "test:consumer", "test:bundlers", "test:pages"),
+
+      // GitHub has no graphics card: Chromium runs the main tests there, Firefox the basic ones in a window.
+      "test:site:ci": task(`${siteTests} --project=chromium`, siteInput, { needs: ["site"] }),
+      "test:demo:ci": task(`${demoTests} --project=chromium smoke compat marks.spec marks-hover`, demoInput, { needs: ["demo"] }),
+      "test:firefox": task(
+        `KVICKCHART_TEST_PRODUCTION=1 ${process.env.KVICKCHART_COMPAT_HEADED ? "xvfb-run -a " : ""}playwright test --config apps/demo/playwright.config.ts --project=firefox`,
+        demoInput, { needs: ["demo"] },
+      ),
+      ci: all("test:unit", "test:types", "test:docs", "test:packages", "test:consumer", "test:bundlers", "site", "demo"),
+      "ci:browsers": all("test:replay", "test:demo:ci", "test:firefox", "test:site:ci", "test:pages"),
+    },
+  },
+  test: {
+    include: ["packages/{core,react,wasm-renderer}/tests/**/*.test.{ts,tsx}", "scripts/*.test.ts"],
+  },
+});

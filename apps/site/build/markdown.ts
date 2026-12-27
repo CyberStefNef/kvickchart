@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
-/** Reads the guides and turns their three small extensions into plain Markdown. */
+/** Reads the guides and turns their small extensions into plain Markdown. */
 
 export const root = resolve(import.meta.dirname, "../../..");
 const guideDir = resolve(root, "docs/guide");
@@ -10,8 +10,7 @@ export const siteUrl = "https://cyberstefnef.github.io/kvickchart";
 
 /** Navigation order. The first guide is `/docs/`, the others `/docs/<slug>/`. */
 export const guideSlugs = [
-  "get-started", "charts", "data", "axes", "interaction", "styling", "state",
-  "python", "performance", "troubleshooting",
+  "get-started", "charts", "customize", "data", "performance", "python", "build-your-own", "options", "help",
 ] as const;
 export const apiSlugs = ["index", "react", "core", "wasm-renderer"] as const;
 
@@ -50,10 +49,11 @@ export type Example = {
 
 /**
  * A code block that names a file, such as "tsx first-chart.tsx live", is a module. The
- * site compiles it, so the chart below a `live` block is always the code above it.
+ * site compiles it, so a chart is always drawn by the code next to it. With "show=9-15"
+ * the site shows only those lines at first.
  */
 export function namedExamples(page: Page): Example[] {
-  return [...page.body.matchAll(/^```tsx ([\w-]+\.tsx)( live)?\n([\s\S]*?)^```$/gm)]
+  return [...page.body.matchAll(/^```tsx ([\w-]+\.tsx)( live)?(?: show=\d+-\d+)?\n([\s\S]*?)^```$/gm)]
     .map(([, file, live, code]) => ({ file, code, live: Boolean(live) }));
 }
 
@@ -66,8 +66,12 @@ export type Block = {
   readonly kind: string;
   /** Name of the component that the block file exports. */
   readonly component: string;
-  /** Markdown shown below the chart: install command, fields, and source. */
-  readonly details: string;
+  /** Path of the file in this repository. */
+  readonly source: string;
+  /** Markdown of the install command. */
+  readonly install: string;
+  /** Markdown of the fields that the chart reads, and a link to its source. */
+  readonly fields: string;
 };
 
 const fieldMeanings: Record<string, string> = {
@@ -86,6 +90,11 @@ const fieldMeanings: Record<string, string> = {
   high: "Highest value",
   q1: "Lower quartile",
   q3: "Upper quartile",
+  forecast: "Most likely value",
+  low90: "Lower end of the 90% range",
+  high90: "Upper end of the 90% range",
+  low50: "Lower end of the 50% range",
+  high50: "Upper end of the 50% range",
 };
 const valueMeanings: Record<string, string> = {
   candlestick: "Closing price", ohlc: "Closing price", boxplot: "Median", errorbar: "Estimate",
@@ -99,18 +108,19 @@ export function readBlocks(): Block[] {
     const component = /export function (\w+)/.exec(source)?.[1];
     if (!component) throw new Error(`${item.name}: no exported component.`);
     const datum = /export type \w+Datum = \{([^}]+)\}/.exec(source)?.[1];
-    const fields = datum?.split(";").map((field) => field.trim()).filter(Boolean).map((field) => {
+    const fields = datum?.split(/[;\n]/).map((field) => field.trim()).filter(Boolean).map((field) => {
       const [name, type] = field.split(":").map((part) => part.trim());
       const meaning = (name === "value" && valueMeanings[kind]) || fieldMeanings[name];
       if (!meaning) throw new Error(`${item.name}: describe the field "${name}" in build/markdown.ts.`);
       return `| \`${name}\` | \`${type.replaceAll("|", "\\|")}\` | ${meaning} |`;
     });
-    const table = fields ? `\n\n| Field | Type | Meaning |\n| --- | --- | --- |\n${fields.join("\n")}` : "";
+    const table = fields ? `| Field | Type | Meaning |\n| --- | --- | --- |\n${fields.join("\n")}\n\n` : "";
     return {
       kind,
       component,
-      details: `\`\`\`bash\nnpx shadcn@latest add ${siteUrl}/r/${item.name}.json\n\`\`\`${table}\n\n`
-        + `[Source of ${component}](https://github.com/CyberStefNef/kvickchart/blob/main/${item.files[0].path})`,
+      source: item.files[0].path,
+      install: `\`\`\`bash\nnpx shadcn@latest add ${siteUrl}/r/${item.name}.json\n\`\`\``,
+      fields: `${table}[Source of ${component}](https://github.com/CyberStefNef/kvickchart/blob/main/${item.files[0].path})`,
     };
   });
 }
@@ -152,4 +162,18 @@ export function sectionsOf(page: Page): Section[] {
     }
   }
   return parts;
+}
+
+/** Plain Markdown version of a page for tools and AI agents. */
+export function plainMarkdown(page: Page, blocks: readonly Block[], link: (href: string) => string): string {
+  const body = expandBlocks(page.body, blocks, (block) => `${block.install}\n\n${block.fields}`)
+    .replace(/^```tsx ([\w-]+\.tsx)(?: live)?(?: show=\d+-\d+)?$/gm, "```tsx\n// $1")
+    .replace(/\]\(([^)\s]+)\)/g, (_, href: string) => `](${link(href)})`);
+  return `# ${page.title}\n\n${page.description}\n\n${body}`;
+}
+
+/** What a coding agent has to know first, with its links to the guides rewritten. */
+export function agentGuide(link: (file: string) => string): string {
+  return readFileSync(resolve(root, "docs/agents.md"), "utf8")
+    .replace(/\]\(guide\/([^)\s]+)\)/g, (_, file: string) => `](${link(file)})`);
 }

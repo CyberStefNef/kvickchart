@@ -1,7 +1,8 @@
+mod cells;
 pub(crate) mod emphasis;
 mod frame_pipeline;
 mod heatmap;
-mod scatter;
+mod points;
 mod upload_batch;
 use std::cell::OnceCell;
 mod pan_cache;
@@ -10,6 +11,7 @@ mod pie;
 mod presented_frame;
 mod programs;
 mod reveal;
+mod scene_buffers;
 use std::rc::Rc;
 use std::sync::{
     Arc,
@@ -19,13 +21,14 @@ use wasm_bindgen::JsValue;
 use web_sys::{HtmlCanvasElement, OffscreenCanvas};
 
 use crate::geometry::{
-    CompactLineSegmentInstance, LineQuadVertex, LineSegmentInstance, LineUniforms, MarkerInstance,
-    MarkerUniforms, PaletteUniforms, PreparedScene, QuadVertex, RenderMetrics, SolidUniforms,
-    SolidVertex,
+    CompactLineSegmentInstance, FillInstance, LineQuadVertex, LineSegmentInstance, LineUniforms,
+    MarkerInstance, MarkerUniforms, PaletteUniforms, PointLayer, PreparedScene, QuadVertex,
+    RenderMetrics, SolidUniforms, SolidVertex,
 };
 use crate::gl::{Buffer, Gl, Pass, Target, Texture};
 use crate::gpu::GpuContext;
 use crate::timing::{elapsed_ms, now_ms};
+use scene_buffers::SceneBuffers;
 
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -55,6 +58,7 @@ pub struct RendererFrameStats {
     pub submit_present_ms: f64,
     pub total_ms: f64,
     pub solid_vertices: usize,
+    pub fills: usize,
     pub line_segments: usize,
     pub marker_instances: usize,
     pub marker_point_bytes: usize,
@@ -94,6 +98,7 @@ impl RendererFrameStats {
             submit_present_ms: 0.0,
             total_ms: 0.0,
             solid_vertices: 0,
+            fills: 0,
             line_segments: 0,
             marker_instances: 0,
             marker_point_bytes: 0,
@@ -106,13 +111,34 @@ impl RendererFrameStats {
         }
     }
 
+    fn add_tail_counts(&mut self, tail: &SceneTail) {
+        let mut counts = Self::new(RenderMetrics::new(1, 1, 1.0));
+        counts.set_scene_counts(&tail.scene);
+        self.heatmap_cells += counts.heatmap_cells;
+        self.fills += counts.fills;
+        self.line_segments += counts.line_segments;
+        self.marker_instances += counts.marker_instances;
+        self.marker_point_bytes += counts.marker_point_bytes;
+        self.marker_style_bytes += counts.marker_style_bytes;
+        // Its series have their whole length.
+        self.raw_points = counts.raw_points;
+    }
+
     fn set_scene_counts(&mut self, scene: &PreparedScene) {
         self.heatmap_cells = scene
             .heatmaps
             .iter()
             .map(|strip| strip.grid.valid_count)
-            .sum();
+            .sum::<usize>()
+            + scene.cells.len()
+            + scene
+                .cell_layers
+                .iter()
+                .filter_map(|layer| layer.grid.as_ref())
+                .map(|grid| grid.count)
+                .sum::<usize>();
         self.solid_vertices = scene.solid_vertices.len();
+        self.fills = scene.fills.len();
         self.line_segments = scene.line_segments.len()
             + scene.compact_line_segments.len()
             + scene
@@ -121,18 +147,12 @@ impl RendererFrameStats {
                 .filter(|d| matches!(d.kind, crate::geometry::LineSceneKind::Resident(_)))
                 .map(|d| d.range.len())
                 .sum::<usize>();
-        self.marker_instances = scene.marker_instances.len();
-        self.marker_point_bytes = self.marker_instances
-            * if scatter::eligible(scene) {
-                8
-            } else {
-                std::mem::size_of::<MarkerInstance>()
-            };
-        self.marker_style_bytes = if scatter::eligible(scene) {
-            scene.layer_ranges.len() * 4 * std::mem::size_of::<MarkerInstance>()
-        } else {
-            0
-        };
+        let points: usize = scene.point_layers.iter().map(PointLayer::len).sum();
+        self.marker_instances = points + scene.marker_instances.len();
+        self.marker_point_bytes = points * points::POINT_LAYOUT.stride
+            + scene.marker_instances.len() * std::mem::size_of::<MarkerInstance>();
+        self.marker_style_bytes =
+            scene.point_layers.len() * 4 * std::mem::size_of::<MarkerInstance>();
         self.raw_points = scene.raw_points;
     }
 }
@@ -153,28 +173,21 @@ pub struct ChartRenderer {
     presented_frame: Option<presented_frame::PresentedFrame>,
     pan_raster: Option<pan_cache::PanRaster>,
     pane_axes_overlays: Buffer,
+    /// What the resident scene does not have for all views.
+    live_buffers: SceneBuffers,
     pane_axes_frame: Option<pane_axes::PaneAxisFrame>,
     last_pan_uniforms: Option<LineUniforms>,
     pub(crate) pan_raster_build: bool,
-    resident_point_buffer: Buffer,
-    resident_style_buffer: Buffer,
-    resident_point_capacity: u64,
-    resident_style_capacity: u64,
+    buffers: SceneBuffers,
+    tails: Vec<SceneTail>,
     gpu: GpuContext,
     programs: programs::Programs,
-    compact_markers: Option<scatter::Buffers>,
     palette: Buffer,
     line_quad_buffer: Buffer,
     marker_quad_buffer: Buffer,
-    solid_vertex_buffer: Buffer,
-    solid_vertex_capacity: u64,
-    line_segment_buffer: Buffer,
-    line_segment_capacity: u64,
-    reduced_segment_buffer: Buffer,
-    reduced_segment_capacity: u64,
-    marker_instance_buffer: Buffer,
-    marker_instance_capacity: u64,
     generated_scene_cache: Option<GeneratedSceneCache>,
+    /// The scene of very many points, while the chart shows one of a closer view.
+    parked: Option<ParkedScene>,
     native_scene_upload: Option<NativeSceneUpload>,
     frame_pipeline: frame_pipeline::FramePipeline,
 }
@@ -188,6 +201,32 @@ struct RevealPresentation {
     groups: Vec<crate::geometry::SceneDrawGroup>,
     counts: [usize; 4],
     full_frame: Option<presented_frame::PresentedFrame>,
+}
+
+/// Rows that came after the scene, at its scale. They let a chart grow without another scene.
+struct SceneTail {
+    scene: PreparedScene,
+    buffers: SceneBuffers,
+}
+
+/// A scene that stays on the GPU without being shown.
+struct ParkedScene {
+    cache: GeneratedSceneCache,
+    buffers: SceneBuffers,
+    tails: Vec<SceneTail>,
+}
+
+/// One of the scenes that make up a frame.
+struct ScenePart<'b, 's> {
+    scene: &'s PreparedScene,
+    buffers: &'b SceneBuffers,
+    group: &'s crate::geometry::SceneDrawGroup,
+    /// From the view for which the scene was built to the one that is shown.
+    transform: Option<&'s pane_axes::PaneAxisTransform>,
+    /// A tail moves with the resident scene.
+    line_uniforms: &'s LineUniforms,
+    /// Another part has everything but the points and cells.
+    only_places: bool,
 }
 
 struct GeneratedSceneCache {
@@ -206,17 +245,22 @@ struct GeneratedSceneCache {
 // Upload into unpublished buffers so preview frames keep using the resident
 // scene while bounded chunks are flushed between worker input turns.
 struct NativeSceneUpload {
-    compact_markers: Option<scatter::Upload>,
+    points: points::Upload,
+    grids: cells::GridUpload,
     heatmaps: heatmap::Upload,
     submission_done: Arc<AtomicBool>,
     cache: GeneratedSceneCache,
+    small: bool,
+    /// Whether the scene before stays on the GPU.
+    park: bool,
     buffers: Vec<Buffer>,
-    capacities: Vec<u64>,
     kind: usize,
     offset: usize,
 }
 
 const SCENE_UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
+/// A scene up to this size goes to the GPU together with the frame that shows it.
+const SMALL_SCENE_BYTES: usize = 1024 * 1024;
 
 impl GeneratedSceneCache {
     fn matches(&self, path: &'static str, cache_key: u64, metrics: RenderMetrics) -> bool {
@@ -366,7 +410,8 @@ impl ChartRenderer {
             .is_some_and(|cache| cache.matches("native-scene", revision, self.scene_metrics()))
     }
 
-    pub(crate) fn reuse_native_scene(&mut self, revision: u64) -> bool {
+    /// `upload` tells whether the scene on its way to the GPU will still be of use.
+    pub(crate) fn reuse_native_scene(&mut self, revision: u64, upload: bool) -> bool {
         let metrics = self.scene_metrics();
         let Some(cache) = self.generated_scene_cache.as_mut() else {
             return false;
@@ -375,8 +420,14 @@ impl ChartRenderer {
             return false;
         }
         cache.cache_key = revision;
-        self.native_scene_upload = None;
+        if !upload {
+            self.native_scene_upload = None;
+        }
         true
+    }
+
+    pub(crate) fn drop_scene_upload(&mut self) {
+        self.native_scene_upload = None;
     }
 
     /// Surface the resident vertices were built for.
@@ -426,29 +477,42 @@ impl ChartRenderer {
         revision: u64,
         metrics: RenderMetrics,
         scene: PreparedScene,
+        park: bool,
     ) -> Result<(), String> {
         let limit = crate::gl::MAX_BUFFER_BYTES;
-        let marker_bytes = if scatter::eligible(&scene) {
-            scatter::POINT_LAYOUT.stride
-        } else {
-            std::mem::size_of::<MarkerInstance>()
-        };
+        let point_layers = scene.point_layers.iter();
+        let points = point_layers.map(|layer| layer.len() * points::POINT_LAYOUT.stride);
+        let mut total = 0;
         for bytes in [
             scene.solid_vertices.len() * std::mem::size_of::<SolidVertex>(),
             scene.line_segments.len() * std::mem::size_of::<LineSegmentInstance>(),
             scene.compact_line_segments.len() * std::mem::size_of::<CompactLineSegmentInstance>(),
-            scene.marker_instances.len() * marker_bytes,
+            std::mem::size_of_val(scene.marker_instances.as_slice()),
             scene.resident_points.len() * 8,
             scene.resident_styles.len() * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
-        ] {
+            scene.fills.len() * std::mem::size_of::<FillInstance>(),
+            std::mem::size_of_val(scene.cells.as_slice()),
+        ]
+        .into_iter()
+        .chain(points)
+        {
             if bytes as u64 > limit {
                 return Err(format!(
                     "Scene buffer needs {bytes} bytes, exceeding GPU limit {limit}"
                 ));
             }
+            total += bytes;
         }
+        let textures = !scene.heatmaps.is_empty()
+            || scene.cell_layers.iter().any(|layer| layer.grid.is_some());
+        let small = total <= SMALL_SCENE_BYTES && !textures;
         self.native_scene_upload = Some(NativeSceneUpload {
-            compact_markers: scatter::eligible(&scene).then(|| scatter::Upload::new(self, &scene)),
+            points: if small {
+                points::Upload::default()
+            } else {
+                points::Upload::new(&self.gpu.gl, &scene)
+            },
+            grids: cells::GridUpload::default(),
             heatmaps: heatmap::Upload::default(),
             submission_done: self.frame_pipeline.latest_fence(),
             cache: GeneratedSceneCache {
@@ -461,8 +525,9 @@ impl ChartRenderer {
                 buffers_current: true,
                 overlays_current: true,
             },
-            buffers: Vec::with_capacity(6),
-            capacities: Vec::with_capacity(6),
+            small,
+            park: park && self.can_park(),
+            buffers: Vec::with_capacity(upload_batch::SCENE_BUFFERS),
             kind: 0,
             offset: 0,
         });
@@ -472,6 +537,22 @@ impl ChartRenderer {
     /// None means no matching upload; 0 publishes it, 1 continues, 2 waits for the GPU.
     pub(crate) fn upload_native_scene_step(&mut self, revision: u64) -> Option<u8> {
         let metrics = self.scene_metrics();
+        let is_small = |upload: &mut NativeSceneUpload| {
+            upload.small && upload.cache.matches("native-scene", revision, metrics)
+        };
+        if let Some(mut upload) = self.native_scene_upload.take_if(is_small) {
+            // Waiting for the GPU here would cost a page with many charts most of its frames.
+            if upload.park {
+                self.park_scene();
+            }
+            self.install_heatmaps(&[], Vec::new());
+            self.buffers.replace(&self.gpu.gl, &upload.cache.scene);
+            for layer in &mut upload.cache.scene.point_layers {
+                layer.centers = Vec::new();
+            }
+            self.publish_native_scene(upload.cache);
+            return Some(0);
+        }
         if let Some(upload) = self.native_scene_upload.as_ref()
             && !upload.submission_done.load(Ordering::Relaxed)
         {
@@ -487,19 +568,17 @@ impl ChartRenderer {
             self.native_scene_upload = None;
             return None;
         }
-        if upload.kind < 6 {
+        if upload.kind < upload_batch::SCENE_BUFFERS {
             let scene = &upload.cache.scene;
-            let buffers: [&[u8]; 6] = [
+            let buffers: [&[u8]; upload_batch::SCENE_BUFFERS] = [
                 bytemuck::cast_slice(&scene.solid_vertices),
                 bytemuck::cast_slice(&scene.line_segments),
                 bytemuck::cast_slice(&scene.compact_line_segments),
-                if upload.compact_markers.is_some() {
-                    &[]
-                } else {
-                    bytemuck::cast_slice(&scene.marker_instances)
-                },
+                bytemuck::cast_slice(&scene.marker_instances),
                 bytemuck::cast_slice(&scene.resident_points),
                 bytemuck::cast_slice(&scene.resident_styles),
+                bytemuck::cast_slice(&scene.fills),
+                bytemuck::cast_slice(&scene.cells),
             ];
             let mut batch = upload_batch::UploadBatch::new(
                 buffers.map(|bytes| bytes.len()),
@@ -511,9 +590,8 @@ impl ChartRenderer {
             for (kind, range) in batch.by_ref() {
                 let bytes = buffers[kind];
                 if upload.buffers.len() == kind {
-                    let capacity = bytes.len().max(4) as u64;
-                    upload.buffers.push(self.gpu.gl.vertex_buffer(capacity));
-                    upload.capacities.push(capacity);
+                    let buffer = self.gpu.gl.vertex_buffer(bytes.len() as u64);
+                    upload.buffers.push(buffer);
                 }
                 if !range.is_empty() {
                     upload.buffers[kind].write(range.start as u64, &bytes[range]);
@@ -533,10 +611,9 @@ impl ChartRenderer {
             }
         }
         let mut upload = self.native_scene_upload.take().unwrap();
-        if upload
-            .compact_markers
-            .as_mut()
-            .is_some_and(|points| !points.step(&upload.cache.scene))
+        let gl = &self.gpu.gl;
+        if !upload.points.step(&mut upload.cache.scene)
+            || !upload.grids.step(gl, &mut upload.cache.scene)
         {
             upload.submission_done = self.submit_work();
             self.native_scene_upload = Some(upload);
@@ -547,33 +624,96 @@ impl ChartRenderer {
             self.native_scene_upload = Some(upload);
             return Some(1);
         }
-        self.compact_markers = upload.compact_markers.map(|points| points.buffers);
-        self.install_heatmaps(&upload.cache.scene.heatmaps, upload.heatmaps.tiles);
-        self.pane_axes_frame = None;
-        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-        if let Some(raster) = self.reveal_raster.as_mut() {
-            raster.dirty = true;
+        if upload.park {
+            self.park_scene();
         }
+        self.install_heatmaps(&upload.cache.scene.heatmaps, upload.heatmaps.tiles);
         let mut buffers = upload.buffers.into_iter();
-        self.solid_vertex_buffer = buffers.next().unwrap();
-        self.line_segment_buffer = buffers.next().unwrap();
-        self.reduced_segment_buffer = buffers.next().unwrap();
-        self.marker_instance_buffer = buffers.next().unwrap();
-        self.resident_point_buffer = buffers.next().unwrap();
-        self.resident_style_buffer = buffers.next().unwrap();
-        self.resident_point_capacity = upload.capacities[4];
-        self.resident_style_capacity = upload.capacities[5];
-        self.solid_vertex_capacity = upload.capacities[0];
-        self.line_segment_capacity = upload.capacities[1];
-        self.reduced_segment_capacity = upload.capacities[2];
-        self.marker_instance_capacity = upload.capacities[3];
-        self.upload_scene_uniforms(&upload.cache.scene);
+        let mut next = || buffers.next().unwrap();
+        self.buffers = SceneBuffers {
+            solids: next(),
+            segments: next(),
+            compact_segments: next(),
+            markers: next(),
+            points: next(),
+            styles: next(),
+            fills: next(),
+            cells: next(),
+            cell_styles: cells::styles(&self.gpu.gl, &upload.cache.scene),
+            cell_grids: upload.grids.textures,
+            point_layers: upload.points.buffers,
+        };
+        self.publish_native_scene(upload.cache);
+        Some(0)
+    }
+
+    /// The textures of large heatmaps belong to the shown scene only.
+    fn can_park(&self) -> bool {
+        self.has_resident_scene()
+            && self
+                .generated_scene_cache
+                .as_ref()
+                .is_some_and(|cache| cache.scene.heatmaps.is_empty())
+    }
+
+    /// Puts the shown scene aside, as another one follows.
+    fn park_scene(&mut self) {
+        if let Some(cache) = self.generated_scene_cache.take() {
+            let buffers = SceneBuffers::new(&self.gpu.gl);
+            self.parked = Some(ParkedScene {
+                cache,
+                buffers: std::mem::replace(&mut self.buffers, buffers),
+                tails: std::mem::take(&mut self.tails),
+            });
+        }
+    }
+
+    /// Shows the scene again that was put aside. Not if the surface has changed meanwhile. `upload`
+    /// as in `reuse_native_scene`.
+    pub(crate) fn unpark_scene(&mut self, upload: bool) -> bool {
+        let Some(parked) = self.parked.take() else {
+            return false;
+        };
+        if parked.cache.metrics != self.scene_metrics() {
+            return false;
+        }
+        if !upload {
+            self.native_scene_upload = None;
+        }
+        self.buffers = parked.buffers;
+        self.publish_native_scene(parked.cache);
+        self.tails = parked.tails;
+        true
+    }
+
+    pub(crate) fn drop_parked_scene(&mut self) {
+        self.parked = None;
+    }
+
+    pub(crate) fn has_parked_scene(&self) -> bool {
+        self.parked.is_some()
+    }
+
+    /// The resident scene, or the one that waits aside, and the surface that it was made for.
+    pub(crate) fn resident_scene(&self, parked: bool) -> Option<(&PreparedScene, RenderMetrics)> {
+        let cache = if parked {
+            &self.parked.as_ref()?.cache
+        } else {
+            self.generated_scene_cache.as_ref()?
+        };
+        Some((&cache.scene, cache.geometry_metrics))
+    }
+
+    /// Shows a scene whose buffers are there from now on.
+    fn publish_native_scene(&mut self, cache: GeneratedSceneCache) {
+        self.tails.clear();
+        self.invalidate_data();
+        self.upload_scene_uniforms(&cache.scene);
         if let Some(raster) = self.pan_raster.as_mut() {
             raster.invalidate(true);
         }
         self.pan_raster_build = true;
-        self.generated_scene_cache = Some(upload.cache);
-        Some(0)
+        self.generated_scene_cache = Some(cache);
     }
 
     pub fn new(canvas: HtmlCanvasElement) -> Result<Self, JsValue> {
@@ -597,13 +737,10 @@ impl ChartRenderer {
             palette: gl.uniform_block(&<PaletteUniforms as bytemuck::Zeroable>::zeroed()),
             line_quad_buffer: gl.vertex_buffer_from(&line_quad_vertices()),
             marker_quad_buffer: gl.vertex_buffer_from(&marker_quad_vertices()),
-            solid_vertex_buffer: gl.vertex_buffer(0),
-            line_segment_buffer: gl.vertex_buffer(0),
-            reduced_segment_buffer: gl.vertex_buffer(0),
-            marker_instance_buffer: gl.vertex_buffer(0),
-            resident_point_buffer: gl.vertex_buffer(0),
-            resident_style_buffer: gl.vertex_buffer(0),
+            buffers: SceneBuffers::new(gl),
+            tails: Vec::new(),
             pane_axes_overlays: gl.vertex_buffer(0),
+            live_buffers: SceneBuffers::new(gl),
             heatmap_tiles: Vec::new(),
             heatmap_sources: Vec::new(),
             heatmap_texture_uploads: 0,
@@ -620,16 +757,10 @@ impl ChartRenderer {
             pane_axes_frame: None,
             last_pan_uniforms: None,
             pan_raster_build: true,
-            resident_point_capacity: 4,
-            resident_style_capacity: 4,
             gpu,
             pie_msaa: None,
-            compact_markers: None,
-            solid_vertex_capacity: 4,
-            line_segment_capacity: 4,
-            reduced_segment_capacity: 4,
-            marker_instance_capacity: 4,
             generated_scene_cache: None,
+            parked: None,
             native_scene_upload: None,
             frame_pipeline: frame_pipeline::FramePipeline::default(),
         }
@@ -672,7 +803,7 @@ impl ChartRenderer {
                 vertex.color = color;
             }
             if !vertices.is_empty() {
-                self.solid_vertex_buffer.write(
+                self.buffers.solids.write(
                     (axis.vertices.start * std::mem::size_of::<SolidVertex>()) as u64,
                     &vertices,
                 );
@@ -700,6 +831,13 @@ impl ChartRenderer {
                 axis.vertices.clone(),
             ],
             None => [range, 0..0, 0..0],
+        }
+    }
+
+    fn count_scene(&self, scene: &PreparedScene, stats: &mut RendererFrameStats) {
+        stats.set_scene_counts(scene);
+        for tail in &self.tails {
+            stats.add_tail_counts(tail);
         }
     }
 
@@ -744,11 +882,10 @@ impl ChartRenderer {
             }
             if !cached.overlays_current {
                 self.upload_scene_uniforms(&cached.scene);
-                self.solid_vertex_buffer
-                    .write(0, &cached.scene.solid_vertices);
+                self.buffers.solids.replace(&cached.scene.solid_vertices);
                 cached.overlays_current = true;
             }
-            stats.set_scene_counts(&cached.scene);
+            self.count_scene(&cached.scene, &mut stats);
             let result = self.render_scene(&cached.scene, &mut stats);
             self.generated_scene_cache = Some(cached);
             stats.total_ms = elapsed_ms(total_start);
@@ -763,7 +900,7 @@ impl ChartRenderer {
         let scene_upload_start = now_ms();
         self.upload_scene(&scene);
         stats.scene_upload_ms = elapsed_ms(scene_upload_start);
-        stats.set_scene_counts(&scene);
+        self.count_scene(&scene, &mut stats);
         let result = self.render_scene(&scene, &mut stats);
         if result.is_ok() {
             self.generated_scene_cache = Some(GeneratedSceneCache {
@@ -844,9 +981,7 @@ impl ChartRenderer {
         let base_groups = cache.scene.draw_groups.clone();
         let base_axes = cache.scene.axis_ranges.clone();
         refresh_overlays(metrics, &mut cache.scene);
-        self.ensure_solid_capacity(cache.scene.solid_vertices.len().max(base_solids.len()));
-        self.solid_vertex_buffer
-            .write(0, &cache.scene.solid_vertices);
+        self.buffers.solids.replace(&cache.scene.solid_vertices);
         let base = cache.scene.line_uniforms;
         let preview_uniforms = LineUniforms {
             viewport: base.viewport,
@@ -862,7 +997,7 @@ impl ChartRenderer {
             ],
             _padding: base._padding,
         };
-        stats.set_scene_counts(&cache.scene);
+        self.count_scene(&cache.scene, &mut stats);
         cache.scene.line_uniforms = preview_uniforms;
         let result = self.render_scene(&cache.scene, &mut stats);
         cache.scene.line_uniforms = base;
@@ -908,6 +1043,9 @@ impl ChartRenderer {
                 || (cache.scene.resident_full_coverage
                     && cache.metrics.device_pixel_ratio == metrics.device_pixel_ratio)
         });
+        if self.generated_scene_cache.is_none() {
+            self.tails.clear();
+        }
         if let Some(cache) = self.generated_scene_cache.as_mut() {
             let viewport = [metrics.width as f32, metrics.height as f32];
             cache.metrics = metrics;
@@ -931,11 +1069,61 @@ impl ChartRenderer {
         if warm_line_family || !scene.compact_line_segments.is_empty() {
             self.programs.compact_line();
         }
-        if scatter::eligible(scene) {
-            self.programs.compact_marker();
-        } else if !scene.marker_instances.is_empty() {
+        for layer in &scene.cell_layers {
+            if layer.grid.is_some() {
+                self.programs.cell_grid();
+            } else {
+                self.programs.cells();
+            }
+        }
+        if !scene.point_layers.is_empty() {
+            self.programs.point();
+        }
+        if !scene.marker_instances.is_empty() {
             self.programs.marker();
         }
+    }
+
+    /// The data on the GPU changed, so no earlier image of it counts.
+    fn invalidate_data(&mut self) {
+        self.pane_axes_frame = None;
+        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
+        if let Some(raster) = self.reveal_raster.as_mut() {
+            raster.dirty = true;
+        }
+    }
+
+    /// Shows these rows after those of the resident scene and of its first `settled` tails. The
+    /// scene is at the same scale.
+    pub(crate) fn set_tail(&mut self, scene: PreparedScene, settled: usize) {
+        self.invalidate_data();
+        // While a chart grows, every frame has another scale, for which an image does not pay off.
+        self.pan_raster_build = false;
+        self.ensure_scene_programs(&scene);
+        self.tails.truncate(settled + 1);
+        let last = (self.tails.len() > settled).then(|| self.tails.pop());
+        let mut buffers = match last.flatten() {
+            Some(tail) => tail.buffers,
+            None => SceneBuffers::new(&self.gpu.gl),
+        };
+        buffers.replace(&self.gpu.gl, &scene);
+        // New values can stretch the range that the colors stand for.
+        let resident = self.generated_scene_cache.as_mut();
+        let resident = resident.map(|cache| (&mut cache.scene, &self.buffers));
+        let tails = self.tails.iter_mut();
+        let tails = tails.map(|tail| (&mut tail.scene, &tail.buffers));
+        for (known, buffers) in resident.into_iter().chain(tails) {
+            for (layer, style) in known.cell_layers.iter_mut().zip(&buffers.cell_styles) {
+                let mut newer = scene.cell_layers.iter();
+                if let Some(newer) = newer.find(|newer| newer.series == layer.series)
+                    && newer.domain != layer.domain
+                {
+                    layer.domain = newer.domain;
+                    cells::write_style(style, layer);
+                }
+            }
+        }
+        self.tails.push(SceneTail { scene, buffers });
     }
 
     fn upload_scene_uniforms(&self, scene: &PreparedScene) {
@@ -944,56 +1132,17 @@ impl ChartRenderer {
     }
 
     fn upload_scene(&mut self, scene: &PreparedScene) {
-        self.pane_axes_frame = None;
-        self.geometry_epoch = self.geometry_epoch.wrapping_add(1);
-        if let Some(raster) = self.reveal_raster.as_mut() {
-            raster.dirty = true;
-        }
+        self.tails.clear();
+        self.invalidate_data();
         if let Some(raster) = self.pan_raster.as_mut() {
             raster.invalidate(true);
         }
         self.pan_raster_build = true;
-        self.ensure_solid_capacity(scene.solid_vertices.len());
-        self.ensure_line_capacity(scene.line_segments.len());
-        self.ensure_reduced_capacity(scene.compact_line_segments.len());
-        self.compact_markers = if scatter::eligible(scene) {
-            let mut upload = scatter::Upload::new(self, scene);
-            while !upload.step(scene) {}
-            Some(upload.buffers)
-        } else {
-            None
-        };
-        self.ensure_marker_capacity(if self.compact_markers.is_some() {
-            0
-        } else {
-            scene.marker_instances.len()
-        });
-        let point_bytes = (scene.resident_points.len() * 8).max(4) as u64;
-        if point_bytes > self.resident_point_capacity {
-            self.resident_point_capacity = point_bytes;
-            self.resident_point_buffer = self.gpu.gl.vertex_buffer(point_bytes);
-        }
-        let style_bytes = (scene.resident_styles.len()
-            * std::mem::size_of::<crate::geometry::ResidentLineStyle>())
-        .max(4) as u64;
-        if style_bytes > self.resident_style_capacity {
-            self.resident_style_capacity = style_bytes;
-            self.resident_style_buffer = self.gpu.gl.vertex_buffer(style_bytes);
-        }
         let mut heatmaps = heatmap::Upload::default();
         while !self.upload_heatmap_step(&scene.heatmaps, &mut heatmaps) {}
         self.install_heatmaps(&scene.heatmaps, heatmaps.tiles);
         self.upload_scene_uniforms(scene);
-        self.resident_point_buffer.write(0, &scene.resident_points);
-        self.resident_style_buffer.write(0, &scene.resident_styles);
-        self.solid_vertex_buffer.write(0, &scene.solid_vertices);
-        self.line_segment_buffer.write(0, &scene.line_segments);
-        self.reduced_segment_buffer
-            .write(0, &scene.compact_line_segments);
-        if self.compact_markers.is_none() {
-            self.marker_instance_buffer
-                .write(0, &scene.marker_instances);
-        }
+        self.buffers.replace(&self.gpu.gl, scene);
     }
 
     fn render_scene(
@@ -1113,7 +1262,7 @@ impl ChartRenderer {
                     }
                     pass.scissor(group.scissor);
                 } else {
-                    self.draw_group_data(&mut pass, group, scene, raster_hit, None);
+                    self.draw_group_data(&mut pass, pane_index, scene, raster_hit, None, None);
                 }
                 for range in self.axis_draw_ranges(scene, group.overlay_solid.clone()) {
                     self.draw_solids(&mut pass, range, None);
@@ -1220,7 +1369,7 @@ impl ChartRenderer {
         vertices: std::ops::Range<usize>,
         uniforms: Option<SolidUniforms>,
     ) {
-        self.draw_solids_from(pass, &self.solid_vertex_buffer, vertices, uniforms);
+        self.draw_solids_from(pass, &self.buffers.solids, vertices, uniforms);
     }
 
     fn draw_solids_from<'a>(
@@ -1239,6 +1388,28 @@ impl ChartRenderer {
         pass.block(&self.palette);
         pass.vertices(0, buffer, 0);
         pass.draw(vertices);
+    }
+
+    fn draw_fills<'a>(
+        &'a self,
+        pass: &mut Pass<'a>,
+        buffers: &'a SceneBuffers,
+        fills: std::ops::Range<usize>,
+        uniforms: Option<SolidUniforms>,
+        plot: [u32; 4],
+    ) {
+        if fills.is_empty() {
+            return;
+        }
+        let mut uniforms = uniforms
+            .unwrap_or_else(|| SolidUniforms::identity(pass.size().map(|size| size as f32)));
+        // A scene can outlive the size of its plot, so the fade gets the current one.
+        uniforms.plot = [plot[1], plot[1] + plot[3].max(1)]
+            .map(|pixel| 1.0 - pixel as f32 / uniforms.viewport[1] * 2.0);
+        pass.program(self.programs.fill(), bytemuck::cast(uniforms), true);
+        pass.block(&self.palette);
+        pass.vertices(0, &buffers.fills, 0);
+        pass.draw_instances(4, fills);
     }
 
     /// Copy an image to whole pixels at `origin`, counted from the top left.
@@ -1269,73 +1440,156 @@ impl ChartRenderer {
         pass.draw(0..4);
     }
 
+    /// Draws the series of a group, and with them the rows that came after the scene.
+    /// `live` has the series that the scene does not have for this view.
     fn draw_group_data<'a>(
         &'a self,
         pass: &mut Pass<'a>,
-        group: &crate::geometry::SceneDrawGroup,
+        index: usize,
         scene: &PreparedScene,
         raster_hit: bool,
         transform: Option<&pane_axes::PaneAxisTransform>,
+        live: Option<&PreparedScene>,
     ) {
+        let group = &scene.draw_groups[index];
+        let line_uniforms = transform.map_or(&scene.line_uniforms, |t| &t.line_uniforms);
+        let part = |scene, buffers, group| ScenePart {
+            scene,
+            buffers,
+            group,
+            transform,
+            line_uniforms,
+            only_places: live.is_some(),
+        };
+        let mut parts = vec![part(scene, &self.buffers, group)];
+        parts.extend(self.tails.iter().filter_map(|tail| {
+            let group = tail.scene.draw_groups.get(index)?;
+            Some(part(&tail.scene, &tail.buffers, group))
+        }));
+        if let Some(live) = live {
+            parts.push(ScenePart {
+                transform: None,
+                line_uniforms: &live.line_uniforms,
+                only_places: false,
+                ..part(live, &self.live_buffers, &live.draw_groups[index])
+            });
+        }
+
         self.draw_heatmaps(pass, group, scene);
         if !group.multisample {
-            self.draw_solids(
-                pass,
-                group.data_solid.clone(),
-                transform.map(|transform| transform.solid_uniforms),
-            );
+            let single = group.fill.is_empty() || group.data_solid.is_empty();
+            if single && parts.len() == 1 && scene.cell_layers.is_empty() {
+                let uniforms = transform.map(|transform| transform.solid_uniforms);
+                self.draw_fills(
+                    pass,
+                    &self.buffers,
+                    group.fill.clone(),
+                    uniforms,
+                    group.scissor,
+                );
+                self.draw_solids(pass, group.data_solid.clone(), uniforms);
+            } else {
+                // Later series lie above earlier ones, whatever they are made of.
+                let within = |range: &std::ops::Range<usize>, group: &std::ops::Range<usize>| {
+                    let start = range.start.max(group.start);
+                    start..range.end.min(group.end).max(start)
+                };
+                for layer in 0..scene.layer_ranges.len() {
+                    for part in &parts {
+                        let ScenePart {
+                            scene,
+                            buffers,
+                            group,
+                            ..
+                        } = *part;
+                        let uniforms = part.transform.map(|transform| transform.solid_uniforms);
+                        self.draw_cells(pass, buffers, scene, [index, layer], uniforms);
+                        if part.only_places {
+                            continue;
+                        }
+                        let layer = &scene.layer_ranges[layer];
+                        let plot = group.scissor;
+                        self.draw_fills(
+                            pass,
+                            buffers,
+                            within(&layer.fill, &group.fill),
+                            uniforms,
+                            plot,
+                        );
+                        let solids = within(&layer.solid, &group.data_solid);
+                        self.draw_solids_from(pass, &buffers.solids, solids, uniforms);
+                    }
+                }
+            }
         }
 
-        let line_uniforms = transform.map_or(&scene.line_uniforms, |t| &t.line_uniforms);
         if raster_hit {
             self.pan_raster.as_ref().unwrap().draw(self, pass);
-        } else if !group.line_draws.is_empty() {
-            for line_draw in &scene.line_draws[group.line_draws.clone()] {
-                self.draw_line_range(pass, line_draw, scene, group.scissor, line_uniforms);
-            }
-        } else {
-            self.draw_expanded_segments(pass, group.line.clone(), line_uniforms);
         }
-        if group.line_draws.is_empty() {
-            self.draw_compact_segments(pass, group.compact_line.clone(), line_uniforms);
+        for part in parts.iter().skip(usize::from(raster_hit)) {
+            let ScenePart {
+                scene,
+                buffers,
+                group: part_group,
+                line_uniforms: uniforms,
+                ..
+            } = *part;
+            if part.only_places {
+                continue;
+            }
+            if part_group.line_draws.is_empty() {
+                self.draw_expanded_segments(pass, buffers, part_group.line.clone(), uniforms);
+                let compact = part_group.compact_line.clone();
+                self.draw_compact_segments(pass, buffers, compact, uniforms);
+            }
+            for line_draw in &scene.line_draws[part_group.line_draws.clone()] {
+                self.draw_line_range(pass, buffers, line_draw, scene, group.scissor, uniforms);
+            }
         }
 
-        if !group.marker.is_empty() && !self.draw_compact_markers(pass, group, scene, transform) {
-            let uniforms = transform.map_or(&scene.marker_uniforms, |t| &t.marker_uniforms);
+        for part in &parts {
+            self.draw_markers(pass, part, index, group.scissor);
+        }
+    }
+
+    fn draw_markers<'a>(
+        &'a self,
+        pass: &mut Pass<'a>,
+        part: &ScenePart<'a, '_>,
+        group: usize,
+        scissor: [u32; 4],
+    ) {
+        let ScenePart { scene, buffers, .. } = *part;
+        let uniforms = part
+            .transform
+            .map_or(&scene.marker_uniforms, |t| &t.marker_uniforms);
+        for (series, layer) in scene.layer_ranges.iter().enumerate() {
+            for (points, buffers) in scene.point_layers.iter().zip(&buffers.point_layers) {
+                if points.series == series && points.group == group {
+                    self.draw_points(pass, buffers, points, uniforms, scissor);
+                }
+            }
+            let start = layer.marker.start.max(part.group.marker.start);
+            let mut range = start..layer.marker.end.min(part.group.marker.end).max(start);
+            if layer.marker_monotonic && scene.resident_full_coverage {
+                // Search monotonic layers without touching resident buffers.
+                range = marker_visible_range(&scene.marker_instances, range, uniforms, scissor);
+            }
+            if range.is_empty() || part.only_places {
+                continue;
+            }
             pass.program(self.programs.marker(), bytemuck::cast(*uniforms), true);
             pass.block(&self.palette);
             pass.vertices(0, &self.marker_quad_buffer, 0);
-            pass.vertices(1, &self.marker_instance_buffer, 0);
-            if transform.is_some() && scene.resident_full_coverage {
-                // Search monotonic layers without touching resident buffers.
-                // Unsorted scatter keeps source paint order and GPU clipping.
-                for layer in &scene.layer_ranges {
-                    let range = layer.marker.start.max(group.marker.start)
-                        ..layer.marker.end.min(group.marker.end);
-                    if range.start >= range.end {
-                        continue;
-                    }
-                    let range = if layer.marker_monotonic {
-                        marker_visible_range(
-                            &scene.marker_instances,
-                            range,
-                            uniforms,
-                            group.scissor,
-                        )
-                    } else {
-                        range
-                    };
-                    pass.draw_instances(6, range);
-                }
-            } else {
-                pass.draw_instances(6, group.marker.clone());
-            }
+            pass.vertices(1, &buffers.markers, 0);
+            pass.draw_instances(6, range);
         }
     }
 
     fn draw_expanded_segments<'a>(
         &'a self,
         pass: &mut Pass<'a>,
+        buffers: &'a SceneBuffers,
         segments: std::ops::Range<usize>,
         uniforms: &LineUniforms,
     ) {
@@ -1345,13 +1599,14 @@ impl ChartRenderer {
         pass.program(self.programs.line(), bytemuck::cast(*uniforms), true);
         pass.block(&self.palette);
         pass.vertices(0, &self.line_quad_buffer, 0);
-        pass.vertices(1, &self.line_segment_buffer, 0);
+        pass.vertices(1, &buffers.segments, 0);
         pass.draw_instances(6, segments);
     }
 
     fn draw_compact_segments<'a>(
         &'a self,
         pass: &mut Pass<'a>,
+        buffers: &'a SceneBuffers,
         segments: std::ops::Range<usize>,
         uniforms: &LineUniforms,
     ) {
@@ -1365,13 +1620,14 @@ impl ChartRenderer {
         );
         pass.block(&self.palette);
         pass.vertices(0, &self.line_quad_buffer, 0);
-        pass.vertices(1, &self.reduced_segment_buffer, 0);
+        pass.vertices(1, &buffers.compact_segments, 0);
         pass.draw_instances(6, segments);
     }
 
     fn draw_resident_segments<'a>(
         &'a self,
         pass: &mut Pass<'a>,
+        buffers: &'a SceneBuffers,
         style: usize,
         segments: std::ops::Range<usize>,
         uniforms: &LineUniforms,
@@ -1386,11 +1642,11 @@ impl ChartRenderer {
         );
         pass.block(&self.palette);
         for corner in 0..4 {
-            pass.vertices(corner, &self.resident_point_buffer, corner * 8);
+            pass.vertices(corner, &buffers.points, corner * 8);
         }
         pass.vertices(
             4,
-            &self.resident_style_buffer,
+            &buffers.styles,
             style * 6 * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
         );
         pass.draw_instances(4, segments);
@@ -1399,6 +1655,7 @@ impl ChartRenderer {
     fn draw_line_range<'a>(
         &'a self,
         pass: &mut Pass<'a>,
+        buffers: &'a SceneBuffers,
         line_draw: &crate::geometry::LineSceneRange,
         scene: &PreparedScene,
         scissor: [u32; 4],
@@ -1406,75 +1663,18 @@ impl ChartRenderer {
     ) {
         match line_draw.kind {
             crate::geometry::LineSceneKind::Resident(style) => {
-                let level = scene.resident_lods.get(style).and_then(|levels| {
-                    levels
-                        .iter()
-                        .find(|level| uniforms.scale[0].abs() <= level.max_x_scale)
-                });
-                let range = resident_visible_range(
-                    &scene.resident_points,
-                    level.map_or_else(|| line_draw.range.clone(), |level| level.range.clone()),
-                    uniforms,
-                    scissor,
-                    scene.resident_styles.get(style * 6).map_or(4.0, |style| {
-                        (style.width * 0.5 * style.join[1].max(1.0) + style.antialias + 1.0)
-                            .max(4.0)
-                    }),
-                );
-                self.draw_resident_segments(pass, style, range, uniforms);
+                for range in resident_ranges(scene, style, &line_draw.range, uniforms, scissor) {
+                    self.draw_resident_segments(pass, buffers, style, range, uniforms);
+                }
             }
             crate::geometry::LineSceneKind::Expanded => {
-                self.draw_expanded_segments(pass, line_draw.range.clone(), uniforms);
+                self.draw_expanded_segments(pass, buffers, line_draw.range.clone(), uniforms);
             }
             crate::geometry::LineSceneKind::Compact => {
-                self.draw_compact_segments(pass, line_draw.range.clone(), uniforms);
+                self.draw_compact_segments(pass, buffers, line_draw.range.clone(), uniforms);
             }
         }
     }
-
-    fn ensure_solid_capacity(&mut self, vertex_count: usize) {
-        let bytes = (vertex_count * std::mem::size_of::<SolidVertex>()).max(4) as u64;
-        if bytes > self.solid_vertex_capacity {
-            self.solid_vertex_capacity = grow_capacity(bytes);
-            self.solid_vertex_buffer = self.gpu.gl.vertex_buffer(self.solid_vertex_capacity);
-        }
-    }
-
-    fn ensure_line_capacity(&mut self, segment_count: usize) {
-        let bytes = (segment_count * std::mem::size_of::<LineSegmentInstance>()).max(4) as u64;
-        if bytes > self.line_segment_capacity {
-            self.line_segment_capacity = grow_capacity(bytes);
-            self.line_segment_buffer = self.gpu.gl.vertex_buffer(self.line_segment_capacity);
-        }
-    }
-
-    fn ensure_reduced_capacity(&mut self, segment_count: usize) {
-        let bytes =
-            (segment_count * std::mem::size_of::<CompactLineSegmentInstance>()).max(4) as u64;
-        if bytes > self.reduced_segment_capacity {
-            self.reduced_segment_capacity = grow_capacity(bytes);
-            self.reduced_segment_buffer = self.gpu.gl.vertex_buffer(self.reduced_segment_capacity);
-        }
-    }
-
-    fn ensure_marker_capacity(&mut self, instance_count: usize) {
-        let bytes = (instance_count * std::mem::size_of::<MarkerInstance>()).max(4) as u64;
-        if bytes > self.marker_instance_capacity {
-            self.marker_instance_capacity = grow_capacity(bytes);
-            self.marker_instance_buffer = self.gpu.gl.vertex_buffer(self.marker_instance_capacity);
-        }
-    }
-}
-
-fn write_buffer_range<T: bytemuck::Pod>(
-    buffer: &Buffer,
-    values: &[T],
-    range: std::ops::Range<usize>,
-) {
-    buffer.write(
-        (range.start * std::mem::size_of::<T>()) as u64,
-        &values[range],
-    );
 }
 
 /// Cull offscreen marker centers, retaining their full pixel radius at edges.
@@ -1505,6 +1705,71 @@ fn marker_visible_range(
     let start = source.partition_point(|marker| marker.center[0] * direction < lo);
     let end = source.partition_point(|marker| marker.center[0] * direction <= hi);
     range.start + start..range.start + end
+}
+
+/// The segments of a resident line in view, with the detail that its scale needs.
+fn resident_ranges(
+    scene: &PreparedScene,
+    style: usize,
+    all: &std::ops::Range<usize>,
+    uniforms: &LineUniforms,
+    scissor: [u32; 4],
+) -> Vec<std::ops::Range<usize>> {
+    let level = scene.resident_lods.get(style).and_then(|levels| {
+        levels.iter().find(|level| {
+            let fits = |axis: usize| uniforms.scale[axis].abs() <= level.max_scale[axis];
+            fits(0) && fits(1)
+        })
+    });
+    let range = level.map_or(all, |level| &level.range);
+    let padding = scene.resident_styles.get(style * 6).map_or(4.0, |style| {
+        (style.width * 0.5 * style.join[1].max(1.0) + style.antialias + 1.0).max(4.0)
+    });
+    match scene.resident_boxes.get(style) {
+        Some(boxes) if !boxes.is_empty() => {
+            resident_visible_boxes(boxes, range, uniforms, scissor, padding)
+        }
+        _ => vec![resident_visible_range(
+            &scene.resident_points,
+            range.clone(),
+            uniforms,
+            scissor,
+            padding,
+        )],
+    }
+}
+
+fn resident_visible_boxes(
+    boxes: &[crate::geometry::ResidentLineBox],
+    range: &std::ops::Range<usize>,
+    uniforms: &LineUniforms,
+    scissor: [u32; 4],
+    padding: f32,
+) -> Vec<std::ops::Range<usize>> {
+    let view = [0, 1].map(|axis| {
+        let start = scissor[axis] as f32;
+        [start - padding, start + scissor[axis + 2] as f32 + padding]
+    });
+    let first = boxes.partition_point(|line| line.range.start < range.start);
+    let mut visible: Vec<std::ops::Range<usize>> = Vec::new();
+    for line in &boxes[first..] {
+        if line.range.end > range.end {
+            break;
+        }
+        let shown = (0..2).all(|axis| {
+            let [a, b] = [line.min[axis], line.max[axis]]
+                .map(|value| value * uniforms.scale[axis] + uniforms.translate[axis]);
+            a.max(b) >= view[axis][0] && a.min(b) <= view[axis][1]
+        });
+        if !shown {
+            continue;
+        }
+        match visible.last_mut() {
+            Some(last) if last.end == line.range.start => last.end = line.range.end,
+            _ => visible.push(line.range.clone()),
+        }
+    }
+    visible
 }
 
 /// Cull complete offscreen runs without touching GPU storage. Keep a neighbor
@@ -1586,10 +1851,6 @@ fn marker_quad_vertices() -> [QuadVertex; 6] {
     ]
 }
 
-fn grow_capacity(required: u64) -> u64 {
-    required.next_power_of_two().max(4)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1668,13 +1929,43 @@ mod tests {
         assert!(reversed.len() < 30);
     }
 
+    #[test]
+    fn boxes_outside_the_view_are_not_drawn() {
+        let boxes: Vec<_> = (0..10_u16)
+            .map(|index| {
+                let x = f32::from(index) * 10.0;
+                let start = 100 + usize::from(index) * 8;
+                crate::geometry::ResidentLineBox {
+                    range: start..start + 8,
+                    min: [x, if index == 4 { 500.0 } else { 0.0 }],
+                    max: [x + 10.0, if index == 4 { 600.0 } else { 20.0 }],
+                }
+            })
+            .collect();
+        let uniforms = LineUniforms {
+            viewport: [100.0, 100.0],
+            scale: [2.0, 1.0],
+            translate: [-60.0, 5.0],
+            _padding: [0.0; 2],
+        };
+        let visible =
+            |range| resident_visible_boxes(&boxes, &range, &uniforms, [10, 0, 50, 100], 1.0);
+        // x from 34.5 to 60.5, without the box far below the view.
+        assert_eq!(visible(100..180), vec![124..132, 140..156]);
+        assert_eq!(visible(132..148), vec![140..148]);
+        assert!(visible(180..180).is_empty());
+    }
+
     fn scene_with_plot_area(plot_area: [u32; 4]) -> PreparedScene {
         PreparedScene {
             heatmaps: Vec::new(),
+            cells: Vec::new(),
+            cell_layers: Vec::new(),
             palette: PaletteUniforms {
                 colors: [[0.0; 4]; crate::geometry::PALETTE_CAPACITY],
             },
             solid_vertices: Vec::new(),
+            fills: Vec::new(),
             axis_ranges: Vec::new(),
             layer_ranges: Vec::new(),
             layer_ids: Vec::new(),
@@ -1687,6 +1978,8 @@ mod tests {
             resident_points: Vec::new(),
             resident_styles: Vec::new(),
             resident_lods: Vec::new(),
+            resident_boxes: Vec::new(),
+            resident_limits: Vec::new(),
             raw_points: 0,
             line_uniforms: LineUniforms {
                 viewport: [800.0, 600.0],
@@ -1694,6 +1987,7 @@ mod tests {
                 translate: [0.0, 0.0],
                 _padding: [0.0, 0.0],
             },
+            point_layers: Vec::new(),
             marker_instances: Vec::new(),
             marker_uniforms: MarkerUniforms {
                 viewport: [800.0, 600.0],
@@ -1718,6 +2012,7 @@ mod tests {
             scissor: scene.plot_area,
             grid_solid: 0..0,
             data_solid: 0..0,
+            fill: 0..0,
             line: 0..0,
             compact_line: 0..0,
             line_draws: 0..32,

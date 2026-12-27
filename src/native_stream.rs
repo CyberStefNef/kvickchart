@@ -32,6 +32,8 @@ struct StreamDecoder {
     complete: bool,
     max_pending_bytes: usize,
     metadata: Option<String>,
+    /// A frame had no room. The ones before it stay.
+    memory_full: bool,
 }
 impl StreamDecoder {
     fn new(lengths: Vec<usize>) -> Self {
@@ -50,18 +52,34 @@ impl StreamDecoder {
             complete: false,
             max_pending_bytes: 0,
             metadata: None,
+            memory_full: false,
         }
     }
-    fn write(&mut self, mut bytes: &[u8]) -> Result<(), String> {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match self.decode(bytes) {
+            // The chart goes on with what it has.
+            Err(error) if error == MEMORY_FULL && self.received_length() > 0 => {
+                self.memory_full = true;
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn received_length(&self) -> usize {
+        self.columns
+            .iter()
+            .map(|column| column.length)
+            .min()
+            .unwrap_or(0)
+    }
+    fn decode(&mut self, mut bytes: &[u8]) -> Result<(), String> {
         while !bytes.is_empty() {
             if self.complete {
                 return Err("Trailing bytes after the source terminator".into());
             }
             let expected = self.frame.as_ref().map_or(12, |frame| frame.bytes);
             let count = bytes.len().min(expected - self.pending.len());
-            self.pending
-                .try_reserve(count)
-                .map_err(|_| "Source frame allocation failed")?;
+            self.pending.try_reserve(count).map_err(|_| MEMORY_FULL)?;
             self.pending.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
             self.max_pending_bytes = self.max_pending_bytes.max(self.pending.len());
@@ -97,10 +115,10 @@ impl StreamDecoder {
                     let mut values = Vec::new();
                     values
                         .try_reserve_exact(frame.observed)
-                        .map_err(|_| "Source values allocation failed")?;
+                        .map_err(|_| MEMORY_FULL)?;
                     let info = &mut self.info[frame.column];
-                    for bytes in payload[bitmap_bytes..].chunks_exact(8) {
-                        let value = f64::from_le_bytes(bytes.try_into().unwrap());
+                    for bytes in payload[bitmap_bytes..].as_chunks().0 {
+                        let value = f64::from_le_bytes(*bytes);
                         if value.is_infinite() {
                             return Err("Source values must not be infinite".into());
                         }
@@ -110,6 +128,9 @@ impl StreamDecoder {
                             }));
                         }
                         values.push(value);
+                    }
+                    if !memory_has_room_to_draw(self.points as usize) {
+                        return Err(MEMORY_FULL.into());
                     }
                     let presence = if frame.observed == 0 {
                         0
@@ -225,6 +246,10 @@ impl WasmStreamSource {
             .collect();
         serde_wasm_bindgen::to_value(&columns).map_err(js_error)
     }
+    /// Whether a frame had no room. The source keeps the ones before it.
+    pub fn memory_full(&self) -> bool {
+        self.decoder.memory_full
+    }
     pub fn max_pending_bytes(&self) -> usize {
         self.decoder.max_pending_bytes
     }
@@ -232,12 +257,7 @@ impl WasmStreamSource {
         self.decoder.metadata.take()
     }
     pub fn received_length(&self) -> usize {
-        self.decoder
-            .columns
-            .iter()
-            .map(|column| column.length)
-            .min()
-            .unwrap_or(0)
+        self.decoder.received_length()
     }
 }
 #[wasm_bindgen]
@@ -429,7 +449,7 @@ mod tests {
         });
         let layout = prepare_native_layout(&input, &store).unwrap();
         let prepared = layout.mark_data.as_ref().unwrap();
-        assert_eq!(prepared.series["temperature"].rows.len(), 3);
+        assert_eq!(prepared.series["temperature"].all_rows().len(), 3);
         for (name, column) in &store.columns {
             let index = fields.iter().position(|field| field == name).unwrap();
             let StoredColumn::Packed { values, .. } = column else {
@@ -437,7 +457,7 @@ mod tests {
             };
             assert!(Arc::ptr_eq(values, &decoder.columns[index]));
         }
-        let row = &prepared.series["temperature"].rows[1];
+        let row = &prepared.series["temperature"].row(1).unwrap();
         assert_eq!(row.values[..3], [4.0, 3.0, 6.0]);
     }
 }

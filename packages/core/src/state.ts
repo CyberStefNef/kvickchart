@@ -1,4 +1,5 @@
 import { numericMarkFields, type WithoutId } from "./mark-fields.ts";
+import { DEFAULT_SERIES_PALETTE } from "./look.ts";
 import { invertScaleAxisValue, scaleAxisValue, type AxisScale } from "./scale.ts";
 import {
   batch,
@@ -11,6 +12,8 @@ import {
 
 import {
   appendNormalizedChartFields,
+  keepLastValues,
+  lowestPositiveValue,
   type AppendDataInput,
   chunkedNumericField,
   normalizeChartData,
@@ -58,11 +61,14 @@ import {
   type AxisDomainState,
   type KvickChartState,
   type ChartIds,
+  type ChartBaseTheme,
   type ChartDefinitionInput,
+  type ChartThemeInput,
   type ChartRowOf,
   type ChartValidationError,
   type CoreChartModel,
   type FieldKey,
+  type NormalizedChartDefinition,
   type ScaleType,
   type PaneDefinitionInput,
   type PaneIdOf,
@@ -163,6 +169,17 @@ type FeatureStatePatch = {
   readonly key: string;
   readonly updater: (state: unknown) => unknown;
   readonly changed: readonly string[];
+};
+
+/** Options of `appendData`. */
+export type AppendDataOptions = {
+  /**
+   * Drops old points so that about this many remain, for a feed that never ends. Up to 10% more
+   * can gather before old points go. Without it, all points stay.
+   */
+  readonly keepLast?: number;
+  /** Named in the change events; `"data"` by default. */
+  readonly source?: ChangeSource;
 };
 
 /** Origin attached to state transitions and emitted events. */
@@ -601,6 +618,7 @@ export type ResolvedSeriesStyles = Readonly<
 type RendererAxisDomainsSnapshot = {
   readonly model: CoreChartModel;
   readonly dataRevision: number;
+  readonly dataOrigin: object | undefined;
   readonly axisDomainsState: Readonly<Record<string, AxisDomainState>>;
   readonly seriesVisibility: SeriesVisibilityState;
   readonly domains: Readonly<Record<string, ResolvedAxisDomain>>;
@@ -650,6 +668,8 @@ export type KvickChartRuntimeStatus = {
   readonly coreStatus: "ready" | "failed";
   readonly surfaceStatus: "unmounted" | "ready" | "unsupported" | "failed";
   readonly renderStatus: "idle" | "rendered" | "failed";
+  /** The last picture stays on screen while another renderer prepares the next one. */
+  readonly replacing?: boolean;
   readonly error?: unknown;
 };
 
@@ -913,6 +933,11 @@ type KvickChartCoreCommonInstance<
     update: SeriesStylePatch | ((current: SeriesStyle) => SeriesStylePatch),
     source?: ChangeSource,
   ) => Promise<CommandResult>;
+  /**
+   * Sets the colors that apply where the definition's theme has none, such as those of
+   * the page. It changes neither the definition nor the data.
+   */
+  readonly setBaseTheme: (theme: ChartBaseTheme | undefined) => void;
   readonly setOptions: (
     options:
       | KvickChartCoreSetOptions<Row, Keys, State, Definition>
@@ -936,7 +961,10 @@ type KvickChartCoreCommonInstance<
     source?: ChangeSource,
   ) => Promise<CommandResult>;
   /** Append related fields in one validated transaction. */
-  readonly appendData: (data: AppendDataInput<Row>, source?: ChangeSource) => Promise<CommandResult>;
+  readonly appendData: (
+    data: AppendDataInput<Row>,
+    options?: ChangeSource | AppendDataOptions,
+  ) => Promise<CommandResult>;
   readonly batch: (
     callback: (
       tx: KvickChartBatchTransaction<Row, Keys, State, Definition>,
@@ -1359,6 +1387,7 @@ export function createKvickChartCore<
   let currentExternalAtoms: AnyAtomMap =
     (options.atoms as AnyAtomMap | undefined) ?? {};
   const externalAtomsRevisionAtom = createAtom(0);
+  const refreshExternalAtoms = () => externalAtomsRevisionAtom.set((version) => version + 1);
   const plotRectsAtom = createAtom<readonly RendererPlotRect[]>([]);
   const modelAtom = createAtom(initialModel);
   const dataAtom = createAtom(initialData);
@@ -1370,6 +1399,7 @@ export function createKvickChartCore<
     defaultRuntimeStatus(),
   );
   const seriesStyleOverridesAtom = createAtom<RendererSeriesStyleOverrides>({});
+  const baseThemeAtom = createAtom<ChartBaseTheme | null>(null);
   let idsModel: CoreChartModel | undefined;
   let ids: ChartIds<ChartDefinitionInput<Row>> | undefined;
   const initialState: MutablePartialState = {};
@@ -1404,6 +1434,10 @@ export function createKvickChartCore<
   if (errors.length > 0) {
     throw new ChartValidationException(errors);
   }
+  // They stay the same for the life of the chart, so one subscription is enough.
+  for (const atom of new Set(Object.values(currentExternalAtoms))) {
+    if (atom) followExternalAtom(atom, refreshExternalAtoms);
+  }
 
   errors.push(
     ...installFeatureAtoms({
@@ -1430,6 +1464,7 @@ export function createKvickChartCore<
     plotRectsAtom,
     rendererAxisDomainsAtom,
     seriesStyleOverridesAtom,
+    baseThemeAtom,
     statusAtom,
   });
   errors.push(
@@ -1512,6 +1547,7 @@ export function createKvickChartCore<
       rendererAxisDomainsAtom.set({
         model,
         dataRevision: dataAtom.get().revision,
+        dataOrigin: dataAtom.get().origin,
         axisDomainsState: readAxisDomains(model, atoms),
         seriesVisibility: readSeriesVisibility(model, atoms),
         domains,
@@ -1532,6 +1568,7 @@ export function createKvickChartCore<
         return sameRuntimeStatus(status, next) ? status : next;
       });
     },
+    setBaseTheme: (theme) => baseThemeAtom.set(theme ?? null),
     setSeriesStyle: async (seriesId, update, source = "style") => {
       const series = modelAtom.get().seriesById.get(seriesId);
       if (!series) {
@@ -1547,6 +1584,7 @@ export function createKvickChartCore<
         modelAtom.get(),
         seriesId,
         seriesStyleOverridesAtom.get(),
+        mergeBaseTheme(baseThemeAtom.get(), modelAtom.get().definition.theme),
       );
       const patch = typeof update === "function" ? update(current) : update;
       if (patch.color === undefined) {
@@ -1612,7 +1650,7 @@ export function createKvickChartCore<
         source,
         setExternalAtoms: (nextAtoms) => {
           currentExternalAtoms = nextAtoms as AnyAtomMap;
-          externalAtomsRevisionAtom.set((version) => version + 1);
+          refreshExternalAtoms();
         },
         setOnChartEvent: (handler) => {
           currentOnChartEvent = handler;
@@ -1677,7 +1715,7 @@ export function createKvickChartCore<
           rawData = committedData;
         },
       }),
-    appendData: (data, source = "data") =>
+    appendData: (data, options = {}) =>
       appendChartData({
         chart: instance,
         currentDefinition: syncedDefinition(),
@@ -1688,7 +1726,7 @@ export function createKvickChartCore<
         features,
         modelAtom,
         rawData,
-        source,
+        ...(typeof options === "string" ? { source: options } : { source: "data", ...options }),
         onCommit: (definition, committedData) => {
           currentDefinition = definition;
           rawData = committedData;
@@ -2306,8 +2344,10 @@ function createResolvedAtoms(options: {
     RendererAxisDomainsSnapshot | undefined
   >;
   readonly seriesStyleOverridesAtom: Atom<RendererSeriesStyleOverrides>;
+  readonly baseThemeAtom: Atom<ChartBaseTheme | null>;
   readonly statusAtom: Atom<KvickChartRuntimeStatus>;
 }): KvickChartResolvedAtoms {
+  const withBaseTheme = memoizeBaseTheme();
   const rendererChart = createAtom(() => {
     const model = options.modelAtom.get();
     const data = options.dataAtom.get();
@@ -2351,6 +2391,7 @@ function createResolvedAtoms(options: {
       data,
       axisDomains: axisDomainsState,
       seriesVisibility,
+      rendered: renderedAxisDomains(rendererSnapshot, sourceModel, sourceData, seriesVisibility),
     });
   });
   const layout = createAtom(() =>
@@ -2361,6 +2402,7 @@ function createResolvedAtoms(options: {
     resolveSeriesStyles(
       options.modelAtom.get(),
       options.seriesStyleOverridesAtom.get(),
+      mergeBaseTheme(options.baseThemeAtom.get(), options.modelAtom.get().definition.theme),
     ),
   );
   let previousRenderInput: RendererInput | undefined;
@@ -2368,7 +2410,7 @@ function createResolvedAtoms(options: {
     const sourceModel = options.modelAtom.get();
     const { data, model } = rendererChart.get();
     const next: RendererInput = {
-      definition: model.definition,
+      definition: withBaseTheme(model.definition, options.baseThemeAtom.get()),
       data,
       axisDomains: axisDomains.get(),
       seriesVisibility: readSeriesVisibility(sourceModel, options.atoms),
@@ -2389,6 +2431,43 @@ function createResolvedAtoms(options: {
     renderInput,
     seriesStyles,
     status: options.statusAtom,
+  };
+}
+
+function mergeBaseTheme(
+  base: ChartBaseTheme | null,
+  theme: ChartThemeInput | undefined,
+): ChartThemeInput | undefined {
+  if (!base) return theme;
+  return theme ? mergeSettings(base, theme) : base;
+}
+
+const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Settings that are missing or undefined in `own` come from `base`, in nested groups too. */
+function mergeSettings<Settings extends object>(base: Settings, own: Settings): Settings {
+  const merged = { ...base } as Record<string, unknown>;
+  for (const [name, value] of Object.entries(own)) {
+    const inherited = merged[name];
+    if (value !== undefined) merged[name] = isGroup(value) && isGroup(inherited) ? mergeSettings(inherited, value) : value;
+  }
+  return merged as unknown as Settings;
+}
+
+/** Returns the same object for the same inputs, because the renderer rebuilds for a new definition. */
+function memoizeBaseTheme() {
+  let previous: {
+    definition: NormalizedChartDefinition;
+    base: ChartBaseTheme;
+    themed: NormalizedChartDefinition;
+  } | undefined;
+  return (definition: NormalizedChartDefinition, base: ChartBaseTheme | null) => {
+    if (!base) return definition;
+    if (previous?.definition !== definition || previous.base !== base) {
+      previous = { definition, base, themed: { ...definition, theme: mergeBaseTheme(base, definition.theme) } };
+    }
+    return previous.themed;
   };
 }
 
@@ -2672,6 +2751,7 @@ async function appendChartData<Row>(params: {
   readonly chart: AnyKvickChartCoreInstance<Row>;
   readonly currentDefinition: ChartDefinitionInput<Row>;
   readonly data: AppendDataInput<Row>;
+  readonly keepLast?: number;
   readonly command: string;
   readonly dataAtom: Atom<NormalizedChartData>;
   readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
@@ -2691,6 +2771,7 @@ async function appendChartData<Row>(params: {
       definition: params.currentDefinition,
       fields: params.data,
     });
+    if (params.keepLast !== undefined) nextData = keepLastValues(nextData, params.keepLast);
   } catch (error) {
     return failed(
       params.command,
@@ -3419,7 +3500,7 @@ async function commitChartUpdate<Row>(params: {
           : emptyChartData()
         : params.chart.data);
     nextData =
-      !params.nextNormalizedData && !definitionChanged && rawDataChanged
+      !params.nextNormalizedData && (definitionChanged || rawDataChanged)
         ? reconcileNormalizedChartData(params.chart.data, normalizedData)
         : normalizedData;
   } catch (error) {
@@ -3524,7 +3605,8 @@ async function commitChartUpdate<Row>(params: {
       const target = (nextExternalAtoms[key] ?? params.chart.baseAtoms[key]) as
         | Atom<unknown>
         | undefined;
-      if (target && reconciledState[key] !== undefined) {
+      // An equal copy would look like a change to everything that watches this state.
+      if (target && reconciledState[key] !== undefined && !sameState(target.get(), reconciledState[key])) {
         target.set(reconciledState[key]);
       }
     }
@@ -3548,6 +3630,17 @@ async function commitChartUpdate<Row>(params: {
   );
 
   return { status: "applied", events };
+}
+
+/** Compares plain objects and arrays by content. */
+function sameState(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (typeof left !== "object" || typeof right !== "object" || !left || !right) return false;
+  const prototype = Object.getPrototypeOf(left);
+  if (prototype !== Object.getPrototypeOf(right) || (prototype !== Object.prototype && !Array.isArray(left))) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) =>
+    key in right && sameState((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
 }
 
 function applyBatchStatePatches<Row>(
@@ -5591,6 +5684,10 @@ function resolveAxisDomainsForStateSlice<
   key: Key,
   value: KvickChartState[Key],
 ): Record<string, ResolvedAxisDomain> {
+  const seriesVisibility =
+    key === "seriesVisibility"
+      ? (value as KvickChartState["seriesVisibility"])
+      : currentSeriesVisibilityState(chart);
   return resolveAxisDomains({
     model: chart.model,
     data: chart.data,
@@ -5598,12 +5695,32 @@ function resolveAxisDomainsForStateSlice<
       key === "axisDomains"
         ? (value as KvickChartState["axisDomains"])
         : currentAxisDomainsState(chart),
-    seriesVisibility:
-      key === "seriesVisibility"
-        ? (value as KvickChartState["seriesVisibility"])
-        : currentSeriesVisibilityState(chart),
+    seriesVisibility,
+    rendered: renderedAxisDomains(
+      rendererAxisDomainSnapshots.get(chart)?.get(), chart.model, chart.data, seriesVisibility,
+    ),
   });
 }
+
+/** The ranges in the last picture, which stand in until the renderer has drawn the next one of the same data. */
+function renderedAxisDomains(
+  snapshot: RendererAxisDomainsSnapshot | undefined,
+  model: CoreChartModel,
+  data: NormalizedChartData,
+  seriesVisibility: SeriesVisibilityState,
+): RenderedAxisDomains | undefined {
+  return snapshot?.model === model && data.origin && snapshot.dataOrigin === data.origin
+    ? {
+        domains: snapshot.domains,
+        sameData: snapshot.dataRevision === data.revision && snapshot.seriesVisibility === seriesVisibility,
+      }
+    : undefined;
+}
+
+type RenderedAxisDomains = {
+  readonly domains: Readonly<Record<string, ResolvedAxisDomain>>;
+  readonly sameData: boolean;
+};
 
 function currentAxisDomainsState<Row>(
   chart: AnyKvickChartCoreInstance<Row>,
@@ -5712,21 +5829,10 @@ function sameRendererInput(
   );
 }
 
-/** Built-in linear RGBA colors used when a series and its theme omit a color. */
-export const DEFAULT_SERIES_PALETTE: readonly Color[] = [
-  [0.102, 0.278, 0.725, 1],
-  [0.859, 0.196, 0.271, 1],
-  [0.063, 0.557, 0.349, 1],
-  [0.925, 0.573, 0.125, 1],
-  [0.478, 0.247, 0.729, 1],
-  [0, 0.541, 0.69, 1],
-  [0.765, 0.251, 0.043, 1],
-  [0.29, 0.29, 0.29, 1],
-];
-
 function resolveSeriesStyles(
   model: CoreChartModel,
   overrides: RendererSeriesStyleOverrides,
+  theme: ChartThemeInput | undefined,
 ): ResolvedSeriesStyles {
   const resolved: Record<string, ResolvedSeriesStyle> = {};
   for (const seriesId of model.seriesOrder) {
@@ -5736,7 +5842,7 @@ function resolveSeriesStyles(
     }
     resolved[seriesId] = {
       label: series.label ?? series.id,
-      color: resolveSeriesStyle(model, seriesId, overrides).color,
+      color: resolveSeriesStyle(model, seriesId, overrides, theme).color,
     };
   }
   return resolved;
@@ -5746,10 +5852,11 @@ function resolveSeriesStyle(
   model: CoreChartModel,
   seriesId: string,
   overrides: RendererSeriesStyleOverrides,
+  theme = model.definition.theme,
 ): SeriesStyle {
   const series = model.seriesById.get(seriesId);
   const seriesIndex = Math.max(0, model.seriesOrder.indexOf(seriesId));
-  const palette = model.definition.theme?.palette;
+  const palette = theme?.palette;
   const paletteColor =
     palette?.[seriesIndex] ??
     DEFAULT_SERIES_PALETTE[seriesIndex % DEFAULT_SERIES_PALETTE.length]!;
@@ -5759,7 +5866,7 @@ function resolveSeriesStyle(
   return {
     color:
       overrides[seriesId]?.color ??
-      primarySeriesColor(series, model.definition.theme) ??
+      primarySeriesColor(series, theme) ??
       paletteColor,
   };
 }
@@ -6207,6 +6314,23 @@ function isValidAxisDomainTuple(
   );
 }
 
+/**
+ * Calls `refresh` when the atom changes.
+ *
+ * An app can have its own copy of `@tanstack/store`. A computed atom from our
+ * copy does not notice changes to an atom from another copy, but `subscribe`
+ * works for both. The weak reference lets a long-lived atom outlive the chart
+ * without keeping it in memory.
+ */
+function followExternalAtom(atom: Atom<any>, refresh: () => void) {
+  const target = new WeakRef(refresh);
+  const subscription = atom.subscribe(() => {
+    const notify = target.deref();
+    if (notify) notify();
+    else subscription.unsubscribe();
+  });
+}
+
 function aggregateState(
   atoms: Record<string, ReadonlyAtom<unknown> | undefined>,
   features: readonly AnyChartFeature[],
@@ -6235,6 +6359,7 @@ function resolveAxisDomains(options: {
   readonly data: NormalizedChartData;
   readonly axisDomains: Readonly<Record<string, AxisDomainState>>;
   readonly seriesVisibility: SeriesVisibilityState;
+  readonly rendered?: RenderedAxisDomains | undefined;
 }): Record<string, ResolvedAxisDomain> {
   const resolved: Record<string, ResolvedAxisDomain> = {};
 
@@ -6254,7 +6379,16 @@ function resolveAxisDomains(options: {
       continue;
     }
 
-    const dataDomain = dataDomainForAxis(
+    // Only the renderer knows the exact range that fits the data, with room for the marks. Until it
+    // answers, the numbers of the picture on screen are better than an estimate that they jump to.
+    const { domains, sameData } = options.rendered ?? {};
+    const shown = options.model.axesById.get(axisId)?.type === "category" ? undefined : domains?.[axisId];
+    if (shown?.source === "data") {
+      resolved[axisId] = { ...shown, contributors };
+      continue;
+    }
+
+    const dataDomain = (sameData && shown?.dataDomain) || dataDomainForAxis(
       options.model,
       options.data,
       contributors,
@@ -6269,7 +6403,7 @@ function resolveAxisDomains(options: {
         }
       : {
           source: "data",
-          domain: [0, 1],
+          domain: options.model.axesById.get(axisId)?.scale?.type === "log" ? [1, 10] : [0, 1],
           sourceDetail: "fallback",
           contributors: [],
         };
@@ -6345,12 +6479,28 @@ function dataDomainForAxis(
     }
   }
 
+  if (axis?.scale?.type === "log" && min <= 0) {
+    // Zero has no place on a log axis, so the axis follows the values above it.
+    min = Number.POSITIVE_INFINITY;
+    for (const seriesId of contributors) {
+      const series = model.seriesById.get(seriesId);
+      if (!series) continue;
+      const fields = axisId === series.xAxis ? [series.x] : [series.y, ...numericMarkFields(series)];
+      if (series.type === "area" && series.baselineField && axisId === series.yAxis) fields.push(series.baselineField);
+      for (const field of fields) min = Math.min(min, lowestPositiveValue(data.fields.get(field)));
+    }
+    if (max <= 0) return undefined;
+  }
   if (!Number.isFinite(min) || !Number.isFinite(max)) {
     return undefined;
   }
   if (min === max) {
-    const padding = Math.abs(min) > 1 ? Math.abs(min) * 0.01 : 1;
-    return [min - padding, max + padding];
+    if (axis?.scale?.type === "log") return [min / 2, min * 2];
+    // The renderer resolves the same domain, so the first frame does not jump.
+    const span = axis?.type === "time" ? 3_600_000 : 1;
+    if (axis?.dimension === "y" && min === 0) return [0, span];
+    const half = Math.max(span, Math.abs(min) * 2 ** -42) / 2;
+    return [min - half, max + half];
   }
   return [min, max];
 }

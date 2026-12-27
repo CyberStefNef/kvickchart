@@ -1,75 +1,64 @@
 ---
-title: Performance and limits
-description: Keep large charts fast, and check what KvickChart does not do.
+title: Keep it fast
+description: What makes a chart slow, and what to do instead.
 ---
 
-This chart holds one million points. Zoom in until you see single samples:
+Drawing is rarely the slow part. A chart lags when the page keeps sending it data that it already has.
 
-```tsx million-points.tsx live
-import { rangeField, useKvickChart } from "@kvickchart/react";
-import { useMemo } from "react";
-import { ChartFrame } from "./chart-frame";
-import { definition } from "./first-chart";
+## Send data once
 
-const length = 1_000_000;
+Zooming, hovering, and hiding a series use the data that the chart holds. A new array makes it load everything again, so create `data` outside the component or in `useMemo`. In development, the console warns when the same rows arrive again and again.
 
-export default function MillionPoints() {
-  const data = useMemo(() => {
-    const value = new Float32Array(length);
-    let level = 50;
-    for (let i = 0; i < length; i += 1) {
-      level += Math.random() - 0.5;
-      value[i] = level;
-    }
-    return { time: rangeField({ start: Date.UTC(2026, 0, 1), step: 1000, length }), value };
-  }, []);
-  const chart = useKvickChart({ definition, data });
-  return <ChartFrame chart={chart} label="One million points" surface={{ wheelZoom: true }} />;
-}
-```
+## Pick the right way in
 
-## Keep it fast
-
-1. **Keep `data` and `definition` stable.** Put them outside the component or in `useMemo`.
-   This is the most common cause of a slow chart: a new array on every render makes the chart
-   process everything again.
-2. **Use columns instead of rows** for large data, and `rangeField` for regular x values.
-3. **Append new points** instead of passing the whole array again.
-4. **Stream very large data** with [`loadWasmStream`](data.md#stream-from-a-server), so the
-   values skip JavaScript.
-5. **Subscribe to small pieces of state.** Use `Chart.Subscribe` or a hook in the component
-   that needs a value, not at the top of the page.
-6. **Leave `pixelRatio` at 1** for dense charts. Twice the density means four times the
-   pixels.
-
-Pan, zoom, hover, hiding a series, and style changes use the data already in the renderer.
-They do not send it again. Lines with more points than pixels are reduced for drawing, but
-peaks and dips stay visible and your data does not change.
-
-A new chart has to start a worker, load WebAssembly, and compile shaders. Measure this first
-drawing apart from later ones, in a production build.
-
-Each chart uses its own WebGL2 context, and browsers allow only a limited number at a time,
-often about 16. On a page with many charts, render the ones near the screen.
-
-## Browsers
-
-| Browser | Checked in every release |
+| Your data | Pass it as |
 | --- | --- |
-| Chromium, Firefox, and WebKit on macOS | Loading, drawing, pointer, keyboard, and the Back button |
-| Phone and tablet sizes in Chromium's emulator | All chart types: drawing, tapping, and pinch zoom |
-| Real phones and tablets, Safari on iOS | **Not tested.** Try them before you rely on them. |
-| Screen readers on phones | **Not tested** |
+| Up to about 100,000 rows | [Rows](data.md#rows) |
+| More, already in the browser | [Typed arrays](data.md#millions-of-points), with `rangeField` for even steps |
+| More, on a server | [`useWasmStream`](data.md#stream-from-a-server), not `fetch` and JSON |
+| New points on a chart with rows or arrays | [`appendData`](data.md#live-data), not a longer array |
+| New points on a streamed chart | Load the stream again |
+| A feed that never ends | `appendData` with `keepLast` |
 
-If a browser lacks something the chart needs, `Chart.Status` reports `unsupported`. Show a
-table or a summary there; there is no second renderer to fall back to.
+Do not thin out the data yourself. The chart draws only what the screen can show and keeps every peak. This holds for every chart type, with a million rows too.
 
-## What KvickChart does not do
+Where many rows share a pixel, they are drawn as one: bars and lines show the lowest and the highest value, candles become longer periods, and a pie shows the largest slice. Zoom in to see each row.
 
-- Maps and other geographic charts.
-- Images from the web packages, and drawing on a server. The [Python package](python.md) can
-  do both.
-- Vue, Svelte, or Angular components. See
-  [Without React](state.md#without-react).
-- A full data export for streamed data, since the page never holds the values.
-- Some [touch actions](interaction.md#touch).
+## Add many points at once
+
+Collect new points and send them together: one big `appendData` costs less than many small ones. Zooming goes on while the chart works them in, unless a series has `transforms`.
+
+The call itself copies the values on the page. For two typed arrays of a million values, that takes some tens of milliseconds. Plain arrays take longer.
+
+## Know what fits
+
+Each chart has its own worker and memory, up to 4 GB. That is about 400 million values. A `rangeField` takes no room.
+
+When the memory is full, the chart shows the first rows that fit and says how many. It stays usable, but points that you add later do not show. `chart.status.error.code` is then `"memory_full"`. Load a shorter period or fewer columns, or set `keepLast` for live data.
+
+Arrays that you pass stay in the memory of the page, and so does the chart's copy of them. Count on up to 10 GB for each full chart with arrays. A stream needs none of that in the page, so use one for very large data.
+
+## With a million rows
+
+Most options cost nothing, but two matter:
+
+- **Heatmap:** put the cells in regular columns and rows, on linear or time axes, with at most 256 `colors`. Then a frame costs the same for a thousand cells and for ten million.
+- **Scatter:** points that others cover are left out. Opaque ones cover the most, so raise `opacity` if zooming lags.
+
+## Put related plots into one chart
+
+Plots with the same time go into [one chart with several panes](customize.md#stack-two-plots). They move in the same frame, and one tooltip reads them all. [Link separate charts](customize.md#link-two-charts) only if your layout needs them apart.
+
+Browsers keep about 16 charts alive on a page. With more, render only the ones in view. Hiding a chart with CSS is not enough: it still counts.
+
+## Keep fast changes small
+
+State that changes with the pointer, such as `xRange`, renders everything below it. Keep it in the component around the charts, not at the top of the page.
+
+Up to 20,000 points, `KvickChart` uses all pixels of a sharp screen. That is up to four times as many, so leave `pixelRatio` alone for larger data.
+
+## Measure it
+
+Use a production build. The first chart on a page also starts a worker and loads WebAssembly, so measure a later one or a zoom.
+
+If zooming is slow, record it in the browser's performance panel. The time is most often in your own components.

@@ -1,5 +1,5 @@
 import { createAtom } from "@tanstack/store";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 
 import {
   ChartValidationException,
@@ -787,6 +787,32 @@ describe("TanStack Store state surfaces", () => {
     expect(hiddenInput.axisDomains.value.domain).toEqual([0, 16]);
   });
 
+  test("renderer domains stay while rows are added and the view moves", async () => {
+    const chart = createKvickChartCore({
+      definition: chartDef,
+      data: { time: [1, 2], temperature: [10, 14], pressure: [100, 104] },
+    });
+    const temperature = () => chart.resolvedStore.state.axisDomains.temperatureAxis;
+    chart.setRendererAxisDomains({
+      ...chart.resolvedStore.state.axisDomains,
+      temperatureAxis: {
+        source: "data", domain: [9.5, 14.5], sourceDetail: "data", contributors: ["temperature"],
+      },
+    });
+    await chart.setAxisDomain("timeAxis", [1, 1.5]);
+    expect(temperature().domain).toEqual([9.5, 14.5]);
+    await chart.appendData({ time: [3], temperature: [30], pressure: [120] });
+    expect(temperature().domain).toEqual([9.5, 14.5]);
+    // The renderer answers with the next picture.
+    chart.setRendererAxisDomains({
+      ...chart.resolvedStore.state.axisDomains,
+      temperatureAxis: { ...temperature(), domain: [9, 31] },
+    });
+    expect(temperature().domain).toEqual([9, 31]);
+    await chart.setData({ time: [1], temperature: [50], pressure: [100] });
+    expect(temperature().domain).not.toEqual([9, 31]);
+  });
+
   test("renderer domains replace provisional data domains and expire with new data", async () => {
     const events: ChartEvent[] = [];
     const chart = createKvickChartCore({
@@ -1011,6 +1037,40 @@ describe("TanStack Store state surfaces", () => {
     });
   });
 
+  test("appendData takes null as a gap", async () => {
+    const chart = createKvickChartCore({
+      definition: temperatureOnlyDef,
+      data: { time: [0, 1], temperature: [1, 2] } as ColumnData<Row>,
+    });
+    const result = await chart.appendData({ time: [2, 3], temperature: [null, 4] });
+    expect(result.status).toBe("applied");
+    const temperature = chart.data.fields.get("temperature");
+    expect(temperature?.kind === "numeric" && [...temperature.values]).toEqual([1, 2, NaN, 4]);
+  });
+
+  test("appendData with keepLast drops old points once 10% more have gathered", async () => {
+    const chart = createKvickChartCore({
+      definition: temperatureOnlyDef,
+      data: { time: rangeField({ start: 0, step: 2, length: 0 }), temperature: [] } as ColumnData<Row>,
+    });
+    const add = (from: number, count: number) => chart.appendData(
+      { temperature: Array.from({ length: count }, (_, index) => from + index) },
+      { keepLast: 20 },
+    );
+    await add(0, 22);
+    expect(chart.data.rowCount).toBe(22);
+    await add(22, 1);
+    expect(chart.data.rowCount).toBe(20);
+    // The first 3 points are gone, so the time starts 3 steps later.
+    expect(chart.data.fields.get("time")).toMatchObject({ kind: "range", start: 6, length: 20 });
+    const temperature = chart.data.fields.get("temperature");
+    expect(temperature?.kind === "numeric" && [temperature.values[0], temperature.values[19], temperature.chunks.length])
+      .toEqual([3, 22, 1]);
+    expect(chart.resolvedAtoms.axisDomains?.get().timeAxis?.domain).toEqual([6, 44]);
+    await add(23, 1);
+    expect(chart.data.rowCount).toBe(21);
+  });
+
   test("appendFieldData appends a field and extends paired generated x ranges", async () => {
     const columnData: ColumnData<Row> = {
       time: rangeField({ start: 0, step: 1, length: 2 }),
@@ -1039,7 +1099,7 @@ describe("TanStack Store state surfaces", () => {
     const temperature = chart.data.fields.get("temperature");
     expect(temperature?.kind).toBe("numeric");
     if (temperature?.kind === "numeric") {
-      expect(temperature.chunks).toHaveLength(2);
+      expect([...temperature.values]).toEqual([10, 20, 30, 40]);
       expect(temperature.change).toMatchObject({ kind: "append" });
     }
     expect(chart.resolvedAtoms.axisDomains?.get().timeAxis).toMatchObject({
@@ -2437,6 +2497,23 @@ describe("TanStack Store state surfaces", () => {
     });
   });
 
+  test("a log axis follows the values above zero", () => {
+    const domainOf = (temperature: number[]) =>
+      createKvickChartCore({
+        definition: defineChart<Row>()({
+          ...temperatureOnlyDef,
+          axes: [
+            { id: "timeAxis", dimension: "x" },
+            { id: "temperatureAxis", dimension: "y", scale: { type: "log" } },
+          ],
+        }),
+        data: temperature.map((value, index) => ({ ...rows[0]!, time: index, temperature: value })),
+      }).resolvedStore.state.axisDomains.temperatureAxis?.domain;
+    expect(domainOf([5, 0, 2, 200, -3])).toEqual([2, 200]);
+    expect(domainOf([0.5])).toEqual([0.25, 1]);
+    expect(domainOf([0])).toEqual([1, 10]);
+  });
+
   test("axis domains are validated against the axis scale before committing", async () => {
     const definition = defineChart<Row>()({
       ...temperatureOnlyDef,
@@ -2706,6 +2783,25 @@ describe("TanStack Store state surfaces", () => {
       pressure: true,
     });
     expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
+  });
+
+  test("follows an atom from another copy of the store library", async () => {
+    // A query gives a second instance of the module that holds the store's state.
+    const atomModule = new URL("./atom.js?copy", import.meta.resolve("@tanstack/store")).href;
+    const otherStore: typeof import("@tanstack/store") = await import(/* @vite-ignore */ atomModule);
+    expect(otherStore.createAtom).not.toBe(createAtom);
+    const data = {
+      timeAxis: { source: "data" },
+      temperatureAxis: { source: "data" },
+      pressureAxis: { source: "data" },
+    } satisfies Record<string, AxisDomainState>;
+    const fixed = { ...data, pressureAxis: { source: "fixed", domain: [90, 130] } } satisfies Record<string, AxisDomainState>;
+    const axisDomainsAtom = otherStore.createAtom<Record<string, AxisDomainState>>(data);
+    const chart = createKvickChartCore({ definition: chartDef, atoms: { axisDomains: axisDomainsAtom } });
+    expect(chart.atoms.axisDomains.get()).toEqual(data);
+    axisDomainsAtom.set(fixed);
+    expect(chart.atoms.axisDomains.get()).toEqual(fixed);
+    expect(chart.store.state.axisDomains).toEqual(fixed);
   });
 
   test("reset commands block externally owned atoms", async () => {

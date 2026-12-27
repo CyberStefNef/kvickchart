@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { normalizeChartDefinition, normalizeChartData, type RendererInput } from "@kvickchart/core";
 import { annotationContainsPoint, annotationCoordinates } from "../src/annotations.tsx";
 

@@ -3,7 +3,10 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
-    "rootDir": "."
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/kvickchart/types-wasm-renderer.tsbuildinfo",
+    "rootDir": ".",
+    "types": ["node"]
   },
   "include": [
     "src",

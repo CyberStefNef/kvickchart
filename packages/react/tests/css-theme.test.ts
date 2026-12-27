@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 import { colorFromHex, DEFAULT_SERIES_PALETTE } from "@kvickchart/core";
 import { themeFromCss } from "../src/css-colors";
 

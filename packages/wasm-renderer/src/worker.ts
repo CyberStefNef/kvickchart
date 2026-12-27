@@ -84,6 +84,9 @@ const renderer = createWasmRendererBridge({
 renderer.onContextRestored?.(() =>
   workerGlobal.postMessage({ type: "contextRestored" }),
 );
+renderer.onFrameNeeded?.(() =>
+  workerGlobal.postMessage({ type: "frameNeeded" }),
+);
 let currentCanvas: OffscreenCanvas | undefined;
 const numericColumns = new Map<
   string,
@@ -129,10 +132,12 @@ async function handleMessage(message: RendererWorkerRequest): Promise<void> {
   try {
     const result = await handleRequest(message);
     const handledMs = performance.now() - start;
+    if ("error" in result && reportCrash(result.error.cause)) return;
     if (message.id !== 0) {
       workerGlobal.postMessage({ id: message.id, result, handledMs });
     }
   } catch (cause) {
+    if (reportCrash(cause)) return;
     const handledMs = performance.now() - start;
     if (message.id !== 0) {
       workerGlobal.postMessage({
@@ -149,6 +154,13 @@ async function handleMessage(message: RendererWorkerRequest): Promise<void> {
       });
     }
   }
+}
+
+/** After a trap, the memory of the WASM instance cannot be trusted. The page then replaces this worker. */
+function reportCrash(cause: unknown): boolean {
+  if (!(cause instanceof WebAssembly.RuntimeError)) return false;
+  workerGlobal.postMessage({ type: "crashed", message: cause.message });
+  return true;
 }
 
 async function handleRequest(message: RendererWorkerRequest) {

@@ -36,26 +36,31 @@ try {
   await writeConsumerFiles();
   const manifestPath = resolve(fixtureRoot, "package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  // A version that was published a minute ago must install too.
+  const settings = ["minimumReleaseAge: 0"];
+  if (!publicRegistry) settings.push("overrides:");
   for (const name of publicRegistry ? [] : ["core", "wasm-renderer", "react"]) {
     const pkg = JSON.parse(await readFile(resolve(workspaceRoot, `packages/${name}/package.json`), "utf8"));
     if (release) {
       const candidate = release.packages.find(item => item.name === pkg.name);
       manifest.dependencies[pkg.name] = `file:${resolve(packageDirectory, candidate.file)}`;
     } else {
-      await run("npm", ["pack", "--workspace", pkg.name, "--pack-destination", fixtureRoot], workspaceRoot);
+      await run("pnpm", ["--filter", pkg.name, "pack", "--ignore-scripts", "--pack-destination", fixtureRoot], workspaceRoot);
       manifest.dependencies[pkg.name] = `file:./kvickchart-${name}-${pkg.version}.tgz`;
     }
+    settings.push(`  "${pkg.name}": "${manifest.dependencies[pkg.name]}"`);
   }
+  await writeFile(resolve(fixtureRoot, "pnpm-workspace.yaml"), `${settings.join("\n")}\n`);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
-  if (!publicRegistry) await run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"]);
+  if (!publicRegistry) await run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   await installRegistryFiles();
-  await run("npm", ["install", "--ignore-scripts", "--no-audit", "--no-fund"]);
+  await run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   if (publicRegistry) {
     const expected = JSON.parse(await readFile(resolve(workspaceRoot, "packages/react/package.json"), "utf8")).version;
     for (const name of ["core", "wasm-renderer", "react"]) {
       const installed = JSON.parse(await readFile(resolve(fixtureRoot, `node_modules/@kvickchart/${name}/package.json`), "utf8"));
       if (installed.version !== expected) throw new Error(`Public install resolved ${installed.name}@${installed.version}; expected ${expected}.`);
-      process.stdout.write(`Public npm resolved ${installed.name}@${installed.version}.\n`);
+      process.stdout.write(`The public registry served ${installed.name}@${installed.version}.\n`);
     }
   }
 
@@ -319,10 +324,9 @@ if (!root) throw new Error("Missing root element.");
 function Consumer() {
   const [view, setView] = React.useState("basic");
   const [mounted, setMounted] = React.useState(true);
-  const [theme, setTheme] = React.useState<"light" | "dark">("light");
   const Family = families[view as keyof typeof families];
   return <><nav>
-    <button onClick={() => setTheme(value => value === "light" ? "dark" : "light")}>Toggle theme</button>
+    <button onClick={() => document.documentElement.classList.toggle("dark")}>Toggle theme</button>
     <select aria-label="Chart family" value={view} onChange={event => setView(event.target.value)}>
       <option value="basic">Basic</option>
       {Object.keys(families).map(name => <option key={name} value={name}>{name}</option>)}
@@ -331,7 +335,7 @@ function Consumer() {
     <button onClick={() => setView("basic")}>Basic example</button>
     <button onClick={() => setView("signals")}>Dense example</button>
     <button onClick={() => setView("remote")}>Remote example</button>
-  </nav>{mounted && (Family ? <Family key={view} theme={theme} /> : view === "basic" ? <KvickChartBasic /> : view === "signals" ? <KvickChartSignals seriesCount={64} /> : <KvickChartRemote url="/consumer/signal.columns" />)}</>;
+  </nav>{mounted && (Family ? <Family key={view} /> : view === "basic" ? <KvickChartBasic /> : view === "signals" ? <KvickChartSignals seriesCount={64} /> : <KvickChartRemote url="/consumer/signal.columns" />)}</>;
 }
 createRoot(root).render(<React.StrictMode><Consumer /></React.StrictMode>);
 `,
@@ -364,6 +368,12 @@ createRoot(root).render(<React.StrictMode><Consumer /></React.StrictMode>);
   --accent: oklch(0.93 0.02 210);
   --border: oklch(0.86 0 0);
   --ring: oklch(0.55 0.16 210);
+}
+
+.dark {
+  --background: oklch(0.18 0 0);
+  --foreground: oklch(0.95 0 0);
+  --border: oklch(0.32 0 0);
 }
 
 html,
@@ -428,7 +438,6 @@ export default defineConfig({
           strict: true,
           skipLibCheck: true,
           noEmit: true,
-          baseUrl: ".",
           paths: {
             "@/*": ["./*"],
           },
@@ -452,18 +461,18 @@ export default defineConfig({
         dependencies: {
           "@kvickchart/react": "*",
           clsx: "^2.1.1",
-          react: "^19.2.7",
-          "react-dom": "^19.2.7",
-          "tailwind-merge": "^3.6.0",
+          react: "^19.3.1",
+          "react-dom": "^19.3.1",
+          "tailwind-merge": "^3.7.3",
         },
         devDependencies: {
-          "@types/react": "^19.2.16",
-          "@types/react-dom": "^19.2.3",
-          tailwindcss: "^4.3.0",
-          "@tailwindcss/vite": "^4.3.0",
-          "@vitejs/plugin-react": "^5.1.1",
-          typescript: "~5.7.2",
-          vite: "^8.0.16",
+          "@types/react": "^19.3.4",
+          "@types/react-dom": "^19.3.0",
+          tailwindcss: "^4.3.5",
+          "@tailwindcss/vite": "^4.3.5",
+          "@vitejs/plugin-react": "^6.4.0",
+          typescript: "^7.1.2",
+          vite: "^8.4.6",
         },
       },
       null,

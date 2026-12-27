@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
-import ts from "typescript";
+import * as ts from "typescript/ast";
+import { API, JsxEmit, ModuleKind, ModuleResolutionKind, ScriptTarget, SignatureKind, SymbolFlags, TypeFormatFlags } from "typescript/sync";
 
 /**
  * Writes the API reference as Markdown from the package sources.
@@ -44,22 +45,25 @@ const sourceFiles = packages.flatMap(({ entry }) => {
     .map((item) => path.join(item.parentPath, item.name));
 });
 
-const program = ts.createProgram(sourceFiles, {
-  allowImportingTsExtensions: true,
-  baseUrl: root,
-  jsx: ts.JsxEmit.ReactJSX,
-  module: ts.ModuleKind.NodeNext,
-  moduleResolution: ts.ModuleResolutionKind.NodeNext,
-  noEmit: true,
-  paths: {
-    "@kvickchart/core": ["packages/core/src/index.ts"],
-    "@kvickchart/react": ["packages/react/src/index.ts"],
-    "@kvickchart/wasm-renderer": ["packages/wasm-renderer/src/index.ts"],
-  },
-  skipLibCheck: true,
-  target: ts.ScriptTarget.ESNext,
-});
-const checker = program.getTypeChecker();
+const api = new API();
+const [program] = api.createSnapshot({
+  createPrograms: [{
+    rootFiles: sourceFiles,
+    compilerOptions: {
+      allowImportingTsExtensions: true,
+      jsx: JsxEmit.ReactJSX,
+      module: ModuleKind.NodeNext,
+      moduleResolution: ModuleResolutionKind.NodeNext,
+      noEmit: true,
+      paths: Object.fromEntries(packages.map(({ name, entry }) => [name, [path.join(root, entry)]])),
+      skipLibCheck: true,
+      target: ScriptTarget.ESNext,
+    },
+  }],
+}).operation.createdPrograms;
+const { checker } = program.getProject();
+
+const declarationOf = (symbol) => (symbol.valueDeclaration ?? symbol.declarations[0])?.resolve();
 
 /** Keeps type names such as Map<string> in prose from being read as HTML. */
 function escapeProse(value) {
@@ -72,35 +76,43 @@ function formatSignature(text) {
   return text.replace(/ \| /g, "\n  | ").replace(/; /g, ";\n  ");
 }
 
+/** A type's own source, so its fields and their comments are on the page and not just its name. */
+function typeSource(symbol) {
+  const declaration = symbol.declarations.map((item) => item.resolve()).find(
+    (item) => ts.isTypeAliasDeclaration(item) || ts.isInterfaceDeclaration(item),
+  );
+  return declaration?.getText().replace(/^export /, "");
+}
+
 function signatureOf(symbol) {
-  const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
-  if (!declaration) return symbol.getName();
+  const declaration = declarationOf(symbol);
+  if (!declaration) return symbol.name;
   const type = checker.getTypeOfSymbolAtLocation(symbol, declaration);
-  const call = type.getCallSignatures()[0] ?? type.getConstructSignatures()[0];
+  const call = [SignatureKind.Call, SignatureKind.Construct].flatMap((kind) => checker.getSignaturesOfType(type, kind))[0];
   if (call) {
     return checker.signatureToString(
       call,
       declaration,
-      ts.TypeFormatFlags.NoTruncation | ts.TypeFormatFlags.WriteArrowStyleSignature,
+      TypeFormatFlags.NoTruncation | TypeFormatFlags.WriteArrowStyleSignature,
     );
   }
   return checker.typeToString(
     checker.getDeclaredTypeOfSymbol(symbol),
     declaration,
-    ts.TypeFormatFlags.NoTruncation,
+    TypeFormatFlags.NoTruncation,
   );
 }
 
 /** Split the surface so callable API is not buried in an alphabetical type dump. */
 function kindOf(symbol) {
-  if (symbol.flags & (ts.SymbolFlags.Function | ts.SymbolFlags.Method)) return "function";
-  if (symbol.flags & (ts.SymbolFlags.TypeAlias | ts.SymbolFlags.Interface)) return "type";
-  const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+  if (symbol.flags & (SymbolFlags.Function | SymbolFlags.Method)) return "function";
+  if (symbol.flags & (SymbolFlags.TypeAlias | SymbolFlags.Interface)) return "type";
+  const declaration = declarationOf(symbol);
   if (declaration) {
     const type = checker.getTypeOfSymbolAtLocation(symbol, declaration);
-    if (type.getCallSignatures().length) return "function";
+    if (checker.getSignaturesOfType(type, SignatureKind.Call).length) return "function";
   }
-  if (symbol.flags & ts.SymbolFlags.Variable) return "value";
+  if (symbol.flags & SymbolFlags.Variable) return "value";
   return "type";
 }
 
@@ -113,16 +125,16 @@ function exportedSymbols(entry) {
     .getExportsOfModule(module)
     .map((exported) => {
       const symbol =
-        exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
-      const declaration = symbol.valueDeclaration ?? symbol.declarations?.[0];
+        exported.flags & SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+      const declaration = declarationOf(symbol);
       const sourceFile = declaration?.getSourceFile();
       const position = declaration && sourceFile
         ? sourceFile.getLineAndCharacterOfPosition(declaration.getStart())
         : undefined;
       return {
-        name: exported.getName(),
-        documentation: ts.displayPartsToString(symbol.getDocumentationComment(checker)).trim(),
-        signature: signatureOf(symbol),
+        name: exported.name,
+        documentation: symbol.getDocumentationComment(checker).trim(),
+        signature: typeSource(symbol) ?? formatSignature(signatureOf(symbol)),
         kind: kindOf(symbol),
         source: sourceFile && position
           ? `${path.relative(root, sourceFile.fileName)}:${position.line + 1}`
@@ -135,7 +147,7 @@ function exportedSymbols(entry) {
 
 function section({ name, documentation, signature }) {
   const prose = documentation ? `${escapeProse(documentation)}\n\n` : "";
-  return `### ${name}\n\n${prose}\`\`\`ts\n${formatSignature(signature)}\n\`\`\``;
+  return `### ${name}\n\n${prose}\`\`\`ts\n${signature}\n\`\`\``;
 }
 
 function packagePage(pkg, symbols, { before = "", after = "" } = {}) {
@@ -151,9 +163,8 @@ function packagePage(pkg, symbols, { before = "", after = "" } = {}) {
 }
 
 function findType(name) {
-  for (const sourceFile of program.getSourceFiles()) {
-    if (!sourceFile.fileName.startsWith(path.join(root, "packages/"))) continue;
-    for (const statement of sourceFile.statements) {
+  for (const file of sourceFiles) {
+    for (const statement of program.getSourceFile(file).statements) {
       if (ts.isTypeAliasDeclaration(statement) && statement.name.text === name) return statement;
     }
   }
@@ -168,13 +179,13 @@ function discriminants(typeName, property) {
     if (!ts.isTypeLiteralNode(member)) continue;
     const field = member.members.find(
       (candidate) =>
-        ts.isPropertySignature(candidate) &&
+        ts.isPropertySignatureDeclaration(candidate) &&
         ts.isIdentifier(candidate.name) &&
         candidate.name.text === property,
     );
     if (
       field &&
-      ts.isPropertySignature(field) &&
+      ts.isPropertySignatureDeclaration(field) &&
       field.type &&
       ts.isLiteralTypeNode(field.type) &&
       ts.isStringLiteral(field.type.literal)
@@ -224,7 +235,7 @@ function chartPartsSection() {
       const target = ts.isIdentifier(property.initializer) ? property.initializer.text : undefined;
       const symbol = target ? checker.getSymbolAtLocation(property.name) : undefined;
       const doc = symbol
-        ? ts.displayPartsToString(symbol.getDocumentationComment(checker)).trim()
+        ? symbol.getDocumentationComment(checker).trim()
         : "";
       return { name, target, doc };
     }) ?? [];
@@ -288,3 +299,4 @@ if (!checkOnly) {
     fs.writeFileSync(path.join(outputDir, `${pkg.slug}.md`), packagePage(pkg, symbolsOf.get(pkg.slug), extras[pkg.slug]));
   }
 }
+api.close();

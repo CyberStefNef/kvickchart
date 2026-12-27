@@ -6,36 +6,31 @@
   "license": "MIT",
   "scripts": {
     "generate": "node ../../scripts/build-registry.mjs && node ../../scripts/generate-api-docs.mjs",
-    "predev": "npm run generate",
-    "dev": "vite dev",
-    "prebuild": "npm run generate",
-    "build": "vite build",
-    "preview": "vite preview",
-    "typecheck": "npm run generate && tsc --noEmit",
-    "pretest:browser": "npm run build",
-    "test:browser": "playwright test",
-    "test:browser:ci": "playwright test"
+    "predev": "pnpm run generate",
+    "dev": "vp dev",
+    "prebuild": "pnpm run generate",
+    "build": "vp build",
+    "preview": "vp preview",
+    "typecheck": "pnpm run generate && tsc --noEmit"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.2.9",
-    "@fontsource-variable/jetbrains-mono": "^5.3.0",
-    "@kvickchart/react": "*",
-    "@tanstack/store": "^0.11.0",
-    "clsx": "^2.1.1",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7",
-    "tailwind-merge": "^3.6.0"
+    "@fontsource-variable/familjen-grotesk": "^6.0.0",
+    "@fontsource-variable/spline-sans-mono": "^6.0.0",
+    "@kvickchart/react": "workspace:*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "@tailwindcss/vite": "^4.3.0",
-    "@types/node": "^24.10.1",
-    "@types/react": "^19.2.16",
-    "@types/react-dom": "^19.2.3",
-    "@vitejs/plugin-react": "^5.1.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
     "marked": "^18.4.4",
-    "shiki": "^4.3.1",
-    "tailwindcss": "^4.3.0",
-    "typescript": "~5.7.2",
-    "vite": "^8.0.16"
+    "shiki": "^4.8.2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.1.2",
+    "vite": "catalog:",
+    "vite-plus": "catalog:"
   }
 }

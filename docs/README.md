@@ -5,21 +5,22 @@ The [guide](guide/get-started.md) is for everyone who uses KvickChart. The
 
 | Guide | Covers |
 | --- | --- |
-| [Get started](guide/get-started.md) | Install, first chart, and the main ideas |
-| [Chart gallery](guide/charts.md) | Every chart type |
-| [Data and streaming](guide/data.md) | Data formats, updates, transforms, and server streams |
-| [Axes and panes](guide/axes.md) | Scales, ranges, and stacked panes |
-| [Interaction](guide/interaction.md) | Tooltips, zoom, selection, keyboard, and touch |
-| [Styling and layout](guide/styling.md) | Colors, themes, and your own layout |
-| [State and commands](guide/state.md) | Reading and changing a chart from code |
-| [Python](guide/python.md) | Scripts, notebooks, and image export |
-| [Performance and limits](guide/performance.md) | Large data, browsers, and what is missing |
-| [Troubleshooting](guide/troubleshooting.md) | Common problems |
+| [Get started](guide/get-started.md) | Your first chart |
+| [Charts](guide/charts.md) | Every chart type |
+| [Customize](guide/customize.md) | Axes, colors, tooltip, ranges, and buttons |
+| [Data](guide/data.md) | Rows, live data, millions of points, and streams |
+| [Keep it fast](guide/performance.md) | Large data, many charts, and lag |
+| [Python](guide/python.md) | Scripts, notebooks, and image files |
+| [Build your own](guide/build-your-own.md) | Your own layout from the parts |
+| [Options](guide/options.md) | Every setting, command, and key |
+| [Help](guide/help.md) | Common problems and browsers |
 
-The other pages in this folder are technical notes.
+[For coding agents](agents.md) is the short version that `llms.txt` and the npm package start
+with. The other pages in this folder are technical notes.
 
 ## Details of single features
 
+- [React parts](react-parts.md)
 - [Python: editors, coding agents, and development](python.md)
 - [Native PNG and SVG export](native-rendering.md)
 - [Shared web and native styling](styling-parity.md)

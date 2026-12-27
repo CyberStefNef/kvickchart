@@ -4,7 +4,7 @@ use super::*;
 use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 mod annotations;
 mod format;
 mod presentation;
@@ -45,7 +45,18 @@ pub struct Frame {
 impl Frame {
     pub fn rasterize(&self, scale: f32) -> Result<tiny_skia::Pixmap> {
         dimensions(self.width, self.height, scale)?;
-        let tree = usvg::Tree::from_str(&self.svg, font_options()).map_err(|e| e.to_string())?;
+        let tree = usvg::Tree::from_str(
+            &self.svg,
+            &usvg::Options {
+                font_family: "Atkinson Hyperlegible".into(),
+                ..Default::default()
+            },
+            &usvg::Resolvers {
+                font: fonts(),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
         let width = (self.width as f32 * scale).round() as u32;
         let height = (self.height as f32 * scale).round() as u32;
         let mut pixels =
@@ -78,17 +89,18 @@ fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
     }
     Ok(())
 }
-fn font_options() -> &'static usvg::Options<'static> {
-    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut options = usvg::Options::default();
-        let mut fonts = usvg::fontdb::Database::new();
-        fonts.load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
-        fonts.set_sans_serif_family("Atkinson Hyperlegible");
-        options.font_family = "Atkinson Hyperlegible".into();
-        options.fontdb = Arc::new(fonts);
-        options
-    })
+/// Only the font that comes along, so that a chart looks the same on every computer.
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
+        usvg::FontdbResolver::new(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts
+                .load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
+            fonts.set_sans_serif_family("Atkinson Hyperlegible");
+            fonts
+        })
+    });
+    &FONTS
 }
 fn array<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
     v.get(key)
@@ -134,12 +146,6 @@ impl NativeChart {
                 .any(|key| axis.get(*key).is_some())
             {
                 return Err("Axis text styling belongs in CSS; tickSize/titleSize/tickAngle are unsupported chart fields".into());
-            }
-        }
-        // Do not silently drop web-only transforms or style effects.
-        for series in array(definition, "series")? {
-            if series.pointer("/fill/gradient").is_some() {
-                return Err("Native presentation does not yet support gradient fills".into());
             }
         }
         let mut store = DataStore::default();
@@ -194,8 +200,10 @@ impl NativeChart {
                         return Err("Invalid numeric byte length".into());
                     }
                     let values: Vec<f64> = data
-                        .chunks_exact(8)
-                        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+                        .as_chunks()
+                        .0
+                        .iter()
+                        .map(|bytes| f64::from_le_bytes(*bytes))
                         .collect();
                     if values.iter().any(|v| v.is_infinite()) {
                         return Err("Infinite source values are not supported".into());
@@ -247,7 +255,9 @@ impl NativeChart {
                 };
                 (
                     StoredColumn::Numeric {
-                        values: Arc::new(values),
+                        values: Arc::new(
+                            NumericValues::try_from(values.as_slice()).map_err(|_| MEMORY_FULL)?,
+                        ),
                         revision: 1,
                     },
                     "numeric",
@@ -309,7 +319,9 @@ impl NativeChart {
                 store.columns.insert(
                     name.clone(),
                     StoredColumn::Numeric {
-                        values: Arc::new(values),
+                        values: Arc::new(
+                            NumericValues::try_from(values.as_slice()).map_err(|_| MEMORY_FULL)?,
+                        ),
                         revision: 1,
                     },
                 );
@@ -467,10 +479,10 @@ impl NativeChart {
             let kind = raw["type"].as_str().unwrap_or("number");
             let category_count = raw["categories"].as_array().map(Vec::len);
             let zone = raw.pointer("/format/timeZone").and_then(Value::as_str);
-            if let Some(zone) = zone {
-                if zone.parse::<chrono_tz::Tz>().is_err() {
-                    return Err(format!("Unknown IANA time zone {zone}"));
-                }
+            if let Some(zone) = zone
+                && zone.parse::<chrono_tz::Tz>().is_err()
+            {
+                return Err(format!("Unknown IANA time zone {zone}"));
             }
             let scale = raw
                 .get("scale")
@@ -679,6 +691,7 @@ impl NativeChart {
             }),
             data: NativeRenderData {
                 row_count: self.fields.iter().map(|f| f.length).max().unwrap_or(0),
+                arriving: false,
                 fields: self.fields.clone(),
             },
             axes,
@@ -694,7 +707,8 @@ impl NativeChart {
                 })
                 .collect(),
             theme: decode(definition.get("theme").cloned().unwrap_or(json!({})))?,
-        })
+        }
+        .with_theme())
     }
     fn legend_entries(&self) -> Vec<(String, String, bool, f64, f64, f64)> {
         if !self.legend() {
@@ -772,13 +786,6 @@ impl NativeChart {
             self.layout.as_ref(),
         )
         .map_err(|e| e.to_string())?;
-        if layout
-            .series
-            .iter()
-            .any(|series| series.area_gradient.is_some())
-        {
-            return Err("Native presentation does not yet support gradient fills".into());
-        }
         let metrics = RenderMetrics::new(self.width, self.height, 1.0);
         let mut builder = NativeSceneBuilder::for_viewport(&layout, metrics);
         while !builder

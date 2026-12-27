@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { defineChart, normalizeChartData, normalizeChartDefinition, validateChartDefinition, validateChartData } from "../src/index.ts";
 const definition = defineChart<{start: number; end: number; lane: string; color: number}>()({
   axes: [{id:"time",dimension:"x",type:"time"},{id:"lane",dimension:"y",type:"category",categories:["A","B"]}],

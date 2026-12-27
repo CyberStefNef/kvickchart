@@ -110,20 +110,16 @@ impl PanRaster {
                     let crate::geometry::LineSceneKind::Resident(style) = draw.kind else {
                         unreachable!()
                     };
-                    let range = scene.resident_lods[style]
-                        .iter()
-                        .find(|level| source.scale[0].abs() <= level.max_x_scale)
-                        .map_or_else(|| draw.range.clone(), |level| level.range.clone());
-                    let range = resident_visible_range(
-                        &scene.resident_points,
-                        range,
-                        &raster,
-                        [0, 0, size[0], size[1]],
-                        scene.resident_styles.get(style * 6).map_or(4.0, |s| {
-                            (s.width * 0.5 * s.join[1].max(1.0) + s.antialias + 1.0).max(4.0)
-                        }),
-                    );
-                    renderer.draw_resident_segments(&mut pass, style, range, &raster);
+                    let view = [0, 0, size[0], size[1]];
+                    for range in resident_ranges(scene, style, &draw.range, &raster, view) {
+                        renderer.draw_resident_segments(
+                            &mut pass,
+                            &renderer.buffers,
+                            style,
+                            range,
+                            &raster,
+                        );
+                    }
                 }
             }
             crate::timing::mark_frame("kvickchart:pan-cache-built");
@@ -154,7 +150,10 @@ fn resident_raster_bounds(scene: &PreparedScene) -> Option<[f32; 4]> {
         || scene.draw_groups.len() != 1
         || scene.line_draws.len() < 32
         || !scene.draw_groups[0].data_solid.is_empty()
+        || !scene.fills.is_empty()
+        || !scene.cell_layers.is_empty()
         || !scene.marker_instances.is_empty()
+        || !scene.point_layers.is_empty()
         || !scene
             .line_draws
             .iter()

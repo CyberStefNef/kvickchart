@@ -1,5 +1,7 @@
 import {
+  rangeField,
   residentNumericField,
+  type RangeField,
   type ResidentNumericFieldInput,
 } from "@kvickchart/core";
 import type {
@@ -18,8 +20,10 @@ import type {
   ResolvedAxisDomain,
 } from "@kvickchart/core";
 import {
+  appendedChunks,
   applySeriesStyleUpdates,
   error,
+  numericSnapshot,
   ok,
   rangeSnapshot,
   rendererSourceSignature,
@@ -45,6 +49,10 @@ export type StreamRequest = {
 };
 /** Completed stream metadata and ingestion counts; observation values remain in WASM. */
 export type StreamResult = {
+  /** The name of each column, where the server sent one. */
+  readonly names?: readonly (string | undefined)[];
+  /** Evenly spaced columns, which the server only describes. */
+  readonly ranges?: readonly { name: string; length: number; start: number; step: number }[];
   readonly metadata: unknown;
   readonly columns: readonly {
     length: number;
@@ -53,6 +61,8 @@ export type StreamResult = {
   }[];
   readonly pointCount: number;
   readonly maxPendingBytes: number;
+  /** The memory was full before the end. The columns hold what arrived until then. */
+  readonly memoryFull?: true;
 };
 /** Loaded source with native column handles and its renderer. Call dispose when the source is no longer needed, including when no chart is mounted. */
 export type WasmStreamDataset = {
@@ -60,12 +70,28 @@ export type WasmStreamDataset = {
   readonly request: Omit<StreamRequest, "id">;
   readonly renderer: KvickRendererBridge;
   readonly metadata: unknown;
+  /** The columns by the names that the server sent, ready for the chart's `data`. */
+  readonly data: Readonly<Record<string, ResidentNumericFieldInput | RangeField>>;
   readonly columns: readonly ResidentNumericFieldInput[];
   readonly pointCount: number;
   readonly maxPendingBytes: number;
   readonly complete?: boolean;
+  /** The memory was full before the end. The columns hold what arrived until then. */
+  readonly memoryFull?: true;
   dispose(): void;
 };
+/** The renderer that holds the values of each loaded stream, until the stream is disposed. */
+const streamRenderers = new Map<string, KvickRendererBridge>();
+
+/** Finds the renderer that holds the streamed columns in `data`, or `undefined` if there are none. */
+export function rendererForStreamedData(data: unknown): KvickRendererBridge | undefined {
+  if (!data || typeof data !== "object" || Array.isArray(data)) return undefined;
+  for (const field of Object.values(data) as Partial<ResidentNumericFieldInput>[]) {
+    if (field?.kind === "residentNumeric" && field.source) return streamRenderers.get(field.source.id);
+  }
+  return undefined;
+}
+
 /** Fetch in the rendering worker and decode directly into its native source store. */
 export async function loadWasmStream(
   request: Omit<StreamRequest, "id">,
@@ -98,13 +124,16 @@ export async function loadWasmStream(
     const complete = value.columns.every(
       (column) => column.receivedLength === undefined,
     );
-    const length = value.columns.reduce(
+    const shared = value.columns.reduce(
       (minimum, column) => Math.min(minimum, column.receivedLength ?? column.length),
       Infinity,
     );
     columns = value.columns.map((column, index) => {
+      // Columns of different lengths stay whole, so the chart can name the mismatch.
+      const length = complete ? column.length : shared;
       const before = previous?.columns[index];
-      return before &&
+      // At the end of a full memory, new handles let the chart say so.
+      return before && !value.memoryFull &&
         columns[index]?.length === length &&
         before.domain?.[0] === column.domain?.[0] &&
         before.domain?.[1] === column.domain?.[1]
@@ -124,8 +153,18 @@ export async function loadWasmStream(
       pointCount: value.pointCount,
       maxPendingBytes: value.maxPendingBytes,
       complete,
+      ...(value.memoryFull ? { memoryFull: true } : {}),
+      data: Object.fromEntries([
+        // Before the end, they are as long as what has arrived of the others.
+        ...(value.ranges ?? []).map(({ name, length, start, step }) =>
+          [name, rangeField({ start, step, length: complete ? length : shared })] as const),
+        ...columns.flatMap((column, index) => {
+          const name = value.names?.[index];
+          return name === undefined ? [] : [[name, column] as const];
+        }),
+      ]),
       columns,
-      dispose: () => renderer.disposeSource(),
+      dispose: release,
     };
   };
   const renderer = createWorkerWasmRendererBridge({
@@ -135,10 +174,16 @@ export async function loadWasmStream(
       ? (value) => options.onUpdate!(dataset(value))
       : undefined,
   });
-  const abort = () => renderer.disposeSource();
-  if (options.signal?.aborted)
+  const release = () => {
+    streamRenderers.delete(id);
+    renderer.disposeSource();
+  };
+  streamRenderers.set(id, renderer);
+  if (options.signal?.aborted) {
+    release();
     throw options.signal.reason ?? new Error("Source load aborted");
-  options.signal?.addEventListener("abort", abort, { once: true });
+  }
+  options.signal?.addEventListener("abort", release, { once: true });
   try {
     const result = await renderer.loadStream({
       ...request,
@@ -153,10 +198,10 @@ export async function loadWasmStream(
       });
     return dataset(result.value);
   } catch (error) {
-    renderer.disposeSource();
+    release();
     throw error;
   } finally {
-    options.signal?.removeEventListener("abort", abort);
+    options.signal?.removeEventListener("abort", release);
   }
 }
 
@@ -227,6 +272,18 @@ export function createWorkerWasmRendererBridge(
   let dataColumnSnapshots = new Map<string, WorkerRendererDataColumnSnapshot>();
   const pendingRequests = new Map<number, PendingWorkerRequest<unknown>>();
   const contextListeners = new Set<() => void>();
+  const frameListeners = new Set<() => void>();
+
+  const stopFailedWorker = (failure: WorkerFailure) => {
+    workerFailure = failure;
+    initialized = false;
+    sentSourceSignature = undefined;
+    dataColumnSnapshots.clear();
+    resolveQueuedRenderInput(failure);
+    failPendingRequests(failure);
+    worker?.terminate();
+    worker = undefined;
+  };
 
   const ensureWorker = () => {
     if (sourceDisposed) return undefined;
@@ -275,6 +332,20 @@ export function createWorkerWasmRendererBridge(
         for (const listener of [...contextListeners]) listener();
         return;
       }
+      if (event.data?.type === "frameNeeded") {
+        for (const listener of [...frameListeners]) listener();
+        return;
+      }
+      if (event.data?.type === "crashed") {
+        stopFailedWorker(
+          failedWorker(
+            `The WASM engine stopped: ${event.data.message}`,
+            undefined,
+            "renderer_crashed",
+          ),
+        );
+        return;
+      }
       const response = event.data as RendererWorkerResponse<unknown>;
       const pending = pendingRequests.get(response.id);
       if (!pending) {
@@ -286,18 +357,13 @@ export function createWorkerWasmRendererBridge(
     worker.onerror = (event) => {
       // A script that cannot be loaded reports no message.
       const loadFailed = !responded && !event.message;
-      workerFailure = failedWorker(
-        loadFailed ? WORKER_LOAD_FAILURE : "WASM renderer worker failed",
-        event,
-      );
       if (loadFailed) console.error(WORKER_LOAD_FAILURE);
-      initialized = false;
-      sentSourceSignature = undefined;
-      dataColumnSnapshots.clear();
-      resolveQueuedRenderInput(workerFailure);
-      failPendingRequests(workerFailure);
-      worker?.terminate();
-      worker = undefined;
+      stopFailedWorker(
+        failedWorker(
+          loadFailed ? WORKER_LOAD_FAILURE : "WASM renderer worker failed",
+          event,
+        ),
+      );
     };
     return worker;
   };
@@ -372,6 +438,12 @@ export function createWorkerWasmRendererBridge(
       const initializeSequence = lifecycleSequence + 1;
       lifecycleSequence = initializeSequence;
       sentSourceSignature = undefined;
+      // The values of a stream are lost with its worker, so that source has to be loaded again.
+      if (
+        workerFailure?.error.code === "renderer_crashed" &&
+        !options.retainSource
+      )
+        workerFailure = undefined;
       if (!supportsWorkerOwnedSurface(surface)) {
         return error(
           "unsupported_renderer",
@@ -556,10 +628,18 @@ export function createWorkerWasmRendererBridge(
       return () => void contextListeners.delete(listener);
     },
 
+    onFrameNeeded: (listener) => {
+      frameListeners.add(listener);
+      return () => void frameListeners.delete(listener);
+    },
+
     destroy: () => {
       lifecycleSequence += 1;
       initialized = false;
       latestInput = undefined;
+      latestAxisNavigation = null;
+      latestSeriesEmphasis = undefined;
+      sentSourceSignature = undefined;
       dataColumnSnapshots.clear();
       const destroyed = error<void>(
         "renderer_not_initialized",
@@ -726,8 +806,12 @@ type RendererWorkerResponse<T> = {
 
 type WorkerFailure = Extract<RendererBridgeResult<never>, { status: "error" }>;
 
-function failedWorker(message: string, cause: unknown): WorkerFailure {
-  return { status: "error", error: { code: "render_failed", message, cause } };
+function failedWorker(
+  message: string,
+  cause: unknown,
+  code: RendererBridgeError["code"] = "render_failed",
+): WorkerFailure {
+  return { status: "error", error: { code, message, cause } };
 }
 
 const WORKER_LOAD_FAILURE =
@@ -797,12 +881,7 @@ export type WorkerRendererInputPayloadValue = Omit<RendererInput, "data"> & {
   };
 };
 
-type WorkerRendererDataColumnSnapshot =
-  | {
-      readonly kind: "numeric";
-      readonly revision: number;
-    }
-  | Extract<RendererDataColumnSnapshot, { readonly kind: "range" }>;
+type WorkerRendererDataColumnSnapshot = RendererDataColumnSnapshot;
 
 function cloneRendererInputForWorker(
   input: RendererInput,
@@ -826,7 +905,7 @@ function cloneRendererInputForWorker(
         ...(unchanged ? {} : { source: field.source, chunks: [] }),
       });
       if (!unchanged)
-        snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+        snapshots.set(fieldId, numericSnapshot(field));
       continue;
     }
     if (field.kind !== "numeric") {
@@ -871,7 +950,7 @@ function cloneRendererInputForWorker(
           sync: "replace",
           chunks,
         });
-        snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+        snapshots.set(fieldId, numericSnapshot(field));
         continue;
       }
       fields.set(fieldId, field);
@@ -889,12 +968,9 @@ function cloneRendererInputForWorker(
       });
       continue;
     }
-    const isAppend =
-      previous?.kind === "numeric" &&
-      field.change.kind === "append" &&
-      field.change.baseRevision === previous.revision;
-    const sourceChunks = isAppend ? field.change.chunks : field.chunks;
-    const chunks = sourceChunks.map((chunk) =>
+    const appended =
+      previous?.kind === "numeric" ? appendedChunks(field, previous) : undefined;
+    const chunks = (appended ?? field.chunks).map((chunk) =>
       cloneFloat64ArrayForWorker(chunk),
     );
     for (const chunk of chunks) {
@@ -907,11 +983,11 @@ function cloneRendererInputForWorker(
       length: field.length,
       domain: field.domain,
       revision: field.revision,
-      sync: isAppend ? "append" : "replace",
-      baseRevision: isAppend ? field.change.baseRevision : undefined,
+      sync: appended ? "append" : "replace",
+      baseRevision: appended ? previous?.revision : undefined,
       chunks,
     });
-    snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+    snapshots.set(fieldId, numericSnapshot(field));
   }
   for (const fieldId of snapshots.keys()) {
     if (!seenFields.has(fieldId)) {

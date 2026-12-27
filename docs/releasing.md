@@ -6,7 +6,7 @@ Conventional Commit titles and raises the version in every place at once. Review
 version, API changes, and release notes before merging. Never change a version by hand.
 
 CI has no GPU, so it cannot check speed. Before merging the release pull request, run
-`npm run test:replay:performance` on a computer with a GPU and nothing else running, and
+`pnpm test:replay:speed` on a computer with a GPU and nothing else running, and
 name the result in the pull request. Other programs that use the CPU or GPU make cases
 miss their budgets: repeat a failed case alone before treating it as a regression.
 
@@ -48,13 +48,10 @@ serve a new version, so each package waits until the one before it can be downlo
 and the documentation waits for all three. If npm takes longer than 20 minutes, the job
 fails: rerun it once the version is available.
 
-The WASM build uses Rust 1.95.0, locked Cargo dependencies, wasm-bindgen 0.2.122,
-and the Rust release profile with default features disabled. CI reproduces and
-compares the checked-in bindings and binary. Run `npm run build:wasm` after Rust
-changes. The additional Binaryen pass is explicitly off by default; installing
-`wasm-opt` does not change release output. The build downloads and verifies a
-pinned official binding-generator archive into the user cache; a CLI installed
-on `PATH` is not used. Release byte comparisons run on Linux x64.
+One CI job builds the WebAssembly file from `src` with Rust 1.101.0, locked Cargo dependencies,
+wasm-bindgen 0.2.131 and the Rust release profile. The other jobs test and pack that same file. Git does
+not contain it. The build downloads the wasm-bindgen program and compares its checksum; one that is
+installed on the computer is not used.
 
 After publication, the workflow deploys the validated static site to
 <https://cyberstefnef.github.io/kvickchart/>. A separate job without publishing rights

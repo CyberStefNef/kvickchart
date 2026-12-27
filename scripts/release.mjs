@@ -8,7 +8,7 @@ import { bindingGenerator } from "./wasm-bindgen.mjs";
 
 const root = resolve(import.meta.dirname, "..");
 const names = ["core", "wasm-renderer", "react"];
-const npm = process.platform === "win32" ? "npm.cmd" : "npm";
+const pnpm = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
 const sha512 = (bytes) => `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
 const run = (command, args) => execFileSync(command, args, { cwd: root, encoding: "utf8" });
 
@@ -31,8 +31,8 @@ async function pack(directory) {
   const version = checkVersions();
   for (const name of names) {
     const pkg = JSON.parse(await readFile(resolve(root, `packages/${name}/package.json`), "utf8"));
-    const [packed] = JSON.parse(run(npm, ["pack", "--workspace", pkg.name, "--ignore-scripts", "--json", "--pack-destination", directory]));
-    packages.push({ name: pkg.name, version, file: packed.filename, integrity: packed.integrity });
+    const packed = JSON.parse(run(pnpm, ["--filter", pkg.name, "pack", "--ignore-scripts", "--json", "--pack-destination", directory]));
+    packages.push({ name: pkg.name, version, file: basename(packed.filename), integrity: packed.integrity });
   }
   const manifest = {
     version,
@@ -40,7 +40,7 @@ async function pack(directory) {
     dirty: Boolean(run("git", ["status", "--porcelain"]).trim()),
     toolchain: {
       node: process.version,
-      npm: run(npm, ["--version"]).trim(),
+      pnpm: run(pnpm, ["--version"]).trim(),
       rust: run("rustc", ["--version"]).trim(),
       bindgen,
     },
@@ -64,8 +64,11 @@ async function publish(directory) {
   const missing = await planPublication(manifest);
   // In dependency order, each one downloadable before the next that needs it.
   for (const pkg of manifest.packages) {
-    if (missing.includes(pkg))
-      execFileSync(npm, ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--access", "public", "--tag", tag], { cwd: root, stdio: "inherit" });
+    if (missing.includes(pkg)) {
+      // The debug log says why GitHub's OIDC token was not accepted. No npm token is configured.
+      execFileSync(pnpm, ["publish", resolve(directory, pkg.file), "--ignore-scripts", "--no-git-checks", "--loglevel=debug",
+        "--access", "public", "--tag", tag], { cwd: root, stdio: "inherit" });
+    }
     await waitForDownload(pkg);
   }
 }

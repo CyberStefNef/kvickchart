@@ -13,4 +13,4 @@ List the commands and manual checks you ran.
 - [ ] Public behavior and APIs are documented.
 - [ ] Generated files were updated only when their source changed.
 - [ ] No local settings, secrets, build output, or debug artifacts are included.
-- [ ] `npm run ci` passes locally, or any unrun checks are identified above.
+- [ ] `pnpm check` passes locally, or any unrun checks are identified above.

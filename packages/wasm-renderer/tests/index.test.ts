@@ -1,10 +1,11 @@
-import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vite-plus/test";
 
 import {
   nullableNumericField,
   normalizeChartData,
   rangeField,
   residentNumericField,
+  type NormalizedDataField,
   type RendererInput,
   type RendererPickRequest,
 } from "@kvickchart/core";
@@ -12,8 +13,10 @@ import {
   createWorkerWasmRendererBridge,
   createWasmRendererBridge,
   type WasmKvickChart,
+  type WasmRendererBridgeOptions,
   type WasmRendererWorkerLike,
 } from "../src/index";
+import { yieldToRendererInput } from "../src/yield.ts";
 
 const originalOffscreenCanvas = globalThis.OffscreenCanvas;
 
@@ -55,6 +58,8 @@ class FakeRendererWorker implements WasmRendererWorkerLike {
     );
   }
 }
+
+const last = (values: readonly number[]) => values[values.length - 1]!;
 
 describe("WASM renderer bridge", () => {
   beforeEach(() => {
@@ -193,6 +198,83 @@ describe("WASM renderer bridge", () => {
       bridge.disposeSource();
       await Promise.all(requests);
     }
+  });
+
+  test("a crashed engine is replaced by the next initialize, but the source of a stream is lost", async () => {
+    for (const retainSource of [false, true]) {
+      const workers: FakeRendererWorker[] = [];
+      const bridge = createWorkerWasmRendererBridge({
+        retainSource,
+        createWorker: () => {
+          workers.push(new FakeRendererWorker());
+          return workers[workers.length - 1]!;
+        },
+      });
+      const initialization = bridge.initialize(surface());
+      workers[0]!.respond(1, { status: "ok", value: undefined });
+      await initialization;
+      const pick = bridge.pick({ x: 1, y: 1 });
+      workers[0]!.onmessage?.call(workers[0] as unknown as Worker, {
+        data: { type: "crashed", message: "unreachable" },
+      } as MessageEvent);
+      expect(await pick).toMatchObject({ status: "error", error: { code: "renderer_crashed" } });
+      expect(workers[0]!.terminated).toBe(true);
+      expect(await bridge.render()).toMatchObject({ status: "error" });
+      const again = bridge.initialize(surface());
+      if (retainSource) {
+        expect(await again).toMatchObject({ error: { code: "renderer_crashed" } });
+        expect(workers).toHaveLength(1);
+      } else {
+        expect(workers).toHaveLength(2);
+        workers[1]!.respond((workers[1]!.messages[0]!.message as RendererWorkerRequest).id, { status: "ok", value: undefined });
+        expect((await again).status).toBe("ok");
+      }
+    }
+  });
+
+  test("appends that arrive between two frames send only the values that are missing", async () => {
+    const worker = new FakeRendererWorker();
+    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+    const answer = async (result: Promise<unknown>) => {
+      await flushPromises();
+      worker.respond((worker.messages[worker.messages.length - 1]!.message as RendererWorkerRequest).id, { status: "ok", value: undefined });
+      return result;
+    };
+    await answer(bridge.initialize(surface()));
+    const input = rendererInput();
+    const history = { length: 0 };
+    const field = (revision: number, chunks: Float64Array[], change: object) => ({
+      kind: "numeric", chunks, history, revision, change,
+      length: chunks.reduce((sum, chunk) => sum + chunk.length, 0),
+    });
+    const withField = (revision: number, value: object) => ({
+      ...input,
+      data: { ...input.data, revision, fields: new Map([["v", value]]) },
+    }) as unknown as RendererInput;
+    await answer(bridge.setRenderInput(withField(1, field(1, [Float64Array.of(1, 2)], { kind: "replace" }))));
+    // The renderer never sees revision 2.
+    await answer(bridge.setRenderInput(withField(3, field(3, [Float64Array.of(1, 2, 3), Float64Array.of(4)], {
+      kind: "append", baseRevision: 2, chunks: [Float64Array.of(4)],
+    }))));
+    const sent = worker.messages[worker.messages.length - 1]!.message as { payload: { data: { fields: Map<string, any> } } };
+    expect(sent.payload.data.fields.get("v")).toMatchObject({
+      sync: "append", baseRevision: 1, length: 4, chunks: [Float64Array.of(3), Float64Array.of(4)],
+    });
+  });
+
+  test("a renderer that kept its stream starts the next chart without the last one's input", async () => {
+    const inputs: unknown[] = [];
+    const bridge = createWasmRendererBridge({
+      loadWasm: async () => ({
+        create_chart_offscreen: async () => nativeChart({ set_render_input: (input) => void inputs.push(input) }),
+      }),
+    });
+    await bridge.initialize(surface());
+    await bridge.setRenderInput(rendererInput());
+    expect(inputs).toHaveLength(1);
+    bridge.destroy();
+    expect((await bridge.initialize(surface())).status).toBe("ok");
+    expect(inputs).toHaveLength(1);
   });
 
   test("a worker that the browser refuses to start ends in an error", async () => {
@@ -471,9 +553,9 @@ describe("WASM renderer bridge", () => {
       native_animate_reveal: () => false,
       native_finish_reveal: () => {},
       native_set_axis_navigation: () => false,
-    native_warm_pan_cache: () => {
+      native_idle_step: () => {
         warms++;
-        return false;
+        return warms === 2 ? 500 : 0;
       },
     });
     const bridge = createWasmRendererBridge({
@@ -498,9 +580,16 @@ describe("WASM renderer bridge", () => {
       expect(warms).toBe(0);
       await vi.advanceTimersByTimeAsync(1);
       expect(warms).toBe(1);
+      await vi.advanceTimersByTimeAsync(4);
+      expect(warms).toBe(2);
+      // The renderer says when the next step is worth it.
+      await vi.advanceTimersByTimeAsync(499);
+      expect(warms).toBe(2);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(warms).toBe(3);
       bridge.destroy();
       await vi.advanceTimersByTimeAsync(100);
-      expect(warms).toBe(1);
+      expect(warms).toBe(3);
     } finally {
       bridge.destroy();
       vi.useRealTimers();
@@ -1398,7 +1487,7 @@ describe("WASM renderer bridge", () => {
     bridge.destroy();
   });
 
-  test.each(["step-after", "step-before"] as const)("forwards step, dash, variable area baselines, and zero lines (%s)", async (curve) => {
+  test.each(["smooth", "step-after", "step-before"] as const)("forwards curve, dash, variable area baselines, and zero lines (%s)", async (curve) => {
     const renderInputs: unknown[] = [];
     const chart = nativeChart({
       set_render_input: (input) => renderInputs.push(input),
@@ -1454,6 +1543,21 @@ describe("WASM renderer bridge", () => {
         { id: "pressure" },
       ],
     });
+  });
+
+  test("tells the engine which areas stand on others", async () => {
+    const renderInputs: unknown[] = [];
+    const chart = nativeChart({ set_render_input: (input) => renderInputs.push(input) });
+    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
+    await bridge.initialize(surface());
+    const input = rendererInput();
+    const series = input.definition.series.map((series, index) => ({
+      ...series, type: "area" as const, ...(index === 0 ? { stack: "all" } : {}),
+    }));
+    await bridge.setRenderInput({ ...input, definition: { ...input.definition, series } });
+    const native = renderInputs[renderInputs.length - 1] as { series: { stacked?: boolean }[] };
+    expect(native.series.map(({ stacked }) => stacked)).toEqual([true, undefined]);
+    bridge.destroy();
   });
 
   test("appends renderer data columns when normalized fields grow by prefix", async () => {
@@ -1518,6 +1622,85 @@ describe("WASM renderer bridge", () => {
       },
       { type: "set_render_input" },
     ]);
+  });
+
+  test("a chart whose memory is full draws the rows that fit, until it gets other data", async () => {
+    let room = 4;
+    const appended: number[] = [];
+    const rows: number[] = [];
+    const fields: number[][] = [];
+    const store = (values: Float64Array) => {
+      if (values.length > room) throw "The memory of the chart is full";
+    };
+    const chart = nativeChart({
+      append_numeric_column: (_, values) => {
+        store(values);
+        appended.push(values.length);
+      },
+      replace_numeric_column: (_, values) => store(values),
+      set_render_input: (input) => {
+        const { data } = input as RendererInput;
+        rows.push(data.rowCount);
+        fields.push([...data.fields.values()].map((field) => field.length));
+      },
+    });
+    const bridge = createWasmRendererBridge({
+      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
+    });
+    await bridge.initialize(surface());
+    const three = rangeRendererInput(3);
+    expect(await bridge.setRenderInput(three)).toMatchObject({ status: "ok" });
+    expect((await bridge.render() as { value: object }).value).not.toHaveProperty("rowsInMemory");
+
+    room = 1;
+    const five = asAppendRendererInput(three, rangeRendererInput(5));
+    expect(await bridge.setRenderInput(five)).toMatchObject({ status: "ok" });
+    expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: 3 } });
+    // Later rows cannot follow the ones that are missing, even if they had room.
+    room = 4;
+    await bridge.setRenderInput({ ...five });
+    expect(appended).toEqual([]);
+
+    await bridge.setRenderInput(rangeRendererInput(3));
+    expect((await bridge.render() as { value: object }).value).not.toHaveProperty("rowsInMemory");
+    expect(rows).toEqual([3, 3, 3, 3]);
+    expect(fields[1]).toEqual([3, 3, 3]);
+  });
+
+  test("a chart that cannot be drawn for lack of memory drops its last rows until it can", async () => {
+    let drawable = 300_000;
+    const rows: number[] = [];
+    const kept: number[] = [];
+    const full = "The memory of the chart is full";
+    const chart = nativeChart({
+      native_rows_that_fit: () => 280_000,
+      native_keep_values: (_, length) => void kept.push(length),
+      set_render_input: (input) => {
+        const { data } = input as RendererInput;
+        rows.push(data.rowCount);
+        if (data.rowCount > 300_000) throw full;
+      },
+      // Some charts only run out of memory while their picture is made.
+      prepare_native_scene_step: () => {
+        if (last(rows) > drawable) throw full;
+        return 0;
+      },
+    });
+    const bridge = createWasmRendererBridge({
+      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
+    });
+    await bridge.initialize(surface());
+    const input = rangeRendererInput(400_000);
+    expect(await bridge.setRenderInput(input)).toMatchObject({ status: "ok" });
+    // As many as fit, in whole blocks.
+    expect(rows).toEqual([400_000, 262_144]);
+    expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: 262_144 } });
+    drawable = 200_000;
+    expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: 131_072 } });
+    expect(new Set(kept)).toEqual(new Set([262_144, 131_072]));
+    // Without a row that could still leave, the reason shows.
+    drawable = 0;
+    expect(await bridge.render()).toMatchObject({ status: "error", error: { cause: full } });
   });
 
   test("replaces renderer data columns when normalized values change in place", async () => {
@@ -2194,6 +2377,351 @@ describe("WASM renderer bridge", () => {
     expect(restored).toHaveBeenCalledTimes(1);
   });
 
+  test("asks once for a frame when new rows stay unseen, and again only for other rows", async () => {
+    vi.useFakeTimers();
+    let steps = 0;
+    const chart = nativeChart({
+      native_idle_step: () => {
+        steps++;
+        return -2;
+      },
+    });
+    const bridge = await initializedBridge(chart);
+    const needed = vi.fn();
+    const restored = vi.fn();
+    bridge.onContextRestored!(restored);
+    const unsubscribe = bridge.onFrameNeeded!(needed);
+    // What a page does for each frame that the renderer needs.
+    const draw = async (input: RendererInput) => {
+      await bridge.setRenderInput(input);
+      await bridge.render();
+      await vi.advanceTimersByTimeAsync(100);
+    };
+    try {
+      const three = rangeRendererInput(3);
+      await draw(three);
+      expect(needed).toHaveBeenCalledTimes(1);
+      await draw({ ...three });
+      expect(steps).toBe(2);
+      expect(needed).toHaveBeenCalledTimes(1);
+      const five = asAppendRendererInput(three, rangeRendererInput(5));
+      await draw(five);
+      expect(needed).toHaveBeenCalledTimes(2);
+      unsubscribe();
+      await draw(asAppendRendererInput(five, rangeRendererInput(6)));
+      expect(steps).toBe(4);
+      expect(needed).toHaveBeenCalledTimes(2);
+      expect(restored).not.toHaveBeenCalled();
+    } finally {
+      bridge.destroy();
+      vi.useRealTimers();
+    }
+  });
+
+  test("forwards from the worker that a frame is needed", () => {
+    const worker = new FakeRendererWorker();
+    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+    const needed = vi.fn();
+    const restored = vi.fn();
+    bridge.onContextRestored!(restored);
+    const unsubscribe = bridge.onFrameNeeded!(needed);
+    void bridge.initialize(surface());
+    const send = () =>
+      worker.onmessage?.call(worker as unknown as Worker, {
+        data: { type: "frameNeeded" },
+      } as MessageEvent);
+    send();
+    expect(needed).toHaveBeenCalledTimes(1);
+    unsubscribe();
+    send();
+    expect(needed).toHaveBeenCalledTimes(1);
+    expect(restored).not.toHaveBeenCalled();
+  });
+
+  describe("very many new rows", () => {
+    const full = "The memory of the chart is full";
+    const wheel = {
+      type: "wheel" as const,
+      basis: { timeAxis: [0, 2] as const },
+      x: 330,
+      y: 170,
+      deltaY: -100,
+      mode: "x" as const,
+      preview: true,
+    };
+    const zoomed = {
+      active: true as const,
+      paneId: "main",
+      axes: [
+        { axisId: "timeAxis", dimension: "x" as const, next: { source: "fixed" as const, domain: [0.5, 1.5] as const } },
+      ],
+    };
+
+    test("arrive in slices with a pause after each, once and in order", async () => {
+      const chart = rowChart();
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      chart.events.length = 0;
+      let done = false;
+      const pauses = (async () => {
+        while (!done) {
+          await yieldToRendererInput();
+          chart.events.push("pause");
+        }
+      })();
+      const update = await bridge.setRenderInput(moreRows(first, [300_000, 1, 0, 450_000, 249_999]));
+      done = true;
+      await pauses;
+      expect(update.status).toBe("ok");
+      const installs = chart.events.filter((event) => typeof event === "number");
+      expect(installs[0]).toBeLessThan(100_000);
+      expect(installs.length).toBeGreaterThan(3);
+      expect(installs).toEqual([...new Set(installs)].sort((a, b) => a - b));
+      expect(last(installs)).toBe(1_001_000);
+      for (const [index, event] of chart.events.entries())
+        if (typeof event === "number" && index > 0) expect(chart.events[index - 1]).toBe("pause");
+      chart.expectRows(1_001_000);
+      bridge.destroy();
+    });
+
+    test("arrive the same in a worker, which gives their buffers away meanwhile", async () => {
+      const chart = rowChart();
+      const bridge = await initializedBridge(chart.native, {
+        releaseSource: (field) => {
+          if (field.kind !== "numeric") return;
+          (field.chunks as unknown[]).length = 0;
+          if (field.change.kind === "append") (field.change.chunks as unknown[]).length = 0;
+        },
+      });
+      // The page sends the chunks that are new, without their history.
+      const sent = (input: RendererInput, before?: RendererInput): RendererInput => {
+        const fields = new Map<string, NormalizedDataField>();
+        for (const [fieldId, field] of input.data.fields) {
+          if (field.kind !== "numeric") {
+            fields.set(fieldId, field);
+            continue;
+          }
+          const previous = before?.data.fields.get(fieldId) as typeof field | undefined;
+          const chunks = field.chunks.slice(previous?.chunks.length);
+          fields.set(fieldId, {
+            kind: "numeric",
+            chunks: [...chunks],
+            length: field.length,
+            revision: field.revision,
+            change: previous ? { kind: "append", baseRevision: previous.revision, chunks } : { kind: "replace" },
+            values: new Float64Array(),
+          });
+        }
+        return { ...input, data: { ...input.data, fields } };
+      };
+      const first = rowsInput(1000);
+      const second = moreRows(first, [300_000, 700_000]);
+      expect(await bridge.setRenderInput(sent(first))).toMatchObject({ status: "ok" });
+      expect(await bridge.setRenderInput(sent(second, first))).toMatchObject({ status: "ok" });
+      expect(chart.installs().length).toBeGreaterThan(4);
+      chart.expectRows(1_001_000);
+      bridge.destroy();
+    });
+
+    test("need no slices without any values", async () => {
+      const chart = rowChart();
+      const bridge = await initializedBridge(chart.native);
+      const ranges = (length: number): RendererInput => {
+        const input = rendererInput();
+        const column = () => rangeField({ start: 0, step: 1, length });
+        const data = { time: column(), temperature: column(), pressure: column() };
+        return { ...input, data: normalizeChartData<Record<string, number>>({ definition: input.definition, data }) };
+      };
+      await bridge.setRenderInput(ranges(1000));
+      expect(await bridge.setRenderInput(ranges(500_000))).toMatchObject({ status: "ok" });
+      expect(chart.installs()).toEqual([1000, 500_000]);
+      bridge.destroy();
+    });
+
+    test("let a zoom in between two slices and keep its view", async () => {
+      // Only the slices count here, not how long the test takes for them.
+      const now = vi.spyOn(performance, "now").mockReturnValue(1000);
+      let waits = 3;
+      const chart = rowChart({
+        native_axis_domain_proposal: () => zoomed,
+        native_preview_axis_domains: () => void chart.events.push("zoom"),
+        prepare_native_scene_step: () => (waits-- > 0 ? 2 : 0),
+        render: () => void chart.events.push("draw"),
+      });
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      chart.events.length = 0;
+      const zoom = chart.afterInstall(2, () => bridge.axisDomainProposal(wheel));
+      await bridge.setRenderInput(moreRows(first, [1_000_000]));
+      expect(await zoom).toMatchObject({ status: "ok", value: { active: true } });
+      const { events } = chart;
+      // No slice comes between the request and its picture.
+      expect(events.slice(0, 4)).toEqual([expect.any(Number), expect.any(Number), "zoom", "draw"]);
+      expect(events.length).toBeGreaterThan(6);
+      for (const [index, event] of events.entries())
+        if (index > 3 && typeof event === "number") expect(events[index + 1]).toBe("zoom");
+      chart.expectRows(1_001_000);
+      bridge.destroy();
+      now.mockRestore();
+    });
+
+    test("do not wait long for a view that takes its time", async () => {
+      let clock = 1000;
+      const now = vi.spyOn(performance, "now").mockImplementation(() => clock);
+      let ready = false;
+      let draws = 0;
+      const installedAt: number[] = [];
+      const chart = rowChart({
+        native_axis_domain_proposal: () => zoomed,
+        prepare_native_scene_step: () => {
+          clock += 10;
+          return ready ? 0 : 2;
+        },
+        render: () => void draws++,
+      });
+      chart.onInstall = () => void installedAt.push(clock);
+      try {
+        const bridge = await initializedBridge(chart.native);
+        const first = rowsInput(1000);
+        await bridge.setRenderInput(first);
+        installedAt.length = 0;
+        const zoom = chart.afterInstall(2, () => bridge.axisDomainProposal(wheel));
+        expect((await bridge.setRenderInput(moreRows(first, [1_000_000]))).status).toBe("ok");
+        expect(draws).toBe(0);
+        chart.expectRows(1_001_000);
+        const pauses = installedAt.slice(1).map((at, index) => at - installedAt[index]!);
+        expect(Math.max(...pauses)).toBeGreaterThanOrEqual(50);
+        expect(Math.max(...pauses)).toBeLessThanOrEqual(70);
+        ready = true;
+        expect((await zoom).status).toBe("ok");
+        expect(draws).toBe(1);
+        bridge.destroy();
+      } finally {
+        now.mockRestore();
+      }
+    });
+
+    test("stop at the slice that does not fit into the memory", async () => {
+      let room = 300_000;
+      const chart = rowChart({
+        append_numeric_column: (fieldId, values) => {
+          // The column before this one has taken the slice already.
+          if (fieldId === "pressure" && chart.length(fieldId) + values.length > room) throw full;
+          chart.append(fieldId, values);
+        },
+      });
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      const second = moreRows(first, [600_000, 400_000]);
+      expect(await bridge.setRenderInput(second)).toMatchObject({ status: "ok" });
+      const kept = last(chart.installs());
+      expect(kept).toBeGreaterThan(1000);
+      expect(kept).toBeLessThanOrEqual(room);
+      expect(chart.length("pressure")).toBe(kept);
+      expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: kept } });
+
+      // Later rows cannot follow the ones that are missing, even if they had room.
+      room = Number.POSITIVE_INFINITY;
+      expect(await bridge.setRenderInput(moreRows(second, [200_000]))).toMatchObject({ status: "ok" });
+      expect(last(chart.installs())).toBe(kept);
+      expect(chart.length("pressure")).toBe(kept);
+
+      const other = rowsInput(2000);
+      await bridge.setRenderInput(other);
+      await bridge.setRenderInput(moreRows(other, [500_000]));
+      chart.expectRows(502_000);
+      expect((await bridge.render() as { value: object }).value).not.toHaveProperty("rowsInMemory");
+      bridge.destroy();
+    });
+
+    test("go down to the rows that can be drawn when a slice is too much for that", async () => {
+      const chart = rowChart({ native_rows_that_fit: () => 240_000 });
+      chart.onInstall = (rows) => {
+        if (rows > 250_000) throw full;
+      };
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      expect(await bridge.setRenderInput(moreRows(first, [1_000_000]))).toMatchObject({ status: "ok" });
+      expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: 131_072 } });
+      chart.expectRows(131_072);
+      bridge.destroy();
+    });
+
+    test("keep the rows that the chart shows when a slice is too much", async () => {
+      let restarts = 0;
+      const chart = rowChart({
+        native_rows_that_fit: () => 240_000,
+        native_prepared_rows: () => last(chart.installs()),
+        begin_source_replacement: () => void (restarts += 1),
+      });
+      chart.onInstall = (rows) => {
+        if (rows > 450_000) throw full;
+      };
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      expect(await bridge.setRenderInput(moreRows(first, [1_000_000]))).toMatchObject({ status: "ok" });
+      const shown = last(chart.installs());
+      // The rows that fit by whole blocks would be fewer.
+      expect(shown).toBeGreaterThan(131_072);
+      expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: shown } });
+      expect(chart.installs()).toEqual([...chart.installs()].sort((a, b) => a - b));
+      chart.expectRows(shown);
+      expect(restarts).toBe(0);
+      bridge.destroy();
+    });
+
+    test("stop when a frame between two slices finds the memory full", async () => {
+      const chart = rowChart({
+        prepare_native_scene_step: () => {
+          if (last(chart.installs()) > 150_000) throw full;
+          return 0;
+        },
+      });
+      const bridge = await initializedBridge(chart.native);
+      const first = rowsInput(1000);
+      await bridge.setRenderInput(first);
+      const frame = chart.afterInstall(2, () => bridge.render());
+      expect(await bridge.setRenderInput(moreRows(first, [1_000_000]))).toMatchObject({ status: "ok" });
+      expect(await frame).toMatchObject({ status: "ok", value: { rowsInMemory: 131_072 } });
+      expect(await bridge.render()).toMatchObject({ status: "ok", value: { rowsInMemory: 131_072 } });
+      chart.expectRows(131_072);
+      bridge.destroy();
+    });
+
+    test("make way for a newer input", async () => {
+      const first = rowsInput(1000);
+      const second = moreRows(first, [600_000, 400_000]);
+      const moved: RendererInput = {
+        ...second,
+        axisDomains: {
+          ...second.axisDomains,
+          timeAxis: { ...second.axisDomains.timeAxis!, source: "fixed", domain: [5, 6] },
+        },
+      };
+      for (const newer of [moreRows(second, [150_000]), moreRows(second, [7]), moved, rowsInput(500)]) {
+        const chart = rowChart();
+        const bridge = await initializedBridge(chart.native);
+        await bridge.setRenderInput(first);
+        const later = chart.afterInstall(2, () => bridge.setRenderInput(newer));
+        expect((await bridge.setRenderInput(second)).status).toBe("ok");
+        expect((await later).status).toBe("ok");
+        chart.expectRows(newer.data.rowCount);
+        expect(last(chart.installs())).toBe(newer.data.rowCount);
+        expect(chart.lastDomains()).toEqual(newer.axisDomains);
+        // The renderer knows what it has, so more rows still follow.
+        await bridge.setRenderInput(moreRows(newer, [10, 200_000]));
+        chart.expectRows(newer.data.rowCount + 200_010);
+        expect((await bridge.render() as { value: object }).value).not.toHaveProperty("rowsInMemory");
+        bridge.destroy();
+      }
+    });
+  });
+
   test("reports native render frame stats", async () => {
     const chart = nativeChart({
       backend: () => "webgl",
@@ -2224,7 +2752,7 @@ function nativeChart(overrides: Partial<WasmKvickChart> = {}): WasmKvickChart {
     native_animate_reveal: () => false,
     native_finish_reveal: () => {},
     native_set_axis_navigation: () => false,
-    native_warm_pan_cache: () => true,
+    native_idle_step: () => -1,
     native_commit_axis_domains: () => undefined,
     set_series_emphasis: () => undefined,
     set_series_styles: () => undefined,
@@ -2236,6 +2764,9 @@ function nativeChart(overrides: Partial<WasmKvickChart> = {}): WasmKvickChart {
     native_navigate_pick: () => ({ active: false }),
     bind_stream_column: () => undefined,
     begin_source_replacement: () => undefined,
+    native_rows_that_fit: () => 0,
+    native_prepared_rows: () => 0,
+    native_keep_values: () => undefined,
     reset_nullable_column: () => undefined,
     append_nullable_chunk: () => undefined,
     register_numeric_column: () => undefined,
@@ -2249,6 +2780,150 @@ function nativeChart(overrides: Partial<WasmKvickChart> = {}): WasmKvickChart {
     render: () => undefined,
     ...overrides,
   };
+}
+
+async function initializedBridge(
+  chart: WasmKvickChart,
+  options: Pick<WasmRendererBridgeOptions, "releaseSource"> = {},
+) {
+  const bridge = createWasmRendererBridge({
+    ...options,
+    loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
+  });
+  await bridge.initialize(surface());
+  return bridge;
+}
+
+/** The columns of these inputs only tell their rows, so that a missing or repeated one shows. */
+function rowValues(fieldId: string, from: number, length: number): Float64Array {
+  const values = new Float64Array(length);
+  const sign = fieldId === "pressure" ? -1 : 1;
+  for (let index = 0; index < length; index++) values[index] = sign * (from + index);
+  return values;
+}
+
+function rowsInput(length: number): RendererInput {
+  const input = rendererInput();
+  return {
+    ...input,
+    data: normalizeChartData<Record<string, number>>({
+      definition: input.definition,
+      data: {
+        time: rangeField({ start: 0, step: 1, length }),
+        temperature: rowValues("temperature", 0, length),
+        pressure: rowValues("pressure", 0, length),
+      },
+    }),
+  };
+}
+
+/** The same data after some more appends, of which the renderer only sees the last state. */
+function moreRows(input: RendererInput, lengths: readonly number[]): RendererInput {
+  const from = input.data.rowCount;
+  const rowCount = lengths.reduce((sum, length) => sum + length, from);
+  const revision = input.data.revision + 1;
+  const fields = new Map<string, NormalizedDataField>();
+  for (const [fieldId, field] of input.data.fields) {
+    if (field.kind === "range") {
+      const change = { kind: "append" as const, baseRevision: field.revision, appendedLength: rowCount - from };
+      fields.set(fieldId, { ...field, length: rowCount, revision: field.revision + 0.5, change });
+    } else if (field.kind === "numeric") {
+      let row = from;
+      const chunks = lengths.map((length) => rowValues(fieldId, (row += length) - length, length));
+      fields.set(fieldId, {
+        kind: "numeric",
+        chunks: [...field.chunks, ...chunks],
+        length: rowCount,
+        revision: field.revision + 0.5,
+        history: field.history,
+        change: { kind: "append", baseRevision: Number.NaN, chunks: chunks.slice(-1) },
+        get values(): Float64Array {
+          throw new Error("Nothing should join all chunks");
+        },
+      });
+    }
+  }
+  return { ...input, data: { ...input.data, fields, rowCount, revision } };
+}
+
+type RowChart = {
+  /** The rows of each installed input, and what a test adds. */
+  readonly events: (number | string)[];
+  onInstall: (rows: number) => void;
+  readonly append: (fieldId: string, values: Float64Array) => void;
+  readonly length: (fieldId: string) => number;
+  readonly installs: () => readonly number[];
+  readonly lastDomains: () => RendererInput["axisDomains"] | undefined;
+  /** Does something in the pause after so many further inputs. */
+  readonly afterInstall: <T>(count: number, action: () => Promise<T>) => Promise<T>;
+  readonly expectRows: (count: number) => void;
+  readonly native: WasmKvickChart;
+};
+
+/** A chart that keeps its columns and tells how many rows each input had. */
+function rowChart(overrides: Partial<WasmKvickChart> = {}): RowChart {
+  const columns = new Map<string, Float64Array[]>();
+  const ranges = new Map<string, number>();
+  const installed: number[] = [];
+  const waiting: { installs: number; start: () => void }[] = [];
+  let input: RendererInput | undefined;
+  const replace = (fieldId: string, values: Float64Array) => {
+    ranges.delete(fieldId);
+    columns.set(fieldId, [values]);
+  };
+  const chart: RowChart = {
+    events: [],
+    onInstall: () => undefined,
+    append: (fieldId, values) => void columns.get(fieldId)!.push(values),
+    length: (fieldId) =>
+      ranges.get(fieldId) ?? columns.get(fieldId)!.reduce((sum, values) => sum + values.length, 0),
+    installs: () => installed,
+    lastDomains: () => input?.axisDomains,
+    afterInstall: (count, action) =>
+      new Promise((resolve, reject) => {
+        const start = () => void yieldToRendererInput().then(action).then(resolve, reject);
+        waiting.push({ installs: installed.length + count, start });
+      }),
+    expectRows: (count) => {
+      expect(ranges.get("time")).toBeGreaterThanOrEqual(count);
+      for (const [fieldId, chunks] of columns) {
+        let row = 0;
+        const sign = fieldId === "pressure" ? -1 : 1;
+        for (const values of chunks)
+          for (const value of values) if (value !== sign * row++) throw new Error(`Wrong value in row ${row - 1}`);
+        expect(row).toBe(count);
+      }
+    },
+    native: nativeChart({
+      register_numeric_column: replace,
+      replace_numeric_column: replace,
+      append_numeric_column: (fieldId, values) => chart.append(fieldId, values),
+      native_keep_values: (fieldId, length) => {
+        let left = length;
+        const kept = columns.get(fieldId)!.map((values) => {
+          const part = values.subarray(0, left);
+          left -= part.length;
+          return part;
+        });
+        columns.set(fieldId, kept);
+      },
+      register_range_column: (fieldId, _start, _step, length) => void ranges.set(fieldId, length),
+      replace_range_column: (fieldId, _start, _step, length) => void ranges.set(fieldId, length),
+      append_range_column: (fieldId, length) => void ranges.set(fieldId, ranges.get(fieldId)! + length),
+      set_render_input: (next) => {
+        const rows = (next as RendererInput).data.rowCount;
+        for (const fieldId of ["time", "temperature", "pressure"])
+          if (chart.length(fieldId) < rows) throw new Error(`Column ${fieldId} is too short`);
+        chart.onInstall(rows);
+        input = next as RendererInput;
+        installed.push(rows);
+        chart.events.push(rows);
+        for (const { installs, start } of waiting) if (installs === installed.length) start();
+      },
+      ...overrides,
+    }),
+  };
+  return chart;
 }
 
 function surface() {
@@ -2362,12 +3037,13 @@ function rendererInput(): RendererInput {
   };
 }
 
-function rangeRendererInput(length: 3 | 5): RendererInput {
+function rangeRendererInput(length: number): RendererInput {
   const input = rendererInput();
-  const temperature =
-    length === 3 ? new Float64Array([10, 20, 15]) : new Float64Array([10, 20, 15, 12, 16]);
-  const pressure =
-    length === 3 ? new Float64Array([100, 120, 110]) : new Float64Array([100, 120, 110, 112, 116]);
+  // The first values, then the last of them again and again.
+  const column = (values: readonly number[]) =>
+    Float64Array.from({ length }, (_, row) => values[row] ?? last(values));
+  const temperature = column([10, 20, 15, 12, 16]);
+  const pressure = column([100, 120, 110, 112, 116]);
   return {
     ...input,
     data: normalizeChartData<Record<string, number>>({

@@ -80,7 +80,8 @@ _CHOICES = {_camel(name): get_args(hint)
                             o.RadarOptions, o.PolarBarOptions, o.AxisFormatOptions)
             for name, hint in get_type_hints(options).items() if get_origin(hint) is Literal}
 _POSITIVE = {'width', 'radius', 'cellWidth', 'cellHeight', 'angularWidth', 'bandWidth'}
-_NONNEGATIVE = {'cornerRadius', 'barGap', 'minWidth', 'markerRadius', 'tickLength', 'inset'}
+_NONNEGATIVE = {'cornerRadius', 'barGap', 'minWidth', 'markerRadius', 'tickLength', 'inset',
+                'outline', 'stackGap', 'gap'}
 _COLORS = {'color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor'}
 
 

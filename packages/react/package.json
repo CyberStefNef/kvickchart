@@ -1,7 +1,7 @@
 {
   "name": "@kvickchart/react",
   "version": "0.5.0",
-  "description": "Headless React integration for the KvickChart worker-owned renderer.",
+  "description": "Interactive React charts for millions of points, drawn with Rust, WebAssembly, and WebGL2.",
   "type": "module",
   "license": "MIT",
   "keywords": [
@@ -21,6 +21,10 @@
   },
   "files": [
     "dist",
+    "styles.css",
+    "styles.css.d.ts",
+    "docs",
+    "AGENTS.md",
     "README.md",
     "LICENSE"
   ],
@@ -38,17 +42,27 @@
     "./replay": {
       "types": "./dist/replay/index.d.ts",
       "default": "./dist/replay/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
+    },
+    "./styles.css": {
+      "types": "./styles.css.d.ts",
+      "default": "./styles.css"
     }
   },
-  "sideEffects": false,
+  "sideEffects": [
+    "**/*.css"
+  ],
   "scripts": {
     "build": "tsc -b",
-    "prepack": "npm run build",
+    "prepack": "pnpm run build && node ../../scripts/build-package-docs.mjs",
     "typecheck": "tsc -p tsconfig.typecheck.json"
   },
   "dependencies": {
-    "@kvickchart/core": "0.5.0",
-    "@kvickchart/wasm-renderer": "0.5.0",
+    "@kvickchart/core": "workspace:*",
+    "@kvickchart/wasm-renderer": "workspace:*",
     "@tanstack/react-store": "^0.11.0"
   },
   "peerDependencies": {
@@ -56,9 +70,9 @@
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
-    "@types/react": "^19.2.16",
-    "@types/react-dom": "^19.2.3",
-    "react": "^19.2.7",
-    "react-dom": "^19.2.7"
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

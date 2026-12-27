@@ -24,13 +24,45 @@ impl SolidVertex {
     };
 }
 
+/// A filled shape with two upright sides: a bar, a cell, or the piece of an area between two
+/// samples. All positions are clip coordinates.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FillInstance {
+    /// The left and the right side.
+    pub sides: [f32; 2],
+    /// The upper and the lower end of the left side, then of the right side.
+    pub ends: [f32; 4],
+    pub color: Color,
+    /// The share of the opacity at the upper and at the lower edge of the plot.
+    pub fade: [f32; 2],
+    /// The radius of the corners of a rectangle in device pixels, or `SOFT` or that of a `cell`.
+    pub edge: f32,
+}
+
+impl FillInstance {
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: true,
+        attributes: &[(0, 2), (1, 4), (2, 4), (3, 2), (4, 1)],
+        integer: None,
+    };
+    /// Smooth upper and lower ends.
+    pub(crate) const SOFT: f32 = -1.0;
+    /// A cell of a heatmap with that many device pixels between it and the next one.
+    pub(crate) fn cell(gap: f32) -> f32 {
+        if gap > 0.0 { -2.0 - gap } else { 0.0 }
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct SolidUniforms {
     pub translate: [f32; 2],
     pub scale: [f32; 2],
     pub viewport: [f32; 2],
-    pub _padding: [f32; 2],
+    /// The upper and the lower edge of the plot in clip coordinates, for fills that fade.
+    pub plot: [f32; 2],
 }
 
 impl SolidUniforms {
@@ -39,7 +71,7 @@ impl SolidUniforms {
             translate: [0.0; 2],
             scale: [1.0; 2],
             viewport,
-            _padding: [0.0; 2],
+            plot: [1.0, -1.0],
         }
     }
 }
@@ -222,8 +254,11 @@ impl RenderMetrics {
 #[derive(Clone)]
 pub struct PreparedScene {
     pub(crate) heatmaps: Vec<HeatmapScene>,
+    pub(crate) cells: Vec<CellInstance>,
+    pub(crate) cell_layers: Vec<CellLayer>,
     pub palette: PaletteUniforms,
     pub solid_vertices: Vec<SolidVertex>,
+    pub fills: Vec<FillInstance>,
     pub axis_ranges: Vec<AxisSceneRange>,
     #[allow(dead_code)]
     pub layer_ranges: Vec<LayerSceneRange>,
@@ -239,12 +274,142 @@ pub struct PreparedScene {
     pub resident_points: Vec<[f32; 2]>,
     pub resident_styles: Vec<ResidentLineStyle>,
     pub resident_lods: Vec<Vec<ResidentLineLod>>,
+    /// For lines whose x has no order, by which the visible part of the others is found.
+    pub resident_boxes: Vec<Vec<ResidentLineBox>>,
+    /// Up to which scale the segments of a line are complete, if only some of them fit.
+    pub resident_limits: Vec<f32>,
     pub raw_points: usize,
     pub line_uniforms: LineUniforms,
+    /// The points of each series that all look the same, in the order of the series.
+    pub(crate) point_layers: Vec<super::PointLayer>,
+    /// All other markers.
     pub marker_instances: Vec<MarkerInstance>,
     pub marker_uniforms: MarkerUniforms,
     pub(crate) clear_color: ClearColor,
     pub plot_area: [u32; 4],
+}
+
+#[cfg(any(test, feature = "native"))]
+impl PreparedScene {
+    /// All markers of a series.
+    pub(crate) fn markers(&self, series: usize) -> impl Iterator<Item = MarkerInstance> + '_ {
+        let layers = self.point_layers.iter();
+        let points = layers
+            .filter(move |points| points.series == series)
+            .flat_map(|points| {
+                let centers = points.centers.iter();
+                centers.map(|center| MarkerInstance {
+                    center: *center,
+                    ..points.style
+                })
+            });
+        let others = self.layer_ranges[series].marker.clone();
+        points.chain(self.marker_instances[others].iter().copied())
+    }
+
+    /// The series whose markers a draw group has.
+    pub(crate) fn series_with_markers(&self, group: usize) -> impl Iterator<Item = usize> + '_ {
+        let others = self.draw_groups[group].marker.clone();
+        (0..self.layer_ranges.len()).filter(move |series| {
+            let marker = &self.layer_ranges[*series].marker;
+            !marker.is_empty() && others.contains(&marker.start)
+                || self
+                    .point_layers
+                    .iter()
+                    .any(|points| points.series == *series && points.group == group)
+        })
+    }
+}
+
+/// The colors that a heatmap can keep on the GPU.
+pub(crate) const CELL_COLORS: usize = 256;
+
+/// A heatmap cell that does not lie in a regular lane.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct CellInstance {
+    /// In clip coordinates.
+    pub center: [f32; 2],
+    /// From 0 at the start to 1 at the end of the `basis` of its layer.
+    pub value: f32,
+}
+
+impl CellInstance {
+    pub(crate) const LAYOUT: Layout = Layout {
+        stride: std::mem::size_of::<Self>(),
+        instanced: true,
+        attributes: &[(0, 2), (1, 1)],
+        integer: None,
+    };
+}
+
+/// What the cells of a series have in common.
+#[derive(Clone, Debug)]
+pub(crate) struct CellLayer {
+    pub(crate) series: usize,
+    /// The draw group.
+    pub(crate) group: usize,
+    pub(crate) cells: Range<usize>,
+    /// All cells instead of the ones above, if they lie in regular columns and rows.
+    pub(crate) grid: Option<super::CellGrid>,
+    /// In clip coordinates.
+    pub(crate) half_size: [f32; 2],
+    /// Device pixels between two cells.
+    pub(crate) gap: f32,
+    pub(crate) colors: Vec<Color>,
+    pub(crate) opacity: f32,
+    /// 1.0 unless another series is highlighted.
+    pub(crate) dim: f32,
+    pub(crate) basis: [f64; 2],
+    /// The values of the first and the last color.
+    pub(crate) domain: [f64; 2],
+    pub(crate) boxes: Vec<ResidentLineBox>,
+    /// What smaller scales need of cells at any place, from the smallest one on.
+    pub(crate) levels: Vec<CellLevel>,
+    /// Up to which scale none of these cells is missing.
+    pub(crate) limit: f32,
+}
+
+/// The cells that show up to a certain scale.
+#[derive(Clone, Debug)]
+pub(crate) struct CellLevel {
+    pub(crate) scale: f32,
+    pub(crate) cells: Range<usize>,
+    pub(crate) boxes: Vec<ResidentLineBox>,
+}
+
+impl CellLayer {
+    /// The cells that a view at this scale needs, and the boxes around them.
+    pub(crate) fn level(&self, scale: [f32; 2]) -> (&Range<usize>, &[ResidentLineBox]) {
+        let level = self
+            .levels
+            .iter()
+            .find(|level| scale.iter().all(|scale| scale.abs() <= level.scale));
+        level.map_or((&self.cells, &self.boxes), |level| {
+            (&level.cells, &level.boxes)
+        })
+    }
+
+    /// Whether a view at this scale shows as much as all rows would.
+    pub(crate) fn is_complete(&self, scale: [f32; 2], viewport: [f32; 2]) -> bool {
+        let limits = match &self.grid {
+            Some(grid) => grid.limits(viewport),
+            None => [self.limit; 2],
+        };
+        (0..2).all(|axis| scale[axis].abs() <= limits[axis])
+    }
+
+    /// The factor and the summand that turn a stored value into its place between the colors.
+    pub(crate) fn value_map(&self) -> [f32; 2] {
+        let span = self.domain[1] - self.domain[0];
+        if span > 0.0 {
+            let stored = self.basis[1] - self.basis[0];
+            let shift = (self.basis[0] - self.domain[0]) / span;
+            [(stored / span) as f32, shift as f32]
+        } else {
+            [0.0, 0.5]
+        }
+    }
 }
 
 /// A view over immutable original values. No cell geometry is materialized.
@@ -256,6 +421,8 @@ pub(crate) struct HeatmapScene {
     pub(crate) opacity: f32,
     /// 1.0 unless another series is highlighted.
     pub(crate) dim: f32,
+    /// Device pixels between two cells.
+    pub(crate) gap: f32,
     pub(crate) view: HeatmapView,
 }
 
@@ -308,13 +475,13 @@ impl AxisSceneRange {
 #[allow(dead_code)]
 pub struct LayerSceneRange {
     pub solid: Range<usize>,
+    pub fill: Range<usize>,
     pub line: Range<usize>,
     pub compact_line: Range<usize>,
     pub marker: Range<usize>,
     /// Binary-search culling requires monotonic source X; arbitrary scatter
     /// layers keep their original order and rely on the GPU scissor.
     pub marker_monotonic: bool,
-    pub marker_uniform: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -342,6 +509,7 @@ pub struct SceneDrawGroup {
     pub scissor: [u32; 4],
     pub grid_solid: Range<usize>,
     pub data_solid: Range<usize>,
+    pub fill: Range<usize>,
     pub line: Range<usize>,
     pub compact_line: Range<usize>,
     pub line_draws: Range<usize>,
@@ -351,6 +519,15 @@ pub struct SceneDrawGroup {
 
 #[derive(Clone, Debug)]
 pub struct ResidentLineLod {
-    pub max_x_scale: f32,
+    /// The largest scale of each axis at which these points still look like all of them.
+    pub max_scale: [f32; 2],
     pub range: Range<usize>,
+}
+
+/// Consecutive segments of a line that goes back and forth, and the rectangle around them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ResidentLineBox {
+    pub range: Range<usize>,
+    pub min: [f32; 2],
+    pub max: [f32; 2],
 }

@@ -3,7 +3,10 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
-    "rootDir": "."
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/kvickchart/types-react.tsbuildinfo",
+    "rootDir": ".",
+    "types": ["node"]
   },
   "include": ["src", "tests"]
 }

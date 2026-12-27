@@ -1,17 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
+import { testPort } from "../../scripts/test-port.ts";
 
-const port = Number(process.env.KVICKCHART_TEST_PORT ?? 59607);
-const baseURL = `http://127.0.0.1:${port}`;
 const useProductionServer = process.env.KVICKCHART_TEST_PRODUCTION === "1";
+const port = useProductionServer ? await testPort("KVICKCHART_TEST_PORT") : 59607;
+const baseURL = `http://127.0.0.1:${port}`;
 // Headless Firefox has no WebGL2 without a GPU. CI runs it in a window on a
 // virtual display, where Mesa's software renderer is available.
 const headedCompat = process.env.KVICKCHART_COMPAT_HEADED === "1";
+// Chromium draws with the CPU unless it is told to use the graphics card.
+const gpu = process.env.KVICKCHART_TEST_GPU === "1"
+  ? { args: ["--use-angle=gl-egl", "--ignore-gpu-blocklist", "--enable-gpu"] }
+  : {};
 
 export default defineConfig({
   testDir: "./tests",
-  testIgnore: ["mobile-audit.spec.ts", "marks-mobile.spec.ts"],
-  workers: 1,
-  timeout: 30_000,
+  fullyParallel: true,
+  workers: Number(process.env.KVICKCHART_TEST_WORKERS ?? 2),
+  timeout: 60_000,
   reporter: process.env.CI
     ? [["line"], ["html", { open: "never" }]]
     : "list",
@@ -28,17 +33,38 @@ export default defineConfig({
   },
   webServer: {
     command: useProductionServer
-      ? `npm run preview -- --port ${port}`
-      : `npm run dev -- --port ${port}`,
+      ? `pnpm run preview --port ${port}`
+      : `pnpm run dev --port ${port}`,
     url: `${baseURL}/`,
     reuseExistingServer: !useProductionServer,
-    timeout: 30_000,
+    timeout: 60_000,
   },
   projects: [
     {
       name: "chromium",
+      testIgnore: ["demo-performance.spec.ts", "marks-mobile.spec.ts"],
       use: {
         ...devices["Desktop Chrome"],
+        launchOptions: gpu,
+      },
+    },
+    {
+      name: "phone",
+      testMatch: "marks-mobile.spec.ts",
+      timeout: 120_000,
+      use: {
+        ...devices["Pixel 7"],
+        viewport: { width: 390, height: 844 },
+        launchOptions: gpu,
+      },
+    },
+    {
+      // Measures times, so nothing else may run next to it.
+      name: "performance",
+      testMatch: "demo-performance.spec.ts",
+      use: {
+        ...devices["Desktop Chrome"],
+        launchOptions: gpu,
       },
     },
     {

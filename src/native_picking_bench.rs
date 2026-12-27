@@ -1,4 +1,4 @@
-//! Fixture and benchmark for nearest-mode picking across many dense traces.
+//! Fixture and regression guard for nearest-mode picking across many dense traces.
 //!
 //! The shape mirrors the raw sensor timeline that regressed: one shared
 //! implicit range x-axis at one-minute resolution over seven days, and a
@@ -42,19 +42,6 @@ fn bench_series_values(series_index: usize) -> Vec<f64> {
             420.0 * daily.max(0.0) + 6.0 * (t * 1.7 + phase).sin()
         })
         .collect()
-}
-
-pub(super) fn bench_finite_value_count(store: &DataStore) -> usize {
-    (0..BENCH_SERIES_COUNT)
-        .map(|index| {
-            store
-                .numeric_values(&bench_series_id(index))
-                .expect("bench series column should be numeric")
-                .iter()
-                .filter(|value| value.is_finite())
-                .count()
-        })
-        .sum()
 }
 
 pub(super) fn bench_data_store() -> DataStore {
@@ -121,6 +108,7 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
             width: None,
             baseline: None,
             baseline_field: None,
+            stacked: false,
             curve: LineCurve::Linear,
         });
         visibility.insert(series_id.clone(), true);
@@ -136,6 +124,7 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
         }),
         data: NativeRenderData {
             row_count: BENCH_LENGTH,
+            arriving: false,
             fields,
         },
         axes: vec![
@@ -215,25 +204,6 @@ pub(super) fn bench_render_input(x_domain: [f64; 2]) -> NativeRenderInput {
     }
 }
 
-pub(super) fn bench_full_domain() -> [f64; 2] {
-    [
-        BENCH_X_START,
-        BENCH_X_START + BENCH_X_STEP * (BENCH_LENGTH - 1) as f64,
-    ]
-}
-
-/// The zoom the raw page was sitting at when hovers went slow.
-pub(super) fn bench_zoomed_domain() -> [f64; 2] {
-    let span = BENCH_X_STEP * 14.0 * 60.0;
-    let start = BENCH_X_START + BENCH_X_STEP * 60.0 * 30.0;
-    [start, start + span]
-}
-
-pub(super) fn bench_layout(store: &DataStore, x_domain: [f64; 2]) -> NativePreparedLayout {
-    prepare_native_layout(&bench_render_input(x_domain), store)
-        .expect("bench layout should prepare")
-}
-
 fn bench_pick_options() -> NativePickOptions {
     NativePickOptions {
         mode: "nearest".to_string(),
@@ -242,119 +212,10 @@ fn bench_pick_options() -> NativePickOptions {
     }
 }
 
-/// Sweeps the pointer over a grid covering the plot.
-///
-/// Hover cost has to be bounded at every pointer position, not on average: a
-/// pointer sitting near a trace shrinks the search tolerance for every later
-/// series, so sampling only dense regions hides the expensive case where
-/// nothing is within tolerance and each series pays the full bracket.
-fn bench_pick_grid(
-    layout: &NativePreparedLayout,
-    store: &DataStore,
-    columns: usize,
-    rows: usize,
-) -> (Duration, Duration) {
-    let mut total = Duration::ZERO;
-    let mut worst = Duration::ZERO;
-    for row in 0..rows {
-        let y_fraction = (row as f64 + 0.5) / rows as f64;
-        let canvas_y = BENCH_PLOT_TOP + BENCH_PLOT_HEIGHT * y_fraction;
-        for column in 0..columns {
-            let x_fraction = (column as f64 + 0.5) / columns as f64;
-            let canvas_x = BENCH_PLOT_LEFT + BENCH_PLOT_WIDTH * x_fraction;
-            let started = Instant::now();
-            let result = native_pick(layout, store, canvas_x, canvas_y, bench_pick_options());
-            let elapsed = started.elapsed();
-            total += elapsed;
-            worst = worst.max(elapsed);
-            std::hint::black_box(result);
-        }
-    }
-    (total / (columns * rows) as u32, worst)
-}
-
-#[test]
-#[ignore = "timing benchmark; run with cargo test --release -- --ignored --nocapture"]
-fn bench_native_pick_nearest_mode_across_zoom_levels() {
-    let store = bench_data_store();
-    let finite_values = bench_finite_value_count(&store);
-    let full = bench_layout(&store, bench_full_domain());
-    let zoomed = bench_layout(&store, bench_zoomed_domain());
-
-    // Warm the layouts so the first grid does not pay for cold caches.
-    bench_pick_grid(&full, &store, 4, 4);
-    bench_pick_grid(&zoomed, &store, 4, 4);
-
-    let (full_mean, full_worst) = bench_pick_grid(&full, &store, 16, 12);
-    let (zoomed_mean, zoomed_worst) = bench_pick_grid(&zoomed, &store, 16, 12);
-
-    println!(
-        "nearest pick: {BENCH_SERIES_COUNT} series x {BENCH_LENGTH} samples, \
-         {finite_values} finite values"
-    );
-    println!("  {:<20} {:>10} {:>10}", "domain", "mean ms", "worst ms");
-    println!(
-        "  {:<20} {:>10.3} {:>10.3}",
-        "full 7-day",
-        full_mean.as_secs_f64() * 1e3,
-        full_worst.as_secs_f64() * 1e3
-    );
-    println!(
-        "  {:<20} {:>10.3} {:>10.3}",
-        "14-hour zoom",
-        zoomed_mean.as_secs_f64() * 1e3,
-        zoomed_worst.as_secs_f64() * 1e3
-    );
-}
-
-#[test]
-#[ignore = "timing benchmark; run with cargo test --release -- --ignored --nocapture"]
-fn bench_native_pick_nearest_mode_zoom_sweep() {
-    let store = bench_data_store();
-    let full_span = BENCH_X_STEP * (BENCH_LENGTH - 1) as f64;
-    let hour = 3_600_000.0;
-    let spans = [
-        ("7 days", full_span),
-        ("3 days", 72.0 * hour),
-        ("36 hours", 36.0 * hour),
-        ("24 hours", 24.0 * hour),
-        ("14 hours", 14.0 * hour),
-        ("8 hours", 8.0 * hour),
-        ("4 hours", 4.0 * hour),
-        ("2 hours", 2.0 * hour),
-        ("1 hour", hour),
-        ("30 minutes", 0.5 * hour),
-        ("10 minutes", hour / 6.0),
-        ("2 minutes", hour / 30.0),
-    ];
-    let center = BENCH_X_START + full_span * 0.5;
-    println!("nearest pick sweep ({BENCH_SERIES_COUNT} series x {BENCH_LENGTH} samples)");
-    println!(
-        "  {:<12} {:>10} {:>10} {:>12}",
-        "span", "mean ms", "worst ms", "samples/px"
-    );
-    for (label, span) in spans {
-        let domain = [center - span * 0.5, center + span * 0.5];
-        let layout = bench_layout(&store, domain);
-        bench_pick_grid(&layout, &store, 4, 4);
-        let (mean, worst) = bench_pick_grid(&layout, &store, 16, 12);
-        let samples_per_px = (span / BENCH_X_STEP) / BENCH_PLOT_WIDTH;
-        println!(
-            "  {label:<12} {:>10.3} {:>10.3} {:>12.3}",
-            mean.as_secs_f64() * 1e3,
-            worst.as_secs_f64() * 1e3,
-            samples_per_px
-        );
-    }
-}
-
-#[derive(Default, Debug)]
+#[derive(Default)]
 struct BenchPickWork {
     series_evaluated: usize,
-    scan_series: usize,
-    envelope_series: usize,
     segments_scanned: usize,
-    tolerance_collapsed_after: Option<usize>,
 }
 
 /// Replays the nearest-mode loop and tallies which search each series took, so
@@ -385,16 +246,10 @@ fn bench_pick_work(
             .as_ref()
             .map(|placement| placement.distance_px.min(tolerance_px))
             .unwrap_or(tolerance_px);
-        if series_tolerance_px < tolerance_px && work.tolerance_collapsed_after.is_none() {
-            work.tolerance_collapsed_after = Some(work.series_evaluated);
-        }
         let (scan_length, column_span) =
             bench_series_search_shape(layout, data_store, series, canvas_x, series_tolerance_px);
         if scan_length <= column_span * HOVER_ENVELOPE_COLUMN_SEGMENT_COST {
-            work.scan_series += 1;
             work.segments_scanned += scan_length;
-        } else {
-            work.envelope_series += 1;
         }
         let placement = native_pick_nearest_series_candidate_accelerated_search(
             layout,
@@ -478,6 +333,7 @@ fn bench_empty_space_pointer() -> (f64, f64) {
     )
 }
 
+/// The quickest of some rounds. Other programs on the machine can only make a round slower.
 fn bench_time_pick(layout: &NativePreparedLayout, store: &DataStore) -> Duration {
     let (canvas_x, canvas_y) = bench_empty_space_pointer();
     for _ in 0..4 {
@@ -489,9 +345,8 @@ fn bench_time_pick(layout: &NativePreparedLayout, store: &DataStore) -> Duration
             bench_pick_options(),
         ));
     }
-    let rounds = 16;
-    let started = Instant::now();
-    for _ in 0..rounds {
+    let rounds = (0..16).map(|_| {
+        let started = Instant::now();
         std::hint::black_box(native_pick(
             layout,
             store,
@@ -499,50 +354,25 @@ fn bench_time_pick(layout: &NativePreparedLayout, store: &DataStore) -> Duration
             canvas_y,
             bench_pick_options(),
         ));
-    }
-    started.elapsed() / rounds
+        started.elapsed()
+    });
+    rounds.min().unwrap_or_default()
 }
 
-fn bench_spans() -> Vec<(&'static str, f64)> {
+fn bench_spans() -> [f64; 5] {
     let hour = 3_600_000.0;
-    vec![
-        ("7 days", BENCH_X_STEP * (BENCH_LENGTH - 1) as f64),
-        ("36 hours", 36.0 * hour),
-        ("14 hours", 14.0 * hour),
-        ("8 hours", 8.0 * hour),
-        ("2 hours", 2.0 * hour),
+    [
+        BENCH_X_STEP * (BENCH_LENGTH - 1) as f64,
+        36.0 * hour,
+        14.0 * hour,
+        8.0 * hour,
+        2.0 * hour,
     ]
 }
 
 fn bench_centered_domain(span: f64) -> [f64; 2] {
     let center = BENCH_X_START + BENCH_X_STEP * (BENCH_LENGTH - 1) as f64 * 0.5;
     [center - span * 0.5, center + span * 0.5]
-}
-
-#[test]
-#[ignore = "timing benchmark; run with cargo test --release -- --ignored --nocapture"]
-fn bench_native_pick_nearest_mode_empty_space() {
-    let store = bench_data_store();
-    let (canvas_x, canvas_y) = bench_empty_space_pointer();
-    println!(
-        "nearest pick with no candidate in range ({BENCH_SERIES_COUNT} series x {BENCH_LENGTH})"
-    );
-    println!(
-        "  {:<10} {:>7} {:>9} {:>10} {:>10}",
-        "span", "scan", "envelope", "segments", "mean ms"
-    );
-    for (label, span) in bench_spans() {
-        let layout = bench_empty_space_layout(&store, bench_centered_domain(span));
-        let work = bench_pick_work(&layout, &store, canvas_x, canvas_y);
-        let mean = bench_time_pick(&layout, &store);
-        println!(
-            "  {label:<10} {:>7} {:>9} {:>10} {:>10.3}",
-            work.scan_series,
-            work.envelope_series,
-            work.segments_scanned,
-            mean.as_secs_f64() * 1e3
-        );
-    }
 }
 
 /// Regression guard for the zoom-dependent hover cliff.
@@ -559,7 +389,7 @@ fn native_pick_nearest_mode_cost_is_stable_across_zoom() {
     let mut worst_ratio: f64 = 1.0;
     let mut slowest = 0.0f64;
     let mut fastest = f64::INFINITY;
-    for (_, span) in bench_spans() {
+    for span in bench_spans() {
         let layout = bench_empty_space_layout(&store, bench_centered_domain(span));
         let work = bench_pick_work(&layout, &store, canvas_x, canvas_y);
         assert_eq!(

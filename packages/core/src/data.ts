@@ -1,10 +1,12 @@
 import { numericMarkFields } from "./mark-fields.ts";
 import {
   ChartValidationException,
+  type AxisCategory,
   type ChartDefinitionInput,
   type ChartValidationError,
   type FieldKey,
   type NormalizedChartDefinition,
+  type SeriesDefinitionInput,
   type SeriesVisibilityState,
 } from "./types.ts";
 
@@ -56,11 +58,21 @@ export type RangeField = RangeFieldInput & {
   readonly [rangeFieldBrand]: true;
 };
 
-/** Numeric column formats accepted without row-object conversion. */
+/**
+ * Numbers of one field. In a plain array, `null` is a gap like `NaN`.
+ * Times in epoch milliseconds need a `Float64Array`; a `Float32Array` rounds them to about two minutes.
+ */
 export type NumericColumnInput =
   | Float64Array
   | Float32Array
-  | readonly number[];
+  | Int8Array
+  | Uint8Array
+  | Uint8ClampedArray
+  | Int16Array
+  | Uint16Array
+  | Int32Array
+  | Uint32Array
+  | readonly (number | null | undefined)[];
 /** Category IDs or numeric dictionary codes, with optional missing entries. */
 export type CategoryColumnInput = readonly (string | number | null | undefined)[];
 /** Temporal instant column accepted for time axes. */
@@ -175,6 +187,11 @@ export type NormalizedNumericField = {
         readonly baseRevision: number;
         readonly chunks: readonly Float64Array[];
       };
+  /**
+   * Shared by all states of a field that only grew. Of two fields with the same history, the longer one
+   * starts with the values of the shorter one, so a renderer only needs the values after those it has.
+   */
+  readonly history?: { readonly length: number };
 };
 
 /** Native column metadata. Values can only be inspected through the owning renderer. */
@@ -212,7 +229,8 @@ export type NormalizedRangeField = {
   readonly start: number;
   readonly step: number;
   readonly length: number;
-  readonly domain: readonly [number, number];
+  /** Missing for an empty range. */
+  readonly domain?: readonly [number, number];
   readonly revision: number;
   readonly change:
     | { readonly kind: "replace" }
@@ -236,6 +254,8 @@ export type NormalizedChartData = {
   readonly fieldUses: ReadonlyMap<string, ReadonlySet<"x" | "y">>;
   readonly rowCount: number;
   readonly revision: number;
+  /** Stays the same object while rows are only added at the end or dropped at the start. */
+  readonly origin?: object;
 };
 
 type ResolvedStackData = {
@@ -248,11 +268,30 @@ type NormalizedAreaSeries = Extract<
   { type: "area" }
 >;
 
-type StackGroupState = {
-  readonly timeline: readonly number[];
-  readonly positiveTotals: Float64Array;
-  readonly negativeTotals: Float64Array;
+/** The rows of one stack: its x values and, for each member, a y value or `NaN` for each of them. */
+type StackRows = {
+  readonly x: Float64Array;
+  readonly y: ReadonlyMap<string, Float64Array>;
+  /** The one sorted x field of all members. Appended rows can then only extend the stack. */
+  readonly sharedX?: string;
 };
+
+/** One member of a stack. */
+type StackMember = {
+  /** Only for a member that changes its sign, because that adds rows. */
+  readonly x?: Float64Array;
+  readonly y: Float64Array;
+  /** Where the member stands: on zero, on the upper edge of another member, or on values of its own. */
+  readonly lower: "zero" | NormalizedAreaSeries | Float64Array;
+};
+
+type StackCache = ResolvedStackData & {
+  readonly source: NormalizedChartData;
+  readonly visibility: SeriesVisibilityState;
+  readonly sharedX: ReadonlyMap<string, string | undefined>;
+};
+
+const stackCaches = new WeakMap<NormalizedChartDefinition, StackCache>();
 
 /**
  * Materializes renderer-ready area baselines for declarative stacks.
@@ -266,157 +305,316 @@ export function resolveStackedChartData(
   data: NormalizedChartData,
   seriesVisibility: SeriesVisibilityState,
 ): ResolvedStackData {
-  const stackedSeries = definition.series.filter(
-    (series): series is NormalizedAreaSeries =>
-      series.type === "area" && series.stack !== undefined,
-  );
-  if (stackedSeries.length === 0) {
-    return { data, definition };
+  const groups = new Map<string, NormalizedAreaSeries[]>();
+  for (const series of definition.series) {
+    if (series.type !== "area" || series.stack === undefined) continue;
+    const key = stackGroupKey(series);
+    groups.set(key, [...(groups.get(key) ?? []), series]);
   }
+  if (groups.size === 0) return { data, definition };
 
-  const fields = new Map(data.fields);
-  const fieldUses = new Map<string, ReadonlySet<"x" | "y">>(data.fieldUses);
-  const groupTimes = new Map<string, Set<number>>();
+  const isVisible = ({ id }: NormalizedAreaSeries) => seriesVisibility[id] !== false;
+  const members = [...groups.values()].flat();
+  const cached = stackCaches.get(definition);
+  const previous = cached && members.every((series) => isVisible(series) === (cached.visibility[series.id] !== false))
+    ? cached : undefined;
+  if (previous?.source === data) return previous;
 
-  for (const series of stackedSeries) {
-    const groupKey = stackGroupKey(series);
-    const times = groupTimes.get(groupKey) ?? new Set<number>();
-    groupTimes.set(groupKey, times);
-    if (seriesVisibility[series.id] === false) continue;
-    const xValues = normalizedFieldValues(data.fields.get(series.x));
-    for (const x of xValues) {
+  const extended = previous && extendStacks(groups, previous, data, isVisible);
+  const result: StackCache = extended
+    ? { ...previous, source: data, data: extended }
+    : { ...resolveStacks(definition, groups, data, isVisible), source: data, visibility: seriesVisibility };
+  stackCaches.set(definition, result);
+  return result;
+}
+
+function resolveStacks(
+  definition: NormalizedChartDefinition,
+  groups: ReadonlyMap<string, readonly NormalizedAreaSeries[]>,
+  data: NormalizedChartData,
+  isVisible: (series: NormalizedAreaSeries) => boolean,
+): Omit<StackCache, "source" | "visibility"> {
+  const added = new Map<string, NormalizedDataField>();
+  const sharedX = new Map<string, string | undefined>();
+  const stacked = new Map<string, NormalizedAreaSeries>();
+  const add = (series: NormalizedAreaSeries, role: "x" | "y" | "baseline", values: Float64Array) => {
+    const id = internalStackFieldId(data.fields, series.id, role);
+    added.set(id, normalizedSyntheticField(values));
+    return id;
+  };
+  for (const [key, group] of groups) {
+    const rows = (group.some(isVisible) && sharedStackRows(group, data)) || mergedStackRows(group, data, isVisible);
+    let xField = rows.sharedX;
+    sharedX.set(key, xField);
+    for (const [series, { x, y, lower }] of stackMembers(group, rows, isVisible, 0)) {
+      stacked.set(series.id, {
+        ...series,
+        x: x ? add(series, "x", x) : (xField ??= add(series, "x", rows.x)),
+        y: add(series, "y", y),
+        ...(lower === "zero" ? { baseline: 0 } : {
+          baselineField: lower instanceof Float64Array ? add(series, "baseline", lower) : stacked.get(lower.id)!.y,
+        }),
+      });
+    }
+  }
+  const series = definition.series.map((series) => stacked.get(series.id) ?? series);
+  return { sharedX, data: stackedData(data, series, added), definition: { ...definition, series } };
+}
+
+/** The data with the columns of the stacks and without those that only served to compute them. */
+function stackedData(
+  data: NormalizedChartData,
+  series: NormalizedChartDefinition["series"],
+  added: ReadonlyMap<string, NormalizedDataField>,
+): NormalizedChartData {
+  const fieldUses = collectFieldUses({ series });
+  const fields = new Map([...data.fields, ...added].filter(([id]) => fieldUses.has(id)));
+  return { ...data, fields, fieldUses, rowCount: rowCountFromFields(fields) };
+}
+
+/** Adds only the rows that are new, or returns nothing if more than that changed. */
+function extendStacks(
+  groups: ReadonlyMap<string, readonly NormalizedAreaSeries[]>,
+  previous: StackCache,
+  data: NormalizedChartData,
+  isVisible: (series: NormalizedAreaSeries) => boolean,
+): NormalizedChartData | undefined {
+  const added = new Map<string, NormalizedDataField>();
+  const extend = (id: string, values: Float64Array) => {
+    const field = previous.data.fields.get(id)!;
+    added.set(id, values.length
+      ? appendNormalizedNumericField(field, normalizedSyntheticField(values), allocateDataRevision())
+      : field);
+  };
+  const resolved = new Map(previous.definition.series.map((series) => [series.id, series as NormalizedAreaSeries]));
+  for (const [key, group] of groups) {
+    const xField = previous.sharedX.get(key);
+    const before = xField === undefined ? undefined : previous.source.fields.get(xField);
+    const after = xField === undefined ? undefined : data.fields.get(xField);
+    if (!before?.length || !after || !group.every(({ x, y }) =>
+      continuesField(previous.source.fields.get(x), data.fields.get(x)) &&
+      continuesField(previous.source.fields.get(y), data.fields.get(y)) &&
+      data.fields.get(y)!.length === after.length)) return undefined;
+    const end = before.length;
+    const [lastX] = fieldValuesFrom(before, end - 1);
+    // A sign change between the last old row and the first new one needs both.
+    const context = group.some(({ y }) => {
+      const [last] = fieldValuesFrom(previous.source.fields.get(y)!, end - 1);
+      const [next] = fieldValuesFrom(data.fields.get(y)!, end);
+      return last! < 0 !== next! < 0;
+    }) ? 1 : 0;
+    const valuesOf = (id: string) => fieldValuesFrom(data.fields.get(id)!, end - context);
+    const x = valuesOf(xField!);
+    if (!isStrictlyIncreasing(x) || lastX! >= x[context]!) return undefined;
+    const rows = { x, y: new Map(group.map((series) => [series.id, valuesOf(series.y)])) };
+    const members = stackMembers(group, rows, isVisible, context);
+    for (const [series, { x: ownX, y, lower }] of members) {
+      const target = resolved.get(series.id)!;
+      if (target.x !== xField) extend(target.x, ownX ?? x.subarray(context));
+      // The first sign change adds rows, which the shared x column does not have.
+      else if (ownX) return undefined;
+      extend(target.y, y);
+      const edge = target.baselineField;
+      const carrier = edge === undefined ? "zero" : group.find(({ id }) => resolved.get(id)!.y === edge);
+      if (carrier) {
+        if (lower !== carrier) return undefined;
+      } else if (lower !== "zero") {
+        extend(edge!, lower instanceof Float64Array ? lower : members.get(lower)!.y);
+      }
+    }
+  }
+  return stackedData(data, previous.definition.series, added);
+}
+
+/** Whether `next` is `previous`, possibly with more values after it. */
+function continuesField(previous: NormalizedDataField | undefined, next: NormalizedDataField | undefined): boolean {
+  if (!previous || !next) return false;
+  if (previous === next) return true;
+  if (next.length < previous.length) return false;
+  if (previous.kind === "range") {
+    return next.kind === "range" && next.start === previous.start && next.step === previous.step;
+  }
+  return previous.kind === "numeric" && next.kind === "numeric" &&
+    previous.history !== undefined && previous.history === next.history;
+}
+
+function sameStream(previous: NormalizedDataField, next: NormalizedDataField): boolean {
+  return previous.kind === "residentNumeric" && next.kind === "residentNumeric" &&
+    previous.source.id === next.source.id && previous.source.column === next.source.column;
+}
+
+function isStrictlyIncreasing(values: Float64Array): boolean {
+  for (let index = 1; index < values.length; index += 1) {
+    if (!(values[index]! > values[index - 1]!)) return false;
+  }
+  return true;
+}
+
+/** The rows as they are, if all members use one sorted x field. */
+function sharedStackRows(group: readonly NormalizedAreaSeries[], data: NormalizedChartData): StackRows | undefined {
+  const sharedX = group[0]!.x;
+  const x = normalizedFieldValues(data.fields.get(sharedX));
+  if (!group.every((series) => series.x === sharedX && data.fields.get(series.y)?.length === x.length) ||
+      !isStrictlyIncreasing(x)) return undefined;
+  return {
+    sharedX, x,
+    y: new Map(group.map((series) => [series.id, normalizedFieldValues(data.fields.get(series.y))])),
+  };
+}
+
+/** The rows of all x values of the visible members. */
+function mergedStackRows(
+  group: readonly NormalizedAreaSeries[],
+  data: NormalizedChartData,
+  isVisible: (series: NormalizedAreaSeries) => boolean,
+): StackRows {
+  const times = new Set<number>();
+  for (const series of group) {
+    if (!isVisible(series)) continue;
+    for (const x of normalizedFieldValues(data.fields.get(series.x))) {
       if (Number.isFinite(x)) times.add(x);
     }
   }
-
-  const groups = new Map<string, StackGroupState>();
-  for (const [groupKey, times] of groupTimes) {
-    const timeline = [...times].sort((left, right) => left - right);
-    groups.set(groupKey, {
-      timeline,
-      positiveTotals: new Float64Array(timeline.length),
-      negativeTotals: new Float64Array(timeline.length),
-    });
-  }
-
-  let rowCount = data.rowCount;
-  const series = definition.series.map((series) => {
-    if (series.type !== "area" || series.stack === undefined) return series;
-    const group = groups.get(stackGroupKey(series));
-    if (!group) return series;
-
-    const sourceX = normalizedFieldValues(data.fields.get(series.x));
-    const sourceY = normalizedFieldValues(data.fields.get(series.y));
-    const valuesByX = new Map<number, number>();
-    const sourceLength = Math.min(sourceX.length, sourceY.length);
-    for (let index = 0; index < sourceLength; index += 1) {
-      const x = sourceX[index];
-      if (Number.isFinite(x)) valuesByX.set(x, sourceY[index] ?? Number.NaN);
-    }
-
-    let xValues = Float64Array.from(group.timeline);
-    let yValues = new Float64Array(group.timeline.length);
-    let baselineValues = new Float64Array(group.timeline.length);
-    const positiveBaselines = group.positiveTotals.slice();
-    const negativeBaselines = group.negativeTotals.slice();
-    const visible = seriesVisibility[series.id] !== false;
-    const gaps = series.stackGaps ?? "zero";
-
-    for (let index = 0; index < group.timeline.length; index += 1) {
-      const x = group.timeline[index] ?? Number.NaN;
-      const pointValue = valuesByX.get(x);
-      // Each sign has its own baseline; gains must never cancel a loss band.
-      const totals = pointValue !== undefined && pointValue < 0
-        ? group.negativeTotals
-        : group.positiveTotals;
-      const baseline = totals[index] ?? Number.NaN;
-      if (!Number.isFinite(baseline)) {
-        baselineValues[index] = Number.NaN;
-        yValues[index] = Number.NaN;
-        continue;
-      }
-      if (pointValue === undefined || !Number.isFinite(pointValue)) {
-        if (gaps === "gap") {
-          baselineValues[index] = Number.NaN;
-          yValues[index] = Number.NaN;
-          if (visible) {
-            group.positiveTotals[index] = Number.NaN;
-            group.negativeTotals[index] = Number.NaN;
-          }
-        } else {
-          baselineValues[index] = baseline;
-          yValues[index] = baseline;
-        }
-        continue;
-      }
-
-      const value = baseline + pointValue;
-      baselineValues[index] = baseline;
-      yValues[index] = value;
-      if (visible) totals[index] = value;
-    }
-
-    // A sign change moves a band to the other stack. Taper both halves to
-    // zero thickness at the crossing, with a path break between their baselines.
-    // Connecting those baselines would paint through unrelated bands.
-    const splitX: number[] = [];
-    const splitY: number[] = [];
-    const splitBase: number[] = [];
-    for (let index = 0; index < xValues.length; index += 1) {
-      const previous = valuesByX.get(xValues[index - 1] ?? NaN);
-      const current = valuesByX.get(xValues[index] ?? NaN);
-      if (previous !== undefined && current !== undefined &&
-          Number.isFinite(previous) && Number.isFinite(current) &&
-          (previous < 0) !== (current < 0)) {
-        const fraction = Math.abs(previous) / (Math.abs(previous) + Math.abs(current));
-        const crossing = xValues[index - 1]! + fraction * (xValues[index]! - xValues[index - 1]!);
-        const interpolate = (baselines: Float64Array) =>
-          baselines[index - 1]! * (1 - fraction) + baselines[index]! * fraction;
-        const before = interpolate(previous < 0 ? negativeBaselines : positiveBaselines);
-        const after = interpolate(current < 0 ? negativeBaselines : positiveBaselines);
-        splitX.push(crossing, crossing, crossing);
-        splitY.push(before, NaN, after);
-        splitBase.push(before, NaN, after);
-      }
-      splitX.push(xValues[index]!);
-      splitY.push(yValues[index]!);
-      splitBase.push(baselineValues[index]!);
-    }
-    xValues = Float64Array.from(splitX);
-    yValues = Float64Array.from(splitY);
-    baselineValues = Float64Array.from(splitBase);
-
-    const xField = internalStackFieldId(fields, series.id, "x");
-    fields.set(xField, normalizedSyntheticField(xValues));
-    fieldUses.set(xField, new Set(["x"]));
-    const yField = internalStackFieldId(fields, series.id, "y");
-    fields.set(yField, normalizedSyntheticField(yValues));
-    fieldUses.set(yField, new Set(["y"]));
-    const baselineField = internalStackFieldId(fields, series.id, "baseline");
-    fields.set(baselineField, normalizedSyntheticField(baselineValues));
-    fieldUses.set(baselineField, new Set(["y"]));
-    rowCount = Math.max(rowCount, xValues.length);
-
-    return {
-      ...series,
-      x: xField,
-      y: yField,
-      baselineField,
-    };
-  });
-
+  const x = Float64Array.from(times).sort();
   return {
-    data: {
-      ...data,
-      fields,
-      fieldUses,
-      rowCount,
-    },
-    definition: {
-      ...definition,
-      series,
-    },
+    x,
+    y: new Map(group.map((series) => {
+      const sourceX = normalizedFieldValues(data.fields.get(series.x));
+      const sourceY = normalizedFieldValues(data.fields.get(series.y));
+      const valuesByX = new Map<number, number>();
+      for (let index = Math.min(sourceX.length, sourceY.length) - 1; index >= 0; index -= 1) {
+        const time = sourceX[index]!;
+        if (Number.isFinite(time) && !valuesByX.has(time)) valuesByX.set(time, sourceY[index]!);
+      }
+      return [series.id, x.map((time) => valuesByX.get(time) ?? Number.NaN)];
+    })),
   };
+}
+
+/** Stacks the members on each other. Rows before `emitFrom` are only there for a sign change after them. */
+function stackMembers(
+  group: readonly NormalizedAreaSeries[],
+  rows: StackRows,
+  isVisible: (series: NormalizedAreaSeries) => boolean,
+  emitFrom: number,
+): Map<NormalizedAreaSeries, StackMember> {
+  const { length } = rows.x;
+  const result = new Map<NormalizedAreaSeries, StackMember>();
+  let positive: Float64Array = new Float64Array(length);
+  let negative: Float64Array | undefined;
+  // What has the values of `positive`, if anything does. Then the next member needs no column for its lower edge.
+  let top: "zero" | NormalizedAreaSeries | undefined = "zero";
+  let isInUse = false;
+  for (const series of group) {
+    const values = rows.y.get(series.id)!;
+    const visible = isVisible(series);
+    const breaks = series.stackGaps === "gap";
+    const upper = stackOnTop(values, positive, breaks);
+    if (upper) {
+      result.set(series, { y: upper.subarray(emitFrom), lower: top ?? positive.subarray(emitFrom) });
+      isInUse = true;
+      if (visible) {
+        positive = upper;
+        top = series;
+      }
+      continue;
+    }
+    if (visible && isInUse) {
+      positive = positive.slice();
+      isInUse = false;
+    }
+    negative ??= new Float64Array(length);
+    const member = stackBySign(rows.x, values, positive, negative, { visible, breaks, emitFrom });
+    result.set(series, top === "zero" ? { ...member, lower: top } : member);
+    if (visible) top = undefined;
+  }
+  return result;
+}
+
+/** The upper edge of a member without negative values and without breaks. */
+function stackOnTop(values: Float64Array, lower: Float64Array, breaks: boolean): Float64Array | undefined {
+  const { length } = values;
+  const upper = new Float64Array(length);
+  for (let index = 0; index < length; index += 1) {
+    const value = values[index]!;
+    const from = lower[index]!;
+    if (value >= 0 && value < Number.POSITIVE_INFINITY) upper[index] = from + value;
+    else if (value < 0 || (breaks && !Number.isNaN(from))) return undefined;
+    else upper[index] = from;
+  }
+  return upper;
+}
+
+/** Stacks values below zero downwards. A visible member moves the ends of both stacks. */
+function stackBySign(
+  x: Float64Array,
+  values: Float64Array,
+  positive: Float64Array,
+  negative: Float64Array,
+  { visible, breaks, emitFrom }: { readonly visible: boolean; readonly breaks: boolean; readonly emitFrom: number },
+): StackMember & { readonly lower: Float64Array } {
+  const { length } = x;
+  const upper = new Float64Array(length);
+  const lower = new Float64Array(length);
+  const crossings: { readonly index: number; readonly share: number; readonly before: number; readonly after: number }[] = [];
+  let last = Number.NaN;
+  let lastPositive = Number.NaN;
+  let lastNegative = Number.NaN;
+  for (let index = 0; index < length; index += 1) {
+    const value = values[index]!;
+    // The ends of both stacks before this member is added to them.
+    const above = positive[index]!;
+    const below = negative[index]!;
+    const from = value < 0 ? below : above;
+    lower[index] = upper[index] = Number.NaN;
+    if (Number.isFinite(from)) {
+      if (Number.isFinite(value)) {
+        lower[index] = from;
+        upper[index] = from + value;
+        if (visible) (value < 0 ? negative : positive)[index] = from + value;
+      } else if (!breaks) {
+        lower[index] = upper[index] = from;
+      } else if (visible) {
+        positive[index] = negative[index] = Number.NaN;
+      }
+    }
+    if (Number.isFinite(last) && Number.isFinite(value) && (last < 0) !== (value < 0)) {
+      const share = Math.abs(last) / (Math.abs(last) + Math.abs(value));
+      const onPositive = lastPositive * (1 - share) + above * share;
+      const onNegative = lastNegative * (1 - share) + below * share;
+      crossings.push(last < 0
+        ? { index, share, before: onNegative, after: onPositive }
+        : { index, share, before: onPositive, after: onNegative });
+    }
+    last = value;
+    lastPositive = above;
+    lastNegative = below;
+  }
+  if (!crossings.length) return { y: upper.subarray(emitFrom), lower: lower.subarray(emitFrom) };
+
+  // A sign change moves a band to the other stack. Taper both halves to
+  // zero thickness at the crossing, with a path break between their lower edges.
+  // Connecting those edges would paint through unrelated bands.
+  const size = length - emitFrom + crossings.length * 3;
+  const output = { x: new Float64Array(size), y: new Float64Array(size), lower: new Float64Array(size) };
+  let from = emitFrom;
+  let at = 0;
+  const copyRowsUntil = (end: number) => {
+    output.x.set(x.subarray(from, end), at);
+    output.y.set(upper.subarray(from, end), at);
+    output.lower.set(lower.subarray(from, end), at);
+    at += end - from;
+    from = end;
+  };
+  for (const { index, share, before, after } of crossings) {
+    copyRowsUntil(index);
+    output.x.fill(x[index - 1]! + share * (x[index]! - x[index - 1]!), at, at + 3);
+    output.y.set([before, Number.NaN, after], at);
+    output.lower.set([before, Number.NaN, after], at);
+    at += 3;
+  }
+  copyRowsUntil(length);
+  return output;
 }
 
 function stackGroupKey(series: NormalizedAreaSeries): string {
@@ -426,6 +624,15 @@ function stackGroupKey(series: NormalizedAreaSeries): string {
     series.yAxis,
     series.stack,
   ]);
+}
+
+/** The values from an index on, without joining the chunks before it. */
+function fieldValuesFrom(field: NormalizedDataField, from: number): Float64Array {
+  if (field.kind === "range") {
+    return Float64Array.from({ length: field.length - from }, (_, index) => field.start + field.step * (from + index));
+  }
+  if (field.kind === "numeric") return materializeNumericChunks(numericChunksAfter(field, from), field.length - from);
+  return normalizedFieldValues(field).slice(from);
 }
 
 function normalizedFieldValues(
@@ -447,10 +654,10 @@ function normalizedSyntheticField(
 ): NormalizedNumericField {
   let min = Number.POSITIVE_INFINITY;
   let max = Number.NEGATIVE_INFINITY;
-  for (const value of values) {
-    if (!Number.isFinite(value)) continue;
-    min = Math.min(min, value);
-    max = Math.max(max, value);
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index]!;
+    if (value < min && value > Number.NEGATIVE_INFINITY) min = value;
+    if (value > max && value < Number.POSITIVE_INFINITY) max = value;
   }
   return createNormalizedNumericField({
     chunks: [values],
@@ -606,7 +813,7 @@ function prepareNullableNumericChunk(
   }
   if (!isSupportedNumericColumn(input.values)) {
     throw new TypeError(
-      `Nullable numeric chunk ${chunkIndex} values require Float64Array, Float32Array, or number[]`,
+      `Nullable numeric chunk ${chunkIndex} values require a typed array or number[]`,
     );
   }
   let expectedValueCount: number;
@@ -711,6 +918,7 @@ export function normalizeChartData<Row>(options: {
     fieldUses: result.fieldUses,
     rowCount: result.rowCount,
     revision,
+    origin: {},
   };
 }
 
@@ -742,6 +950,7 @@ export function appendNormalizedChartFields<Row>(options: {
   readonly fields: AppendDataInput<Row>;
 }): NormalizedChartData {
   const errors: ChartValidationError[] = [];
+  const unused: ChartValidationError[] = [];
   const appended = new Map<string, NormalizedNumericField>();
   for (const [field, values] of Object.entries(options.fields) as [
     string,
@@ -750,7 +959,7 @@ export function appendNormalizedChartFields<Row>(options: {
     if (values === undefined) continue;
     const current = options.data.fields.get(field);
     if (!current) {
-      errors.push({ code: "data_field_missing", field });
+      unused.push({ code: "data_field_missing", field });
       continue;
     }
     if (values.length === 0) continue;
@@ -775,6 +984,8 @@ export function appendNormalizedChartFields<Row>(options: {
       ),
     );
   }
+  // As in `data`, there can be columns that no series uses. Without any other, a name is wrong.
+  if (appended.size === 0) errors.push(...unused);
   if (errors.length) throw new ChartValidationException(errors);
   if (appended.size === 0) return options.data;
   const revision = allocateDataRevision();
@@ -785,46 +996,76 @@ export function appendNormalizedChartFields<Row>(options: {
       appendNormalizedNumericField(fields.get(field)!, values, revision),
     );
   }
-  // Extend each shared generated x range once, regardless of its number of series.
+  // A generated range grows with the values beside it, once for all series that share it. Those of
+  // horizontal bars lie on the y axis.
   const extendedRanges = new Map<string, number>();
   for (const series of options.definition.series) {
-    const values = appended.get(series.y);
-    const range = options.data.fields.get(series.x);
-    if (!values || range?.kind !== "range" || appended.has(series.x)) continue;
-    const priorLength = extendedRanges.get(series.x);
-    if (priorLength !== undefined && priorLength !== values.length) {
-      errors.push({
-        code: "data_length_mismatch",
-        seriesId: series.id,
-        xField: series.x,
-        yField: series.y,
-        xLength: range.length + priorLength,
-        yLength: range.length + values.length,
+    for (const [id, beside] of [[series.x, series.y], [series.y, series.x]] as const) {
+      const values = appended.get(beside);
+      const range = options.data.fields.get(id);
+      if (!values || range?.kind !== "range" || appended.has(id)) continue;
+      const added = extendedRanges.get(id);
+      if (added !== undefined && added !== values.length) {
+        const lengths = [range.length + added, range.length + values.length] as const;
+        const [xLength, yLength] = id === series.x ? lengths : [lengths[1], lengths[0]];
+        errors.push({
+          code: "data_length_mismatch",
+          seriesId: series.id,
+          xField: series.x,
+          yField: series.y,
+          xLength,
+          yLength,
+        });
+        continue;
+      }
+      extendedRanges.set(id, values.length);
+      const length = range.length + values.length;
+      fields.set(id, {
+        ...range,
+        length,
+        domain: rangeDomain(range.start, range.step, length),
+        revision,
+        change: {
+          kind: "append",
+          baseRevision: range.revision,
+          appendedLength: values.length,
+        },
       });
-      continue;
     }
-    extendedRanges.set(series.x, values.length);
-    const length = range.length + values.length;
-    fields.set(series.x, {
-      ...range,
-      length,
-      domain: rangeDomain(range.start, range.step, length),
-      revision,
-      change: {
-        kind: "append",
-        baseRevision: range.revision,
-        appendedLength: values.length,
-      },
-    });
   }
   validateSeriesLengths(options.definition, fields, errors);
-  if (errors.length) throw new ChartValidationException(errors);
+  // A wrong name leaves a series without its values.
+  if (errors.length) throw new ChartValidationException([...unused, ...errors]);
   return {
     fields,
     fieldUses: options.data.fieldUses,
     rowCount: rowCountFromFields(fields),
     revision,
+    origin: options.data.origin,
   };
+}
+
+/**
+ * Drops the oldest values of each field so that `count` remain. It waits until 10% more have
+ * gathered, because dropping loads all remaining values again.
+ */
+export function keepLastValues(data: NormalizedChartData, count: number): NormalizedChartData {
+  const limit = Math.max(1, Math.floor(count));
+  if (!(data.rowCount > limit * 1.1)) return data;
+  const revision = allocateDataRevision();
+  const fields = new Map(data.fields);
+  for (const [id, field] of fields) {
+    const dropped = field.length - limit;
+    if (dropped <= 0 || field.kind === "residentNumeric") continue;
+    if (field.kind === "range") {
+      const start = field.start + field.step * dropped;
+      const domain = rangeDomain(start, field.step, limit);
+      fields.set(id, { ...field, start, length: limit, domain, revision, change: { kind: "replace" } });
+    } else {
+      fields.set(id, normalizedSyntheticField(field.values.slice(dropped)));
+    }
+  }
+  return { ...data, fields, rowCount: rowCountFromFields(fields), revision };
 }
 
 /** Internal reconciliation used by setData; callers never provide revisions. */
@@ -837,18 +1078,21 @@ export function reconcileNormalizedChartData(
   }
 
   let changed = previous.fields.size !== next.fields.size;
+  let continues = !changed;
   const fields = new Map<string, NormalizedDataField>();
   for (const [fieldId, nextField] of next.fields) {
     const previousField = previous.fields.get(fieldId);
     if (!previousField) {
       fields.set(fieldId, nextField);
       changed = true;
+      continues = false;
       continue;
     }
     const reconciled = reconcileNormalizedField(previousField, nextField);
     fields.set(fieldId, reconciled);
     if (reconciled !== previousField) {
       changed = true;
+      continues &&= continuesField(previousField, reconciled) || sameStream(previousField, reconciled);
     }
   }
 
@@ -858,6 +1102,7 @@ export function reconcileNormalizedChartData(
   return {
     ...next,
     fields,
+    origin: continues ? previous.origin : next.origin,
   };
 }
 
@@ -886,8 +1131,8 @@ function collectDataValidation<Row>(options: {
   };
 }
 
-function collectFieldUses<Row>(
-  definition: ChartDefinitionInput<Row>,
+function collectFieldUses(
+  definition: { readonly series: readonly SeriesDefinitionInput[] },
 ): Map<string, Set<"x" | "y">> {
   const fieldUses = new Map<string, Set<"x" | "y">>();
   for (const series of definition.series) {
@@ -952,6 +1197,8 @@ function normalizeRowData<Row>(
   return fields;
 }
 
+const rangeValues = new WeakMap<RangeField, Float64Array>();
+
 function normalizeColumnData<Row>(
   columns: ColumnData<Row>,
   fieldUses: ReadonlyMap<string, ReadonlySet<"x" | "y">>,
@@ -987,8 +1234,8 @@ function normalizeColumnData<Row>(
 
     if (isRangeField(input)) {
       // A constant range represents a heatmap lane without allocating one
-      // repeated row coordinate per observation. Other Y channels keep their
-      // existing validation and numeric-column contract.
+      // repeated row coordinate per observation. A stream describes every even
+      // column as a range; marks with rows of their own need its values.
       const constantHeatmapLane =
         "step" in input &&
         input.step === 0 &&
@@ -999,18 +1246,22 @@ function normalizeColumnData<Row>(
             !numericMarkFields(series).includes(field) &&
             !(series.type === "area" && series.baselineField === field),
         );
-      if (uses.has("y") && !constantHeatmapLane) {
-        errors.push({
-          code: "invalid_range_field",
-          field,
-          reason: "rangeField is only valid for x accessors or constant heatmap lanes",
-        });
+      const normalizedRange = normalizeRangeField(field, input, errors);
+      if (!normalizedRange) continue;
+      const drawnFromColumns = definition.series.every(
+        (series) =>
+          !numericMarkFields(series).includes(field) &&
+          !(series.type === "area" && series.baselineField === field) &&
+          (series.y !== field || ["line", "scatter", "area", "bar"].includes(series.type)),
+      );
+      if (constantHeatmapLane || drawnFromColumns || !uses.has("y")) {
+        fields.set(field, normalizedRange);
         continue;
       }
-      const normalizedRange = normalizeRangeField(field, input, errors);
-      if (normalizedRange) {
-        fields.set(field, normalizedRange);
-      }
+      // The same array each time, so that a new definition does not send it again.
+      const values = rangeValues.get(input) ?? materializeRange(normalizedRange);
+      rangeValues.set(input, values);
+      fields.set(field, normalizeNumericColumn(field, values, uses.has("x"), errors, category));
       continue;
     }
 
@@ -1036,7 +1287,7 @@ function normalizeColumnData<Row>(
         code: "unsupported_accessor",
         field,
         reason:
-          "expected Float64Array, Float32Array, number[], Date[], Temporal.Instant[], Temporal.ZonedDateTime[], nullableNumericField, or rangeField",
+          "expected a typed array, number[], Date[], Temporal.Instant[], Temporal.ZonedDateTime[], nullableNumericField, or rangeField",
       });
       continue;
     }
@@ -1118,7 +1369,7 @@ function normalizeNullableNumericColumn(
       errors.push({
         code: "unsupported_accessor",
         field,
-        reason: `nullable chunk ${chunkIndex} values require Float64Array, Float32Array, or number[]`,
+        reason: `nullable chunk ${chunkIndex} values require a typed array or number[]`,
       });
       return;
     }
@@ -1224,7 +1475,7 @@ function normalizeNumericColumn(
         code: "unsupported_accessor",
         field,
         reason:
-          "fields require Float64Array, Float32Array, number[], Date[], Temporal.Instant[], or Temporal.ZonedDateTime[] values",
+          "fields require a typed array, number[], Date[], Temporal.Instant[], or Temporal.ZonedDateTime[] values",
       });
       continue;
     }
@@ -1234,6 +1485,14 @@ function normalizeNumericColumn(
         field,
         reason: "Temporal columns are only valid for x accessors",
       });
+      continue;
+    }
+    const copied = category ? undefined : copyTypedValues(inputChunk, isX);
+    if (copied) {
+      min = Math.min(min, copied.min);
+      max = Math.max(max, copied.max);
+      chunks.push(copied.values);
+      length += copied.values.length;
       continue;
     }
     const chunk = new Float64Array(inputChunk.length);
@@ -1261,16 +1520,36 @@ function normalizeNumericColumn(
   });
 }
 
+/**
+ * Copies a typed array with its range, many times faster than value by value. Returns `undefined`
+ * if a value is not valid, so that the slower way can say which.
+ */
+function copyTypedValues(input: unknown, isX: boolean): { values: Float64Array; min: number; max: number } | undefined {
+  if (!ArrayBuffer.isView(input) || input instanceof DataView) return undefined;
+  const values = new Float64Array(input as Float64Array);
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  let missing = false;
+  for (let index = 0; index < values.length; index += 1) {
+    const value = values[index]!;
+    if (value < min) min = value;
+    if (value > max) max = value;
+    if (value !== value) missing = true;
+  }
+  const infinite = min === Number.NEGATIVE_INFINITY || max === Number.POSITIVE_INFINITY;
+  return infinite || (isX && missing) ? undefined : { values, min, max };
+}
+
 function normalizeRangeField(
   field: string,
   input: RangeField,
   errors: ChartValidationError[],
 ): NormalizedRangeField | undefined {
-  if (!Number.isInteger(input.length) || input.length < 1) {
+  if (!Number.isInteger(input.length) || input.length < 0) {
     errors.push({
       code: "invalid_range_field",
       field,
-      reason: "length must be an integer >= 1",
+      reason: "length must be an integer >= 0",
     });
     return undefined;
   }
@@ -1335,7 +1614,7 @@ function normalizeRangeField(
     };
   }
 
-  const step = (end - start) / (input.length - 1);
+  const step = input.length ? (end - start) / (input.length - 1) : 0;
   return {
     kind: "range",
     start,
@@ -1353,6 +1632,8 @@ function createNormalizedNumericField(options: {
   readonly domain?: readonly [number, number];
   readonly revision: number;
   readonly change: NormalizedNumericField["change"];
+  /** The field that this one continues. */
+  readonly continues?: NormalizedNumericField;
 }): NormalizedNumericField {
   let materialized: Float64Array | undefined;
   const field = {
@@ -1362,6 +1643,7 @@ function createNormalizedNumericField(options: {
     domain: options.domain,
     revision: options.revision,
     change: options.change,
+    history: continuedHistory(options.length, options.continues),
     get values(): Float64Array {
       if (!materialized) {
         materialized = materializeNumericChunks(options.chunks, options.length);
@@ -1370,6 +1652,34 @@ function createNormalizedNumericField(options: {
     },
   };
   return Object.freeze(field);
+}
+
+/** A second continuation of the same state gets its own history, because its values can differ. */
+function continuedHistory(length: number, previous?: NormalizedNumericField): { length: number } {
+  const history = previous?.history as { length: number } | undefined;
+  if (!history || history.length !== previous!.length) return { length };
+  history.length = length;
+  return history;
+}
+
+const mergedChunkLength = 65_536;
+
+/**
+ * Adds chunks and merges the small ones at the end, like a binary counter. A feed of single points
+ * would otherwise leave one chunk per point, and each append copies the list of chunks.
+ */
+function appendChunks(chunks: readonly Float64Array[], added: readonly Float64Array[]): readonly Float64Array[] {
+  const result = [...chunks];
+  for (const chunk of added) {
+    let length = chunk.length;
+    let first = result.length;
+    while (first > 0 && result[first - 1]!.length <= length && length + result[first - 1]!.length <= mergedChunkLength) {
+      first -= 1;
+      length += result[first]!.length;
+    }
+    result.push(first === result.length ? chunk : materializeNumericChunks([...result.splice(first), chunk], length));
+  }
+  return result;
 }
 
 function createNormalizedNullableNumericField(options: {
@@ -1502,10 +1812,11 @@ function reconcileNormalizedField(
   }
   const appendedChunks = numericChunksAfter(next, previous.length);
   return createNormalizedNumericField({
-    chunks: [...previous.chunks, ...appendedChunks],
+    chunks: appendChunks(previous.chunks, appendedChunks),
     length: next.length,
     domain: next.domain,
     revision: next.revision,
+    continues: previous,
     change: {
       kind: "append",
       baseRevision: previous.revision,
@@ -1554,6 +1865,25 @@ function numericChunkCursor(chunks: readonly Float64Array[]): {
       return Number.NaN;
     },
   };
+}
+
+/** The lowest value above zero, or infinity. Columns without readable values report their maximum. */
+export function lowestPositiveValue(field: NormalizedDataField | undefined): number {
+  if (!field?.domain || field.domain[1] <= 0) return Number.POSITIVE_INFINITY;
+  if (field.domain[0] > 0) return field.domain[0];
+  let lowest = field.domain[1];
+  if (field.kind === "range") {
+    // Even steps: the first one above zero, seen from the end at or below it.
+    const step = Math.abs(field.step);
+    const next = field.domain[0] + (Math.floor(-field.domain[0] / step) + 1) * step;
+    if (next > 0) lowest = Math.min(lowest, next);
+  } else if (field.kind !== "residentNumeric") {
+    const chunks = field.kind === "numeric" ? field.chunks : [field.values];
+    for (const values of chunks) {
+      for (const value of values) if (value > 0 && value < lowest) lowest = value;
+    }
+  }
+  return lowest;
 }
 
 function numericChunksAfter(
@@ -1609,10 +1939,11 @@ function appendNormalizedNumericField(
   const domain = mergeDomains(currentDomain, appended.domain);
   if (current.kind === "numeric") {
     return createNormalizedNumericField({
-      chunks: [...current.chunks, ...appended.chunks],
+      chunks: appendChunks(current.chunks, appended.chunks),
       length: current.length + appended.length,
       domain,
       revision,
+      continues: current,
       change: {
         kind: "append",
         baseRevision: current.revision,
@@ -1689,7 +2020,8 @@ function rangeDomain(
   start: number,
   step: number,
   length: number,
-): readonly [number, number] {
+): readonly [number, number] | undefined {
+  if (length === 0) return undefined;
   const end = start + step * (length - 1);
   return [Math.min(start, end), Math.max(start, end)];
 }
@@ -1866,15 +2198,15 @@ function rowCountFromFields(
 
 function isSupportedNumericColumn(value: unknown): value is NumericColumnInput {
   return (
-    value instanceof Float64Array ||
-    value instanceof Float32Array ||
+    (ArrayBuffer.isView(value) &&
+      !(value instanceof DataView || value instanceof BigInt64Array || value instanceof BigUint64Array)) ||
     isNumberArray(value)
   );
 }
 
-function isNumberArray(value: unknown): value is readonly number[] {
+function isNumberArray(value: unknown): value is readonly (number | null | undefined)[] {
   return (
-    Array.isArray(value) && value.every((item) => typeof item === "number")
+    Array.isArray(value) && value.every((item) => typeof item === "number" || item == null)
   );
 }
 
@@ -1894,6 +2226,22 @@ function isTemporalEndpoint(value: unknown): value is TemporalInstantLike {
   );
 }
 
+const indexesOfCategories = new WeakMap<readonly AxisCategory[], ReadonlyMap<string, number>>();
+
+/** The index of each category. Each append looks for some, and there can be many. */
+function categoryIndexes(categories: readonly AxisCategory[]): ReadonlyMap<string, number> {
+  const known = indexesOfCategories.get(categories);
+  if (known?.size === categories.length) return known;
+  const indexes = new Map(
+    categories.map((category, index) => [
+      typeof category === "string" ? category : category.id,
+      index,
+    ]),
+  );
+  indexesOfCategories.set(categories, indexes);
+  return indexes;
+}
+
 function categoryEncoder<Row>(
   definition: ChartDefinitionInput<Row>,
   field: string,
@@ -1901,7 +2249,7 @@ function categoryEncoder<Row>(
 ) {
   if (!definition.axes.some((axis) => axis.type === "category"))
     return undefined;
-  let categories: readonly import("./types.ts").AxisCategory[] | undefined;
+  let categories: readonly AxisCategory[] | undefined;
   for (const series of definition.series) {
     for (const dimension of ["x", "y"] as const) {
       if (series[dimension] !== field) continue;
@@ -1912,6 +2260,7 @@ function categoryEncoder<Row>(
       const next = axis.categories ?? [];
       if (
         categories &&
+        categories !== next &&
         JSON.stringify(
           categories.map((entry) =>
             typeof entry === "string" ? entry : entry.id,
@@ -1931,12 +2280,7 @@ function categoryEncoder<Row>(
     }
   }
   if (!categories) return undefined;
-  const ids = new Map(
-    categories.map((category, index) => [
-      typeof category === "string" ? category : category.id,
-      index,
-    ]),
-  );
+  const ids = categoryIndexes(categories);
   return (value: unknown, index: number): number => {
     if (value == null || (typeof value === "number" && Number.isNaN(value)))
       return NaN;

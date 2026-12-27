@@ -1,6 +1,6 @@
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import ts from "typescript";
 import { namedExamples, readGuides } from "../apps/site/build/markdown.ts";
 
 /**
@@ -12,7 +12,7 @@ import { namedExamples, readGuides } from "../apps/site/build/markdown.ts";
  */
 
 const root = resolve(import.meta.dirname, "..");
-const virtualRoot = resolve(root, "apps/site/.docs-check");
+const directory = resolve(root, "apps/site/.generated/docs-check");
 const files = new Map();
 const unnamedSnippets = (text) =>
   [...text.matchAll(/^```(?:tsx?|typescript)[ \t]*\n([\s\S]*?)^```/gm)].map((match) => match[1]);
@@ -22,7 +22,7 @@ let named = 0;
 let snippets = 0;
 for (const guide of guides) {
   for (const example of namedExamples(guide)) {
-    const path = resolve(virtualRoot, example.file);
+    const path = resolve(directory, example.file);
     if (files.has(path)) throw new Error(`${guide.file}: ${example.file} is already used by another example.`);
     files.set(path, example.code);
     named++;
@@ -38,43 +38,29 @@ const pages = [
 for (const { name, text } of pages) {
   const code = unnamedSnippets(text);
   if (!code.length) continue;
-  files.set(resolve(virtualRoot, `${name}.tsx`), code.join("\n"));
+  files.set(resolve(directory, `${name}.tsx`), code.join("\n"));
   snippets += code.length;
 }
 
-const options = {
-  target: ts.ScriptTarget.ES2022,
-  module: ts.ModuleKind.ESNext,
-  moduleResolution: ts.ModuleResolutionKind.Bundler,
-  moduleDetection: ts.ModuleDetectionKind.Force,
-  jsx: ts.JsxEmit.ReactJSX,
-  strict: true,
-  skipLibCheck: true,
-  noEmit: true,
-  baseUrl: root,
-  paths: {
-    "@/components/ui/kvick-chart": ["registry/default/ui/kvick-chart.tsx"],
-    "@/components/*": ["registry/default/blocks/*"],
-    "@/lib/utils": ["apps/demo/src/lib/utils.ts"],
+rmSync(directory, { recursive: true, force: true });
+mkdirSync(directory, { recursive: true });
+for (const [path, text] of files) writeFileSync(path, text);
+writeFileSync(resolve(directory, "tsconfig.json"), JSON.stringify({
+  compilerOptions: {
+    target: "ES2022",
+    module: "ESNext",
+    moduleResolution: "bundler",
+    moduleDetection: "force",
+    jsx: "react-jsx",
+    strict: true,
+    skipLibCheck: true,
+    noEmit: true,
+    paths: {
+      "@/components/*": [resolve(root, "registry/default/blocks/*")],
+      "@kvickchart/react/styles.css": [resolve(root, "packages/react/styles.css")],
+    },
   },
-};
-const host = ts.createCompilerHost(options);
-const { fileExists, readFile, directoryExists } = host;
-host.readFile = (path) => files.get(resolve(path)) ?? readFile.call(host, path);
-host.fileExists = (path) => files.has(resolve(path)) || fileExists.call(host, path);
-host.directoryExists = (path) => resolve(path) === virtualRoot || directoryExists.call(host, path);
-host.getSourceFile = (path, version) => {
-  const text = host.readFile(path);
-  return text === undefined ? undefined : ts.createSourceFile(path, text, version, true);
-};
-const diagnostics = ts.getPreEmitDiagnostics(ts.createProgram([...files.keys()], options, host));
-if (diagnostics.length) {
-  process.stderr.write(ts.formatDiagnosticsWithColorAndContext(diagnostics, {
-    getCurrentDirectory: () => root,
-    getCanonicalFileName: (file) => file,
-    getNewLine: () => "\n",
-  }));
-  process.exitCode = 1;
-} else {
-  console.log(`Checked ${named} named examples and ${snippets} snippets from ${guides.length} guides and 3 package READMEs.`);
-}
+}));
+const { status } = spawnSync(process.execPath, [resolve(root, "node_modules/typescript/bin/tsc"), "-p", directory, "--pretty"], { stdio: "inherit" });
+if (status) process.exitCode = 1;
+else console.log(`Checked ${named} named examples and ${snippets} snippets from ${guides.length} guides and 3 package READMEs.`);

@@ -2,18 +2,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::coordinates::Color;
 
+/// Linear RGBA. Keep in step with DEFAULT_SERIES_PALETTE in packages/core/src/look.ts.
 const PALETTE: [Color; 8] = [
-    [0.102, 0.278, 0.725, 1.0],
-    [0.859, 0.196, 0.271, 1.0],
-    [0.063, 0.557, 0.349, 1.0],
-    [0.925, 0.573, 0.125, 1.0],
-    [0.478, 0.247, 0.729, 1.0],
-    [0.0, 0.541, 0.69, 1.0],
-    [0.765, 0.251, 0.043, 1.0],
-    [0.29, 0.29, 0.29, 1.0],
+    [0.003, 0.107, 0.188, 1.0], // #0a5c78
+    [0.578, 0.06, 0.028, 1.0],  // #c8452f
+    [0.723, 0.376, 0.05, 1.0],  // #dda53f
+    [0.275, 0.503, 0.597, 1.0], // #8fbccb
+    [0.153, 0.068, 0.238, 1.0], // #6d4a86
+    [0.159, 0.323, 0.072, 1.0], // #6f9a4c
+    [0.665, 0.254, 0.352, 1.0], // #d58aa0
+    [0.074, 0.102, 0.133, 1.0], // #4d5a66
 ];
 const DEFAULT_GRID_COLOR: Color = [0.88, 0.89, 0.91, 1.0];
-const DEFAULT_AXIS_LINE_COLOR: Color = [0.33, 0.35, 0.39, 1.0];
+const DEFAULT_AXIS_LINE_COLOR: Color = [0.62, 0.64, 0.67, 1.0];
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
@@ -91,6 +92,10 @@ pub struct MarkThemeSpec {
     pub bar: BarMarkStyle,
     #[serde(default)]
     pub area: AreaMarkStyle,
+    #[serde(default)]
+    pub heatmap: HeatmapMarkStyle,
+    #[serde(default)]
+    pub candlestick: CandlestickMarkStyle,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -134,6 +139,7 @@ pub enum LineJoin {
 pub enum LineCurve {
     #[default]
     Linear,
+    Smooth,
     StepAfter,
     StepBefore,
 }
@@ -178,6 +184,9 @@ pub struct LineMarkStyle {
     pub stroke: StrokeStyle,
     #[serde(default)]
     pub markers: Option<MarkerStyle>,
+    /// Pixels of background beside a line, where it crosses others.
+    #[serde(default)]
+    pub outline: Option<f32>,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
@@ -192,6 +201,9 @@ pub struct ScatterMarkStyle {
 pub struct BarMarkStyle {
     #[serde(default)]
     pub corner_radius: Option<f32>,
+    /// Pixels between the parts of a stack.
+    #[serde(default)]
+    pub stack_gap: Option<f32>,
     #[serde(default)]
     pub fill: FillStyle,
     #[serde(default)]
@@ -211,6 +223,27 @@ pub struct AreaMarkStyle {
     pub stroke: StrokeStyle,
     #[serde(default)]
     pub baseline: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HeatmapMarkStyle {
+    /// From the lowest to the highest value.
+    #[serde(default)]
+    pub colors: Vec<Color>,
+    /// Pixels between large cells.
+    #[serde(default)]
+    pub gap: Option<f32>,
+}
+
+/// For candles and for OHLC bars.
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct CandlestickMarkStyle {
+    #[serde(default)]
+    pub rising_color: Option<Color>,
+    #[serde(default)]
+    pub falling_color: Option<Color>,
 }
 
 impl ThemeSpec {
@@ -262,7 +295,7 @@ impl ThemeSpec {
     }
 
     pub(crate) fn axis_tick_length(&self) -> f32 {
-        self.axis_line.tick_length.unwrap_or(4.0).max(0.0)
+        self.axis_line.tick_length.unwrap_or(0.0).max(0.0)
     }
 
     pub(crate) fn axis_inset(&self) -> f32 {
@@ -286,6 +319,12 @@ pub struct GridStyle {
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AxisLineStyle {
+    /// The line of an x axis. On by default.
+    #[serde(default)]
+    pub horizontal: Option<bool>,
+    /// The line of a y axis. Off by default, because the grid already guides to its numbers.
+    #[serde(default)]
+    pub vertical: Option<bool>,
     #[serde(default)]
     pub hover_color: Option<Color>,
     #[serde(default)]

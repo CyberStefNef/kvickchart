@@ -1,4 +1,4 @@
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "vite-plus/test";
 import {
   createChartDataView,
   createEditableDefinition,
@@ -9,6 +9,8 @@ import {
   nullableNumericField,
   rangeField,
   residentNumericField,
+  type ChartDefinitionInput,
+  type ColumnData,
   type RendererPickItem,
 } from "../src";
 
@@ -140,6 +142,52 @@ test("appendData commits related columns atomically and extends a shared range o
   expect(view.getValue("y", 2)).toBe(5);
   expect(view.getValue("z", 2)).toBe(6);
   expect(view.getValue("y", 3)).toBeUndefined();
+});
+
+test("appendData ignores columns that no series uses, like the data itself", async () => {
+  type Row = { x: number; y: number; z: number; note: number; ye: number };
+  const chart = createKvickChartCore({
+    definition: definition as unknown as ChartDefinitionInput<Row>,
+    data: { x: [0, 1], y: [1, 2], z: [3, 4], note: [0, 0] } as ColumnData<Row>,
+  });
+  expect((await chart.appendData({ x: [2], y: [5], z: [6], note: [0] })).status).toBe("applied");
+  expect(createChartDataView(chart.data).rowCount).toBe(3);
+  // A name that is wrong takes the values from a series, or leaves none at all.
+  const missing = { status: "failed", error: { code: "data_field_missing", field: "ye" } };
+  expect(await chart.appendData({ x: [3], ye: [5], z: [6] })).toMatchObject(missing);
+  expect(await chart.appendData({ ye: [5] })).toMatchObject(missing);
+  expect(createChartDataView(chart.data).rowCount).toBe(3);
+});
+
+test("appendData extends the range that horizontal bars have on their y axis", async () => {
+  const chart = createKvickChartCore({
+    definition: defineChart<{ step: number; value: number; other: number }>()({
+      axes: definition.axes,
+      panes: definition.panes,
+      series: ["value", "other"].map((x) => ({
+        ...definition.series[0]!,
+        id: x,
+        type: "bar" as const,
+        orientation: "horizontal" as const,
+        x: x as "value" | "other",
+        y: "step" as const,
+      })),
+    }),
+    data: {
+      step: rangeField({ start: 10, step: 5, length: 2 }),
+      value: [1, 2],
+      other: [3, 4],
+    },
+  });
+  const failed = await chart.appendData({ value: [5], other: [6, 7] });
+  expect(failed).toMatchObject({
+    status: "failed",
+    error: { code: "data_length_mismatch", seriesId: "other", xLength: 4, yLength: 3 },
+  });
+  expect((await chart.appendData({ value: [5], other: [6] })).status).toBe("applied");
+  const view = createChartDataView(chart.resolvedStore.state.renderInput!.data);
+  expect(view.rowCount).toBe(3);
+  expect(view.getValue("step", 2)).toBe(20);
 });
 
 test("explicit x and y columns append together and editable definitions support structural commands", async () => {

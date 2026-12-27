@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vite-plus/test";
 import {
   normalizeChartData,
   normalizeChartDefinition,
@@ -290,4 +290,55 @@ test("append streams paint an active prefix before the latest queued input compl
   await idle();
   expect(renderer.render).toHaveBeenCalledTimes(2);
   expect(onFrame).toHaveBeenCalledTimes(2);
+});
+
+test("a frame that is shown late does not bring its old axes back", async () => {
+  const { input, surface, renderer, chart, onFrame } = rendererSyncFixture();
+  const update = (hasLatestAxes: boolean) => applyRendererSurfaceUpdate(
+    chart as unknown as Parameters<typeof applyRendererSurfaceUpdate>[0],
+    {} as OffscreenCanvas, surface, input,
+    { current: surface }, { current: undefined }, () => true, onFrame, () => hasLatestAxes,
+  );
+  await update(false);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(onFrame).toHaveBeenCalledOnce();
+  expect(chart.setRendererAxisDomains).not.toHaveBeenCalled();
+  await update(true);
+  expect(chart.setRendererAxisDomains).toHaveBeenCalledOnce();
+});
+
+test("a frame that the renderer asks for is drawn, although the input is the same", async () => {
+  const { renderer, chart, inputRef, schedule, idle } = rendererSyncFixture();
+  const states: unknown[] = [];
+  let status: Record<string, unknown> = {};
+  chart.setStatus.mockImplementation((next) => {
+    status = typeof next === "function" ? next(status) : { ...status, ...next };
+    states.push(status.renderStatus);
+  });
+  schedule();
+  await idle();
+  schedule();
+  await idle();
+  expect(renderer.render).toHaveBeenCalledOnce();
+  // What the chart does in `onFrameNeeded`.
+  inputRef.current = undefined;
+  schedule();
+  await idle();
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  expect(states).toEqual(["rendered", "rendered"]);
+});
+
+test("a chart whose memory is full stays rendered and says how much it shows", async () => {
+  const { renderer, chart, schedule, idle } = rendererSyncFixture();
+  let status: Record<string, unknown> = {};
+  chart.setStatus.mockImplementation((next) => {
+    status = typeof next === "function" ? next(status) : { ...status, ...next };
+  });
+  renderer.render.mockResolvedValue({ status: "ok", value: { rendered: true, rowsInMemory: 401_000 } });
+  schedule();
+  await idle();
+  expect(status).toMatchObject({
+    renderStatus: "rendered",
+    error: { code: "memory_full", message: "Memory is full. The chart shows the first 401,000 rows." },
+  });
 });

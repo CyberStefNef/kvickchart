@@ -13,6 +13,7 @@ import {
 import {
   createKvickChartCore,
   createEditableDefinition,
+  formatChartValidationError,
   type KvickChartCoreInstance,
   type KvickChartCoreOptions,
   type KvickChartCoreSetOptions,
@@ -30,9 +31,10 @@ import {
   type ChartFeature,
   type ChartRowOf,
 } from "@kvickchart/core";
-import { createDefaultWasmRendererBridge } from "@kvickchart/wasm-renderer";
+import { createDefaultWasmRendererBridge, rendererForStreamedData } from "@kvickchart/wasm-renderer";
 
 import { defineChartRenderer } from "./internal/chart-renderer.ts";
+import { repeatsData, sameColumns, sameValue } from "./internal/stable-input.ts";
 import {
   clearStatusError,
   shouldRunDevelopmentDiagnostics,
@@ -127,6 +129,13 @@ export function useKvickChart<
   const initialStateRef = useRef(options.initialState);
   const optionsUpdateSequenceRef = useRef(0);
   const appliedInputsRef = useRef({ data: options.data, definition: options.definition });
+  // A definition written inline is a new object on every render. An equal one must not
+  // build the drawing again.
+  const definitionRef = useRef(options.definition);
+  if (!sameValue(definitionRef.current, options.definition)) definitionRef.current = options.definition;
+  // The same goes for `data={{ time, value }}` around arrays that did not change.
+  const dataRef = useRef(options.data);
+  if (!sameColumns(dataRef.current, options.data)) dataRef.current = options.data;
 
   if (!chartRef.current) {
     const core = createKvickChartCore<Definition, Features>(options);
@@ -138,12 +147,13 @@ export function useKvickChart<
       KvickChartFeatureMethodsForFeatures<Features>,
       Definition
     >;
-    defineChartRenderer(chart, resolveRenderer(options.renderer, defaultRendererRef));
+    defineChartRenderer(chart, resolveRenderer(options.renderer, options.data, defaultRendererRef));
     Object.defineProperty(chart, "status", {
       get: () => core.resolvedStore.state.status,
       enumerable: true,
       configurable: true,
     });
+    if (shouldRunDevelopmentDiagnostics()) warnAboutFailedAppends(chart);
     chartRef.current = chart;
   }
 
@@ -152,8 +162,8 @@ export function useKvickChart<
   useSelector(chart.resolvedStore, (state) => state.status);
   const currentDefinition = useSelector(chart.definitionAtom, (value) => value);
 
-  const data = options.data;
-  const definition = options.definition;
+  const data = dataRef.current;
+  const definition = definitionRef.current;
   const definitionAtom = options.definitionAtom;
   // Follow definitionAtom.set() calls made outside the chart's commands.
   const editedDefinition = definitionAtom ? currentDefinition : undefined;
@@ -175,12 +185,26 @@ export function useKvickChart<
     }
   }, [initialState]);
 
+  const repeatedDataRef = useRef({ data, times: 0 });
+  useEffect(() => {
+    const previous = repeatedDataRef.current;
+    if (!shouldRunDevelopmentDiagnostics() || previous.data === data) return;
+    const times = repeatsData(previous.data, data) ? previous.times + 1 : 0;
+    repeatedDataRef.current = { data, times };
+    if (times === 3) {
+      console.warn(
+        "KvickChart got the same data in new arrays several times, and loads all of it each time. Create `data` outside the component or in useMemo.",
+      );
+    }
+  }, [data]);
+
   useEffect(() => {
     const updateSequence = optionsUpdateSequenceRef.current + 1;
     optionsUpdateSequenceRef.current = updateSequence;
-    chart.renderer = resolveRenderer(renderer, defaultRendererRef);
+    chart.renderer = resolveRenderer(renderer, data, defaultRendererRef);
     // Sending unchanged inputs again would undo appendData and other commands.
-    const nextOptions = { ...options };
+    const stableOptions = { ...options, data, definition } as typeof options;
+    const nextOptions = { ...stableOptions };
     if (data === appliedInputsRef.current.data) delete nextOptions.data;
     if (definition === appliedInputsRef.current.definition) delete nextOptions.definition;
     const apply = (inputs: typeof options) =>
@@ -196,7 +220,7 @@ export function useKvickChart<
       // Appended data keeps only the fields in use, so a new definition may need
       // the original data for another field.
       result.status === "failed" && data && !("data" in nextOptions)
-        ? apply(options)
+        ? apply(stableOptions)
         : result,
     ).then((result) => {
       if (result.status === "applied") appliedInputsRef.current = { data, definition };
@@ -235,13 +259,16 @@ export function useKvickChart<
 
 function resolveRenderer(
   renderer: KvickRendererBridge | null | undefined,
+  data: unknown,
   defaultRendererRef: MutableRefObject<KvickRendererBridge | undefined>,
 ): KvickRendererBridge | undefined {
   if (renderer === null) {
     return undefined;
   }
-  if (renderer) {
-    return renderer;
+  // Only the worker that loaded a stream holds its values.
+  const resolved = renderer ?? rendererForStreamedData(data);
+  if (resolved) {
+    return resolved;
   }
   defaultRendererRef.current ??= createDefaultWasmRendererBridge();
   return defaultRendererRef.current;
@@ -272,4 +299,22 @@ export function useKvickChartSuspense<
     throw chart.status.error ?? new Error("KvickChart core initialization failed");
   }
   return chart;
+}
+
+/** Most code does not look at what `appendData` returns, and the chart would just stop growing. */
+function warnAboutFailedAppends(chart: Pick<KvickChartReactInstance<any>, "appendData">): void {
+  const append = chart.appendData;
+  let warned = false;
+  Object.defineProperty(chart, "appendData", {
+    value: async (...input: Parameters<typeof append>) => {
+      const result = await append(...input);
+      if (result.status === "failed" && !warned) {
+        warned = true;
+        console.warn(`KvickChart could not append the data: ${formatChartValidationError(result.error)}`);
+      }
+      return result;
+    },
+    enumerable: true,
+    configurable: true,
+  });
 }

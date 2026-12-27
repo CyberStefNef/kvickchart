@@ -1,8 +1,7 @@
-import { Component, useSyncExternalStore, type ComponentType, type ReactNode } from "react";
+import { Component, type ComponentType, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { currentTheme, watchTheme, type Theme } from "./theme.ts";
 
-type ChartComponent = ComponentType<{ theme?: Theme; url?: string; seriesCount?: number }>;
+type ChartComponent = ComponentType<{ url?: string; seriesCount?: number }>;
 
 const examples = import.meta.glob<{ default: ChartComponent }>("../.generated/examples/*.tsx");
 const blocks = import.meta.glob<Record<string, ChartComponent>>("../../../registry/default/blocks/*.tsx");
@@ -34,8 +33,7 @@ class ErrorMessage extends Component<{ children: ReactNode }, { error?: Error }>
 }
 
 function LiveChart({ chart: Chart, element }: { chart: ChartComponent; element: HTMLElement }) {
-  const theme = useSyncExternalStore(watchTheme, currentTheme);
-  return <ErrorMessage><Chart theme={theme} {...blockProps[element.dataset.block ?? ""]} /></ErrorMessage>;
+  return <ErrorMessage><Chart {...blockProps[element.dataset.block ?? ""]} /></ErrorMessage>;
 }
 
 export function startLiveCharts(): void {

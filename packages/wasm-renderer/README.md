@@ -24,20 +24,22 @@ import { loadWasmStream } from "@kvickchart/wasm-renderer";
 
 export async function loadData(url: string, signal: AbortSignal) {
   const source = await loadWasmStream({ url }, { signal });
-  // The caller owns source. Bind its columns to source.renderer,
-  // then call source.dispose() when the dataset is no longer used.
+  // The caller owns source. Give source.data to a chart, then call
+  // source.dispose() when the dataset is no longer used.
   return source;
 }
 ```
 
-The endpoint must return the `KVICK001` or `KVICK002` binary protocol. The worker fetches and
+In React, use `useWasmStream` from `@kvickchart/react`, which cancels and disposes for
+you. On the server, answer with `columnsResponse` from `@kvickchart/react/server`, or with
+`encode_columns` from the Python package. The worker fetches and
 Rust decodes the values; returned columns are native handles. Aborting a pending
 load cancels it. Aborting after completion does not dispose the dataset.
 
 Pass `onUpdate(source)` with `signal` to render during transfer. The first snapshot
 contains the header and zero-length columns. Later snapshots expose a common
 received prefix, with `complete: false`, using the same worker and renderer.
-Skip zero-length range fields when building the initial chart definition. The
+The
 promise resolves only after the final lengths and observed count are validated.
 Snapshots share immutable native chunks and carry metadata only across the worker
 boundary. There is no batch timer; updates publish as correlated prefixes arrive.

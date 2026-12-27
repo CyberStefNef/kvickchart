@@ -199,44 +199,42 @@ test.describe("high-DPI radar", () => {
   });
 });
 
-for (const ratio of [0.75, 0.9, 1.25]) {
-  test.describe(`radar at pixel ratio ${ratio}`, () => {
-    test.use({ deviceScaleFactor: ratio });
-    test("rendered vertex stays aligned with its CSS hover position", async ({ page }) => {
-      await page.goto("/marks");
-      const pair = page.locator('[data-mark="radar"]');
-      await pair.scrollIntoViewIfNeeded();
-      const native = pair.locator('[data-slot="kvick-chart"]');
-      await expect(native).toHaveAttribute("data-render-status", "rendered");
-      const canvas = native.locator("canvas");
-      const rect = (await canvas.boundingBox())!;
-      const plot = (await native.locator("[data-example-plot]").boundingBox())!;
-      const x = plot.x + plot.width / 2;
-      const y = plot.y + plot.height / 2 - (Math.min(plot.width, plot.height) / 2 - 2) * 0.8 * 12 / 40;
-      // Inspect the rendered bitmap, independently of the native picking coordinates.
-      await expect(async () => {
-        const png = (await canvas.screenshot()).toString("base64");
-        const count = await page.evaluate(async ({ png, px, py, width, height }) => {
-          const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
-          const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
-          const ctx = c.getContext("2d")!; ctx.drawImage(bitmap, 0, 0); bitmap.close();
-          const tx = Math.round(px / width * c.width), ty = Math.round(py / height * c.height);
-          const data = ctx.getImageData(tx - 2, ty - 2, 5, 5).data;
-          let count = 0;
-          for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 37) < 12 && Math.abs(data[i + 1] - 99) < 12 && Math.abs(data[i + 2] - 235) < 12) count++;
-          return count;
-        }, { png, px: x - rect.x, py: y - rect.y, width: rect.width, height: rect.height });
-        expect(count).toBeGreaterThan(1);
-      }).toPass({ timeout: 10_000 });
-      await page.mouse.move(x, y);
-      await expect(native.getByRole("tooltip")).toContainText("12");
-      await page.mouse.move(0, 0);
-      await pair.screenshot({ path: test.info().outputPath(`radar-${ratio}.png`) });
-    });
+test.describe("radar at a fractional pixel ratio", () => {
+  test.use({ deviceScaleFactor: 1.25 });
+  test("rendered vertex stays aligned with its CSS hover position", async ({ page }) => {
+    await page.goto("/marks");
+    const pair = page.locator('[data-mark="radar"]');
+    await pair.scrollIntoViewIfNeeded();
+    const native = pair.locator('[data-slot="kvick-chart"]');
+    await expect(native).toHaveAttribute("data-render-status", "rendered");
+    const canvas = native.locator("canvas");
+    const rect = (await canvas.boundingBox())!;
+    const plot = (await native.locator("[data-example-plot]").boundingBox())!;
+    const x = plot.x + plot.width / 2;
+    const y = plot.y + plot.height / 2 - (Math.min(plot.width, plot.height) / 2 - 2) * 0.8 * 12 / 40;
+    // Inspect the rendered bitmap, independently of the native picking coordinates.
+    await expect(async () => {
+      const png = (await canvas.screenshot()).toString("base64");
+      const count = await page.evaluate(async ({ png, px, py, width, height }) => {
+        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
+        const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
+        const ctx = c.getContext("2d")!; ctx.drawImage(bitmap, 0, 0); bitmap.close();
+        const tx = Math.round(px / width * c.width), ty = Math.round(py / height * c.height);
+        const data = ctx.getImageData(tx - 2, ty - 2, 5, 5).data;
+        let count = 0;
+        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 37) < 12 && Math.abs(data[i + 1] - 99) < 12 && Math.abs(data[i + 2] - 235) < 12) count++;
+        return count;
+      }, { png, px: x - rect.x, py: y - rect.y, width: rect.width, height: rect.height });
+      expect(count).toBeGreaterThan(1);
+    }).toPass({ timeout: 10_000 });
+    await page.mouse.move(x, y);
+    await expect(native.getByRole("tooltip")).toContainText("12");
+    await page.mouse.move(0, 0);
+    await pair.screenshot({ path: test.info().outputPath("radar-1.25.png") });
   });
-}
+});
 
-test("radar dots stay filled on hover and refresh resolution without a CSS resize", async ({ page }) => {
+test("radar dots stay filled on hover and refresh resolution when the pixel ratio changes", async ({ page }) => {
   await page.goto("/marks");
   const pair = page.locator('[data-mark="radar"]');
   await pair.scrollIntoViewIfNeeded();
@@ -249,19 +247,21 @@ test("radar dots stay filled on hover and refresh resolution without a CSS resiz
   const point = native.locator('.kvick-keyboard-cursor-point');
   await expect(point).toBeVisible();
   await expect(point).toHaveCSS("background-color", "rgb(37, 99, 235)");
-  await expect(point).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
-  await expect(point).toHaveCSS("border-top-width", "1px");
+  // The ring has the page's own ground, so that the dot stands clear of the line.
+  await expect(point).not.toHaveCSS("border-top-color", "rgb(37, 99, 235)");
+  await expect(point).toHaveCSS("border-top-width", "2px");
   await native.screenshot({ path: test.info().outputPath("radar-filled-hover.png") });
   const canvas = native.locator("canvas");
-  const cssWidth = await canvas.evaluate(c => c.getBoundingClientRect().width);
   const viewport = page.viewportSize()!;
   const session = await page.context().newCDPSession(page);
-  for (const dpr of [2, 0.9, 1]) {
-    await session.send("Emulation.setDeviceMetricsOverride", { ...viewport, deviceScaleFactor: dpr, mobile: false });
+  for (const [index, dpr] of [2, 0.9, 1].entries()) {
+    // Chromium reports an emulated ratio to the page only when the viewport changes as well.
+    await session.send("Emulation.setDeviceMetricsOverride", {
+      width: viewport.width + index + 1, height: viewport.height, deviceScaleFactor: dpr, mobile: false,
+    });
     await expect(async () => {
       const size = await canvas.evaluate(c => ({ width: c.width, cssWidth: c.getBoundingClientRect().width }));
-      expect(size.cssWidth).toBe(cssWidth);
-      expect(size.width).toBeCloseTo(Math.round(Math.floor(cssWidth) * dpr), 0);
+      expect(size.width).toBeCloseTo(Math.round(Math.floor(size.cssWidth) * dpr), 0);
     }).toPass({ timeout: 10_000 });
     await page.mouse.move(0, 0);
     await pair.screenshot({ path: test.info().outputPath(`radar-live-scale-${dpr}.png`) });

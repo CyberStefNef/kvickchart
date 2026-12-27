@@ -55,19 +55,27 @@ test("a failed remote chart can be loaded again by touch", async ({ page }) => {
   });
   const block = page.locator('[data-block="remote"]');
   await block.scrollIntoViewIfNeeded();
-  await block.getByRole("button", { name: "Retry loading" }).tap();
+  await block.getByRole("button", { name: "Try again" }).tap();
   await openBlock(page, "remote");
   expect(requests).toBe(2);
 });
 
-test("audit gap: the frame offers its data table to touch without a keyboard", async ({ page }) => {
-  test.fail(true, "The frame only opens its data table from Shift+Enter; it has no touch control.");
+test("a button opens the data table without a keyboard", async ({ page }) => {
   const { chart } = await openBlock(page, "line");
-  await expect(chart.getByRole("button", { name: /view data|show data|data table/i })).toBeVisible({ timeout: 1000 });
+  const button = chart.getByRole("button", { name: "View data" });
+  expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(36);
+  await button.tap();
+  await expect(chart.getByRole("table")).toBeVisible();
+  await chart.getByRole("button", { name: "Close", exact: true }).tap();
+  await expect(chart.getByRole("table")).toHaveCount(0);
 });
 
 test("the data table and help work by touch once they are open", async ({ page }) => {
-  const { block, canvas } = await openBlock(page, "basic");
+  // This example has more rows than fit on one page of the table.
+  await page.goto("/docs/customize/");
+  const block = page.locator('[data-example="weather.tsx"]');
+  const canvas = block.locator("canvas");
+  await expect(block.locator('[data-slot="kvick-chart"]')).toHaveAttribute("data-render-status", "rendered");
   await canvas.focus();
   await page.keyboard.press("Shift+Enter");
   const table = block.locator('[data-slot="kvick-chart-data-table"]');
@@ -89,7 +97,7 @@ test("the menu opens the other guides", async ({ page }) => {
   test.skip((page.viewportSize()?.width ?? 0) > 960, "Wide screens show the side navigation.");
   const menu = page.locator(".menu");
   await menu.locator("summary").tap();
-  await menu.getByRole("link", { name: "Data and streaming" }).tap();
-  await expect(page.getByRole("heading", { level: 1, name: "Data and streaming" })).toBeVisible();
-  await expect(menu.getByRole("link", { name: "Interaction" })).toBeHidden();
+  await menu.getByRole("link", { name: "Customize" }).tap();
+  await expect(page.getByRole("heading", { level: 1, name: "Customize" })).toBeVisible();
+  await expect(menu.getByRole("link", { name: "Python" })).toBeHidden();
 });

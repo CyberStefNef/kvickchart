@@ -77,6 +77,8 @@ if (command === "import") {
       "test",
       "--config",
       "tests/replay/playwright.config.ts",
+      // Frame times need the computer for themselves.
+      ...(values.project === "performance" ? ["--workers=1"] : []),
       "--project",
       values.project,
       "--repeat-each",

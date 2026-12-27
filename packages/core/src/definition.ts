@@ -810,11 +810,13 @@ function validateSeriesOptions(
   if (series.type === "pie") {
     if (series.innerRadius !== undefined && (!Number.isFinite(series.innerRadius) || series.innerRadius < 0 || series.innerRadius >= 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} innerRadius must be between zero (inclusive) and one (exclusive)` });
     if (series.padAngle !== undefined && (!Number.isFinite(series.padAngle) || series.padAngle < 0 || series.padAngle > Math.PI)) errors.push({ code: "invalid_definition_options", reason: `${subject} padAngle must be between zero and pi` });
+    validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
     for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
   }
   if (series.type === "interval") {
     validatePositive(errors, subject, "cellHeight", series.cellHeight);
     validateNonNegative(errors, subject, "minWidth", series.minWidth);
+    validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
     validateFill(errors, subject, series.fill);
     validateStroke(errors, subject, series.stroke);
     for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
@@ -951,6 +953,14 @@ function validateTheme(
   validateStroke(errors, "theme bar", theme.marks?.bar?.stroke);
   validatePositive(errors, "theme bar", "width", theme.marks?.bar?.width);
   validateNonNegative(errors, "theme bar", "cornerRadius", theme.marks?.bar?.cornerRadius);
+  validateNonNegative(errors, "theme bar", "stackGap", theme.marks?.bar?.stackGap);
+  validateNonNegative(errors, "theme line", "outline", theme.marks?.line?.outline);
+  validateNonNegative(errors, "theme heatmap", "gap", theme.marks?.heatmap?.gap);
+  theme.marks?.heatmap?.colors?.forEach((color, index) => {
+    validateColor(errors, "theme heatmap", `colors[${index}]`, color);
+  });
+  validateColor(errors, "theme candlestick", "risingColor", theme.marks?.candlestick?.risingColor);
+  validateColor(errors, "theme candlestick", "fallingColor", theme.marks?.candlestick?.fallingColor);
   validateFill(errors, "theme area", theme.marks?.area?.fill);
   validateGradient(errors, "theme area", theme.marks?.area?.fill?.gradient);
   validateStroke(errors, "theme area", theme.marks?.area?.stroke);
@@ -1004,10 +1014,10 @@ function validateCurve(
   subject: string,
   curve: string | undefined,
 ): void {
-  if (curve !== undefined && curve !== "linear" && curve !== "step-after" && curve !== "step-before") {
+  if (curve !== undefined && curve !== "linear" && curve !== "smooth" && curve !== "step-after" && curve !== "step-before") {
     errors.push({
       code: "invalid_definition_options",
-      reason: `${subject} curve must be linear, step-after or step-before`,
+      reason: `${subject} curve must be linear, smooth, step-after or step-before`,
     });
   }
 }

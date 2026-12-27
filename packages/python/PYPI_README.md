@@ -38,7 +38,7 @@ Prebuilt wheels support CPython 3.10 or newer on:
 
 On Alpine and other systems, pip builds the package from source. That needs a C
 compiler, takes several minutes, and is untested. It uses an
-installed [Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or
+installed [Rust](https://rustup.rs) toolchain, which must be 1.96 or newer, or
 downloads one. Free-threaded Python and PyPy are not supported.
 
 ## Status

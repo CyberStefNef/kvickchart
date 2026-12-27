@@ -3,11 +3,13 @@
   "compilerOptions": {
     "composite": false,
     "noEmit": true,
-    "rootDir": "."
+    "incremental": true,
+    "tsBuildInfoFile": "../../node_modules/.cache/kvickchart/types-core.tsbuildinfo",
+    "rootDir": ".",
+    "types": ["node"]
   },
   "include": [
     "src",
-    "tests",
-    "vitest.config.ts"
+    "tests"
   ]
 }

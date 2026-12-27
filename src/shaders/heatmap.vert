@@ -1,4 +1,4 @@
-// transform[0]: viewport.
+// transform[0]: viewport, then the pixels between two cells.
 uniform vec4 transform[2];
 
 layout(location = 0) in vec4 rect;
@@ -8,6 +8,9 @@ layout(location = 2) in ivec4 indices;
 flat out vec4 v_sampling;
 flat out ivec4 v_indices;
 flat out float v_left;
+flat out float v_height;
+flat out float v_gap;
+out float v_from_middle;
 
 void main() {
     vec2 corner = vec2(gl_VertexID & 1, gl_VertexID >> 1);
@@ -21,4 +24,7 @@ void main() {
     v_sampling = sampling;
     v_indices = indices;
     v_left = rect.x;
+    v_gap = transform[0].z;
+    v_height = abs(rect.w - rect.y);
+    v_from_middle = pixel.y - (rect.y + rect.w) * 0.5;
 }

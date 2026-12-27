@@ -33,7 +33,7 @@ jobs:
     steps:
       - name: Create repository release token
         id: app-token
-        uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349 # v2.2.2
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           app-id: ${{ vars.RELEASE_APP_ID }}
           private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
@@ -42,7 +42,7 @@ jobs:
           permission-pull-requests: write
       - name: Create or update the release pull request
         id: release
-        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ steps.app-token.outputs.token }}
           config-file: release-please-config.json
@@ -114,7 +114,7 @@ jobs:
             const validation = jobs.filter(job => job.name.startsWith('validate / '));
             assert(validation.length > 0 && validation.every(job => job.conclusion === 'success'));
           }
-          assert(jobs.some(job => ['Run CI', 'Upload validated release artifacts'].every(name =>
+          assert(jobs.some(job => ['Check', 'Test in browsers', 'Upload validated release artifacts'].every(name =>
             job.steps.some(step => step.name === name && step.conclusion === 'success'))),
             'Publication requires successful validation and artifact upload');
           appendFileSync(process.env.GITHUB_OUTPUT, `publish=true\nsha=${sha}\nrun_id=${runId}\nversion=${version}\n`);
@@ -171,27 +171,18 @@ jobs:
         with:
           ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
-      - name: Use the npm trusted-publishing client
-        # Leave token configuration unset so npm can exchange GitHub's OIDC token.
-        run: |
-          npm install --global npm@11.19.0 --ignore-scripts --no-audit --no-fund
-          npm --version
+          install: false
       - name: Download validated artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ needs.candidate.outputs.sha }}
           path: .release/
           run-id: ${{ needs.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
       - name: Publish validated tarballs
-        env:
-          # npm otherwise replaces a rejected OIDC exchange with ENEEDAUTH.
-          NPM_CONFIG_LOGLEVEL: verbose
         run: node scripts/release.mjs publish
 
   deploy_docs:
@@ -209,19 +200,19 @@ jobs:
     outputs:
       page_url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-${{ needs.candidate.outputs.sha }}
           path: .release/
           run-id: ${{ needs.candidate.outputs.run_id }}
           github-token: ${{ github.token }}
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: .release/site
       - name: Deploy
         id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   verify_install:
     # Installing runs dependency scripts, so this job can neither publish nor deploy.
@@ -236,13 +227,10 @@ jobs:
         with:
           ref: ${{ needs.candidate.outputs.sha }}
           persist-credentials: false
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version-file: .nvmrc
+      - uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
       - name: Install from the public registry
         env:
           DOCS_URL: ${{ needs.deploy_docs.outputs.page_url }}
         run: |
-          npm ci
-          npx playwright install --with-deps chromium
+          pnpm exec playwright install --with-deps chromium
           node scripts/verify-registry-consumer.mjs --registry "${DOCS_URL%/}/r/"

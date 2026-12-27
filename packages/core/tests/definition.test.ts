@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 
 import {
   addAxis,
@@ -25,6 +25,7 @@ import {
   validateChartData,
   validateChartDefinition,
 } from "../src";
+import { appendNormalizedChartFields } from "../src/data";
 
 type Row = {
   time: number;
@@ -73,7 +74,7 @@ const chartDef = defineChart<Row>()({
 });
 
 describe("chart definition validation", () => {
-  test.each(["step-after", "step-before"] as const)("accepts step curves, named dashes, zero lines, area baselines, and stacks (%s)", (curve) => {
+  test.each(["smooth", "step-after", "step-before"] as const)("accepts curves, named dashes, zero lines, area baselines, and stacks (%s)", (curve) => {
     type BandRow = {
       time: number;
       upper: number;
@@ -167,7 +168,7 @@ describe("chart definition validation", () => {
         expect.stringContaining("zero line stroke.dash"),
         expect.stringContaining("stroke.dash"),
         expect.stringContaining("stroke.join"),
-        expect.stringContaining("curve must be linear, step-after or step-before"),
+        expect.stringContaining("curve must be linear, smooth, step-after or step-before"),
         expect.stringContaining("mutually exclusive"),
         expect.stringContaining(
           "baselineField cannot be combined with transforms",
@@ -698,6 +699,40 @@ describe("chart data normalization", () => {
       domain: [10, 14],
     });
     expect(data.rowCount).toBe(3);
+  });
+
+  test("takes whole-number arrays, and null as a gap", () => {
+    const { fields } = normalizeChartData({
+      definition: chartDef,
+      data: { time: Uint32Array.of(1, 2, 3), temperature: [1, null, undefined], pressure: Int16Array.of(-1, 0, 1) },
+    });
+    expect(fields.get("time")).toMatchObject({ kind: "numeric", domain: [1, 3] });
+    expect(fields.get("temperature")).toMatchObject({ values: Float64Array.of(1, NaN, NaN), domain: [1, 1] });
+    expect(fields.get("pressure")).toMatchObject({ values: Float64Array.of(-1, 0, 1) });
+    expect(() => normalizeChartData({
+      definition: chartDef,
+      data: { time: [1, null], temperature: [1, 2], pressure: [1, 2] },
+    })).toThrow();
+  });
+
+  test("an empty range grows with the values that are appended to it", () => {
+    const empty = normalizeChartData({
+      definition: chartDef,
+      data: {
+        time: rangeField({ start: 10, step: 2, length: 0 }),
+        temperature: [],
+        pressure: [],
+      },
+    });
+    expect(empty.rowCount).toBe(0);
+    expect(empty.fields.get("time")?.domain).toBeUndefined();
+
+    const grown = appendNormalizedChartFields({
+      data: empty,
+      definition: chartDef,
+      fields: { temperature: [1, 2, 3], pressure: [4, 5, 6] },
+    });
+    expect(grown.fields.get("time")).toMatchObject({ kind: "range", length: 3, domain: [10, 14] });
   });
 
   test("retains packed nullable columns and materializes nulls lazily", () => {

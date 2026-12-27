@@ -1,16 +1,19 @@
 use std::ops::Range;
 
+/// The vertex buffers of a scene.
+pub(super) const SCENE_BUFFERS: usize = 8;
+
 /// A byte budget shared by all geometry buffers in one GPU submission.
 /// Empty buffers still get an allocation, but never spend upload budget.
 pub(super) struct UploadBatch {
-    lengths: [usize; 6],
+    lengths: [usize; SCENE_BUFFERS],
     pub kind: usize,
     pub offset: usize,
     remaining: usize,
 }
 
 impl UploadBatch {
-    pub fn new(lengths: [usize; 6], kind: usize, offset: usize, budget: usize) -> Self {
+    pub fn new(lengths: [usize; SCENE_BUFFERS], kind: usize, offset: usize, budget: usize) -> Self {
         Self {
             lengths,
             kind,
@@ -49,7 +52,7 @@ mod tests {
 
     #[test]
     fn tiny_scene_batches_all_buffers_and_preserves_empty_allocations() {
-        let mut batch = UploadBatch::new([144, 1024, 0, 64, 0, 0], 0, 0, BUDGET);
+        let mut batch = UploadBatch::new([144, 1024, 0, 64, 0, 0, 0, 0], 0, 0, BUDGET);
         let ranges: Vec<_> = batch.by_ref().collect();
         assert_eq!(
             ranges,
@@ -59,20 +62,22 @@ mod tests {
                 (2, 0..0),
                 (3, 0..64),
                 (4, 0..0),
-                (5, 0..0)
+                (5, 0..0),
+                (6, 0..0),
+                (7, 0..0)
             ]
         );
-        assert_eq!(batch.kind, 6);
+        assert_eq!(batch.kind, SCENE_BUFFERS);
     }
 
     #[test]
     fn twenty_million_resident_points_stay_bounded_and_upload_exactly_once() {
         // A partial buffer before the large resident column exercises budget
         // sharing across buffer boundaries, not just splitting one array.
-        let lengths = [144, 0, BUDGET + 12, 0, 20_000_000 * 8, 6 * 64];
-        let mut written = [0; 6];
+        let lengths = [144, 0, BUDGET + 12, 0, 20_000_000 * 8, 6 * 64, 0, 0];
+        let mut written = [0; SCENE_BUFFERS];
         let (mut kind, mut offset, mut submissions) = (0, 0, 0);
-        while kind < 6 {
+        while kind < SCENE_BUFFERS {
             let mut batch = UploadBatch::new(lengths, kind, offset, BUDGET);
             let mut bytes = 0;
             for (buffer, range) in batch.by_ref() {
@@ -92,11 +97,15 @@ mod tests {
 
     #[test]
     fn exact_budget_and_trailing_empty_buffers_finish_without_another_submission() {
-        let mut first = UploadBatch::new([BUDGET, 0, 0, 0, 0, 0], 0, 0, BUDGET);
+        let mut first = UploadBatch::new([BUDGET, 0, 0, 0, 0, 0, 0, 0], 0, 0, BUDGET);
         assert_eq!(first.next(), Some((0, 0..BUDGET)));
         assert_eq!(first.next(), None);
-        let mut final_batch =
-            UploadBatch::new([BUDGET, 0, 0, 0, 0, 0], first.kind, first.offset, BUDGET);
+        let mut final_batch = UploadBatch::new(
+            [BUDGET, 0, 0, 0, 0, 0, 0, 0],
+            first.kind,
+            first.offset,
+            BUDGET,
+        );
         assert_eq!(
             final_batch
                 .by_ref()
@@ -104,6 +113,6 @@ mod tests {
                 .sum::<usize>(),
             0
         );
-        assert_eq!(final_batch.kind, 6);
+        assert_eq!(final_batch.kind, SCENE_BUFFERS);
     }
 }

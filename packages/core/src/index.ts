@@ -55,6 +55,7 @@ export {
   type TemporalInstantLike,
 } from "./data.ts";
 export { colorFromHex, colorToHex } from "./color.ts";
+export { DEFAULT_SERIES_PALETTE, kvickTheme } from "./look.ts";
 export {
   axisValueFraction,
   invertScaleAxisValue,
@@ -130,6 +131,7 @@ export {
   type KvickChartResolvedStateForDefinition,
   type KvickChartRuntimeStatus,
   type KvickChartStatusUpdate,
+  type AppendDataOptions,
   type ChangeSource,
   type ChartEvent,
   type ChartEventHandler,
@@ -176,6 +178,7 @@ export {
   type ChartDefinitionInput,
   type ChartIds,
   type ChartRowOf,
+  type ChartBaseTheme,
   type ChartThemeInput,
   type ChartValidationError,
   type CoreChartModel,
@@ -244,4 +247,3 @@ export type {
 
 export type { CategoryColumnInput } from "./data.ts";
 
-export { DEFAULT_SERIES_PALETTE } from "./state.ts";

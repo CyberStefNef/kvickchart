@@ -1,51 +1,35 @@
-import { CHANNELS, PANES, POSTER_STRIDE, SAMPLES, buildTelemetry } from "../src/home/telemetry.ts";
+import { BANDS, POINTS, forecast, measure } from "../src/home/signal.ts";
 
-/**
- * A still of the homepage chart, drawn as SVG when the site is built. It fills the stage
- * until the renderer has loaded, so the page never opens on an empty box.
- */
-const COLUMNS = 320;
-const fixed = (value: number) => (Math.round(value * 10) / 10).toString();
+/** A still of the homepage chart, so that its shape is there before any code loads. */
+const COLUMNS = 480;
 
-/** Minimum and maximum per column as a closed shape, like the dense line it stands for. */
-function band(values: Float32Array, [low, high]: readonly [number, number]) {
-  const width = values.length / COLUMNS;
-  const y = (value: number) => fixed(((high - value) / (high - low)) * 100);
-  const tops: string[] = [];
-  const bottoms: string[] = [];
-  const means: string[] = [];
+export function posterSvg(): string {
+  const values = measure();
+  const { later, edges } = forecast(values[POINTS - 1]);
+  // Both parts share one time axis: the forecast adds 62% to the measured time.
+  const total = 1.62;
+  const tops: number[] = [];
+  const bottoms: number[] = [];
   for (let column = 0; column < COLUMNS; column += 1) {
-    const part = values.subarray(Math.floor(column * width), Math.floor((column + 1) * width));
-    let min = Infinity;
-    let max = -Infinity;
-    let sum = 0;
-    for (const value of part) {
-      if (value < min) min = value;
-      if (value > max) max = value;
-      sum += value;
+    let low = Infinity;
+    let high = -Infinity;
+    for (let i = Math.floor((column * POINTS) / COLUMNS); i < ((column + 1) * POINTS) / COLUMNS; i += 1) {
+      low = Math.min(low, values[i]);
+      high = Math.max(high, values[i]);
     }
-    tops.push(`${column} ${y(max)}`);
-    bottoms.push(`${column} ${y(min)}`);
-    means.push(`${column} ${y(sum / part.length)}`);
+    bottoms.push(low);
+    tops.push(high);
   }
-  const zero = y(0);
-  return {
-    outline: `M${tops.join("L")}L${bottoms.reverse().join("L")}Z`,
-    toZero: `M0 ${zero}L${means.join("L")}L${COLUMNS - 1} ${zero}Z`,
-  };
-}
+  const lowest = Math.min(...bottoms, ...edges[0]);
+  const highest = Math.max(...tops, ...edges[BANDS * 2 - 1]);
+  const padding = (highest - lowest) * 0.05;
+  const y = (value: number) => (((highest + padding - value) / (highest - lowest + 2 * padding)) * 100).toFixed(2);
+  const outline = (upper: readonly string[], lower: readonly string[]) => `M${upper.join("L")}L${[...lower].reverse().join("L")}Z`;
+  const measuredX = (column: number) => (((column + 0.5) / COLUMNS / total) * 100).toFixed(2);
+  const laterX = (step: number) => (((1 + (0.62 * step) / (later.length - 1)) / total) * 100).toFixed(2);
+  const row = (all: Float64Array) => Array.from(all, (value, step) => `${laterX(step)} ${y(value)}`);
 
-export function posterHtml(): string {
-  const columns = buildTelemetry(SAMPLES, POSTER_STRIDE);
-  const legend = CHANNELS.map(({ color, label }) =>
-    `<span><span class="stage-legend-swatch" style="background-color:${color}"></span><span>${label}</span></span>`).join("");
-  const panes = PANES.map((pane) => {
-    const shapes = CHANNELS.filter((channel) => channel.pane === pane.id).map(({ id, color }) => {
-      const { outline, toZero } = band(columns[id], pane.domain);
-      return `${id === "current" ? `<path d="${toZero}" fill="${color}" fill-opacity=".16"/>` : ""
-        }<path d="${outline}" fill="${color}" fill-opacity=".5" stroke="${color}" stroke-width=".75" vector-effect="non-scaling-stroke"/>`;
-    }).join("");
-    return `<div class="stage-pane"><span class="stage-pane-label">${pane.label} · ${pane.unit}</span><div class="stage-plot"><svg preserveAspectRatio="none" viewBox="0 0 ${COLUMNS - 1} 100">${shapes}</svg></div></div>`;
-  }).join("");
-  return `<div class="stage-legend">${legend}</div><div class="stage-panes">${panes}</div>`;
+  const fan = Array.from({ length: BANDS }, (_, band) => outline(row(edges[band * 2 + 1]), row(edges[band * 2]))).join("");
+  const line = outline(tops.map((value, i) => `${measuredX(i)} ${y(value)}`), bottoms.map((value, i) => `${measuredX(i)} ${y(value)}`));
+  return `<svg aria-hidden="true" class="hero-pane" viewBox="0 0 100 100" preserveAspectRatio="none"><path d="${fan}" fill="var(--c-2)"/><path d="${line}" fill="var(--hero-line)" stroke="var(--hero-line)" stroke-width="2" stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg>`;
 }

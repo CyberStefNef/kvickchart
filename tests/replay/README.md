@@ -5,12 +5,12 @@ recorder are published through `@kvickchart/react/replay`; `support/` reexports
 that same implementation for the test fixture.
 
 ```sh
-npm run test:replay:unit
-npm run test:replay
-npm run test:replay:performance
-npm run test:replay -- --case /path/to/recording.replay.json
-npm run test:replay -- --grep raw-sensor --repeat 3
-npm run replay:import -- /path/to/recording.replay.json
+pnpm test:replay:unit
+pnpm test:replay
+pnpm test:replay:performance
+pnpm test:replay --case /path/to/recording.replay.json
+pnpm test:replay --grep raw-sensor --repeat 3
+pnpm replay:import /path/to/recording.replay.json
 ```
 
 Correctness runs check behavior and report input cadence. Performance runs enforce
@@ -77,7 +77,7 @@ A DevTools trace can supply reconstructed gestures:
 ```sh
 python3 tests/replay/extract_trace.py /path/to/Trace.json.gz \
   --id captured-zoom --out /tmp/captured-zoom.replay.json --wheel-deltas=-80,80
-npm run replay:import -- /tmp/captured-zoom.replay.json
+pnpm replay:import /tmp/captured-zoom.replay.json
 python3 tests/replay/extract_trace_test.py
 ```
 

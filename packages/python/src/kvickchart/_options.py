@@ -106,7 +106,7 @@ class SeriesOptions(TypedDict, total=False):
 class LineOptions(SeriesOptions, total=False):
     stroke: StrokeOptions
     markers: Literal[False] | MarkerOptions
-    curve: Literal['linear', 'step-after', 'step-before']
+    curve: Literal['linear', 'smooth', 'step-after', 'step-before']
 
 
 class PointStyleOptions(TypedDict, total=False):
@@ -140,7 +140,7 @@ class AreaOptions(SeriesOptions, Generic[F], total=False):
     baseline_field: F
     stack: str
     stack_gaps: Literal['zero', 'gap']
-    curve: Literal['linear', 'step-after', 'step-before']
+    curve: Literal['linear', 'smooth', 'step-after', 'step-before']
 
 
 class _IntervalRequired(TypedDict, Generic[X]):
@@ -150,6 +150,7 @@ class _IntervalRequired(TypedDict, Generic[X]):
 class IntervalOptions(_IntervalRequired[X], SeriesOptions, Generic[X, F], total=False):
     min_width: float
     cell_height: float
+    corner_radius: float
     color_field: F
     colors: Sequence[ColorInput]
     fill: FillOptions
@@ -174,6 +175,7 @@ class HeatmapOptions(_HeatmapRequired[F], SeriesOptions, Generic[F], total=False
 class PieOptions(SeriesOptions, total=False):
     inner_radius: float
     pad_angle: float
+    corner_radius: float
     colors: Sequence[ColorInput]
 
 
@@ -293,11 +295,31 @@ class GridOptions(StrokeOptions, total=False):
     vertical: bool
 
 
+class ThemeLineOptions(LineOptions, total=False):
+    outline: float
+
+
+class ThemeBarOptions(BarOptions, total=False):
+    stack_gap: float
+
+
+class ThemeHeatmapOptions(TypedDict, total=False):
+    colors: Sequence[ColorInput]
+    gap: float
+
+
+class ThemeCandlestickOptions(TypedDict, total=False):
+    rising_color: ColorInput
+    falling_color: ColorInput
+
+
 class ThemeMarksOptions(TypedDict, total=False):
-    line: LineOptions
+    line: ThemeLineOptions
     scatter: ScatterOptions
-    bar: BarOptions
+    bar: ThemeBarOptions
     area: AreaOptions[str]
+    heatmap: ThemeHeatmapOptions
+    candlestick: ThemeCandlestickOptions
 
 
 class AxisLineOptions(StrokeOptions, total=False):
@@ -305,6 +327,8 @@ class AxisLineOptions(StrokeOptions, total=False):
     active_color: ColorInput
     tick_length: float
     inset: float
+    horizontal: bool
+    vertical: bool
 
 
 class ThemeOptions(TypedDict, total=False):

@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { measurePlotClip, plotClipPath } from "../src/internal/plot-clip.ts";
 
 const rect = { paneId: "main", x: 10, y: 20, width: 100, height: 14 };

@@ -56,12 +56,71 @@ fn all_thirteen_marks_produce_complete_native_images() {
             .iter()
             .filter(|p| p.red() != p.green() && p.alpha() > 0)
             .count();
+        // Filled marks cover much more than their outlines would.
+        let least = match kind {
+            "area" | "bar" | "interval" | "heatmap" | "pie" | "radar" | "radial" => 2000,
+            _ => 10,
+        };
         assert!(
-            colored > 10,
-            "{kind} must contain colored mark geometry, not only labels/grid"
+            colored > least,
+            "{kind} must contain colored mark geometry, not only labels/grid: {colored}"
         );
         let png = frame.png(1.0).unwrap();
         assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+    }
+}
+
+#[test]
+fn areas_bars_and_cells_keep_their_shape_in_exports() {
+    let shapes = |kind: &str, change: &dyn Fn(&mut serde_json::Value)| {
+        let (metadata, bytes) = fixture(kind);
+        let mut metadata: serde_json::Value = serde_json::from_str(&metadata).unwrap();
+        change(&mut metadata["definition"]);
+        let mut chart =
+            NativeChart::from_snapshot(&metadata.to_string(), &bytes, 800, 440).unwrap();
+        let svg = chart.frame().unwrap().svg;
+        let view = chart.presentation().unwrap();
+        let shapes: Vec<_> = view
+            .panes
+            .into_iter()
+            .flat_map(|pane| pane.shapes)
+            .collect();
+        (shapes, svg)
+    };
+    // All of an area that fades is one outline, which has no seams.
+    let (area, svg) = shapes("area", &|chart| {
+        chart["series"][0]["fill"] = json!({"opacity": 0.2, "gradient": [1, 0.2]});
+    });
+    let fades: Vec<_> = area
+        .iter()
+        .filter_map(|shape| match shape {
+            PresentationShape::Fade { stops, .. } => Some(stops),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fades.len(), 1);
+    assert_eq!(
+        [fades[0][0][1], (fades[0][1][1] * 10.0).round()],
+        [1.0, 2.0]
+    );
+    assert!(svg.contains("<linearGradient"));
+    let (_, svg) = shapes("area", &|_| {});
+    assert!(!svg.contains("<linearGradient"));
+    let curved = |shapes: &[PresentationShape]| {
+        shapes.iter().any(|shape| match shape {
+            PresentationShape::Path(path) => path
+                .elements
+                .iter()
+                .any(|element| matches!(element, PathElement::QuadTo(..))),
+            _ => false,
+        })
+    };
+    for kind in ["interval", "bar"] {
+        assert!(!curved(&shapes(kind, &|_| {}).0), "{kind} is plain");
+        let round = shapes(kind, &|chart| {
+            chart["theme"]["marks"]["bar"]["cornerRadius"] = json!(4);
+        });
+        assert!(curved(&round.0), "{kind} is round");
     }
 }
 
@@ -235,7 +294,7 @@ fn point_styles_keep_original_indices_through_gaps_and_zoom() {
             .collect::<Vec<_>>(),
         vec![6.0, 8.0]
     );
-    assert!(!scene.layer_ranges[0].marker_uniform);
+    assert!(scene.point_layers.is_empty());
     meta["definition"]["series"][0]["pointStyles"] = json!([{"radius":2}]);
     assert!(
         NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440)
@@ -259,7 +318,7 @@ fn floating_bars_use_per_row_bases_and_palette_for_geometry_and_picking() {
     let mut c = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
     let (_, layout, _) = c.prepare_scene().unwrap();
     let mark = native_marks::native_mark_series(&layout, &layout.series[0]).unwrap();
-    let row = &mark.rows[1];
+    let row = &mark.row(1).unwrap();
     assert_eq!(row.rect[1], 3.0);
     assert_eq!(row.rect[3], 5.0);
     assert_eq!(row.values[4], 1.0);
@@ -302,7 +361,7 @@ fn legend_visibility_and_hover_survive_native_presentation() {
     meta["definition"]["series"][0]["showLegend"] = json!(false);
     let mut chart = NativeChart::from_snapshot(&meta.to_string(), &bytes, 800, 440).unwrap();
     let (_, layout, scene) = chart.prepare_scene().unwrap();
-    let center = scene.marker_instances[0].center;
+    let center = scene.markers(0).next().unwrap().center;
     chart.layout = Some(layout);
     assert!(chart.legend_entries().is_empty());
     let values = chart.hover(

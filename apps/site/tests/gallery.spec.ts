@@ -5,19 +5,21 @@ import { collectErrors, openBlock } from "./charts.ts";
 
 const { version } = JSON.parse(readFileSync(new URL("../../../packages/react/package.json", import.meta.url), "utf8"));
 const kinds = readBlocks().map((block) => block.kind);
-// These three have their own tests below.
-const plainKinds = kinds.filter((kind) => !["basic", "signals", "remote"].includes(kind));
+// The basic chart has no picture of its own, so the charts page leaves it out.
+const shownKinds = kinds.filter((kind) => kind !== "basic");
+// These two have their own tests below.
+const plainKinds = shownKinds.filter((kind) => !["signals", "remote"].includes(kind));
 
 test("every block can be installed with its dependencies", async ({ request }) => {
-  expect(kinds).toHaveLength(21);
+  expect(kinds).toHaveLength(22);
   for (const kind of kinds) {
     const response = await request.get(`/r/kvick-chart-${kind}.json`);
     expect(response.ok(), kind).toBe(true);
     const item = await response.json();
-    expect(item.registryDependencies, kind).toEqual([]);
+    expect(item.registryDependencies ?? [], kind).toEqual([]);
     expect(item.dependencies).toContain(`@kvickchart/react@${version}`);
     expect(item.files.map((file: { target: string }) => file.target).sort())
-      .toEqual([`components/kvick-chart-${kind}.tsx`, "components/ui/kvick-chart.tsx"]);
+      .toEqual([`components/kvick-chart-${kind}.tsx`]);
     expect(item.files.every((file: { content: string }) => !file.content.includes("../../"))).toBe(true);
   }
 });
@@ -59,15 +61,15 @@ for (let part = 0; part < parts; part++) {
 
 test("charts scrolled out of reach are removed and drawn again on return", async ({ page }) => {
   await page.goto("/docs/charts/");
-  for (const kind of kinds) await openBlock(page, kind);
+  for (const kind of shownKinds) await openBlock(page, kind);
   await expect.poll(() => page.locator("[data-block] canvas").count()).toBeLessThanOrEqual(10);
   await openBlock(page, "line");
 });
 
-test("the basic frame opens its help and data table from the keyboard", async ({ page }) => {
+test("a chart opens its help and data table from the keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/docs/charts/");
-  const { block, canvas } = await openBlock(page, "basic");
+  const { block, canvas } = await openBlock(page, "line");
   await canvas.focus();
   await page.keyboard.press("?");
   await expect(block.getByRole("dialog", { name: "Chart keyboard help" })).toBeVisible();
@@ -124,7 +126,7 @@ test("the remote chart can retry after a failed download", async ({ page }) => {
   await page.goto("/docs/charts/");
   const block = page.locator('[data-block="remote"]');
   await block.scrollIntoViewIfNeeded();
-  await block.getByRole("button", { name: "Retry loading" }).click();
+  await block.getByRole("button", { name: "Try again" }).click();
   const { canvas } = await openBlock(page, "remote");
   await canvas.focus();
   await page.keyboard.press("Shift+Enter");

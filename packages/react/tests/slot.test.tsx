@@ -1,5 +1,5 @@
 import { createElement, type RefCallback } from "react";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "vite-plus/test";
 import { composeRefs, slotElement } from "../src/internal/slot";
 
 test("asChild composes classes, styles and cancelable handlers", () => {

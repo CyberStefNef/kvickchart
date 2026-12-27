@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { cp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { readFile, stat, writeFile } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
 /** Builds the site for its GitHub Pages address, serves it like Pages does, and checks it. */
 
 const root = resolve(import.meta.dirname, "..");
-const directory = resolve(root, "apps/site/dist");
+const directory = resolve(root, ".release/site");
 const base = "/kvickchart/";
 if (!process.argv.includes("--skip-build")) {
-  execFileSync("npm", ["run", "build:site"], {
+  execFileSync("pnpm", ["run", "build:site", "--outDir", directory], {
     cwd: root, stdio: "inherit", env: { ...process.env, KVICKCHART_SITE_BASE_PATH: base },
   });
 }
@@ -79,9 +79,7 @@ try {
   assert(loaded.some((url) => url.includes(".wasm")), "The chart must load its WASM file");
   assert(loaded.some((url) => /worker.*\.js/.test(url)), "The chart must load its worker");
   assert.deepEqual(failures, []);
-  await rm(resolve(root, ".release/site"), { recursive: true, force: true });
-  await cp(directory, resolve(root, ".release/site"), { recursive: true });
-  await writeFile(resolve(root, ".release/site/.nojekyll"), "");
+  await writeFile(resolve(directory, ".nojekyll"), "");
   console.log("GitHub Pages: links, search, redirects, registry, Markdown, and a live chart work below the base path.");
 } finally {
   await browser.close();

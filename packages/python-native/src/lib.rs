@@ -37,6 +37,7 @@ fn render<'py>(
 /// Direct native geometry + HTML/CSS composition, with no SVG or browser in the PNG path.
 #[pyfunction]
 #[pyo3(signature=(metadata, data, css="", width=1000, height=440, scale=1.0, format="png"))]
+#[expect(clippy::too_many_arguments, reason = "Python passes them by name")]
 fn render_css<'py>(
     py: Python<'py>,
     metadata: String,
@@ -136,6 +137,13 @@ fn _kvickchart_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     Ok(())
 }
 
+/// The images, their errors, and measurements as JSON. Each job has an image or an error.
+type RenderedJobs<'py> = (
+    Vec<Option<Bound<'py, PyBytes>>>,
+    Vec<Option<String>>,
+    String,
+);
+
 /// A persistent native worker pool. It never owns Python objects on worker threads.
 #[pyclass(frozen)]
 struct NativeRenderer {
@@ -159,11 +167,7 @@ impl NativeRenderer {
         py: Python<'py>,
         jobs: Vec<(String, Py<PyBytes>, String, u32, u32, f64)>,
         format: &str,
-    ) -> PyResult<(
-        Vec<Option<Bound<'py, PyBytes>>>,
-        Vec<Option<String>>,
-        String,
-    )> {
+    ) -> PyResult<RenderedJobs<'py>> {
         // The owning PyBytes handles in `jobs` stay alive for this synchronous call.
         // Rayon borrows immutable byte slices; no source-buffer copy or Python API is used on workers.
         let native_jobs: Vec<_> = jobs

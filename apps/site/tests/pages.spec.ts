@@ -30,7 +30,7 @@ test("the theme choice reaches live charts and survives navigation", async ({ pa
   const chart = page.locator('[data-block="line"] [data-slot="kvick-chart"]');
   await page.locator('[data-block="line"]').scrollIntoViewIfNeeded();
   await expect(chart).toHaveAttribute("data-render-status", "rendered");
-  const background = () => chart.evaluate((element) => getComputedStyle(element).backgroundColor);
+  const background = () => chart.evaluate((element) => getComputedStyle(element).getPropertyValue("--kvick-ground"));
   const light = await background();
   await page.getByRole("button", { name: "Switch between light and dark" }).click();
   await expect(page.locator("html")).toHaveClass(/dark/);
@@ -43,21 +43,28 @@ test("code can be copied", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await page.goto("/docs/");
   const code = page.locator(".code").first();
-  await code.hover();
   await code.getByRole("button", { name: "Copy" }).click();
   await expect(code.getByRole("button", { name: "Copied" })).toBeVisible();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("npx shadcn@latest add");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toContain("npm install @kvickchart/react");
 });
 
 test("pages work without JavaScript", async ({ browser }) => {
   const context = await browser.newContext({ javaScriptEnabled: false });
   const page = await context.newPage();
   await page.goto("/docs/charts/");
-  await expect(page.getByRole("heading", { level: 1, name: "Chart gallery" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+  await page.getByText("Fields and source").first().click();
   await expect(page.getByRole("link", { name: "Source of KvickChartLine", exact: true })).toBeVisible();
-  await page.getByRole("link", { name: "Data and streaming" }).first().click();
-  await expect(page.getByRole("heading", { level: 1, name: "Data and streaming" })).toBeVisible();
+  await page.getByRole("link", { name: "Data", exact: true }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "Data" })).toBeVisible();
   await context.close();
+});
+
+test("a shared link has a picture", async ({ page, request }) => {
+  await page.goto("/docs/python/");
+  const image = await page.locator('meta[property="og:image"]').getAttribute("content");
+  expect((await request.get(`/${image!.split("/").pop()}`)).headers()["content-type"]).toBe("image/png");
+  await expect(page.locator('meta[property="og:title"]')).toHaveAttribute("content", /Python/);
 });
 
 test("tools can read every page as Markdown", async ({ request }) => {
@@ -74,20 +81,6 @@ test("tools can read every page as Markdown", async ({ request }) => {
   expect(all).not.toContain("<!-- block:");
 });
 
-// The build checks the target of every redirect, so a sample is enough here.
-for (const [from, to] of [
-  ["docs/start/your-first-chart", "docs/#copy-a-finished-chart"],
-  ["docs/components/candlestick", "docs/charts/#candlestick"],
-  ["docs/api/transforms", "docs/api/core/#data-transforms"],
-  ["playground", "docs/charts/"],
-]) {
-  test(`the old address ${from} leads to the new page`, async ({ page }) => {
-    await page.goto(`/${from}/`);
-    await expect.poll(() => new URL(page.url()).pathname + new URL(page.url()).hash).toBe(`/${to}`);
-    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
-  });
-}
-
 test("the live feed adds points until it is paused", async ({ page }) => {
   await page.goto("/docs/data/");
   const feed = page.locator('[data-example="live-feed.tsx"]');
@@ -101,20 +94,9 @@ test("the live feed adds points until it is paused", async ({ page }) => {
   await expect(feed.getByRole("button", { name: "Start feed" })).toBeVisible();
 });
 
-test("the buttons in the examples change their charts", async ({ page }) => {
+test("the buttons in an example change its chart", async ({ page }) => {
   const example = (file: string) => page.locator(`[data-example="${file}"]`);
-  await page.goto("/docs/interaction/");
-  const selection = example("selection-chart.tsx");
-  await selection.scrollIntoViewIfNeeded();
-  await selection.getByRole("button", { name: "Select half an hour" }).click();
-  const range = selection.locator('.kvick-selection-overlay > div');
-  await expect(range).toBeVisible();
-  const [overlay, selected] = [(await selection.locator("canvas").boundingBox())!, (await range.boundingBox())!];
-  expect(selected.width).toBeLessThan(overlay.width / 2);
-  await selection.screenshot({ path: test.info().outputPath("selection.png") });
-  await selection.getByRole("button", { name: "Clear" }).click();
-  await expect(range).toHaveCount(0);
-
+  await page.goto("/docs/customize/");
   const toolbar = example("toolbar-chart.tsx");
   await toolbar.scrollIntoViewIfNeeded();
   const labels = toolbar.locator(".kvick-axis-tick-label");

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 
 import { resolveChartViewStatus } from "../src/controllers/chart-status";
 
@@ -38,6 +38,13 @@ describe("chart view status", () => {
         seriesCount: 0,
       }).state,
     ).toBe("empty");
+  });
+
+  test("a chart whose renderer is replaced keeps its picture and shows no loading message", () => {
+    const runtime = { ...readyRuntime, surfaceStatus: "unmounted", renderStatus: "idle", replacing: true } as const;
+    expect(resolveChartViewStatus({ runtime, rowCount: 20, seriesCount: 1 }).state).toBe("ready");
+    expect(resolveChartViewStatus({ runtime: { ...runtime, surfaceStatus: "failed" }, rowCount: 20, seriesCount: 1 }).state)
+      .toBe("error");
   });
 
   test("prioritizes renderer failures and unsupported surfaces over empty data", () => {

@@ -10,10 +10,7 @@
     "composite": true,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "baseUrl": ".",
     "paths": {
-      "@/lib/utils": ["./src/lib/utils.ts"],
-      "@/components/ui/*": ["../../registry/default/ui/*"],
       "@/components/*": ["../../registry/default/blocks/*"]
     },
     "types": ["vite/client", "node"],

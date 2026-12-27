@@ -15,7 +15,7 @@ def run(*args):
     subprocess.run([str(arg) for arg in args], cwd=root, check=True)
 
 if not (root / "node_modules").is_dir():
-    run("npm", "ci")
+    run("pnpm", "install", "--frozen-lockfile")
 run("node", "scripts/build-python.mjs")
 run(python, "-m", "pip", "install", "-e", str(root / "packages/python") + "[notebook,dev,data]")
 print("Ready. In VS Code select examples/python/.venv as the interpreter/kernel.")

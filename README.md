@@ -1,46 +1,62 @@
-# KvickChart
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/images/logo-light.svg">
+  <img alt="KvickChart" src="docs/images/logo-light.svg" height="40">
+</picture>
 
-Interactive charts for React and Python that stay fast with millions of points. A
-Rust/WebAssembly renderer draws in a Web Worker with WebGL2, so your page stays responsive.
+Charts for millions of points, in React and Python. A Rust/WebAssembly renderer draws in a
+Web Worker with WebGL2, so your page stays responsive.
 
-![Three stacked panes with 20 million battery telemetry samples](docs/images/telemetry.png)
+**[Live demo with 10 million points](https://cyberstefnef.github.io/kvickchart/)** ·
+[Documentation](https://cyberstefnef.github.io/kvickchart/docs/) ·
+[Charts](https://cyberstefnef.github.io/kvickchart/docs/charts/)
 
-- **Chart types:** line, area, scatter, bar, interval, heatmap, pie and donut, radar, radial,
+[![A line of 10 million measurements that opens into the bands of a forecast](docs/images/demo.png)](https://cyberstefnef.github.io/kvickchart/)
+
+- **Chart types:** line, area, fan, scatter, bar, interval, heatmap, pie and donut, radar, radial,
   candlestick, OHLC, box plot and error bars.
 - **Interaction:** pan, zoom, hover, selection and keyboard inspection.
-- **Your design:** headless React parts, or styled components you copy and edit.
-
-[Documentation](https://cyberstefnef.github.io/kvickchart/docs/) ·
-[Chart gallery](https://cyberstefnef.github.io/kvickchart/docs/charts/)
+- **Your design:** charts take the colors of your page. Restyle them with CSS or Tailwind, or build
+  your own from the parts.
 
 KvickChart is an alpha: APIs may change between releases.
 
 ## React
 
-In a React 19 app that is
-[set up for shadcn](https://ui.shadcn.com/docs/installation), add a chart:
-
 ```bash
-npx shadcn@latest add https://cyberstefnef.github.io/kvickchart/r/kvick-chart-line.json
+npm install @kvickchart/react
 ```
 
 ```tsx
-import { KvickChartLine } from "@/components/kvick-chart-line";
+import { KvickChart, defineChart } from "@kvickchart/react";
+import "@kvickchart/react/styles.css";
 
-const readings = [
-  { position: 0, value: 12 },
-  { position: 1, value: 24 },
-  { position: 2, value: 18 },
-  { position: 3, value: 30 },
+const data = [
+  { day: 0, visits: 12 },
+  { day: 1, visits: 24 },
+  { day: 2, visits: 18 },
 ];
 
-export function MyChart() {
-  return <KvickChartLine data={readings} />;
+const definition = defineChart<{ day: number; visits: number }>()({
+  axes: [
+    { id: "x", dimension: "x", label: "Day" },
+    { id: "y", dimension: "y", label: "Visits" },
+  ],
+  panes: [{ id: "main", xAxes: ["x"], yAxes: ["y"] }],
+  series: [{
+    id: "visits", type: "line", pane: "main",
+    x: "day", xAxis: "x",
+    y: "visits", yAxis: "y",
+  }],
+});
+
+export default function MyChart() {
+  return <KvickChart data={data} definition={definition} aria-label="Visits per day" />;
 }
 ```
 
-Without shadcn, run `npm install @kvickchart/react` and
-[build your own layout](https://cyberstefnef.github.io/kvickchart/docs/#build-your-own-layout).
+Prefer to own the source? Every [chart type](https://cyberstefnef.github.io/kvickchart/docs/charts/)
+can be copied into your project with one shadcn command.
 
 ## Python (alpha)
 
@@ -57,19 +73,17 @@ chart.save("sales.png")  # also .svg and .html
 ```
 
 The [Python package](https://cyberstefnef.github.io/kvickchart/docs/python/) uses the same
-renderer. PNG and SVG export needs no browser. Prebuilt wheels support Linux, macOS and Windows on x86-64 and ARM64. The VS Code and
-PyCharm companions are not published yet.
+renderer. PNG and SVG export needs no browser. Prebuilt wheels support Linux, macOS and
+Windows on x86-64 and ARM64.
 
-## Charts in AI apps (alpha)
-
-The [MCP server](extensions/mcp/README.md) lets Claude and other apps draw interactive
-KvickChart charts in a conversation. It is not published yet.
+Companions for VS Code and PyCharm and an [MCP server](extensions/mcp/README.md) for charts in
+AI apps are in progress.
 
 ## Browsers
 
 Charts need WebAssembly, Web Workers, `OffscreenCanvas`, and WebGL2. Current versions of
 Chrome, Edge, Firefox, and Safari have them. See
-[browsers and limits](https://cyberstefnef.github.io/kvickchart/docs/performance/).
+[browsers and limits](https://cyberstefnef.github.io/kvickchart/docs/help/#browsers-and-nextjs).
 
 ## Contributing
 

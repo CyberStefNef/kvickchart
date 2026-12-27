@@ -1,4 +1,4 @@
-import {expect,test} from 'vitest';
+import {expect,test} from 'vite-plus/test';
 import {validateChartDefinition,type ChartDefinitionInput} from '../src';
 const definition=():ChartDefinitionInput=>({axes:[{id:'angle',dimension:'x',type:'number'},{id:'radius',dimension:'y',type:'number'}],panes:[{id:'main',xAxes:['angle'],yAxes:['radius']}],series:[{id:'wind',type:'polar-bar',x:'theta',y:'r',xAxis:'angle',yAxis:'radius',pane:'main',angleUnit:'degrees',angularWidth:15,sectors:[{startAngle:350,endAngle:10,innerRadius:0,outerRadius:20,fill:{color:[0,0,1,1],opacity:.2}}]}]});
 test('polar bars accept wrapped sectors, signed radial baselines and shared frames',()=>{

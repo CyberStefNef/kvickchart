@@ -13,6 +13,7 @@ from . import _spec, _validate
 from . import _definition as _definitions
 from ._adapters import frame_columns, default_index
 from ._spec import RangeField, range_field, color
+from ._stream import encode_columns
 from ._display import DisplayHandle, display_available
 from ._compat import CONTRACT
 from ._options import (
@@ -34,7 +35,7 @@ from ._definition import (define_chart, add_axis, add_pane, add_series, remove_a
 from ._types import AxisDefinitionInput, PaneDefinitionInput, SeriesDefinitionInput, ChartDefinitionInput, SeriesType, Color
 
 __version__ = CONTRACT["pythonVersion"]
-__all__ = ["NativeFigure", "NativeRenderer", "BatchRenderError", "plot", "Chart", "Renderer", "RangeField", "range_field", "color", "AxisDefinitionInput", "PaneDefinitionInput", "SeriesDefinitionInput", "ChartDefinitionInput", "SeriesType", "Color", "Column", "Schema", "Source", "define_source", "schema_code", "column", "DisplayHandle", "AxisId", "XAxisId", "YAxisId", "PaneId", "SeriesId", "define_chart", "add_axis", "add_pane", "add_series", "remove_axis", "remove_pane", "remove_series", "set_pane_x_axes", "set_pane_y_axes", "set_series_pane", "set_series_x", "set_series_y", "set_series_x_axis", "set_series_y_axis", "move_series_before", "move_series_after"]
+__all__ = ["NativeFigure", "NativeRenderer", "BatchRenderError", "plot", "encode_columns", "Chart", "Renderer", "RangeField", "range_field", "color", "AxisDefinitionInput", "PaneDefinitionInput", "SeriesDefinitionInput", "ChartDefinitionInput", "SeriesType", "Color", "Column", "Schema", "Source", "define_source", "schema_code", "column", "DisplayHandle", "AxisId", "XAxisId", "YAxisId", "PaneId", "SeriesId", "define_chart", "add_axis", "add_pane", "add_series", "remove_axis", "remove_pane", "remove_series", "set_pane_x_axes", "set_pane_y_axes", "set_series_pane", "set_series_x", "set_series_y", "set_series_x_axis", "set_series_y_axis", "move_series_before", "move_series_after"]
 Renderer = Literal["auto", "inline", "vscode", "jetbrains", "browser", "native", "file"]
 
 def _builder(method):
@@ -297,7 +298,7 @@ class Chart(Generic[_SchemaT]):
     def _repr_html_(self) -> str:
         bundle = Path(__file__).with_name("viewer.js")
         if not bundle.is_file():
-            raise RuntimeError("Viewer assets are missing. Install a built KvickChart wheel or run npm run build:python in a source checkout.")
+            raise RuntimeError("Viewer assets are missing. Install a built KvickChart wheel or run pnpm build:python in a source checkout.")
         payload = json.dumps(self._payload(), allow_nan=False).replace("<", "\\u003c")
         identifier = "kvickchart-" + uuid4().hex
         # Standard text/html rich output, consumed by existing Jupyter renderers.

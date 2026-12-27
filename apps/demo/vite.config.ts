@@ -18,9 +18,11 @@ export default defineConfig({
     format: "es",
   },
   resolve: {
-    alias: {
-      "@kvickchart/react": new URL("../../packages/react/src/index.ts", import.meta.url).pathname,
-    },
+    alias: [{
+      // Only the main entry, so that the stylesheet still resolves.
+      find: /^@kvickchart\/react$/,
+      replacement: new URL("../../packages/react/src/index.ts", import.meta.url).pathname,
+    }],
     tsconfigPaths: true,
   },
   plugins: [

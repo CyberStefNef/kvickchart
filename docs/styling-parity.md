@@ -55,8 +55,8 @@ Native exposes `kvick-chart`, `kvick-plot`, `kvick-header`, `kvick-legend`,
 `kvick-axis-tick-label`, `kvick-axis-label`, `kvick-cell-label` and
 `kvick-annotation` hooks. Axis text carries `data-axis-id`, `data-pane-id` and
 `data-side`. The React root/plot and Python web viewer expose corresponding hooks;
-the copied React registry legend exposes `kvick-legend`. Applications own their
-header/legend markup in React and can use these hooks themselves.
+the legend of `KvickChart` exposes `kvick-legend`. Applications with their own
+header or legend in React can use these hooks themselves.
 
 This is a styling ownership and leaf-selector contract, not a promise that native
 can execute React components or arbitrary browser HTML. The frames still differ

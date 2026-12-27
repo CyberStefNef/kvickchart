@@ -1,4 +1,3 @@
-import { writeFile } from "node:fs/promises";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 const kinds = [
@@ -101,7 +100,6 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.goto("/marks");
-  const rows: Record<string, unknown>[] = [];
   for (const kind of kinds) {
     try {
       const root = await chartFor(page, kind);
@@ -123,18 +121,7 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
             return text.left < bounds.left - 1 || text.right > bounds.right + 1;
           })
           .map((label) => label.textContent);
-        const undersizedControls = Array.from(element.querySelectorAll("button"))
-          .filter((button) => {
-            const rect = button.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0 && (rect.width < 44 || rect.height < 44);
-          })
-          .map((button) => ({
-            label: button.getAttribute("aria-label") ?? button.textContent,
-            width: button.getBoundingClientRect().width,
-            height: button.getBoundingClientRect().height,
-          }));
         return {
-          width: bounds.width,
           tooltipOverflow: tooltip.scrollWidth > tooltip.clientWidth,
           withinFrame:
             reading.left >= bounds.left - 1 &&
@@ -142,10 +129,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
             reading.top >= bounds.top - 1 &&
             reading.bottom <= bounds.bottom + 1,
           clippedTicks,
-          undersizedControls,
         };
       });
-      rows.push({ kind, ...layout });
       expect.soft(layout.withinFrame, `${kind}: reading fits root`).toBe(true);
       expect.soft(layout.tooltipOverflow, `${kind}: reading content fits`).toBe(false);
       expect.soft(layout.clippedTicks, `${kind}: labels fit root`).toEqual([]);
@@ -174,62 +159,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
           .toBeCloseTo(span(before.domains[firstAxis]) / 1.5, 1);
       }
     } catch (error) {
-      rows.push({ kind, error: String(error) });
       expect.soft(false, `${kind}: ${String(error)}`).toBe(true);
     }
   }
-  const report = info.outputPath("chart-family-audit.json");
-  await writeFile(report, JSON.stringify({ rows, errors }, null, 2));
-  await info.attach("chart-family-audit.json", { path: report, contentType: "application/json" });
   expect(errors).toEqual([]);
-});
-
-test("audit gap: tapping a datum can perform the advertised clickSelect action", async ({
-  page,
-}) => {
-  test.fail(true, "Touch taps currently pin inspection and bypass clickSelect.");
-  await page.goto("/marks");
-  const root = await chartFor(page, "line");
-  const before = await chartSnapshot(root, true);
-  const canvas = (await root.locator("canvas").boundingBox())!;
-  await page.touchscreen.tap(canvas.x + before.point!.x, canvas.y + before.point!.y);
-  await expect
-    .poll(async () => (await chartSnapshot(root)).selection, { timeout: 1000 })
-    .not.toEqual(before.selection);
-});
-
-test("audit records caption clearance and how much of a small plot inspection covers", async ({
-  page,
-}, info) => {
-  await page.goto("/marks");
-  const rows = [];
-  for (const kind of ["area", "percent", "radar", "boxplot"]) {
-    const root = await chartFor(page, kind);
-    const state = await chartSnapshot(root, true);
-    const canvas = (await root.locator("canvas").boundingBox())!;
-    await page.touchscreen.tap(canvas.x + state.point!.x, canvas.y + state.point!.y);
-    const tooltip = root.getByRole("group", { name: "Pinned chart reading" });
-    await expect(tooltip).toBeVisible();
-    rows.push(
-      await root.evaluate((element, kind) => {
-        const header = element.querySelector("header")!.getBoundingClientRect();
-        const plot = element.querySelector("[data-example-plot]")!.getBoundingClientRect();
-        const reading = element
-          .querySelector('[data-slot="kvick-chart-tooltip"]')!
-          .getBoundingClientRect();
-        const overlap =
-          Math.max(0, Math.min(plot.right, reading.right) - Math.max(plot.left, reading.left)) *
-          Math.max(0, Math.min(plot.bottom, reading.bottom) - Math.max(plot.top, reading.top));
-        return {
-          kind,
-          headerClearance: plot.top - header.bottom,
-          inspectionPlotCoverage: overlap / (plot.width * plot.height),
-        };
-      }, kind),
-    );
-    await tooltip.getByRole("button", { name: "Unpin chart reading" }).tap();
-  }
-  const report = info.outputPath("compact-layout.json");
-  await writeFile(report, JSON.stringify(rows, null, 2));
-  await info.attach("compact-layout.json", { path: report, contentType: "application/json" });
 });

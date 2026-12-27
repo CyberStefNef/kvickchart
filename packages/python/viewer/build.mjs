@@ -22,13 +22,13 @@ await build({
     lib: { entry: resolve(import.meta.dirname, "renderer.ts"), name: "KvickChartViewer", formats: ["iife"], fileName: () => "viewer.js" },
     outDir: resolve(import.meta.dirname, "../src/kvickchart"),
     emptyOutDir: false,
-    rollupOptions: { output: { inlineDynamicImports: true } },
+    rolldownOptions: { output: { codeSplitting: false } },
   },
 });
 
 // Preserve notices for the JavaScript dependencies embedded into viewer.js.
-const notices=await Promise.all(['@tanstack/store','html-to-image'].map(async name=>{
-  const path=resolve(root,'node_modules',name);
+const notices=await Promise.all([['core','@tanstack/store'],['python','html-to-image']].map(async ([user,name])=>{
+  const path=resolve(root,'packages',user,'node_modules',name);
   const pkg=JSON.parse(await readFile(resolve(path,'package.json'),'utf8'));
   return `${name} ${pkg.version}\n${await readFile(resolve(path,'LICENSE'),'utf8')}`;
 }));

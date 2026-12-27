@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta
 from pathlib import Path
 import sys
-from typing import Any, Callable, Generic, Iterable, Literal, Mapping, Protocol, Sequence, SupportsFloat, overload
+from typing import Any, Callable, Generic, Iterable, Iterator, Literal, Mapping, Protocol, Sequence, SupportsFloat, overload
 if sys.version_info >= (3, 13):
     from typing import TypeVar, Unpack
 else:
@@ -63,6 +63,7 @@ class RangeField:
 
 def range_field(*, start: float | datetime | date = 0, step: float | timedelta = 1, length: int) -> RangeField: ...
 def color(value: ColorInput) -> Color: ...
+def encode_columns(data: _RawData, *, metadata: Any = None, batch_size: int = 50_000) -> Iterator[bytes]: ...
 
 @overload
 def define_source(data: _RawData, *, schema: type[_S], column_names: Sequence[str] | None = None) -> Source[_S]: ...

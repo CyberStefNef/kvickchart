@@ -248,10 +248,16 @@ pub(super) fn prepare_native_layout_with_previous(
         .iter()
         .map(|rect| rect.pane_id.as_str())
         .collect();
-    let previous_by_id: HashMap<&str, &NativePreparedSeries> = previous_layout
+    let previous_by_id: HashMap<&str, (&NativePreparedSeries, NativeScaleSpec)> = previous_layout
         .into_iter()
-        .flat_map(|layout| layout.series.iter())
-        .map(|series| (series.series_id.as_str(), series))
+        .flat_map(|layout| {
+            let scale = |series: &NativePreparedSeries| layout.scales[series.x_scale_index].scale;
+            layout
+                .series
+                .iter()
+                .map(move |series| (series, scale(series)))
+        })
+        .map(|(series, scale)| (series.series_id.as_str(), (series, scale)))
         .collect();
     let mut prepared_series = Vec::new();
     let mut pixel_mark_padding = false;
@@ -305,7 +311,13 @@ pub(super) fn prepare_native_layout_with_previous(
                 | MarkKind::Boxplot
                 | MarkKind::Errorbar
         );
-        let previous = previous_by_id.get(series.id.as_str()).copied();
+        let line_gaps = LineGaps::of(&prepared_scales[y_scale_index]);
+        let previous = previous_by_id
+            .get(series.id.as_str())
+            .copied()
+            .filter(|(previous, _)| previous.line_gaps == line_gaps);
+        let previous_x_scale = previous.map(|(_, scale)| scale);
+        let previous = previous.map(|(previous, _)| previous);
         let mut data_meta = if let Some(mark) = mark_data
             .as_ref()
             .and_then(|data| data.series.get(&series.id))
@@ -338,25 +350,80 @@ pub(super) fn prepare_native_layout_with_previous(
                             data_store,
                             series,
                             series.length,
-                            x_revision,
-                            y_revision,
                         )
                     })
                 })
                 .unwrap_or_else(|| {
-                    data_store.series_data_meta(&series.x, &series.y, series.length, series.mark)
+                    data_store.series_data_meta(
+                        &series.x,
+                        &series.y,
+                        series.length,
+                        SeriesIndexes::of(series.mark),
+                        line_gaps,
+                    )
                 })?
         };
+        let x_scale = prepared_scales[x_scale_index].scale;
+        let prepared = mark_data
+            .as_ref()
+            .and_then(|data| data.series.get(&series.id));
+        let x_step = match series.mark {
+            MarkKind::Bar => prepared.is_none(),
+            MarkKind::Candlestick | MarkKind::Ohlc => {
+                prepared.is_some_and(|data| data.options.width.is_none())
+            }
+            _ => false,
+        }
+        .then(|| {
+            let before = previous
+                .filter(|_| previous_x_scale == Some(x_scale))
+                .filter(|previous| {
+                    previous.mark == series.mark
+                        && previous.x_field_id == series.x
+                        && previous.y_field_id == series.y
+                        && previous.length <= series.length
+                        && previous.x_direction == data_meta.x_direction
+                        && data_store.keeps_values_of(
+                            &series.x,
+                            previous.x_revision,
+                            previous.length,
+                        )
+                        && data_store.keeps_values_of(
+                            &series.y,
+                            previous.y_revision,
+                            previous.length,
+                        )
+                });
+            match before {
+                Some(before) if before.length == series.length => before.x_step,
+                _ => DataStore::smallest_x_step(
+                    &x_column,
+                    &y_column,
+                    before.map_or(0, |before| before.length)..series.length,
+                    data_meta.x_direction,
+                    x_scale,
+                    before.and_then(|before| before.x_step),
+                ),
+            }
+        })
+        .flatten();
         // Reuse starts from the source bounds; the baseline below may change without new data.
         let data_bounds = data_meta.bounds;
-        if let Some(baseline_field) = series.baseline_field.as_deref() {
-            let baseline_length = data_store.column_length(baseline_field).ok_or_else(|| {
-                KvickError::message(format!("Column {baseline_field} is not registered"))
-            })?;
-            let length = series.length.min(baseline_length);
-            let mut bounds = data_meta.bounds.unwrap_or_else(DataBounds::empty);
-            data_store.include_y_field_bounds(&mut bounds, &series.x, baseline_field, length)?;
-            data_meta.bounds = bounds.is_valid().then_some(bounds);
+        let extended_since = native_extended_since(previous, data_store, series);
+        let baseline_values = series
+            .baseline_field
+            .as_deref()
+            .map(|field| native_baseline_values(data_store, series, field, line_gaps, previous))
+            .transpose()?;
+        if let Some(baseline) = &baseline_values {
+            data_meta.bounds = match (data_meta.bounds, baseline.meta.bounds) {
+                (Some(mut bounds), Some(baseline)) => {
+                    bounds.include_point(baseline.x_min, baseline.y_min);
+                    bounds.include_point(baseline.x_max, baseline.y_max);
+                    Some(bounds)
+                }
+                (bounds, baseline) => bounds.or(baseline),
+            };
         } else if (series.mark == MarkKind::Area || series.mark == MarkKind::Bar)
             && let Some(mut bounds) = data_meta.bounds
         {
@@ -368,6 +435,8 @@ pub(super) fn prepare_native_layout_with_previous(
                     _ => None,
                 })
                 .unwrap_or(0.0);
+            // On a log axis, a baseline at zero lies below every value.
+            let baseline = line_gaps.apply(baseline);
             bounds.y_min = bounds.y_min.min(baseline);
             bounds.y_max = bounds.y_max.max(baseline);
             data_meta.bounds = Some(bounds);
@@ -378,6 +447,25 @@ pub(super) fn prepare_native_layout_with_previous(
         {
             data_meta.bounds = mark.bounds;
         }
+        data_meta.bounds = data_meta.bounds.and_then(|bounds| {
+            native_bounds_on_scales(
+                bounds,
+                [
+                    prepared_scales[x_scale_index].scale.kind,
+                    prepared_scales[y_scale_index].scale.kind,
+                ],
+                mark_data
+                    .as_ref()
+                    .and_then(|data| data.series.get(&series.id)),
+                || {
+                    data_store.lowest_positive_value(
+                        &series.x,
+                        series.length,
+                        data_meta.x_direction,
+                    )
+                },
+            )
+        });
         if let Some(bounds) = data_meta.bounds {
             axis_bounds
                 .entry(series.x_axis.as_str())
@@ -431,14 +519,16 @@ pub(super) fn prepare_native_layout_with_previous(
             length: series.length,
             x_revision,
             y_revision,
+            extended_since,
             bounds: data_meta.bounds,
             data_bounds,
             x_direction: data_meta.x_direction,
             x_pick_index: data_meta.x_pick_index,
-            line_envelope: (series.curve == LineCurve::Linear)
-                .then_some(data_meta.line_envelope)
-                .flatten(),
+            line_envelope: data_meta.line_envelope,
+            line_gaps,
             finite_runs: data_meta.finite_runs,
+            baseline_values,
+            x_step,
             color: series.color,
             color_override: series.color_override,
             opacity: series.opacity,
@@ -455,11 +545,22 @@ pub(super) fn prepare_native_layout_with_previous(
             area_gradient: resolved_style.area_gradient,
             baseline: resolved_style.baseline,
             baseline_field: series.baseline_field.clone(),
-            curve: series.curve,
+            stacked: series.stacked,
+            curve: match series.curve {
+                LineCurve::Smooth
+                    if series.length > smooth::MOST_ROWS || data_meta.x_direction.is_none() =>
+                {
+                    LineCurve::Linear
+                }
+                curve => curve,
+            },
             stroke_dash: resolved_style.stroke_dash,
             stroke_join: resolved_style.stroke_join,
             fill_color: resolved_style.fill_color,
             stroke_color: resolved_style.stroke_color,
+            fill_opacity: resolved_style.fill_opacity,
+            stroke_opacity: resolved_style.stroke_opacity,
+            area_line: resolved_style.area_line,
             provenance: data_store.provenance.get(&series.x).cloned(),
         });
     }
@@ -469,7 +570,7 @@ pub(super) fn prepare_native_layout_with_previous(
         .filter_map(|axis| {
             axis_bounds
                 .remove(axis.id.as_str())
-                .and_then(|bounds| bounds.into_extent(&axis.id))
+                .and_then(|bounds| bounds.into_extent(&axis.id, axis.kind, axis.scale.kind))
         })
         .collect();
     let extents_by_axis: HashMap<&str, &NativeAxisExtent> = axis_extents
@@ -539,7 +640,11 @@ pub(super) fn prepare_native_layout_with_previous(
             } else {
                 NativeResolvedAxisDomain {
                     source: "data".to_string(),
-                    domain: [0.0, 1.0],
+                    domain: if axis.scale.kind == NativeScaleType::Log {
+                        [1.0, 10.0]
+                    } else {
+                        [0.0, 1.0]
+                    },
                     source_detail: Some("fallback".to_string()),
                     contributors: Vec::new(),
                     data_domain: None,
@@ -581,6 +686,7 @@ pub(super) fn prepare_native_layout_with_previous(
         axis_extents: Arc::new(axis_extents),
         resolved_axis_domains: Arc::new(resolved_axis_domains),
         theme: input.theme.clone(),
+        last_pixel_columns: Default::default(),
     };
     resolve_native_bar_bands(&mut layout);
     Ok(layout)
@@ -619,28 +725,136 @@ pub(super) fn native_appended_series_data_meta(
     data_store: &DataStore,
     series: &NativeRenderSeries,
     length: usize,
-    _x_revision: u64,
-    _y_revision: u64,
 ) -> Option<KvickResult<NativeSeriesDataMeta>> {
     let previous = Some(previous).filter(|previous| {
         previous.series_id == series.id
             && previous.x_field_id == series.x
             && previous.y_field_id == series.y
             && previous.mark == series.mark
-            && length > previous.length
+            && length >= previous.length
     })?;
-    let fixed_x_prefix = data_store.columns.get(&series.x).is_some_and(|x| {
-        matches!(x, StoredColumn::Range { .. })
-            && x.revision() == previous.x_revision
-            && x.length() >= length
-    });
-    if !(fixed_x_prefix
-        || data_store.was_appended_since(&series.x, previous.x_revision, previous.length))
-        || !data_store.was_appended_since(&series.y, previous.y_revision, previous.length)
+    if !data_store.keeps_values_of(&series.x, previous.x_revision, previous.length)
+        || !data_store.keeps_values_of(&series.y, previous.y_revision, previous.length)
     {
         return None;
     }
-    Some(data_store.series_data_meta_appended(previous, length, series.mark))
+    let meta = NativeSeriesDataMeta {
+        bounds: previous.data_bounds,
+        x_direction: previous.x_direction,
+        x_pick_index: previous.x_pick_index.clone(),
+        line_envelope: previous.line_envelope.clone(),
+        finite_runs: previous.finite_runs.clone(),
+    };
+    Some(data_store.series_data_meta_appended(
+        [&series.x, &series.y],
+        &meta,
+        [previous.length, length],
+        SeriesIndexes::of(series.mark),
+        previous.line_gaps,
+    ))
+}
+
+/// See `NativePreparedSeries::extended_since`.
+fn native_extended_since(
+    previous: Option<&NativePreparedSeries>,
+    data_store: &DataStore,
+    series: &NativeRenderSeries,
+) -> [u64; 3] {
+    let previous = previous.filter(|previous| {
+        let baseline = previous.baseline_values.as_ref();
+        previous.x_field_id == series.x
+            && previous.y_field_id == series.y
+            && previous.baseline_field == series.baseline_field
+            && data_store.keeps_values_of(&series.x, previous.x_revision, previous.length)
+            && data_store.keeps_values_of(&series.y, previous.y_revision, previous.length)
+            && baseline
+                .zip(series.baseline_field.as_deref())
+                .is_none_or(|(values, field)| {
+                    data_store.keeps_values_of(field, values.revision, values.length)
+                })
+    });
+    previous.map_or_else(
+        || {
+            let fields = [
+                Some(&series.x),
+                Some(&series.y),
+                series.baseline_field.as_ref(),
+            ];
+            fields.map(|field| {
+                let revision = field.and_then(|field| data_store.column_revision(field));
+                revision.unwrap_or_default()
+            })
+        },
+        |previous| previous.extended_since,
+    )
+}
+
+/// The other edge of an area between two fields. Only what is new gets read.
+fn native_baseline_values(
+    data_store: &DataStore,
+    series: &NativeRenderSeries,
+    field: &str,
+    gaps: LineGaps,
+    previous: Option<&NativePreparedSeries>,
+) -> KvickResult<Arc<NativeBaselineValues>> {
+    let missing = || KvickError::message(format!("Column {field} is not registered"));
+    let revision = data_store.column_revision(field).ok_or_else(missing)?;
+    let length = series
+        .length
+        .min(data_store.column_length(field).ok_or_else(missing)?);
+    let before = previous
+        .filter(|previous| {
+            previous.x_field_id == series.x
+                && previous.baseline_field.as_deref() == Some(field)
+                && data_store.keeps_values_of(&series.x, previous.x_revision, previous.length)
+        })
+        .and_then(|previous| previous.baseline_values.as_ref())
+        .filter(|before| {
+            before.length <= length
+                && data_store.keeps_values_of(field, before.revision, before.length)
+        });
+    if let Some(before) =
+        before.filter(|before| before.length == length && before.revision == revision)
+    {
+        return Ok(before.clone());
+    }
+    let meta = match before {
+        Some(before) => data_store.series_data_meta_appended(
+            [&series.x, field],
+            &before.meta,
+            [before.length, length],
+            SeriesIndexes::BASELINE,
+            gaps,
+        ),
+        None => {
+            data_store.series_data_meta(&series.x, field, length, SeriesIndexes::BASELINE, gaps)
+        }
+    }?;
+    Ok(Arc::new(NativeBaselineValues {
+        revision,
+        length,
+        meta,
+    }))
+}
+
+/// A log axis has no place for zero and below, so it follows the values above.
+fn native_bounds_on_scales(
+    mut bounds: DataBounds,
+    [x_kind, y_kind]: [NativeScaleType; 2],
+    mark: Option<&native_marks::NativeMarkSeriesData>,
+    lowest_x: impl FnOnce() -> Option<f64>,
+) -> Option<DataBounds> {
+    if x_kind == NativeScaleType::Log && bounds.x_min <= 0.0 {
+        bounds.x_min = if mark.is_some() {
+            mark?.lowest_edge(0)?
+        } else {
+            lowest_x()?
+        };
+    }
+    if y_kind == NativeScaleType::Log && bounds.y_min <= 0.0 {
+        bounds.y_min = mark?.lowest_edge(1)?;
+    }
+    (bounds.x_min <= bounds.x_max && bounds.y_min <= bounds.y_max).then_some(bounds)
 }
 
 pub(super) fn native_layout_with_preview_domains<'a>(
@@ -697,8 +911,16 @@ pub(super) fn native_axis_ticks(
 
 pub(super) fn native_default_tick_count(scale: &NativePreparedScale) -> usize {
     let span = (scale.range[1] - scale.range[0]).abs();
-    let divisor = if scale.dimension == "x" { 120.0 } else { 56.0 };
-    ((span / divisor).floor() as usize + 1).clamp(2, 8)
+    if scale.dimension == "x" {
+        // Two would often leave a time axis with a single one.
+        let fewest = if span < 160.0 { 2 } else { 3 };
+        ((span / 100.0).floor() as usize + 1).clamp(fewest, 8)
+    } else if scale.category_count.is_some() {
+        // Names have the height of a line of text.
+        ((span / 18.0).floor() as usize).clamp(2, 16)
+    } else {
+        ((span / 56.0).floor() as usize + 1).clamp(2, 8)
+    }
 }
 
 pub(super) fn native_axis_tick_position(value: f64, scale: &NativePreparedScale) -> NativeAxisTick {

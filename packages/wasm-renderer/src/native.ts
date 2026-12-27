@@ -4,6 +4,7 @@ import { yieldToRendererInput } from "./yield.ts";
 import type {
   KvickRendererBridge,
   NormalizedDataField,
+  NormalizedNumericField,
   RendererBridgeError,
   RendererBridgeResult,
   RendererAxisNavigationState,
@@ -34,6 +35,7 @@ export type WasmStreamSource = {
   snapshot(): StreamResult["columns"];
   take_metadata(): string | undefined;
   received_length(): number;
+  memory_full(): boolean;
   max_pending_bytes(): number;
   free(): void;
 };
@@ -42,7 +44,11 @@ export type WasmKvickChart = {
   readonly native_set_axis_navigation: (state: RendererAxisNavigationState | null) => boolean;
   readonly prepare_native_scene_step: (previewOnly?: boolean) => number;
   readonly set_render_input: (input: unknown) => unknown;
-  readonly native_warm_pan_cache: () => boolean;
+  /**
+   * Prepares a later interaction; returns milliseconds until the next step, negative without one.
+   * After -2, new rows stay unseen until someone asks for a frame.
+   */
+  readonly native_idle_step: () => number;
   readonly native_animate_reveal: () => boolean;
   readonly native_finish_reveal: () => void;
   readonly native_commit_axis_domains: (
@@ -85,6 +91,9 @@ export type WasmKvickChart = {
     length?: number,
   ) => void;
   readonly begin_source_replacement: () => void;
+  readonly native_rows_that_fit: () => number;
+  readonly native_prepared_rows: () => number;
+  readonly native_keep_values: (fieldId: string, length: number) => void;
   readonly reset_nullable_column: (fieldId: string) => unknown;
   readonly append_nullable_chunk: (
     fieldId: string,
@@ -176,22 +185,169 @@ export function createWasmRendererBridge(
   let latestPreview: readonly NativeAxisDomainPreviewPayload[] = [];
   let pendingPreviews: (readonly NativeAxisDomainPreviewPayload[])[] = [];
   let installedSourceSignature: RendererSourceSignature | undefined;
-  let panWarmTimer: ReturnType<typeof setTimeout> | undefined;
-  function cancelPanWarm(): void {
-    if (panWarmTimer !== undefined) clearTimeout(panWarmTimer);
-    panWarmTimer = undefined;
+  let inputSequence = 0;
+  let runningPreviews = 0;
+  let rowsInMemory: number | undefined;
+  function installInput(target: WasmKvickChart, input: RendererInput): void {
+    syncRendererDataColumns(
+      target,
+      input,
+      dataColumnSnapshots,
+      options.releaseSource,
+      options.resolveSource,
+    );
+    showRowsThatFit(target, input);
   }
-  function schedulePanWarm(): void {
-    cancelPanWarm();
-    const warmingChart = chart;
-    if (!warmingChart) return;
-    const warm = () => {
-      panWarmTimer = undefined;
-      if (chart !== warmingChart) return;
-      if (!warmingChart.native_warm_pan_cache())
-        panWarmTimer = setTimeout(warm, 4);
+
+  /**
+   * Very many new rows arrive slice by slice, so that a zoom or a pointer does not wait for all of
+   * them. Returns whether the input is still the latest one.
+   */
+  async function installNewRows(
+    target: WasmKvickChart,
+    input: RendererInput,
+    restoreView: () => void,
+  ): Promise<boolean> {
+    const added = newRows(input, dataColumnSnapshots);
+    if (!added) return true;
+    const sequence = inputSequence;
+    // Until all rows are there, no other input has the same source.
+    installedSourceSignature = undefined;
+    let rows = added.from;
+    let size = firstSlice;
+    while (rows < input.data.rowCount) {
+      const start = performance.now();
+      const count = Math.min(size, input.data.rowCount - rows);
+      if (!addRows(target, input, added, rows, count)) return true;
+      rows += count;
+      if (rows === input.data.rowCount) return true;
+      try {
+        applyRendererInput(
+          target, inputInMemory(input, dataColumnSnapshots), latestSurface, transformState?.results, true,
+        );
+      } catch (cause) {
+        if (cause !== memoryFull) throw cause;
+        keepSnapshots(input, rows);
+        return true;
+      }
+      restoreView();
+      const ms = Math.max(1, performance.now() - start);
+      size = Math.round(Math.min(1 << 20, Math.max(1 << 15, size * Math.min(2, sliceMs / ms))));
+      // The next slice would make a view that is being prepared start again.
+      const longest = performance.now() + mostPreviewMs;
+      do await yieldToRendererInput();
+      while (runningPreviews > 0 && performance.now() < longest);
+      if (chart !== target || sequence !== inputSequence) return false;
+      // A frame in the meantime can have dropped rows to be drawn at all. No others can follow then.
+      const left = inputInMemory(input, dataColumnSnapshots).data.rowCount;
+      if (left < rows) {
+        keepSnapshots(input, left);
+        return true;
+      }
+    }
+    return true;
+  }
+
+  /** Adds a slice to each column. Returns whether there was room for it. */
+  function addRows(
+    target: WasmKvickChart,
+    input: RendererInput,
+    added: NewRows,
+    rows: number,
+    count: number,
+  ): boolean {
+    const isLast = rows + count === input.data.rowCount;
+    const length = rows + count;
+    try {
+      for (const [fieldId, field] of input.data.fields) {
+        const chunks = added.columns.get(fieldId);
+        if (field.kind === "range") {
+          target.append_range_column(fieldId, count);
+          dataColumnSnapshots.set(fieldId, { ...rangeSnapshot(field), length, ...(isLast ? {} : { revision: Number.NaN }) });
+          continue;
+        }
+        for (const values of takeValues(chunks!, count)) target.append_numeric_column(fieldId, values);
+        dataColumnSnapshots.set(fieldId, {
+          ...numericSnapshot(field),
+          ...(isLast ? {} : { length, revision: Number.NaN, arriving: true }),
+        });
+        if (isLast) options.releaseSource?.(field);
+      }
+    } catch (cause) {
+      if (cause !== memoryFull) throw cause;
+      keepSnapshots(input, rows);
+      return false;
+    }
+    return true;
+  }
+
+  /** The columns have no room for more than these rows. */
+  function keepSnapshots(input: RendererInput, stored: number): void {
+    for (const [fieldId, field] of input.data.fields) {
+      if (field.kind === "range") continue;
+      dataColumnSnapshots.set(fieldId, { ...numericSnapshot(field), stored });
+      options.releaseSource?.(field);
+    }
+  }
+
+  /** Without the memory to draw all rows, the last ones leave until the others can be drawn. */
+  function showRowsThatFit(target: WasmKvickChart, input: RendererInput): void {
+    for (;;) {
+      const shown = inputInMemory(input, dataColumnSnapshots);
+      rowsInMemory = shown === input ? undefined : shown.data.rowCount;
+      try {
+        transformState = syncSeriesTransforms(target, shown, transformState);
+        applyRendererInput(target, shown, latestSurface, transformState.results);
+        return;
+      } catch (cause) {
+        if (cause !== memoryFull || !keepFewerRows(target, shown.data.rowCount)) throw cause;
+      }
+    }
+  }
+
+  function keepFewerRows(target: WasmKvickChart, rows: number): boolean {
+    const fit = Math.min(rows * 0.95, target.native_rows_that_fit() || rows);
+    let kept = Math.floor(fit / storedBlock) * storedBlock;
+    const prepared = target.native_prepared_rows();
+    // What the chart shows already fits. With fewer rows, all of them would have to be prepared again.
+    if (prepared > 0 && prepared < rows) kept = Math.max(kept, prepared);
+    else target.begin_source_replacement();
+    if (kept <= 0) return false;
+    for (const [fieldId, snapshot] of dataColumnSnapshots) {
+      if (snapshot.kind !== "numeric" || (snapshot.stored ?? snapshot.length) <= kept) continue;
+      target.native_keep_values(fieldId, kept);
+      dataColumnSnapshots.set(fieldId, { ...snapshot, stored: kept });
+    }
+    return true;
+  }
+  let idleTimer: ReturnType<typeof setTimeout> | undefined;
+  function cancelIdleWork(): void {
+    if (idleTimer !== undefined) clearTimeout(idleTimer);
+    idleTimer = undefined;
+  }
+  function scheduleIdleWork(): void {
+    cancelIdleWork();
+    const idleChart = chart;
+    if (!idleChart) return;
+    const step = () => {
+      idleTimer = undefined;
+      if (chart !== idleChart) return;
+      const wait = idleChart.native_idle_step();
+      if (wait >= 0) idleTimer = setTimeout(step, Math.max(4, wait));
+      else if (wait === -2) askForFrame();
     };
-    panWarmTimer = setTimeout(warm, 80);
+    idleTimer = setTimeout(step, 80);
+  }
+
+  const frameListeners = new Set<() => void>();
+  let askedFrameFor: RendererSourceSignature | undefined;
+  /** The page has to do it, so that it learns which rows the memory has room for. */
+  function askForFrame(): void {
+    const source = installedSourceSignature;
+    // If the frame for these rows did not help, another one would not either.
+    if (source && rendererSourcesEqual(source, askedFrameFor)) return;
+    askedFrameFor = source;
+    for (const listener of [...frameListeners]) listener();
   }
 
   let cancelRevealFrame: (() => void) | undefined;
@@ -206,7 +362,7 @@ export function createWasmRendererBridge(
       if (!chart) return;
       try {
         if (chart.native_animate_reveal()) scheduleReveal();
-        else schedulePanWarm();
+        else scheduleIdleWork();
       } catch {
         chart.native_finish_reveal();
         // The next ordinary render owns error reporting and presentation recovery.
@@ -301,20 +457,7 @@ export function createWasmRendererBridge(
           const sourceSignature = rendererSourceSignature(latestInput);
           if (lifecycleSequence !== initializeSequence || chart !== nextChart)
             return ok(undefined);
-          syncRendererDataColumns(
-            chart,
-            latestInput,
-            dataColumnSnapshots,
-            options.releaseSource,
-            options.resolveSource,
-          );
-          transformState = syncSeriesTransforms(chart, latestInput, undefined);
-          applyRendererInput(
-            chart,
-            latestInput,
-            latestSurface,
-            transformState.results,
-          );
+          installInput(chart, latestInput);
           installedSourceSignature = sourceSignature;
         }
         if (latestSeriesEmphasis) {
@@ -334,7 +477,8 @@ export function createWasmRendererBridge(
     },
 
     setRenderInput: async (input) => {
-      cancelPanWarm();
+      cancelIdleWork();
+      inputSequence += 1;
       const previousPreparedInput = latestInput;
       latestInput = input;
       if (!chart) {
@@ -364,15 +508,13 @@ export function createWasmRendererBridge(
           return ok(undefined);
         }
         latestInput = input;
-        syncRendererDataColumns(
-          chart,
-          input,
-          dataColumnSnapshots,
-          options.releaseSource,
-          options.resolveSource,
-        );
-        transformState = syncSeriesTransforms(chart, input, transformState);
-        applyRendererInput(chart, input, latestSurface, transformState.results);
+        const target = chart;
+        const restoreView = () => {
+          if (previewSequence !== sequence || acceptedPreview >= 0)
+            target.native_preview_axis_domains(latestPreview);
+        };
+        if (!await installNewRows(target, input, restoreView)) return ok(undefined);
+        installInput(target, input);
         installedSourceSignature = sourceSignature;
         // An accepted interaction belongs to a newer view.
         // Restore its absolute domains; replaying a wheel delta would zoom twice.
@@ -381,7 +523,7 @@ export function createWasmRendererBridge(
         // proposals that arrive while rendering yields. Unrelated external
         // domain updates take ownership once no newer proposal is in flight.
         if (previewSequence !== sequence || acceptedPreview >= 0) {
-          chart.native_preview_axis_domains(latestPreview);
+          restoreView();
           if (acceptedPreview >= 0)
             pendingPreviews.splice(0, acceptedPreview + 1);
         } else {
@@ -463,7 +605,7 @@ export function createWasmRendererBridge(
         if (latestInput) {
           applyRendererInput(
             chart,
-            latestInput,
+            inputInMemory(latestInput, dataColumnSnapshots),
             latestSurface,
             transformState?.results,
           );
@@ -483,17 +625,29 @@ export function createWasmRendererBridge(
       }
       try {
         const renderingChart = chart;
-        if (!await prepareNativeScene(renderingChart, () => chart === renderingChart))
-          return ok({ rendered: false });
+        for (;;) {
+          try {
+            if (await prepareNativeScene(renderingChart, () => chart === renderingChart)) break;
+            return ok({ rendered: false });
+          } catch (cause) {
+            // Some charts only turn out to need too much memory while they are drawn.
+            if (cause !== memoryFull || !latestInput ||
+              !keepFewerRows(renderingChart, rowsInMemory ?? latestInput.data.rowCount)) throw cause;
+            showRowsThatFit(renderingChart, latestInput);
+          }
+        }
         const renderResult = renderingChart.render();
         const stats = rendererFrameStats(chart, rendererBackend, renderResult);
         if (latestInput?.reveal && !latestInput.reveal.complete)
           scheduleReveal();
         else {
           cancelRevealPump();
-          schedulePanWarm();
+          scheduleIdleWork();
         }
-        return ok(renderedFrame(stats, latestSurface));
+        return ok({
+          ...renderedFrame(stats, latestSurface),
+          ...(rowsInMemory === undefined ? {} : { rowsInMemory }),
+        });
       } catch (cause) {
         return error("render_failed", "Renderer failed to draw a frame", cause);
       }
@@ -558,7 +712,7 @@ export function createWasmRendererBridge(
         );
       }
       try {
-        cancelPanWarm();
+        cancelIdleWork();
         finishNativeReveal();
         const renderingChart = chart;
         const sequence = ++previewSequence;
@@ -582,10 +736,12 @@ export function createWasmRendererBridge(
             pendingPreviews.push(previews);
           }
         }
+        runningPreviews += 1;
         await applyNativeAxisDomainPreview(renderingChart, request, proposal,
-          () => chart === renderingChart && previewSequence === sequence);
+          () => chart === renderingChart && previewSequence === sequence)
+          .finally(() => { runningPreviews -= 1; });
         if (chart !== renderingChart || previewSequence !== sequence) return ok({ active: false });
-        schedulePanWarm();
+        scheduleIdleWork();
         return ok(proposal);
       } catch (cause) {
         return error(
@@ -635,8 +791,13 @@ export function createWasmRendererBridge(
       return () => void contextListeners.delete(listener);
     },
 
+    onFrameNeeded: (listener) => {
+      frameListeners.add(listener);
+      return () => void frameListeners.delete(listener);
+    },
+
     destroy: () => {
-      cancelPanWarm();
+      cancelIdleWork();
       lifecycleSequence += 1;
       cancelRevealPump();
       unwatchContext?.();
@@ -645,6 +806,14 @@ export function createWasmRendererBridge(
       rendererBackend = undefined;
       dataColumnSnapshots.clear();
       transformState = undefined;
+      // A worker that keeps its stream is used again for the next chart, which sends its own input.
+      latestInput = undefined;
+      latestAxisNavigation = null;
+      latestSeriesEmphasis = undefined;
+      latestSurface = undefined;
+      latestPreview = [];
+      pendingPreviews = [];
+      installedSourceSignature = undefined;
     },
   };
 }
@@ -727,10 +896,12 @@ function applyRendererInput(
   input: RendererInput,
   surface: RendererSurface | undefined,
   transforms: readonly NativeSeriesTransformResultPayload[] = [],
+  arriving = false,
 ): void {
   const payload = buildNativeRenderInput(input, surface, transforms);
   chart.set_render_input({
     ...payload,
+    data: { ...payload.data, arriving },
     reveal: payload.reveal && {
       arrivalTime: performance.now(),
       ...payload.reveal,
@@ -746,6 +917,8 @@ type NativeRenderInputPayload = {
   };
   readonly data: {
     readonly rowCount: number;
+    /** More rows follow at once. */
+    readonly arriving?: boolean;
     readonly fields: readonly NativeRenderDataFieldPayload[];
   };
   readonly axes: readonly NativeRenderAxisPayload[];
@@ -878,8 +1051,10 @@ type NativeRenderSeriesPayload = {
   readonly width?: number;
   readonly baseline?: number;
   readonly baselineField?: string;
+  /** The y values are the sums of a stack, so a pick also needs the area's own value. */
+  readonly stacked?: boolean;
   readonly options?: Readonly<Record<string, unknown>>;
-  readonly curve?: "linear" | "step-after" | "step-before";
+  readonly curve?: "linear" | "smooth" | "step-after" | "step-before";
   readonly showMarkers?: boolean;
 };
 
@@ -908,7 +1083,7 @@ function buildNativeRenderInput(
       rowCount: input.data.rowCount,
       fields: [
         ...Array.from(input.data.fields, ([fieldId, field]) =>
-          field.kind === "range"
+          field.kind === "range" && field.length > 0
             ? {
                 fieldId,
                 kind: "range" as const,
@@ -1014,6 +1189,7 @@ function nativeSeriesStyle(
   | "width"
   | "baseline"
   | "baselineField"
+  | "stacked"
   | "curve"
   | "showMarkers"
 > {
@@ -1065,6 +1241,7 @@ function nativeSeriesStyle(
         ...(series.baselineField === undefined
           ? {}
           : { baselineField: series.baselineField }),
+        ...(series.stack === undefined ? {} : { stacked: true }),
         ...(series.curve === undefined ? {} : { curve: series.curve }),
       };
   }
@@ -1180,11 +1357,19 @@ function nativePickOptions(request: RendererPickRequest): NativePickOptions {
   return options;
 }
 
+export type NumericColumnSnapshot = {
+  readonly kind: "numeric";
+  readonly revision: number;
+  readonly length: number;
+  readonly history?: NormalizedNumericField["history"];
+  /** How many values fit, if not all. Later ones cannot follow them. */
+  readonly stored?: number;
+  /** Later values are still on their way. */
+  readonly arriving?: boolean;
+};
+
 export type RendererDataColumnSnapshot =
-  | {
-      readonly kind: "numeric";
-      readonly revision: number;
-    }
+  | NumericColumnSnapshot
   | {
       readonly kind: "range";
       readonly revision: number;
@@ -1212,11 +1397,7 @@ function syncRendererDataColumns(
         field.kind !== "range" &&
         field.kind !== "residentNumeric" &&
         previous.revision !== field.revision &&
-        !(
-          field.kind === "numeric" &&
-          field.change.kind === "append" &&
-          field.change.baseRevision === previous.revision
-        )
+        !(field.kind === "numeric" && appendedChunks(field, previous))
       );
     });
   if (replacingSource) chart.begin_source_replacement();
@@ -1225,6 +1406,7 @@ function syncRendererDataColumns(
     chart.remove_column(fieldId);
     snapshots.delete(fieldId);
   }
+  const most = mostValuesPerColumn(input.data.fields.values());
   for (const [fieldId, field] of input.data.fields) {
     const previous = snapshots.get(fieldId);
     if (field.kind === "residentNumeric") {
@@ -1234,18 +1416,26 @@ function syncRendererDataColumns(
       ) {
         if (!resolveSource)
           throw new Error("Resident source is unavailable in this renderer");
+        const source = resolveSource(field.source.id);
         chart.bind_stream_column(
           fieldId,
-          resolveSource(field.source.id),
+          source,
           field.source.column,
           field.length,
         );
-        snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+        snapshots.set(fieldId, {
+          ...numericSnapshot(field),
+          ...(source.memory_full() ? { stored: field.length } : {}),
+        });
       }
     } else if (field.kind === "numeric") {
-      syncNumericColumn(chart, fieldId, field, previous, snapshots);
+      const stored = syncNumericColumn(chart, fieldId, field, previous, most);
+      snapshots.set(fieldId, { ...numericSnapshot(field), ...(stored < field.length ? { stored } : {}) });
     } else if (field.kind === "nullableNumeric") {
-      syncNullableNumericColumn(chart, fieldId, field, previous, snapshots);
+      if (previous?.kind !== "numeric" || previous.revision !== field.revision) {
+        const stored = replaceNullableChunks(chart, fieldId, field, most);
+        snapshots.set(fieldId, { ...numericSnapshot(field), ...(stored < field.length ? { stored } : {}) });
+      }
     } else {
       syncRangeColumn(chart, fieldId, field, previous, snapshots);
     }
@@ -1253,59 +1443,64 @@ function syncRendererDataColumns(
   }
 }
 
-function syncNullableNumericColumn(
+function replaceNullableChunks(
   chart: WasmKvickChart,
   fieldId: string,
   field: Extract<NormalizedDataField, { readonly kind: "nullableNumeric" }>,
-  previous: RendererDataColumnSnapshot | undefined,
-  snapshots: Map<string, RendererDataColumnSnapshot>,
-): void {
-  if (previous?.kind === "numeric" && previous.revision === field.revision) {
-    return;
-  }
+  most: number,
+): number {
   chart.reset_nullable_column(fieldId);
+  let stored = 0;
   for (const chunk of field.chunks) {
-    chart.append_nullable_chunk(
-      fieldId,
-      chunk.length,
-      chunk.presence === "none" ? 0 : chunk.presence === "all" ? 1 : 2,
-      typeof chunk.presence === "string" ? new Uint8Array() : chunk.presence,
-      chunk.values,
-    );
+    if (stored + chunk.length > most) break;
+    try {
+      chart.append_nullable_chunk(
+        fieldId,
+        chunk.length,
+        chunk.presence === "none" ? 0 : chunk.presence === "all" ? 1 : 2,
+        typeof chunk.presence === "string" ? new Uint8Array() : chunk.presence,
+        chunk.values,
+      );
+    } catch (cause) {
+      if (cause !== memoryFull) throw cause;
+      break;
+    }
+    stored += chunk.length;
   }
-  snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+  return stored;
 }
 
+/** Returns how many values of the field the renderer holds. */
 function syncNumericColumn(
   chart: WasmKvickChart,
   fieldId: string,
   field: Extract<NormalizedDataField, { readonly kind: "numeric" }>,
   previous: RendererDataColumnSnapshot | undefined,
-  snapshots: Map<string, RendererDataColumnSnapshot>,
-): void {
-  if (!previous) {
-    registerNumericChunks(chart, fieldId, field.chunks);
-    snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
-    return;
+  most: number,
+): number {
+  if (previous?.kind === "numeric") {
+    if (previous.revision === field.revision) return previous.stored ?? field.length;
+    const appended = appendedChunks(field, previous);
+    if (appended) {
+      return previous.stored ?? previous.length + storeNumericChunks(chart, fieldId, appended, "append_numeric_column");
+    }
   }
-  if (previous.kind !== "numeric") {
-    replaceNumericChunks(chart, fieldId, field.chunks);
-    snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
-    return;
+  return storeNumericChunks(
+    chart, fieldId, field.chunks, previous ? "replace_numeric_column" : "register_numeric_column", most,
+  );
+}
+
+/** Each column gets its share of the memory, or the last one would find none left for any row. */
+function mostValuesPerColumn(fields: Iterable<NormalizedDataField>): number {
+  const bytes = 3.6e9;
+  let total = 0;
+  let longest = 0;
+  for (const { kind, length } of fields) {
+    if (kind === "range" || kind === "residentNumeric") continue;
+    total += length * 8;
+    longest = Math.max(longest, length);
   }
-  if (previous.revision === field.revision) {
-    return;
-  }
-  if (
-    field.change.kind === "append" &&
-    field.change.baseRevision === previous.revision
-  ) {
-    appendNumericChunks(chart, fieldId, field.change.chunks);
-    snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
-    return;
-  }
-  replaceNumericChunks(chart, fieldId, field.chunks);
-  snapshots.set(fieldId, { kind: "numeric", revision: field.revision });
+  return total > bytes ? Math.floor((longest * bytes) / total / storedBlock) * storedBlock : Number.POSITIVE_INFINITY;
 }
 
 function syncRangeColumn(
@@ -1315,6 +1510,14 @@ function syncRangeColumn(
   previous: RendererDataColumnSnapshot | undefined,
   snapshots: Map<string, RendererDataColumnSnapshot>,
 ): void {
+  if (field.length === 0) {
+    // The renderer has no empty ranges. The column becomes one with its first values.
+    storeNumericChunks(
+      chart, fieldId, [], previous ? "replace_numeric_column" : "register_numeric_column",
+    );
+    snapshots.set(fieldId, numericSnapshot(field));
+    return;
+  }
   if (!previous) {
     registerRangeColumn(chart, fieldId, field);
     snapshots.set(fieldId, rangeSnapshot(field));
@@ -1329,10 +1532,12 @@ function syncRangeColumn(
     return;
   }
   if (
-    field.change.kind === "append" &&
-    field.change.baseRevision === previous.revision
+    field.start === previous.start &&
+    field.step === previous.step &&
+    field.length >= previous.length
   ) {
-    appendRangeColumn(chart, fieldId, field.change.appendedLength);
+    if (field.length > previous.length)
+      appendRangeColumn(chart, fieldId, field.length - previous.length);
     snapshots.set(fieldId, rangeSnapshot(field));
     return;
   }
@@ -1340,42 +1545,118 @@ function syncRangeColumn(
   snapshots.set(fieldId, rangeSnapshot(field));
 }
 
-function registerNumericChunks(
-  chart: WasmKvickChart,
-  fieldId: string,
-  chunks: readonly Float64Array[],
-): void {
-  const [first, ...rest] = chunks;
-  chart.register_numeric_column(
-    fieldId,
-    tightFloat64Array(first ?? new Float64Array()),
-  );
-  appendNumericChunks(chart, fieldId, rest);
-}
+/** What the engine throws when a column does not fit. The column then is as it was before. */
+const memoryFull = "The memory of the chart is full";
+/** The engine stores and drops so many values at once. */
+const storedBlock = 131_072;
 
-function replaceNumericChunks(
+/** Returns how many values fit into the memory. */
+function storeNumericChunks(
   chart: WasmKvickChart,
   fieldId: string,
   chunks: readonly Float64Array[],
-): void {
-  const [first, ...rest] = chunks;
-  chart.replace_numeric_column(
-    fieldId,
-    tightFloat64Array(first ?? new Float64Array()),
-  );
-  appendNumericChunks(chart, fieldId, rest);
-}
-
-function appendNumericChunks(
-  chart: WasmKvickChart,
-  fieldId: string,
-  chunks: readonly Float64Array[],
-): void {
+  write: "register_numeric_column" | "replace_numeric_column" | "append_numeric_column",
+  most = Number.POSITIVE_INFINITY,
+): number {
+  const part = 1 << 20;
+  let next = write;
+  let stored = 0;
+  if (next !== "append_numeric_column" && !chunks.some((chunk) => chunk.length > 0)) {
+    chart[next](fieldId, new Float64Array());
+  }
   for (const chunk of chunks) {
-    if (chunk.length > 0) {
-      chart.append_numeric_column(fieldId, tightFloat64Array(chunk));
+    // In parts, so that the last chunk fills what is left.
+    for (let start = 0; start < chunk.length; start += part) {
+      const room = Math.min(part, most - stored);
+      if (room <= 0) return stored;
+      const values = chunk.length - start > room || start > 0 ? chunk.subarray(start, start + room) : chunk;
+      try {
+        chart[next](fieldId, values);
+      } catch (cause) {
+        if (cause !== memoryFull) throw cause;
+        return stored;
+      }
+      next = "append_numeric_column";
+      stored += values.length;
     }
   }
+  return stored;
+}
+
+/** The input with the rows that fit into the memory. */
+function inputInMemory(
+  input: RendererInput,
+  snapshots: ReadonlyMap<string, RendererDataColumnSnapshot>,
+): RendererInput {
+  let rows = Number.POSITIVE_INFINITY;
+  for (const snapshot of snapshots.values()) {
+    if (snapshot.kind !== "numeric") continue;
+    rows = Math.min(rows, snapshot.stored ?? (snapshot.arriving ? snapshot.length : rows));
+  }
+  if (rows === Number.POSITIVE_INFINITY) return input;
+  const fields = new Map(
+    [...input.data.fields].map(([id, field]) => [
+      id,
+      // A spread would read `values`, which joins all chunks.
+      field.length > rows ? Object.create(field, { length: { value: rows } }) as NormalizedDataField : field,
+    ]),
+  );
+  return { ...input, data: { ...input.data, fields, rowCount: Math.min(input.data.rowCount, rows) } };
+}
+
+/** So many rows come in the first slice, and later ones take about so long. */
+const firstSlice = 1 << 16;
+const sliceMs = 16;
+/** So long, a slice waits for the view of a zoom or pan. */
+const mostPreviewMs = 50;
+
+type NewRows = {
+  /** How many rows are there already. */
+  readonly from: number;
+  /** The new values of each column. */
+  readonly columns: ReadonlyMap<string, Float64Array[]>;
+};
+
+/** What to add if very many rows follow those that the renderer has, and nothing else changed. */
+function newRows(
+  input: RendererInput,
+  snapshots: ReadonlyMap<string, RendererDataColumnSnapshot>,
+): NewRows | undefined {
+  const { fields, rowCount } = input.data;
+  if (fields.size !== snapshots.size || input.definition.series.some((series) => series.transforms?.length))
+    return undefined;
+  let from: number | undefined;
+  const columns = new Map<string, Float64Array[]>();
+  for (const [fieldId, field] of fields) {
+    const previous = snapshots.get(fieldId);
+    from ??= previous?.length;
+    if (!previous || previous.length !== from || field.length !== rowCount) return undefined;
+    if (field.kind === "range") {
+      if (previous.kind !== "range" || previous.start !== field.start || previous.step !== field.step)
+        return undefined;
+      continue;
+    }
+    if (field.kind !== "numeric" || previous.kind !== "numeric" || previous.stored !== undefined)
+      return undefined;
+    const chunks = appendedChunks(field, previous);
+    if (!chunks) return undefined;
+    columns.set(fieldId, [...chunks]);
+  }
+  // Ranges alone have no values that would take long.
+  return from && columns.size > 0 && rowCount - from > firstSlice * 2 ? { from, columns } : undefined;
+}
+
+/** Removes so many values from the front of some chunks. */
+function takeValues(chunks: Float64Array[], count: number): Float64Array[] {
+  const taken: Float64Array[] = [];
+  while (count > 0 && chunks.length > 0) {
+    const chunk = chunks[0]!;
+    if (chunk.length > count) chunks[0] = chunk.subarray(count);
+    else chunks.shift();
+    taken.push(chunk.length > count ? chunk.subarray(0, count) : chunk);
+    count -= Math.min(count, chunk.length);
+  }
+  return taken;
 }
 
 function registerRangeColumn(
@@ -1400,6 +1681,50 @@ function appendRangeColumn(
   appendedLength: number,
 ): void {
   chart.append_range_column(fieldId, appendedLength);
+}
+
+export function numericSnapshot(
+  field: Exclude<NormalizedDataField, { readonly kind: "range" }> | { readonly length: number; readonly revision: number },
+): NumericColumnSnapshot {
+  return {
+    kind: "numeric",
+    revision: field.revision,
+    length: field.length,
+    ...("history" in field && field.history ? { history: field.history } : {}),
+  };
+}
+
+/**
+ * The values that a renderer with this snapshot is missing, or undefined when it needs the whole column.
+ * Several appends can arrive between two frames, so this compares histories and not only the last change.
+ */
+export function appendedChunks(
+  field: NormalizedNumericField,
+  previous: NumericColumnSnapshot,
+): readonly Float64Array[] | undefined {
+  if (
+    field.change.kind === "append" &&
+    field.change.baseRevision === previous.revision
+  )
+    return field.change.chunks;
+  if (
+    !field.history ||
+    field.history !== previous.history ||
+    field.length < previous.length
+  )
+    return undefined;
+  const chunks: Float64Array[] = [];
+  let missing = field.length - previous.length;
+  for (let index = field.chunks.length - 1; missing > 0 && index >= 0; index--) {
+    const chunk = field.chunks[index]!;
+    chunks.unshift(
+      chunk.length <= missing
+        ? chunk
+        : chunk.subarray(chunk.length - missing),
+    );
+    missing -= chunk.length;
+  }
+  return chunks;
 }
 
 export function rangeSnapshot(
@@ -1574,7 +1899,7 @@ type RequiredNativeChartMethod =
   | "prepare_native_scene_step"
   | "set_render_input"
   | "native_set_axis_navigation"
-  | "native_warm_pan_cache"
+  | "native_idle_step"
   | "native_animate_reveal"
   | "native_finish_reveal"
   | "native_commit_axis_domains"
@@ -1588,6 +1913,9 @@ type RequiredNativeChartMethod =
   | "native_navigate_pick"
   | "bind_stream_column"
   | "begin_source_replacement"
+  | "native_rows_that_fit"
+  | "native_prepared_rows"
+  | "native_keep_values"
   | "reset_nullable_column"
   | "append_nullable_chunk"
   | "register_numeric_column"
@@ -1605,7 +1933,7 @@ function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
     "prepare_native_scene_step",
     "native_set_axis_navigation",
     "set_render_input",
-    "native_warm_pan_cache",
+    "native_idle_step",
     "native_animate_reveal",
     "native_finish_reveal",
     "native_commit_axis_domains",
@@ -1619,6 +1947,9 @@ function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
     "native_navigate_pick",
     "bind_stream_column",
     "begin_source_replacement",
+    "native_rows_that_fit",
+    "native_prepared_rows",
+    "native_keep_values",
     "reset_nullable_column",
     "append_nullable_chunk",
     "register_numeric_column",

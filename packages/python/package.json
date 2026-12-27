@@ -4,8 +4,8 @@
   "private": true,
   "description": "Optional assets for Python chart frontends",
   "dependencies": {
-    "@kvickchart/core": "*",
-    "@kvickchart/wasm-renderer": "*",
-    "html-to-image": "1.11.13"
+    "@kvickchart/core": "workspace:*",
+    "@kvickchart/wasm-renderer": "workspace:*",
+    "html-to-image": "^2.3.8"
   }
 }

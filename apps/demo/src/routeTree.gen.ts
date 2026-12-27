@@ -10,7 +10,10 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
+import { Route as AreasRouteImport } from './routes/areas'
+import { Route as CellsRouteImport } from './routes/cells'
 import { Route as DenseRouteImport } from './routes/dense'
+import { Route as GrowingRouteImport } from './routes/growing'
 import { Route as MarksRouteImport } from './routes/marks'
 
 const IndexRoute = IndexRouteImport.update({
@@ -18,9 +21,24 @@ const IndexRoute = IndexRouteImport.update({
   path: '/',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AreasRoute = AreasRouteImport.update({
+  id: '/areas',
+  path: '/areas',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CellsRoute = CellsRouteImport.update({
+  id: '/cells',
+  path: '/cells',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const DenseRoute = DenseRouteImport.update({
   id: '/dense',
   path: '/dense',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const GrowingRoute = GrowingRouteImport.update({
+  id: '/growing',
+  path: '/growing',
   getParentRoute: () => rootRouteImport,
 } as any)
 const MarksRoute = MarksRouteImport.update({
@@ -31,31 +49,43 @@ const MarksRoute = MarksRouteImport.update({
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
+  '/areas': typeof AreasRoute
+  '/cells': typeof CellsRoute
   '/dense': typeof DenseRoute
+  '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
+  '/areas': typeof AreasRoute
+  '/cells': typeof CellsRoute
   '/dense': typeof DenseRoute
+  '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
+  '/areas': typeof AreasRoute
+  '/cells': typeof CellsRoute
   '/dense': typeof DenseRoute
+  '/growing': typeof GrowingRoute
   '/marks': typeof MarksRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/dense' | '/marks'
+  fullPaths: '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/dense' | '/marks'
-  id: '__root__' | '/' | '/dense' | '/marks'
+  to: '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
+  id: '__root__' | '/' | '/areas' | '/cells' | '/dense' | '/growing' | '/marks'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
+  AreasRoute: typeof AreasRoute
+  CellsRoute: typeof CellsRoute
   DenseRoute: typeof DenseRoute
+  GrowingRoute: typeof GrowingRoute
   MarksRoute: typeof MarksRoute
 }
 
@@ -68,11 +98,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof IndexRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/areas': {
+      id: '/areas'
+      path: '/areas'
+      fullPath: '/areas'
+      preLoaderRoute: typeof AreasRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cells': {
+      id: '/cells'
+      path: '/cells'
+      fullPath: '/cells'
+      preLoaderRoute: typeof CellsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/dense': {
       id: '/dense'
       path: '/dense'
       fullPath: '/dense'
       preLoaderRoute: typeof DenseRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/growing': {
+      id: '/growing'
+      path: '/growing'
+      fullPath: '/growing'
+      preLoaderRoute: typeof GrowingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/marks': {
@@ -87,7 +138,10 @@ declare module '@tanstack/react-router' {
 
 const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
+  AreasRoute: AreasRoute,
+  CellsRoute: CellsRoute,
   DenseRoute: DenseRoute,
+  GrowingRoute: GrowingRoute,
   MarksRoute: MarksRoute,
 }
 export const routeTree = rootRouteImport

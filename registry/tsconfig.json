@@ -12,10 +12,8 @@
     "moduleDetection": "force",
     "noUnusedLocals": true,
     "noUnusedParameters": true,
-    "baseUrl": "..",
     "paths": {
-      "@/components/ui/kvick-chart": ["registry/default/ui/kvick-chart.tsx"],
-      "@/lib/utils": ["apps/demo/src/lib/utils.ts"]
+      "@kvickchart/react/styles.css": ["../packages/react/styles.css"]
     }
   },
   "include": ["default/**/*.tsx"]

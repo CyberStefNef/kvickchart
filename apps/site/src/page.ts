@@ -4,19 +4,21 @@ type Entry = { readonly page: string; readonly title: string; readonly url: stri
 
 const base = document.body.dataset.base ?? "/";
 
-/** Adds the controls that need JavaScript: theme, copy buttons, and search. */
+/** Adds the controls that need JavaScript: theme, copy buttons, search, and TOC highlight. */
 export function startPage(): void {
   const theme = document.querySelector<HTMLButtonElement>("[data-theme-toggle]")!;
   theme.hidden = false;
   theme.addEventListener("click", toggleTheme);
   for (const code of document.querySelectorAll<HTMLElement>(".code")) addCopyButton(code);
   startSearch(document.querySelector<HTMLButtonElement>("[data-search-open]")!);
+  startTocSpy();
 }
 
 function addCopyButton(code: HTMLElement): void {
   const button = document.createElement("button");
   button.type = "button";
-  button.className = "copy";
+  button.className =
+    "copy ml-auto rounded-md border border-border bg-surface px-2 py-1 text-xs font-medium text-muted-foreground transition-colors hover:border-foreground/30 hover:text-foreground";
   button.textContent = "Copy";
   button.addEventListener("click", async () => {
     try {
@@ -27,14 +29,39 @@ function addCopyButton(code: HTMLElement): void {
     }
     setTimeout(() => (button.textContent = "Copy"), 1600);
   });
-  code.append(button);
+  code.querySelector(".code-bar")!.append(button);
+}
+
+function startTocSpy(): void {
+  const links = [...document.querySelectorAll<HTMLAnchorElement>("[data-toc-link]")];
+  if (!links.length) return;
+  const targets = links
+    .map((link) => ({ link, el: document.getElementById(link.hash.slice(1)) }))
+    .filter((item): item is { link: HTMLAnchorElement; el: HTMLElement } => item.el !== null);
+  const activate = (id: string) => {
+    for (const { link } of targets) {
+      const current = link.hash.slice(1) === id;
+      link.classList.toggle("text-brand", current);
+      link.classList.toggle("font-medium", current);
+      link.classList.toggle("text-muted-foreground", !current);
+    }
+  };
+  const observer = new IntersectionObserver(
+    (entries) => {
+      const visible = entries.find((entry) => entry.isIntersecting);
+      if (visible) activate(visible.target.id);
+    },
+    { rootMargin: "-80px 0px -70% 0px" },
+  );
+  for (const { el } of targets) observer.observe(el);
 }
 
 function startSearch(open: HTMLButtonElement): void {
   const dialog = document.createElement("dialog");
-  dialog.className = "search";
+  dialog.className =
+    "search mx-auto mt-[12vh] max-h-[72vh] w-[min(36rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-border bg-surface p-0 text-foreground shadow-2xl";
   dialog.setAttribute("aria-label", "Search the documentation");
-  dialog.innerHTML = `<form method="dialog"><input type="search" aria-label="Search" placeholder="Search the docs" autocomplete="off" autofocus><button>Close</button></form><ol></ol><p role="status"></p>`;
+  dialog.innerHTML = `<form method="dialog" class="sticky top-0 flex items-center border-b border-border bg-surface"><input type="search" aria-label="Search" placeholder="Search documentation…" autocomplete="off" autofocus class="min-w-0 flex-1 bg-transparent px-4 py-3.5 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"><button class="px-4 py-2 text-xs font-medium text-muted-foreground transition-colors hover:text-foreground">Close</button></form><ol class="max-h-[55vh] overflow-y-auto p-2"></ol><p role="status" class="px-4 pb-3.5 text-sm text-muted-foreground empty:hidden"></p>`;
   document.body.append(dialog);
   const input = dialog.querySelector("input")!;
   const results = dialog.querySelector("ol")!;
@@ -60,10 +87,13 @@ function startSearch(open: HTMLButtonElement): void {
       const item = document.createElement("li");
       const link = document.createElement("a");
       link.href = base + entry.url;
+      link.className = "block rounded-lg px-3 py-2 transition-colors hover:bg-muted focus:bg-muted focus:outline-none";
       const title = document.createElement("strong");
+      title.className = "block truncate text-sm font-semibold text-foreground";
       title.textContent = entry.title;
       const page = document.createElement("span");
-      page.textContent = entry.title === entry.page ? entry.text : `${entry.page} · ${entry.text}`;
+      page.className = "mt-0.5 block truncate text-xs text-muted-foreground";
+      page.textContent = entry.title === entry.page ? entry.text : `${entry.page} — ${entry.text}`;
       link.append(title, page);
       item.append(link);
       return item;
@@ -82,12 +112,10 @@ function startSearch(open: HTMLButtonElement): void {
   });
   input.addEventListener("input", update);
   dialog.addEventListener("click", (event) => {
-    // A click on the backdrop, or on a result that only changes the hash.
     if (event.target === dialog || (event.target as Element).closest("a")) dialog.close();
   });
   dialog.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
-      // A search field would only clear itself on the first press.
       event.preventDefault();
       dialog.close();
       return;
@@ -105,7 +133,6 @@ function startSearch(open: HTMLButtonElement): void {
   });
 }
 
-/** Every word must match. A match in the heading counts more than one in the text. */
 function search(entries: readonly Entry[], query: string): Entry[] {
   const words = query.toLowerCase().split(/\s+/);
   return entries
@@ -119,7 +146,6 @@ function search(entries: readonly Entry[], query: string): Entry[] {
         else if (text.includes(word)) score += 1;
         else return { entry, score: 0 };
       }
-      // Guides answer more questions than the API list does.
       return { entry, score: entry.url.startsWith("docs/api/") ? score - 0.5 : score + 2 };
     })
     .filter(({ score }) => score > 0)

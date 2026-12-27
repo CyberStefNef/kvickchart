@@ -1,16 +1,12 @@
-import { Chart, defineChart, useKvickChart } from "@kvickchart/react";
+import {
+  Chart, defineChart, useKvickChart,
+  KvickChartStatus, KvickChartTooltip,
+} from "@kvickchart/react";
+import "@kvickchart/react/styles.css";
 import { useMemo } from "react";
 import { exampleMarkStyles, examplePalette, exampleTheme } from "./theme";
 import { comparisonDomains } from "./domains";
 
-import {
-  KvickChartContainer,
-  KvickChartCursor,
-  KvickChartInteractionOverlay,
-  KvickChartStatus,
-  KvickChartSurface,
-  KvickChartTooltip,
-} from "../../../../registry/default/ui/kvick-chart";
 
 type MarkPoint = {
   readonly x: number;
@@ -109,8 +105,8 @@ export function BasicMark({ gradient, cornerRadius, series, theme }: {
       series: definition.series
         .filter((candidate) => candidate.id === series)
         .map((candidate) =>
-          candidate.type === "area" && gradient
-            ? { ...candidate, fill: { ...candidate.fill, gradient: [1, 0.08] as const } }
+          candidate.type === "area"
+            ? { ...candidate, fill: { ...candidate.fill, gradient: gradient ? [1, 0.08] as const : [1, 1] as const } }
             : candidate.type === "bar"
               ? { ...candidate, cornerRadius }
               : candidate,
@@ -127,9 +123,10 @@ export function BasicMark({ gradient, cornerRadius, series, theme }: {
 
   const title = { line: "Revenue trend", area: "Revenue over time", bar: "Revenue by period", scatter: "Observation spread" }[series];
   return (
-    <KvickChartContainer
+    <Chart.Root
       chart={chart}
-      className="h-[360px] rounded-xl border bg-card text-foreground shadow-sm sm:h-[420px]"
+      data-slot="kvick-chart"
+      className="relative h-[360px] min-w-0 overflow-hidden [--kvick-ground:var(--card)] rounded-xl border bg-card text-foreground shadow-sm sm:h-[420px]"
       data-render-status={chart.status.renderStatus}
       data-surface-status={chart.status.surfaceStatus}
     >
@@ -137,9 +134,9 @@ export function BasicMark({ gradient, cornerRadius, series, theme }: {
         <h3 className="text-base font-semibold tracking-tight">{title}</h3>
         <p className="mt-1 text-sm text-muted-foreground">44 observations · Revenue in USD</p>
       </header>
-      <KvickChartSurface aria-label={`${series} chart`} hoverMode="auto" wheelZoom />
-      <KvickChartInteractionOverlay />
-      <KvickChartCursor />
+      <Chart.Surface className="absolute inset-0 size-full rounded-[inherit]" aria-label={`${series} chart`} hoverMode="auto" wheelZoom />
+      <Chart.InteractionOverlay className="z-20 border-primary bg-primary/10" />
+      <Chart.Cursor aria-hidden="true" data-slot="kvick-chart-cursor" className="z-30 text-primary" />
       <KvickChartStatus />
       <Chart.Pane id={chart.ids.panes.marks} className="pointer-events-none relative z-[1] h-full pt-[92px] pr-6 pb-12 pl-14">
         <Chart.Plot data-example-plot className="relative size-full" />
@@ -147,6 +144,6 @@ export function BasicMark({ gradient, cornerRadius, series, theme }: {
       <Chart.AxisTicks axisId={chart.ids.axes.x} className="z-[2] text-[10px] text-muted-foreground" paneId={chart.ids.panes.marks} />
       <Chart.AxisTicks axisId={chart.ids.axes.value} className="z-[2] text-[10px] text-muted-foreground" paneId={chart.ids.panes.marks} />
       <KvickChartTooltip />
-    </KvickChartContainer>
+    </Chart.Root>
   );
 }

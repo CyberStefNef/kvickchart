@@ -25,7 +25,9 @@ fn axes_and_marks_are_both_present() {
     assert!(c.bounds("#labels .tick").unwrap().width > 0.0);
     assert!(c.bounds("#labels .axis-label").unwrap().width > 0.0);
     let colored = rgba
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .filter(|(i, p)| *i / 1000 > 150 && p[2] > p[0] + 20u8.saturating_sub(p[0]))
         .count();
@@ -94,9 +96,13 @@ fn zero_reference_line_remains_visible_when_grid_and_axis_borders_are_disabled()
     let mut c = CssChart::new(&m.to_string(), &data, "", 800, 500).unwrap();
     let pixels = c.pixels().unwrap();
     let longest_black_row = pixels
-        .chunks_exact(800 * 4)
+        .as_chunks::<{ 800 * 4 }>()
+        .0
+        .iter()
         .map(|row| {
-            row.chunks_exact(4)
+            row.as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[0] < 5 && p[1] < 5 && p[2] < 5)
                 .count()
         })
@@ -189,8 +195,10 @@ fn heatmap_tile_boundaries_do_not_show_white_seams_at_any_export_scale() {
         renderer.render_to_vec(|p| p.append_scene(scene, Affine::scale(scale)), &mut pixels);
         assert!(
             pixels
-                .chunks_exact(4)
-                .all(|p| p == [255, 0, 0, 255] || p == [0, 255, 0, 255]),
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255] || *p == [0, 255, 0, 255]),
             "every cell pixel must be opaque, including shared edges"
         );
     }
@@ -202,32 +210,41 @@ fn indexed_heatmap_cells_use_shared_edges_too() {
     let mut m: Value = serde_json::from_str(&metadata).unwrap();
     let mut data = Vec::new();
     let mut columns = Vec::new();
+    let (across, down) = (31, 19);
+    let cells = across * down;
+    let column = |value: fn(usize, usize) -> usize| -> Vec<f64> {
+        (0..cells).map(|i| value(i % 31, i / 31) as f64).collect()
+    };
     for (name, values) in [
-        ("x", [0.0_f64, 1.0, 0.0, 1.0]),
-        ("y", [0.0, 0.0, 1.0, 1.0]),
-        ("v", [1.0, 2.0, 1.0, 2.0]),
-        ("c", [0.0, 1.0, 0.0, 1.0]),
+        ("x", column(|x, _| x)),
+        ("y", column(|_, y| y)),
+        ("v", column(|x, _| x)),
+        ("c", column(|x, y| (x + y) % 2)),
     ] {
         let offset = data.len();
         for v in values {
             data.extend(v.to_le_bytes());
         }
         columns
-            .push(json!({"name":name,"kind":"numeric","length":4,"offset":offset,"byteLength":32}));
+            .push(json!({"name":name,"kind":"numeric","length":cells,"offset":offset,"byteLength":cells * 8}));
     }
     m["columns"] = json!(columns);
     m["title"] = json!("");
     m["layout"] = json!({"legend":false,"margin":{"left":0,"right":0,"top":0,"bottom":0}});
-    m["definition"]["axes"] = json!([{"id":"x","dimension":"x","type":"category","categories":["A","B"],"showTickLabels":false},{"id":"y","dimension":"y","type":"category","categories":["A","B"],"showTickLabels":false}]);
-    m["definition"]["theme"] = json!({"grid":{"width":0},"axisLine":{"width":0}});
+    let names = |count: usize| (0..count).map(|i| i.to_string()).collect::<Vec<_>>();
+    m["definition"]["axes"] = json!([{"id":"x","dimension":"x","type":"category","categories":names(across),"showTickLabels":false},{"id":"y","dimension":"y","type":"category","categories":names(down),"showTickLabels":false}]);
+    m["definition"]["theme"] =
+        json!({"grid":{"width":0},"axisLine":{"width":0},"marks":{"heatmap":{"gap":0}}});
     m["definition"]["series"] = json!([{"id":"s","type":"heatmap","x":"x","y":"y","value":"v","colorField":"c","colors":[[1,0,0,1],[0,1,0,1]],"cellWidth":1,"cellHeight":1,"xAxis":"x","yAxis":"y","pane":"main"}]);
     for scale in [1.0, 2.0, 3.0] {
         let mut c = CssChart::new(&m.to_string(), &data, ":root{--space:0px}", 301, 181).unwrap();
         let pixels = c.pixels_scaled(scale).unwrap();
         assert!(
             pixels
-                .chunks_exact(4)
-                .all(|p| p == [255, 0, 0, 255] || p == [0, 255, 0, 255]),
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| *p == [255, 0, 0, 255] || *p == [0, 255, 0, 255]),
             "source color-index cells must not acquire seams"
         );
     }
@@ -381,8 +398,10 @@ fn all_mark_presentations_paint_directly() {
         let pixels = chart.pixels().unwrap_or_else(|e| panic!("{kind}: {e}"));
         assert!(
             pixels
-                .chunks_exact(4)
-                .filter(|p| p[2] > p[0].saturating_add(20))
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|p| p[0].abs_diff(p[2]) > 20)
                 .count()
                 > 10,
             "{kind}: missing colored marks"
@@ -493,7 +512,9 @@ fn regular_heatmap_grid_paints_with_missing_values_and_reversed_range() {
         let pixels = chart.pixels().unwrap();
         assert!(
             pixels
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .filter(|p| p[2] > p[0].saturating_add(20))
                 .count()
                 > 1000
@@ -521,7 +542,9 @@ fn css_variables_change_resolved_title_and_palette() {
     assert!((color.r - 190.0 / 255.0).abs() < 0.01);
     let pixels = c.pixels().unwrap();
     let colored = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .enumerate()
         .filter(|(i, p)| *i / 1000 > 150 && p[0] > 150 && p[1] < 70 && p[2] < 140)
         .count();
@@ -613,7 +636,7 @@ fn scripts_are_not_executed() {
     let(png,_)=render_html("<html><style>html,body{margin:0;width:100%;height:100%;background:white}</style><body><script>document.body.style.background='red';throw Error('executed')</script></body></html>",400,200).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
     let mut r = decoder.read_info().unwrap();
-    let mut buf = vec![0; r.output_buffer_size()];
+    let mut buf = vec![0; r.output_buffer_size().unwrap()];
     r.next_frame(&mut buf).unwrap();
     assert_eq!(
         &buf[(100 * 400 + 200) * 4..(100 * 400 + 200) * 4 + 4],
@@ -625,7 +648,7 @@ fn transparent_png_has_straight_alpha() {
     let(png,_)=render_html("<html><style>html,body{margin:0;width:100%;height:100%;background:transparent}div{position:absolute;inset:0;background:rgba(200,0,0,0.5)}</style><body><div></div></body></html>",400,200).unwrap();
     let decoder = png::Decoder::new(std::io::Cursor::new(png));
     let mut r = decoder.read_info().unwrap();
-    let mut buf = vec![0; r.output_buffer_size()];
+    let mut buf = vec![0; r.output_buffer_size().unwrap()];
     r.next_frame(&mut buf).unwrap();
     let pixel = &buf[(100 * 400 + 200) * 4..(100 * 400 + 200) * 4 + 4];
     assert!((i32::from(pixel[0]) - 200).abs() <= 2, "{pixel:?}");
@@ -647,7 +670,9 @@ fn scaled_output_keeps_logical_layout_and_paints_native_annotations() {
     .unwrap();
     let red_pixels = |pixels: &[u8]| {
         pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .filter(|p| p[0] > 160 && p[1] < 80 && p[2] < 80)
             .count()
     };
@@ -832,7 +857,7 @@ fn physical_dimension_cannot_wrap_the_cpu_canvas() {
 
 #[test]
 fn rectangle_dispatch_preserves_alpha_transforms_and_compound_holes() {
-    use anyrender::render_to_buffer;
+    use anyrender::{AntiAliasing, render_to_buffer};
     use kurbo::{BezPath, Rect, Shape};
     use peniko::{Color, Fill};
     let draw = |fallback: bool, transform: Affine| {
@@ -861,6 +886,7 @@ fn rectangle_dispatch_preserves_alpha_transforms_and_compound_holes() {
                         Color::from_rgba8(80, 140, 220, 128),
                         None,
                         &path,
+                        AntiAliasing::Enabled,
                     );
                 }
             },
@@ -885,6 +911,7 @@ fn rectangle_dispatch_preserves_alpha_transforms_and_compound_holes() {
                 Color::from_rgba8(255, 0, 0, 255),
                 None,
                 &hole,
+                AntiAliasing::Enabled,
             );
         },
         40,
@@ -1045,14 +1072,18 @@ fn pale_legend_swatches_keep_readable_text_and_their_series_palette() {
     assert!(text.r < 0.2 && text.g < 0.2 && text.b < 0.2);
     assert!((swatch.r - 240.0 / 255.0).abs() < 0.01);
     let presentation = chart.native.as_mut().unwrap().presentation().unwrap();
+    let own = kvickchart::native::NativeChart::default_series_color(0);
     assert!(
         presentation
             .panes
             .iter()
             .flat_map(|p| &p.shapes)
             .any(|s| match s {
-                kvickchart::native::PresentationShape::Path(p) =>
-                    p.stroke.is_some_and(|s| s.color[0] > 0.85),
+                kvickchart::native::PresentationShape::Path(p) => p.stroke.is_some_and(|s| s
+                    .color
+                    .iter()
+                    .zip(own)
+                    .all(|(a, b)| (a - b).abs() < 0.01)),
                 _ => false,
             }),
         "legend readability must not recolor the underlying series"
@@ -1366,8 +1397,10 @@ fn styled_svg_reuses_png_layout_fonts_and_rotation() {
     .png(1.0)
     .unwrap();
     let decode = |bytes: &[u8]| {
-        let mut reader = png::Decoder::new(bytes).read_info().unwrap();
-        let mut data = vec![0; reader.output_buffer_size()];
+        let mut reader = png::Decoder::new(std::io::Cursor::new(bytes))
+            .read_info()
+            .unwrap();
+        let mut data = vec![0u8; reader.output_buffer_size().unwrap()];
         let info = reader.next_frame(&mut data).unwrap();
         data.truncate(info.buffer_size());
         data
@@ -1445,4 +1478,17 @@ fn styled_svg_preserves_css_gradients_rounded_borders_and_shadows() {
     }
     .png(1.0)
     .unwrap();
+}
+
+#[test]
+fn png_rows_use_the_filter_that_leaves_most_zeros() {
+    let picture = |color: fn(usize, usize) -> u8| -> Vec<u8> {
+        (0..64 * 64)
+            .flat_map(|i| [color(i % 64, i / 64), 0, 0, 255])
+            .collect()
+    };
+    let columns = picture(|x, _| x as u8 * 3);
+    let rows = picture(|_, y| y as u8 * 3);
+    assert!(matches!(row_filter(&columns, 64 * 4), png::Filter::Up));
+    assert!(matches!(row_filter(&rows, 64 * 4), png::Filter::Sub));
 }

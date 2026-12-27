@@ -7,7 +7,7 @@ application report.
 
 1. Run `node scripts/check-versions.mjs`. It checks that every version is the same and
    that the Python API, native extension and viewers agree on their protocol.
-2. Build notebook/browser viewer assets with `npm run build:python`. IDE
+2. Build notebook/browser viewer assets with `pnpm build:python`. IDE
    extensions are built and distributed separately; they are not Python artifacts.
 3. For local development, install [uv](https://docs.astral.sh/uv/) and run
    `python scripts/build-python-native.py`. Add
@@ -15,7 +15,7 @@ application report.
 4. For a distributable Linux wheel, create the source archive with
    `uvx maturin@1.16.0 sdist --out ../../dist/python` in `packages/python`, then run
    `scripts/build-native-manylinux.sh dist/python/kvickchart-VERSION.tar.gz`. It builds
-   for the architecture it runs on, pins the container digest, Rust 1.95.0 and
+   for the architecture it runs on, pins the container digest, Rust 1.101.0 and
    maturin 1.16.0, and uses locked dependencies. Maturin enforces `manylinux_2_28`;
    host-built `linux_x86_64` wheels are not release artifacts.
 5. Run `scripts/check-native-wheel.py KVICKCHART_WHEEL
@@ -45,9 +45,9 @@ versions above only.
 
 The sdist (`python -m build packages/python`) has the repository as its root,
 because the extension depends on the root crate. Generated viewer assets are
-gitignored, so `[tool.maturin] include` forces them in; run `npm run build:python`
+gitignored, so `[tool.maturin] include` forces them in; run `pnpm build:python`
 first. CI rebuilds the wheel from that sdist and runs the wheel checks on it.
-Building from the sdist needs a Rust toolchain (1.95.0 is the qualified one).
+Building from the sdist needs a Rust toolchain (1.101.0 is the qualified one).
 Release wheels are built from the extracted sdist outside the checkout, so a file
 missing from the sdist fails the release.
 
@@ -55,12 +55,10 @@ For Python <3.13, place the declared `typing-extensions` wheel beside the packag
 wheels before running the offline installation check. The check does not resolve
 undeclared dependencies from the network.
 
-The platform wheel includes MIT/Apache notices for KvickChart and the modified
-AnyRender dependency, and the bundled fonts' OFL licenses.
+The platform wheel includes MIT/Apache notices for KvickChart and its
+dependencies, and the bundled fonts' OFL licenses.
 
-Required source checks are `npm run test:python`, `npm run test:core`,
-`npm run test:react`, `npm run test:wasm-renderer`, and the focused Rust native
-presentation and native CSS suites. Application repositories own their business
+`pnpm check` runs the required source checks. Application repositories own their business
 fixtures, report adapters, calendars, palettes and full document qualification.
 Do not embed private customer fixtures or credentials in KvickChart releases.
 

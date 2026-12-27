@@ -57,8 +57,54 @@ jobs:
           tar -xzf /tmp/actionlint.tar.gz -C /tmp actionlint
           /tmp/actionlint -color
 
-  python:
+  wasm:
+    # The chart engine as WebAssembly, once for every job that needs it.
     needs: changes
+    if: needs.changes.outputs.web == 'true' || needs.changes.outputs.python == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
+        with:
+          cache: true
+      - name: Reuse results of unchanged tasks
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # A release is always built and checked from nothing.
+        if: github.event_name == 'pull_request'
+        with:
+          path: node_modules/.vite/task-cache
+          key: wasm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: wasm-${{ runner.os }}-
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
+        with:
+          toolchain: 1.101.0
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+      - name: Build
+        run: pnpm vp run wasm
+      - name: Keep the results for later runs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vite/task-cache
+          key: wasm-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wasm-${{ github.sha }}
+          path: packages/wasm-renderer/src/generated
+          if-no-files-found: error
+          retention-days: 1
+
+  python:
+    needs: [changes, wasm]
     if: needs.changes.outputs.python == 'true'
     # One kvickchart distribution: Python API, web viewer and private native
     # extension. Build the sdist, rebuild the wheel from it, and test that wheel.
@@ -67,34 +113,38 @@ jobs:
     env:
       # Reuse compiled dependencies when the wheel is rebuilt from its sdist.
       CARGO_TARGET_DIR: ${{ github.workspace }}/target/python
+      KVICKCHART_WASM: prebuilt
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version-file: .nvmrc
-          cache: npm
+          cache: true
       - name: Set up Rust
         # Default toolchain for the out-of-tree sdist build (no rust-toolchain.toml there).
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
-          toolchain: 1.95.0
+          toolchain: 1.101.0
           components: clippy,rustfmt
           targets: wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: packages/python-native -> ../../target/python
+          workspaces: . -> target/python
           cache-bin: false
           cache-on-failure: true
-      - name: Build viewer assets and the separate VS Code extension
+      - name: Download the WASM file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-${{ github.sha }}
+          path: packages/wasm-renderer/src/generated
+      - name: Build viewer assets, the VS Code extension and the MCP server
         run: |
-          npm ci
-          npm run build:python
-          npm run build:vscode
-          npm run build:mcp
+          pnpm run build:python
+          pnpm run build:vscode
+          pnpm vp run mcp
       - name: Build sdist, then the wheel from that sdist
         run: |
           python3 -m venv .venv-python-ci
@@ -103,7 +153,7 @@ jobs:
           wheel=$(echo dist/python/kvickchart-*.whl)
           .venv-python-ci/bin/python -m pip install "${wheel}[dev,data,interop-test]"
       - name: Test Python API and IDE protocol
-        run: KVICKCHART_PYTHON=.venv-python-ci/bin/python npm run test:python
+        run: KVICKCHART_PYTHON=.venv-python-ci/bin/python node scripts/test-python.mjs
       - name: Test native export against the installed wheel
         run: |
           for suite in test_native_freeze test_native_export test_native_batch test_plotly_bridge; do
@@ -116,7 +166,7 @@ jobs:
           .venv-python-ci/bin/python scripts/check-native-wheel.py dist/python/kvickchart-*.whl
           .venv-python-ci/bin/python packages/python/tests/check_wheel.py dist/python/kvickchart-*.whl
       - name: Upload the installed-wheel browser fixtures
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-browser-${{ github.sha }}
           if-no-files-found: error
@@ -131,10 +181,10 @@ jobs:
     if: needs.changes.outputs.python == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    # Match package-lock.json. Browser libraries/fonts are already installed;
+    # Match pnpm-lock.yaml. Browser libraries/fonts are already installed;
     # downloading them from the runner's apt mirrors repeatedly stalled CI.
     container:
-      image: mcr.microsoft.com/playwright/python:v1.60.0-noble@sha256:8ff591d613b01c884cc488339ed4318b4513eaf0c57a164a878ba49e70e3f384
+      image: mcr.microsoft.com/playwright/python:v1.66.1-noble@sha256:1d5f6a9023d01cfbde83df74ac04bd7993bdde2ca3533ae78d1d06db8a2bc9f2
       options: --ipc=host --init
     env:
       # Firefox requires HOME to belong to the user running the browser.
@@ -146,18 +196,16 @@ jobs:
           persist-credentials: false
       - name: Trust the container workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version-file: .nvmrc
-          cache: npm
+          cache: true
       - name: Download the tested wheel and isolated viewer fixture
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: python-browser-${{ github.sha }}
       - name: Install browser test dependencies
         run: |
-          npm ci
           wheel=$(echo dist/python/kvickchart-*.whl)
           python -m pip install "${wheel}[data]"
       - name: Verify packaged browser rendering
@@ -167,12 +215,12 @@ jobs:
           KVICKCHART_PYTHON=python node packages/python/tests/check_preview.mjs
           node packages/python/tests/check_wheel_render.mjs
       - name: Verify the MCP server and its chart page
-        run: npm run test:mcp
+        run: node extensions/mcp/tests/check.mjs
 
   native:
     needs: changes
     if: needs.changes.outputs.native == 'true'
-    # Rust geometry, native CSS and reproducible WASM; no display server.
+    # Rust geometry and native CSS; no display server.
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -180,55 +228,35 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
-        with:
-          node-version-file: .nvmrc
-          package-manager-cache: false
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
         with:
-          toolchain: 1.95.0
-          components: clippy,rustfmt,rust-src
-          targets: wasm32-unknown-unknown
+          toolchain: 1.101.0
+          components: clippy,rustfmt
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: |
-            . -> target
-            packages/native-css -> target
           cache-bin: false
           cache-on-failure: true
-      - name: Verify generated WASM matches its source
-        run: bash scripts/check-wasm.sh
       - name: Check Rust formatting and lint
-        run: cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings
-      - name: Test default Rust features
-        run: cargo test --locked
-      - name: Test Rust presentation and geometry
-        run: cargo test --locked --features native --lib
-      - name: Test native CSS layout and DPI
-        run: cargo test --release --locked --manifest-path packages/native-css/Cargo.toml
-      - name: Upload WASM mismatch diagnostics
-        if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: wasm-mismatch
-          path: .release/wasm-mismatch
-          include-hidden-files: true
-          retention-days: 7
+        run: cargo fmt --check && cargo clippy --workspace --all-targets --features kvickchart/native --locked -- -D warnings
+      - name: Test the engine and native export
+        run: cargo test --locked -p kvickchart -p kvickchart-native-css --features kvickchart/native --lib
 
   test:
-    needs: changes
+    needs: [changes, wasm]
     if: needs.changes.outputs.web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Match package-lock.json; the official image contains all browser deps.
+    # Match pnpm-lock.yaml; the official image contains all browser deps.
     container:
-      image: mcr.microsoft.com/playwright:v1.60.0-noble@sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
       options: --ipc=host --init
     env:
       # Firefox requires HOME to belong to the user running the browser.
       HOME: /root
+      KVICKCHART_WASM: prebuilt
+      # Firefox runs in a window on a virtual display.
+      KVICKCHART_COMPAT_HEADED: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -236,36 +264,43 @@ jobs:
           persist-credentials: false
       - name: Trust the container workspace
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+          cache: true
+      - name: Reuse results of unchanged tasks
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # A release is always built and checked from nothing.
+        if: github.event_name == 'pull_request'
         with:
-          toolchain: 1.95.0
-      - name: Install dependencies
-        run: npm ci
-      - name: Run CI
-        run: npm run ci
-        env:
-          # Only the Firefox compat test runs headed on a virtual display.
-          # The native job owns Rust/WASM verification; web changes reuse its
-          # checked-in WASM and still run all JavaScript/browser/package checks.
-          KVICKCHART_SKIP_RUST: '1'
-          KVICKCHART_COMPAT_DISPLAY: xvfb-run -a
-          KVICKCHART_COMPAT_HEADED: "1"
+          path: node_modules/.vite/task-cache
+          key: tasks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: tasks-${{ runner.os }}-
+      - name: Download the WASM file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-${{ github.sha }}
+          path: packages/wasm-renderer/src/generated
+      - name: Check
+        run: pnpm vp run ci
+      - name: Test in browsers
+        # The browsers draw with the CPU here, so they take turns.
+        run: pnpm vp run --concurrency-limit 1 ci:browsers
+      - name: Keep the results for later runs
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: node_modules/.vite/task-cache
+          key: tasks-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
       - name: Upload validated release artifacts
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-${{ github.sha }}
           path: .release/
           include-hidden-files: true
           retention-days: 7
       - name: Upload failure diagnostics
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
           name: playwright-results
@@ -276,40 +311,43 @@ jobs:
             apps/site/test-results
             tests/replay/report
             tests/replay/results
-            .release/wasm-mismatch
           include-hidden-files: true
           retention-days: 7
 
   webkit:
-    needs: changes
+    needs: [changes, wasm]
     if: needs.changes.outputs.web == 'true'
     # Linux WebKit builds get no WebGL2 for worker-owned canvases on GPU-less
     # runners. macOS runs the engine Safari ships with a working graphics stack.
     runs-on: macos-latest
     timeout-minutes: 30
+    env:
+      KVICKCHART_WASM: prebuilt
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Set up Node.js
-        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+      - name: Set up pnpm and Node.js
+        uses: pnpm/setup@fa36a5ef7dcdefc3a7cb25655c122e00cf6e636e # v3.1.2
         with:
-          node-version-file: .nvmrc
-          cache: npm
-      - name: Install dependencies
-        run: npm ci
-      - name: Build workspace and demo
-        run: npm run build && npm run build:demo
+          cache: true
+      - name: Download the WASM file
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: wasm-${{ github.sha }}
+          path: packages/wasm-renderer/src/generated
+      - name: Build the demo
+        run: pnpm vp run demo
       - name: Install WebKit
-        run: npx playwright install webkit
+        run: pnpm exec playwright install webkit
       - name: Test production demo in WebKit
         working-directory: apps/demo
-        run: npx playwright test --project=webkit tests/demo-compat.spec.ts
+        run: pnpm exec playwright test --project=webkit tests/demo-compat.spec.ts
         env:
           KVICKCHART_TEST_PRODUCTION: "1"
       - name: Upload failure diagnostics
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ failure() }}
         with:
           name: playwright-webkit-results
@@ -320,7 +358,7 @@ jobs:
   checks:
     name: CI checks
     if: always()
-    needs: [changes, workflow, python, python-browser, native, test, webkit]
+    needs: [changes, workflow, wasm, python, python-browser, native, test, webkit]
     runs-on: ubuntu-24.04
     steps:
       - name: Require every applicable check to pass

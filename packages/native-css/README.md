@@ -22,7 +22,7 @@ SVG exports serialize the same resolved drawing scene and reuse outlined glyphs.
 From the repository root:
 
 ```sh
-CARGO_TARGET_DIR=packages/python-native/target cargo test --release --locked --manifest-path packages/native-css/Cargo.toml
+cargo test -p kvickchart-native-css
 python scripts/build-python-native.py
 ```
 

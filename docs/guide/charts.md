@@ -1,179 +1,141 @@
 ---
-title: Chart gallery
-description: Every chart type, live, with its install command and data format.
+title: Charts
+description: Every chart type, ready to copy.
 ---
 
-Each chart below is a component you copy into a React app that uses Tailwind and shadcn.
-[Get started](get-started.md#copy-a-finished-chart) explains the setup. You can use the same
-series types without the copied components: each section names the `type` to put in your
-definition.
-
-| Your data | Try |
-| --- | --- |
-| Values over time | [Line](#line), [area](#area) |
-| Two measurements per item | [Scatter](#scatter) |
-| Values per category | [Bar](#bar), [grouped bars](#grouped-bars), [horizontal bars](#horizontal-bars) |
-| Parts of a whole | [Stacked bars](#stacked-bars), [percent bars](#percent-stacked-bars), [donut](#donut) |
-| Start and end times | [Interval timeline](#interval-timeline) |
-| Values on a grid | [Heatmap](#heatmap) |
-| Profiles and directions | [Radar](#radar), [radial bars](#radial-bars), [polar bars](#polar-bars) |
-| Prices | [Candlestick](#candlestick), [OHLC](#ohlc) |
-| Spread and uncertainty | [Box plot](#box-plot), [error bars](#error-bars) |
-| Hundreds of signals | [Many signals](#many-signals) |
+Copy the source of a chart into your project. With [shadcn](https://ui.shadcn.com/docs/installation), the command below it does that for you.
 
 ## Line
 
-`type: "line"`. Set `curve: "step-after"` for a value that holds until the next one. Missing
-values leave a gap.
+Values over time.
 
 <!-- block: line -->
 
 ## Area
 
-`type: "area"`. The fill starts at zero, or at `baseline`. For a band between two values, set
-`baselineField` to the field with the lower edge. Areas with the same `stack` name are placed
-on top of each other; `stackGaps: "gap"` breaks the stack where a value is missing.
+A line with its size filled in.
 
 <!-- block: area -->
 
+## Fan chart
+
+A forecast and how sure it is.
+
+<!-- block: fan -->
+
 ## Scatter
 
-`type: "scatter"`. Set the shape and size with `marker`.
+Two values per point.
 
 <!-- block: scatter -->
 
 ## Bar
 
-`type: "bar"`. Bars start at zero, or at `baseline`.
+Compare a few items.
 
 <!-- block: bar -->
 
 ## Grouped bars
 
-Bar series on the same category axis stand side by side. `barGap` sets the space between
-them. Combine rows with the same category before you pass the data.
+Compare several values per item.
 
 <!-- block: grouped -->
 
 ## Stacked bars
 
-Give bar series the same `stack` name. Negative values stack below zero.
+Parts that add up.
 
 <!-- block: stacked -->
 
 ## Percent stacked bars
 
-Add `stackMode: "percent"` so that every stack has the same height, and
-`format: { notation: "percent" }` on the value axis.
+Shares of a total, per item.
 
 <!-- block: percent -->
 
 ## Horizontal bars
 
-Set `orientation: "horizontal"`, put the category axis on y, and bind x to the value.
-`scale: { reverse: true }` on the category axis puts the first category on top.
+Bars with room for long names.
 
 <!-- block: horizontal -->
 
 ## Interval timeline
 
-`type: "interval"`. Each row runs from `x` to `x2` in the lane given by `y`. Intervals can
-overlap. `colorField` picks a color from `colors` by its index. A row without an end is not
-drawn, so give open events an end time for display. Very short ones are at least one pixel
-wide; change that with `minWidth`.
+What happened when, per lane.
 
 <!-- block: interval -->
 
 ## Heatmap
 
-`type: "heatmap"`. `x` and `y` give the cell and `value` its color. `colorScale` sets the
-value range and the colors. On number and time axes, also set `cellWidth` and `cellHeight` in
-axis units. Pass one row per cell.
+A value for every cell of a grid.
 
 <!-- block: heatmap -->
 
 ## Pie
 
-`type: "pie"`. `x` names the slice and `y` is its value, which cannot be negative. Give a pie
-its own pane, and leave out the axis ticks.
+Shares of one total.
 
 <!-- block: pie -->
 
 ## Donut
 
-A pie with `innerRadius: 0.6`. `padAngle` adds space between slices, in radians. Text in the
-middle is normal HTML.
+A pie with room for a label.
 
 <!-- block: donut -->
 
 ## Radar
 
-`type: "radar"`. Needs at least three categories and values that are not negative. Series in
-the same pane share the axes and the grid. Set a fixed range on the value axis so that charts
-can be compared. `gridShape` is `polygon`, `circle`, or `none`.
+One shape across several scores.
 
 <!-- block: radar -->
 
 ## Radial bars
 
-`type: "radial"`. Each category is a ring, and its length shows the value. A full ring is the
-top of the value axis, not the sum of all categories. Use one series per pane.
+Bars as rings.
 
 <!-- block: radial -->
 
 ## Candlestick
 
-`type: "candlestick"`. `y` is the closing price; also set `open`, `high`, and `low`.
-`risingColor` and `fallingColor` set the colors.
+Open, high, low, and close.
 
 <!-- block: candlestick -->
 
 ## OHLC
 
-`type: "ohlc"`, with the same fields as a candlestick.
+The same prices as thin lines.
 
 <!-- block: ohlc -->
 
 ## Box plot
 
-`type: "boxplot"`. `y` is the median; also set `low`, `q1`, `q3`, and `high`. Compute these
-values first, the chart does not do it.
+Median, quartiles, and range.
 
 <!-- block: boxplot -->
 
 ## Error bars
 
-`type: "errorbar"`. `y` is the estimate; also set `low` and `high`. Combine it with a scatter
-or bar series.
+An estimate and its bounds.
 
 <!-- block: errorbar -->
 
 ## Many signals
 
-For hundreds of lines. The Series button opens a searchable list, and the visitor can isolate
-one signal and go back.
+Hundreds of lines with search.
 
 <!-- block: signals -->
 
 ## Remote signal
 
-Loads a [binary stream](data.md#stream-from-a-server) from `url`, with loading text, a retry
-button, and cleanup. The stream has two columns: times and values.
+Data streamed from a server.
 
 <!-- block: remote -->
 
-## Basic frame
-
-A small starting point for a definition of your own.
-
-<!-- block: basic -->
-
 ## Polar bars
 
-`type: "polar-bar"` draws bars around a circle, such as a wind rose. There is no copyable
-component for it yet, so this is a complete chart. `x` is a direction and `y` a length:
+Values by direction, such as a wind rose. This one is code to [build on](build-your-own.md).
 
-```tsx wind-rose.tsx live
+```tsx wind-rose.tsx live show=21-27
 import { Chart, colorFromHex, defineChart, useKvickChart } from "@kvickchart/react";
 
 type Wind = { direction: number; share: number };
@@ -184,6 +146,10 @@ const data: readonly Wind[] = [2, 3, 2, 1, 4, 9, 6, 3].map((share, i) => ({
 }));
 
 const definition = defineChart<Wind>()({
+  theme: {
+    background: colorFromHex("#ffffff"),
+    grid: { color: colorFromHex("#ebe6d8") },
+  },
   axes: [
     { id: "direction", dimension: "x" },
     { id: "share", dimension: "y" },
@@ -192,8 +158,10 @@ const definition = defineChart<Wind>()({
   series: [
     {
       id: "wind", type: "polar-bar", pane: "main",
-      x: "direction", y: "share", xAxis: "direction", yAxis: "share",
-      angularWidth: 40, color: colorFromHex("#2563eb"),
+      x: "direction", xAxis: "direction",
+      y: "share", yAxis: "share",
+      angularWidth: 40,
+      color: colorFromHex("#c8452f"),
     },
   ],
 });
@@ -222,7 +190,3 @@ export default function WindRose() {
   );
 }
 ```
-
-Zero points north and angles run clockwise in degrees. Change this with `zeroAngle`,
-`clockwise`, and `angleUnit`. `angularWidth` is the width of a bar, and `sectors` shades a
-range of directions.

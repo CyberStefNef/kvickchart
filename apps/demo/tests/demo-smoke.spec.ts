@@ -500,6 +500,9 @@ test("regenerates axis ticks and publishes the live domain while dragging", asyn
 
   await page.mouse.up();
   await expectRendererReady(page);
+  // The view stays where it was released.
+  await page.waitForTimeout(300);
+  expect(await axisTickTexts(page, "main", "timeAxis")).not.toEqual(initialTicks);
 });
 
 test("keeps default wheel axis ticks live across short scroll pauses", async ({ page }) => {

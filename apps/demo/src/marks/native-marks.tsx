@@ -1,18 +1,11 @@
-import { Chart, useKvickChart } from "@kvickchart/react";
+import {
+  Chart, useKvickChart,
+  KvickChartCategoryLegend, KvickChartColorLegend, KvickChartLegend, KvickChartRadarLabels, KvickChartStatus, KvickChartTooltip,
+} from "@kvickchart/react";
+import "@kvickchart/react/styles.css";
 import { useMemo } from "react";
 import { comparisonDomains } from "./domains";
 import { nativeExample } from "./samples";
-import {
-  KvickChartContainer,
-  KvickChartSurface,
-  KvickChartTooltip,
-  KvickChartCursor,
-  KvickChartStatus,
-  KvickChartCategoryLegend,
-  KvickChartColorLegend,
-  KvickChartLegend,
-  KvickChartPolarLabels,
-} from "../../../../registry/default/ui/kvick-chart";
 
 const nativeExampleCaptions: Record<string, [string, string, string]> = {
   radar: ["Service profile", "Actual and forecast across four dimensions", "Shared scale · 0–40"],
@@ -51,9 +44,10 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
   const [title, description, footer] = nativeExampleCaptions[kind] ?? nativeExampleCaptions.grouped;
   const total = (data.value as number[]).reduce((sum, value) => sum + value, 0);
   return (
-    <KvickChartContainer
+    <Chart.Root
       chart={chart}
-      className="h-[360px] sm:h-[420px] rounded-xl border bg-card text-card-foreground shadow-sm"
+      data-slot="kvick-chart"
+      className="relative h-[360px] min-w-0 overflow-hidden [--kvick-ground:var(--card)] sm:h-[420px] rounded-xl border bg-card text-card-foreground shadow-sm"
       data-render-status={chart.status.renderStatus}
       data-kind={kind}
     >
@@ -61,7 +55,8 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
         <h3 className="text-base font-semibold tracking-tight">{title}</h3>
         <p className="mt-1 text-sm text-muted-foreground">{description}</p>
       </header>
-      <KvickChartSurface
+      <Chart.Surface
+        className="absolute inset-0 size-full rounded-[inherit]"
         pixelRatio={kind === "radar" ? "device" : 1}
         aria-label={`${kind} chart`}
         hoverMode="auto"
@@ -105,7 +100,7 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
           />
         </>
       )}
-      {first.type === "radar" && <KvickChartPolarLabels seriesId={first.id} />}
+      {first.type === "radar" && <KvickChartRadarLabels seriesId={first.id} />}
       {(first.type === "bar" || first.type === "radar") && (
         <KvickChartLegend className="absolute bottom-12 left-16 right-6 justify-center text-muted-foreground" />
       )}
@@ -125,9 +120,9 @@ export function NativeMark({ kind, fixedDomains, cornerRadius, barGap, theme }: 
         />
       )}
       <p className="pointer-events-none absolute inset-x-4 bottom-5 text-center text-xs text-muted-foreground">{footer}</p>
-      <KvickChartCursor className="text-muted-foreground" />
+      <Chart.Cursor aria-hidden="true" data-slot="kvick-chart-cursor" className="z-30 text-muted-foreground" />
       <KvickChartTooltip />
       <KvickChartStatus />
-    </KvickChartContainer>
+    </Chart.Root>
   );
 }

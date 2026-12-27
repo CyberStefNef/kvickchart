@@ -339,12 +339,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
         post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
     ),
   ).toBe(true);
-  expect(
-    panProbe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === false,
-    ),
-  ).toBe(true);
+  expect(panProbe.workerPosts.some((post) => post.type === "render")).toBe(true);
   const panRenderInputCount = panProbe.workerPosts.filter(
     (post) => post.type === "setRenderInput",
   ).length;
@@ -892,9 +887,6 @@ function summarizePanProbe(probe: PerfProbeSnapshot) {
     previewPostCount: probe.workerPosts.filter(
       (post) => post.type === "axisDomainProposal" && post.preview === true,
     ).length,
-    commitPostCount: probe.workerPosts.filter(
-      (post) => post.type === "axisDomainProposal" && post.preview === false,
-    ).length,
     renderPostCount: probe.workerPosts.filter((post) => post.type === "render").length,
     setRenderInputPostCount: probe.workerPosts.filter((post) => post.type === "setRenderInput")
       .length,
@@ -938,12 +930,7 @@ function panPreviewResponses(probe: PerfProbeSnapshot): readonly WorkerResponseS
 
 function panCommittedResponses(probe: PerfProbeSnapshot): readonly WorkerResponseSample[] {
   return probe.workerResponses.filter(
-    (response) =>
-      (response.type === "axisDomainProposal" &&
-        response.mode === "xy" &&
-        response.preview === false) ||
-      response.type === "setRenderInput" ||
-      response.type === "render",
+    (response) => response.type === "setRenderInput" || response.type === "render",
   );
 }
 
@@ -961,13 +948,7 @@ function expectPanMeasurement(measurement: PanGestureMeasurement): void {
   expect(maxHandledDuration(panPreviewResponses(probe)), diagnostic).toBeLessThan(
     MAX_PREVIEW_WORKER_HANDLED_MS,
   );
-  expect(
-    probe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === false,
-    ),
-    diagnostic,
-  ).toBe(true);
+  expect(probe.workerPosts.some((post) => post.type === "render"), diagnostic).toBe(true);
   expect(maxTransferredBytes(probe.workerPosts), diagnostic).toBe(0);
   expect(maxLongTaskMs(probe.longTasks), diagnostic).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
   expect(maxHandledDuration(panCommittedResponses(probe)), diagnostic).toBeLessThan(

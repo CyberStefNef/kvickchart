@@ -1,0 +1,543 @@
+/*
+ * The look of `KvickChart`. Change it with the variables listed at the top, with
+ * `className`, or with your own CSS, which all win over this layer.
+ *
+ * The first line repeats the order of Tailwind 4, so that its utilities win no matter
+ * which file loads first. A sublayer keeps Tailwind 3 from reading these rules as its own.
+ */
+@layer theme, base, components, utilities;
+
+@layer components.kvickchart {
+  /*
+   * --kvick-background, --kvick-foreground   default to what is behind the chart
+   * --kvick-muted-color, --kvick-border-color, --kvick-grid-color, --kvick-axis-color
+   *                                          default to mixes of the two above
+   * --kvick-series-0, --kvick-series-1, …    series colors
+   *
+   * --kvick-ground and --kvick-ink are set by the component to the colors it found.
+   */
+  .kvick-chart {
+    --kvick-soft: var(--kvick-muted-color, color-mix(in srgb, var(--kvick-ink, currentColor) 66%, var(--kvick-ground, transparent)));
+    --kvick-line: var(--kvick-border-color, color-mix(in srgb, var(--kvick-ink, currentColor) 14%, var(--kvick-ground, transparent)));
+  }
+  .kvick-frame {
+    --kvick-styles: 1;
+    position: relative;
+    display: grid;
+    grid-template-rows: minmax(0, 1fr) auto;
+    min-width: 0;
+    height: 400px;
+    overflow: hidden;
+    background-color: var(--kvick-background, transparent);
+    color: var(--kvick-foreground, inherit);
+    font-size: 12px;
+    line-height: 1.35;
+  }
+  .kvick-frame[data-kvick-theme="light"],
+  .kvick-frame[data-kvick-theme="system"] {
+    background-color: var(--kvick-background, #ffffff);
+    color: var(--kvick-foreground, #17283a);
+  }
+  .kvick-frame[data-kvick-theme="dark"] {
+    background-color: var(--kvick-background, #132534);
+    color: var(--kvick-foreground, #f6ecd2);
+  }
+  @media (prefers-color-scheme: dark) {
+    .kvick-frame[data-kvick-theme="system"] {
+      background-color: var(--kvick-background, #132534);
+      color: var(--kvick-foreground, #f6ecd2);
+    }
+  }
+
+  .kvick-surface {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    outline: none;
+  }
+  .kvick-surface:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -2px;
+  }
+  .kvick-panes {
+    position: relative;
+    z-index: 1;
+    display: grid;
+    min-height: 0;
+    pointer-events: none;
+  }
+  .kvick-pane {
+    position: relative;
+    box-sizing: border-box;
+    min-height: 0;
+  }
+  .kvick-frame .kvick-plot {
+    width: 100%;
+    height: 100%;
+  }
+  .kvick-axis-numbers,
+  .kvick-axis-title,
+  .kvick-radar-labels {
+    z-index: 2;
+    color: var(--kvick-soft);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+  }
+  .kvick-axis-title {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .kvick-axis-title-vertical {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+  }
+  .kvick-radar-labels {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .kvick-radar-labels > span {
+    position: absolute;
+    white-space: nowrap;
+  }
+  .kvick-line-names {
+    position: absolute;
+    inset: 0;
+    z-index: 3;
+    overflow: hidden;
+    font-weight: 600;
+    line-height: 17px;
+    pointer-events: none;
+  }
+  .kvick-line-names > * > * {
+    position: absolute;
+    top: 0;
+    left: 0;
+    visibility: hidden;
+    white-space: nowrap;
+  }
+  .kvick-line-names .kvick-legend-item {
+    padding: 0 !important;
+    pointer-events: auto;
+  }
+  /* The last point of a line. */
+  .kvick-line-names i {
+    width: 6px;
+    height: 6px;
+    margin: -3px;
+    border-radius: 50%;
+  }
+  .kvick-selection {
+    z-index: 20;
+    border-color: currentColor;
+    background-color: color-mix(in srgb, currentColor 10%, transparent);
+  }
+  .kvick-cursor {
+    z-index: 30;
+    color: var(--kvick-soft);
+  }
+  .kvick-status {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    display: grid;
+    place-content: center;
+    gap: 8px;
+    padding: 0 24px;
+    background-color: color-mix(in srgb, var(--kvick-ground, transparent) 85%, transparent);
+    color: var(--kvick-soft);
+    font-size: 14px;
+    text-align: center;
+  }
+
+  /* Over a chart that keeps its old data because new data has not arrived. */
+  .kvick-notice {
+    position: absolute;
+    inset: 8px 8px auto auto;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 8px;
+    background-color: var(--kvick-ground, Canvas);
+    box-shadow: inset 0 0 0 1px var(--kvick-line);
+  }
+  .kvick-notice .kvick-retry {
+    margin-right: -6px;
+  }
+  /* It stays for as long as the data, so the chart below must remain usable. */
+  .kvick-notice[data-slot="kvick-chart-notice"] {
+    color: var(--kvick-soft);
+    font-size: 12px;
+    pointer-events: none;
+  }
+  /* Most loads are over before this shows. */
+  .kvick-notice[data-kvick-loading] {
+    animation: kvick-appear 200ms 400ms backwards;
+  }
+  @keyframes kvick-appear {
+    from { opacity: 0; }
+  }
+  .kvick-retry {
+    justify-self: center;
+    margin: 0;
+    padding: 4px 10px;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--kvick-line);
+    color: var(--kvick-foreground, inherit);
+    font: inherit;
+    cursor: pointer;
+  }
+
+  /* Text and spacing shared by the parts below. */
+  .kvick-quiet {
+    color: var(--kvick-soft);
+  }
+  .kvick-value {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+    text-align: right;
+  }
+  .kvick-between {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .kvick-swatch {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .kvick-icon {
+    flex: none;
+    width: 12px;
+    height: 12px;
+  }
+
+  .kvick-footer {
+    position: relative;
+    z-index: 2;
+    min-width: 0;
+    max-height: 112px;
+    overflow: auto;
+  }
+  .kvick-footer:has(> :not(.kvick-data-button)) {
+    padding: 0 12px 12px;
+  }
+  /* Without other content the footer has no height, which would hide the button. */
+  .kvick-footer:not(:has(> :not(.kvick-data-button))) {
+    overflow: visible;
+  }
+  /* A mouse user has the tooltip. The keyboard finds the button, and a touch screen shows it. */
+  .kvick-data-button {
+    position: absolute;
+    right: 8px;
+    bottom: 8px;
+    /* It can lie on labels. */
+    background-image: linear-gradient(var(--kvick-ground, var(--kvick-background, Canvas)) 0 0) !important;
+  }
+  .kvick-data-button:not(:focus-visible) {
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .kvick-legend {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 4px 16px;
+    color: var(--kvick-soft);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  /* Tailwind 3 resets buttons outside of layers, so their spacing has to insist. */
+  .kvick-legend-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 0;
+    padding: 2px 0 !important;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+  }
+  button.kvick-legend-item:enabled {
+    cursor: pointer;
+  }
+  .kvick-legend-item[data-emphasized="true"] {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .kvick-legend-item[data-dimmed],
+  .kvick-legend-item[aria-pressed="false"],
+  .kvick-pinned-reading[data-dimmed] {
+    opacity: 0.45;
+  }
+  .kvick-color-legend {
+    display: grid;
+    gap: 4px;
+    width: 256px;
+    max-width: 100%;
+    box-sizing: border-box;
+    margin: 0 auto;
+    padding: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .kvick-color-scale {
+    height: 8px;
+    border-radius: 4px;
+  }
+
+  .kvick-tooltip {
+    z-index: 50;
+    box-sizing: border-box;
+    min-width: 128px;
+    max-width: min(384px, calc(100% - 16px));
+    max-height: calc(100% - 16px);
+    overflow: auto;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background-color: var(--kvick-ground, var(--kvick-background, Canvas));
+    box-shadow: 0 0 0 1px var(--kvick-line), 0 1px 2px rgb(0 0 0 / 6%), 0 8px 24px rgb(0 0 0 / 12%);
+    font-size: 12px;
+  }
+  .kvick-readings {
+    display: grid;
+    gap: 6px;
+  }
+  .kvick-readings-title {
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .kvick-reading {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .kvick-reading-label {
+    flex: 1;
+    min-width: 0;
+    padding-right: 16px;
+    color: var(--kvick-soft);
+  }
+  .kvick-reading-list {
+    margin-top: 6px;
+  }
+  .kvick-value-list {
+    display: grid;
+    grid-template-columns: auto auto;
+    gap: 4px 12px;
+  }
+  .kvick-share {
+    display: block;
+    font-weight: 400;
+  }
+  .kvick-indicator {
+    flex: none;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+  }
+  .kvick-indicator-line {
+    width: 3px;
+    height: 14px;
+    border-radius: 2px;
+  }
+  .kvick-indicator-dashed {
+    width: 0;
+    height: 14px;
+    border-radius: 0;
+    border-left: 2px dashed;
+  }
+  .kvick-pinned-reading {
+    display: block;
+    width: 100%;
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+  }
+  .kvick-reading-pages {
+    display: grid;
+    gap: 8px;
+    padding-top: 8px;
+    box-shadow: 0 -1px var(--kvick-line);
+  }
+
+  .kvick-panel {
+    position: absolute;
+    inset: 8px;
+    z-index: 50;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-height: 0;
+    padding: 12px;
+    border-radius: 10px;
+    background-color: var(--kvick-ground, var(--kvick-background, Canvas));
+    box-shadow: 0 0 0 1px var(--kvick-line), 0 8px 24px rgb(0 0 0 / 12%);
+  }
+  .kvick-panel strong {
+    font-size: 14px;
+    font-weight: 600;
+  }
+  .kvick-panel-body {
+    flex: 1;
+    min-height: 0;
+    margin: 0;
+    overflow: auto;
+  }
+  .kvick-button,
+  .kvick-unpin {
+    flex: none;
+    margin: 0;
+    padding: 4px 8px !important;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--kvick-line);
+    color: inherit;
+    font: inherit;
+    cursor: pointer;
+  }
+  .kvick-button:hover:enabled,
+  .kvick-unpin:hover {
+    background-color: color-mix(in srgb, currentColor 8%, transparent) !important;
+  }
+  .kvick-button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+  .kvick-unpin {
+    padding: 0 4px !important;
+    box-shadow: none;
+  }
+  .kvick-series-button {
+    display: block;
+    margin: 0 12px 12px auto !important;
+  }
+  .kvick-frame :is(button, input, [tabindex]):focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+  .kvick-search {
+    margin: 0;
+    padding: 6px 8px !important;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    box-shadow: inset 0 0 0 1px var(--kvick-line);
+    color: inherit;
+    font: inherit;
+  }
+  .kvick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .kvick-series-list {
+    padding: 0;
+    list-style: none;
+  }
+  .kvick-series-list > li {
+    padding: 6px 1px;
+    box-shadow: 0 1px var(--kvick-line);
+  }
+  .kvick-series-list label {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .kvick-shortcuts {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 6px 16px;
+    align-content: start;
+  }
+  .kvick-shortcuts dt {
+    font-weight: 600;
+  }
+  .kvick-shortcuts dd {
+    margin: 0;
+    color: var(--kvick-soft);
+  }
+  .kvick-table {
+    width: 100%;
+    border-collapse: collapse;
+    text-align: left;
+  }
+  .kvick-table caption {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .kvick-table :is(th, td) {
+    padding: 4px 8px !important;
+    box-shadow: 0 1px var(--kvick-line);
+    white-space: nowrap;
+  }
+  .kvick-table tbody th {
+    font-weight: 400;
+    text-align: left;
+  }
+  .kvick-table .kvick-value {
+    text-align: left;
+  }
+  .kvick-table thead th {
+    position: sticky;
+    top: 0;
+    background-color: var(--kvick-ground, var(--kvick-background, Canvas));
+    font-weight: 600;
+  }
+  @media (pointer: coarse) {
+    .kvick-unpin {
+      min-width: 44px;
+      min-height: 44px;
+    }
+    .kvick-button {
+      min-height: 36px;
+    }
+    .kvick-footer:has(> .kvick-data-button) {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 0 12px 12px;
+    }
+    .kvick-footer > .kvick-legend {
+      flex: 1;
+    }
+    .kvick-footer > .kvick-series-button {
+      margin: 0 !important;
+    }
+    .kvick-data-button,
+    .kvick-data-button:not(:focus-visible) {
+      position: static;
+      width: auto;
+      height: auto;
+      margin-left: auto !important;
+      clip-path: none;
+    }
+  }
+}

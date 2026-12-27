@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { normalizeChartDefinition } from "@kvickchart/core";
 import { axisTickRequestKey } from "../src/internal/axis-tick-request.ts";
 

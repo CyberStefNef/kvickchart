@@ -44,8 +44,6 @@ export default defineConfig(async () => ({
   resolve: {
     alias: [
       { find: /^@site\//, replacement: `${resolve(import.meta.dirname, "src")}/` },
-      { find: /^@\/lib\/utils$/, replacement: resolve(import.meta.dirname, "src/lib/utils.ts") },
-      { find: /^@\/components\/ui\//, replacement: `${workspace}/registry/default/ui/` },
       { find: /^@\/components\//, replacement: `${workspace}/registry/default/blocks/` },
       { find: /^@kvickchart\/(core|react|wasm-renderer)$/, replacement: `${workspace}/packages/$1/src/index.ts` },
     ],

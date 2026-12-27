@@ -1,6 +1,5 @@
 import "./site.css";
-import "./home/stage.css";
 import { startPage } from "./page.ts";
 
 startPage();
-void import("./home/stage.tsx").then(({ mountStage }) => mountStage(document.getElementById("stage")!));
+void import("./home/hero.tsx").then(({ mountHero }) => mountHero(document.getElementById("hero-chart")!));

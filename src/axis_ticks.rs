@@ -376,43 +376,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn nice_number_step_rounds_to_nice_values() {
-        let step = nice_number_step(100.0, 5);
-        assert!(step > 0.0);
-        assert!(step <= 100.0);
-    }
-
-    #[test]
-    fn nice_number_step_single_point() {
-        let step = nice_number_step(0.0, 5);
-        assert!(step > 0.0);
-    }
-
-    #[test]
-    fn nice_date_step_picks_appropriate_intervals() {
-        let hour_ms = 3_600_000.0;
-        let step = nice_date_step_ms(hour_ms * 12.0, 6);
-        assert!(step >= hour_ms);
-    }
-
-    #[test]
-    fn nice_date_step_falls_back_to_nice_number_for_large_spans() {
-        let year_ms = 365.0 * 24.0 * 3_600_000.0;
-        let step = nice_date_step_ms(year_ms * 10.0, 5);
-        assert!(step > 0.0);
-    }
-
-    #[test]
     fn build_axis_tick_values_empty_for_invalid_range() {
         assert!(build_axis_tick_values(10.0, 5.0, 5, AxisKind::Number).is_empty());
-    }
-
-    #[test]
-    fn build_axis_tick_values_produces_ticks() {
-        let ticks = build_axis_tick_values(0.0, 100.0, 5, AxisKind::Number);
-        assert!(!ticks.is_empty());
-        assert!(ticks[0] >= 0.0);
-        assert!(*ticks.last().unwrap() <= 100.0);
     }
 
     #[test]

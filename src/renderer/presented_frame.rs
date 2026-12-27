@@ -21,6 +21,9 @@ impl PresentedFrame {
             && scene.line_segments.is_empty()
             && scene.compact_line_segments.is_empty()
             && scene.marker_instances.is_empty()
+            && scene.point_layers.is_empty()
+            && scene.fills.is_empty()
+            && scene.cell_layers.is_empty()
             && scene
                 .line_draws
                 .iter()

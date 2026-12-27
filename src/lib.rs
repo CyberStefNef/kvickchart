@@ -7,47 +7,67 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
+mod native_mark_rows;
 mod native_marks;
 mod native_polar;
+mod path_scene;
+mod pixel_columns;
 use native_marks::*;
 mod axis_ticks;
+mod cell_scene;
 mod chart;
 mod coordinates;
+mod drawing_memory;
 mod error;
+mod finite_runs;
 mod geometry;
 mod gl;
 mod gpu;
+mod late_rows;
 mod line_envelope;
 mod line_reduction;
+mod moving_view;
 #[cfg(feature = "native")]
 pub mod native;
+mod numeric_values;
+mod point_index;
 mod renderer;
+mod resident_scene;
+mod round_detail;
 mod scale;
+mod scene_detail;
+mod shown_bars;
 mod time_zone;
 mod timing;
 
+use cell_scene::native_has_long_cells;
 use chart::{
     FillStyle, LineCurve, LineJoin, MarkKind, MarkerShape, MarkerStyle, StrokeDash, StrokeStyle,
     ThemeSpec,
 };
-use coordinates::{
-    Color, DataBounds, lower_bound_ascending, lower_bound_descending, upper_bound_ascending,
-    upper_bound_descending,
-};
+use coordinates::{Color, DataBounds};
+use drawing_memory::memory_has_room_to_draw;
 use error::{KvickError, KvickResult};
+use finite_runs::FiniteRuns;
 use geometry::{
-    CompactLineSegmentInstance, LayerSceneRange, LineSceneKind, LineSceneRange,
+    CompactLineSegmentInstance, FillInstance, LayerSceneRange, LineSceneKind, LineSceneRange,
     LineSegmentInstance, LineUniforms, MarkerInstance, MarkerUniforms, PALETTE_CAPACITY,
-    PaletteUniforms, PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
+    PaletteUniforms, PointLayer, PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
 };
 use line_envelope::{ChunkedMinMaxBuilder, ChunkedMinMaxPyramid, MinMax};
+use numeric_values::{
+    AppendError, BLOCK, BlockValue, Blocks, MEMORY_FULL, NumericValues, copy_slice,
+};
+use path_scene::native_is_tangle;
 use renderer::{AxisToPixelsPreview, ChartRenderer, RendererFrameStats, emphasis::SeriesEmphasis};
+use resident_scene::{IDLE_MS, ResidentTail, SceneRenewal};
 use scale::{
     interpolate_position as interpolate_scale_position, inverse_interpolate_axis_position,
     inverse_interpolate_position as inverse_interpolate_scale_position,
     tick_values as native_scale_tick_values, transform as native_scale_transform,
     untransform as native_scale_untransform,
 };
+use scene_detail::SceneDetail;
 use timing::{elapsed_ms, now_ms};
 
 #[wasm_bindgen]
@@ -66,6 +86,29 @@ pub struct KvickChart {
     native_pan_proposal_cache: Option<NativePanProposalBasis>,
     native_scene_revision: u64,
     native_scene_builder: Option<(u64, NativePreparedLayout, NativeSceneBuilder)>,
+    /// Values were appended after the last layout.
+    columns_appended: bool,
+    /// Of the last input, if the memory was too small for all of them.
+    rows_that_fit: usize,
+    /// Values were appended after the last scene with full coverage.
+    growing: bool,
+    /// The scene on its way to the GPU lacks detail for close views, which comes in idle time.
+    scene_is_unfinished: bool,
+    grown_at_ms: f64,
+    growth_interval_ms: f64,
+    /// The scene has only what one view of growing, long or deeply zoomed series needs, so another
+    /// view needs a new one.
+    scene_is_partial: bool,
+    partial_at_ms: f64,
+    /// The scene with full coverage that replaces a partial one, prepared while nothing happens.
+    idle_scene: Option<(NativePreparedLayout, NativeSceneBuilder)>,
+    /// The rows of each series that the resident scene itself has. Its tails have the later ones.
+    resident_rows: Vec<usize>,
+    tail: ResidentTail,
+    scene_renewal: Option<resident_scene::SceneRenewal>,
+    late: late_rows::Waiting,
+    detail: scene_detail::ViewDetail,
+    moving: moving_view::MovingView,
     pending_resize: Option<PendingResize>,
     last_frame_stats: Option<KvickFrameStats>,
     transformed_fields: HashSet<String>,
@@ -103,6 +146,34 @@ struct NativeRenderInput {
     theme: ThemeSpec,
 }
 
+impl NativeRenderInput {
+    /// Gives the marks what they leave to the theme.
+    fn with_theme(mut self) -> Self {
+        let marks = &self.theme.marks;
+        for series in &mut self.series {
+            let Some(options) = &mut series.options else {
+                continue;
+            };
+            match series.mark {
+                MarkKind::Heatmap => {
+                    options.cell_gap = marks.heatmap.gap;
+                    let scale = options.color_scale.get_or_insert_default();
+                    if scale.colors.is_empty() {
+                        scale.colors.clone_from(&marks.heatmap.colors);
+                    }
+                }
+                MarkKind::Candlestick | MarkKind::Ohlc => {
+                    let theme = &marks.candlestick;
+                    options.rising_color = options.rising_color.or(theme.rising_color);
+                    options.falling_color = options.falling_color.or(theme.falling_color);
+                }
+                _ => {}
+            }
+        }
+        self
+    }
+}
+
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativeRenderSurface {
@@ -115,6 +186,9 @@ struct NativeRenderSurface {
 #[serde(rename_all = "camelCase")]
 struct NativeRenderData {
     row_count: usize,
+    /// More rows follow at once, so what serves only the picture can wait for them.
+    #[serde(default)]
+    arriving: bool,
     #[serde(default)]
     fields: Vec<NativeRenderDataField>,
 }
@@ -255,6 +329,9 @@ struct NativeRenderSeries {
     baseline: Option<f64>,
     #[serde(default)]
     baseline_field: Option<String>,
+    /// Whether an area stands on others. Its y value is then the sum of them.
+    #[serde(default)]
+    stacked: bool,
     #[serde(default)]
     curve: LineCurve,
 }
@@ -325,6 +402,7 @@ struct NativePreparedLayout {
     axis_extents: Arc<Vec<NativeAxisExtent>>,
     resolved_axis_domains: Arc<HashMap<String, NativeResolvedAxisDomain>>,
     theme: ThemeSpec,
+    last_pixel_columns: pixel_columns::LastPixelColumns,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -373,12 +451,19 @@ struct NativePreparedSeries {
     length: usize,
     x_revision: u64,
     y_revision: u64,
+    /// The revisions of x, y and the other edge from which on rows were only added.
+    extended_since: [u64; 3],
     bounds: Option<DataBounds>,
     data_bounds: Option<DataBounds>,
     x_direction: Option<i8>,
     x_pick_index: Option<Arc<NativeXPickIndex>>,
     line_envelope: Option<Arc<ChunkedMinMaxPyramid>>,
-    finite_runs: Option<Arc<Vec<Range<usize>>>>,
+    finite_runs: Option<Arc<FiniteRuns>>,
+    line_gaps: LineGaps,
+    /// The other edge of an area between two fields.
+    baseline_values: Option<Arc<NativeBaselineValues>>,
+    /// The smallest distance between two bars without a width, on the scale before pixels.
+    x_step: Option<f64>,
     color: Option<Color>,
     color_override: Option<Color>,
     opacity: Option<f32>,
@@ -394,21 +479,34 @@ struct NativePreparedSeries {
     area_gradient: Option<[f32; 2]>,
     baseline: f64,
     baseline_field: Option<String>,
+    stacked: bool,
     curve: LineCurve,
     stroke_dash: StrokeDash,
     stroke_join: LineJoin,
     fill_color: Option<Color>,
     stroke_color: Option<Color>,
+    /// For a series that takes its color from the palette.
+    fill_opacity: Option<f32>,
+    stroke_opacity: Option<f32>,
+    /// Whether an area has a line on its upper edge.
+    area_line: bool,
     provenance: Option<Arc<NativeProvenance>>,
 }
 
 #[derive(Debug)]
+struct NativeBaselineValues {
+    revision: u64,
+    length: usize,
+    meta: NativeSeriesDataMeta,
+}
+
+#[derive(Clone, Debug)]
 struct NativeSeriesDataMeta {
     bounds: Option<DataBounds>,
     x_direction: Option<i8>,
     x_pick_index: Option<Arc<NativeXPickIndex>>,
     line_envelope: Option<Arc<ChunkedMinMaxPyramid>>,
-    finite_runs: Option<Arc<Vec<Range<usize>>>>,
+    finite_runs: Option<Arc<FiniteRuns>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -426,6 +524,11 @@ struct NativeResolvedSeriesStyle {
     stroke_join: LineJoin,
     fill_color: Option<Color>,
     stroke_color: Option<Color>,
+    /// For a series that takes its color from the palette.
+    fill_opacity: Option<f32>,
+    stroke_opacity: Option<f32>,
+    /// Whether an area has a line on its upper edge.
+    area_line: bool,
 }
 
 fn native_resolve_series_style(
@@ -529,7 +632,19 @@ fn native_resolve_series_style(
                 explicit_fill.opacity.or(theme_fill.opacity).unwrap_or(1.0),
             )
         });
+    // The lower edge of an area in a stack is the line of the one below it.
+    let band = series.baseline_field.is_some() && !series.stacked;
+    let plain = StrokeStyle::default();
     NativeResolvedSeriesStyle {
+        fill_opacity: explicit_fill.opacity.or(theme_fill.opacity),
+        stroke_opacity: explicit_stroke.opacity.or(theme_stroke.opacity),
+        // A band has two edges that matter as much, so it only gets a line on request.
+        area_line: !band
+            || explicit_stroke != plain
+            || StrokeStyle {
+                join: None,
+                ..theme_stroke
+            } != plain,
         line_width: series
             .stroke
             .width
@@ -578,7 +693,7 @@ fn native_resolve_series_style(
             .as_ref()
             .and_then(|o| o.corner_radius)
             .or(theme.marks.bar.corner_radius)
-            .unwrap_or(4.0)
+            .unwrap_or(0.0)
             .max(0.0),
         baseline: series.baseline.or(theme_baseline).unwrap_or(0.0),
         stroke_dash: series.stroke.dash.or(theme_stroke.dash).unwrap_or_default(),
@@ -597,23 +712,13 @@ fn native_color_with_opacity(
     color
 }
 
-#[derive(Clone, Debug)]
+/// Between which x values the points of each block of rows lie. Without a point it is not a number.
+#[derive(Clone, Debug, Default)]
 struct NativeXPickIndex {
-    blocks: Vec<NativeXPickIndexBlock>,
-}
-
-#[derive(Clone, Debug)]
-struct NativeXPickIndexBlock {
-    start: usize,
-    end: usize,
-    min: f64,
-    max: f64,
-}
-
-#[derive(Debug)]
-struct NativeXPickIndexBuilder {
-    blocks: Vec<NativeXPickIndexBlock>,
-    current: Option<NativeXPickIndexBlock>,
+    blocks: Blocks<[f64; 2]>,
+    /// The same for the rows after the last whole block.
+    rest: Option<[f64; 2]>,
+    length: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -1029,6 +1134,9 @@ struct DataStore {
     columns: HashMap<String, StoredColumn>,
     changes: HashMap<String, StoredColumnChange>,
     provenance: HashMap<String, Arc<NativeProvenance>>,
+    /// Values without the envelopes that the next layout builds.
+    unprepared_values: usize,
+    point_indexes: std::cell::RefCell<Vec<point_index::PointIndex>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1048,7 +1156,7 @@ enum StoredColumn {
         revision: u64,
     },
     Numeric {
-        values: Arc<Vec<f64>>,
+        values: Arc<NumericValues>,
         revision: u64,
     },
     Range {
@@ -1112,6 +1220,21 @@ pub fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
         native_pan_proposal_cache: None,
         native_scene_revision: 0,
         native_scene_builder: None,
+        columns_appended: false,
+        growing: false,
+        scene_is_unfinished: false,
+        rows_that_fit: 0,
+        grown_at_ms: 0.0,
+        growth_interval_ms: 0.0,
+        scene_is_partial: false,
+        partial_at_ms: 0.0,
+        idle_scene: None,
+        resident_rows: Vec::new(),
+        tail: ResidentTail::default(),
+        scene_renewal: None,
+        late: Default::default(),
+        detail: Default::default(),
+        moving: Default::default(),
         pending_resize: None,
         last_frame_stats: None,
         transformed_fields: HashSet::new(),
@@ -1142,11 +1265,35 @@ pub fn create_chart_offscreen(
         native_pan_proposal_cache: None,
         native_scene_revision: 0,
         native_scene_builder: None,
+        columns_appended: false,
+        growing: false,
+        scene_is_unfinished: false,
+        rows_that_fit: 0,
+        grown_at_ms: 0.0,
+        growth_interval_ms: 0.0,
+        scene_is_partial: false,
+        partial_at_ms: 0.0,
+        idle_scene: None,
+        resident_rows: Vec::new(),
+        tail: ResidentTail::default(),
+        scene_renewal: None,
+        late: Default::default(),
+        detail: Default::default(),
+        moving: Default::default(),
         pending_resize: None,
         last_frame_stats: None,
         transformed_fields: HashSet::new(),
         emphasis: None,
     })
+}
+
+/// Reads parts of an array straight into a column, without a copy of all of it in between.
+fn copy_from(source: &Float64Array) -> impl FnMut(usize, &mut [f64]) + '_ {
+    |offset, part| {
+        source
+            .subarray(offset as u32, (offset + part.len()) as u32)
+            .copy_to(part);
+    }
 }
 
 #[wasm_bindgen]
@@ -1159,10 +1306,45 @@ impl KvickChart {
         self.native_full_scene_upload_layout = None;
         self.native_scene_builder = None;
         self.native_scene_upload_basis = None;
+        self.detail.drop_scenes();
+        self.moving = Default::default();
+        self.late = Default::default();
+        self.renderer.drop_parked_scene();
         // The drag basis contains only scale metadata, not source snapshots.
         // Keep it for the held gesture: its displacement is still measured
         // from pointer-down even when incoming readings replace the source.
         self.bump_native_scene_revision();
+    }
+
+    /// About how many rows of the last input fit into the memory, after it did not.
+    pub fn native_rows_that_fit(&self) -> usize {
+        self.rows_that_fit
+    }
+
+    /// How many rows are prepared already, if the columns still begin with them.
+    pub fn native_prepared_rows(&self) -> usize {
+        let Some(layout) = self.newest_layout() else {
+            return 0;
+        };
+        // Transformed series have other rows.
+        if !self.transformed_fields.is_empty() {
+            return 0;
+        }
+        let store = &self.data_store;
+        let kept = |series: &NativePreparedSeries| {
+            store.keeps_values_of(&series.x_field_id, series.x_revision, series.length)
+                && store.keeps_values_of(&series.y_field_id, series.y_revision, series.length)
+        };
+        if !layout.series.iter().all(kept) {
+            return 0;
+        }
+        let rows = layout.series.iter().map(|series| series.length);
+        rows.max().unwrap_or(0)
+    }
+
+    /// Drops the last values of a column, to make room for drawing the others.
+    pub fn native_keep_values(&mut self, field_id: &str, length: usize) {
+        self.data_store.keep_values(field_id, length);
     }
 
     pub fn reset_nullable_column(&mut self, field_id: String) -> Result<(), JsValue> {
@@ -1197,11 +1379,11 @@ impl KvickChart {
         field_id: String,
         values: Float64Array,
     ) -> Result<JsValue, JsValue> {
-        let handle = self
-            .data_store
-            .register_numeric(field_id, values.to_vec())?;
+        let handle =
+            self.data_store
+                .write_numeric(&field_id, values.length() as usize, copy_from(&values));
         self.bump_native_scene_revision();
-        column_handle_value(handle)
+        column_handle_value(handle?)
     }
 
     pub fn replace_numeric_column(
@@ -1209,9 +1391,7 @@ impl KvickChart {
         field_id: String,
         values: Float64Array,
     ) -> Result<JsValue, JsValue> {
-        let handle = self.data_store.replace_numeric(field_id, values.to_vec())?;
-        self.bump_native_scene_revision();
-        column_handle_value(handle)
+        self.register_numeric_column(field_id, values)
     }
 
     pub fn append_numeric_column(
@@ -1219,9 +1399,12 @@ impl KvickChart {
         field_id: String,
         values: Float64Array,
     ) -> Result<JsValue, JsValue> {
-        let handle = self.data_store.append_numeric(field_id, values.to_vec())?;
+        self.columns_appended = true;
+        let handle =
+            self.data_store
+                .extend_numeric(&field_id, values.length() as usize, copy_from(&values));
         self.bump_native_scene_revision();
-        column_handle_value(handle)
+        column_handle_value(handle?)
     }
 
     pub fn register_range_column(
@@ -1257,6 +1440,7 @@ impl KvickChart {
         field_id: String,
         appended_length: usize,
     ) -> Result<JsValue, JsValue> {
+        self.columns_appended = true;
         let handle = self.data_store.append_range(field_id, appended_length)?;
         self.bump_native_scene_revision();
         column_handle_value(handle)
@@ -1326,9 +1510,9 @@ impl KvickChart {
         for (series_id, x_field_id, y_field_id, pair) in prepared {
             let length = pair.x.len().min(pair.y.len());
             self.data_store
-                .replace_numeric(x_field_id.clone(), pair.x)?;
+                .write_numeric(&x_field_id, pair.x.len(), copy_slice(&pair.x))?;
             self.data_store
-                .replace_numeric(y_field_id.clone(), pair.y)?;
+                .write_numeric(&y_field_id, pair.y.len(), copy_slice(&pair.y))?;
             let provenance = Arc::new(pair.provenance);
             self.data_store
                 .provenance
@@ -1353,10 +1537,17 @@ impl KvickChart {
     pub fn set_render_input(&mut self, input: JsValue) -> Result<JsValue, JsValue> {
         self.apply_pending_resize()?;
         let input: NativeRenderInput = serde_wasm_bindgen::from_value(input).map_err(js_error)?;
+        let input = input.with_theme();
+        let previous = self.newest_layout();
+        if !drawing_memory::input_fits(&input, &self.data_store, previous) {
+            self.rows_that_fit =
+                drawing_memory::rows_that_fit(&input, &self.data_store, input.data.row_count);
+            return Err(JsValue::from_str(MEMORY_FULL));
+        }
         let (summary, layout) = validate_and_prepare_native_render_input(
             &input,
             &self.data_store,
-            self.native_layout.as_ref(),
+            self.newest_layout(),
         )
         .map_err(js_error)?;
         self.renderer.queue_reveal(
@@ -1371,7 +1562,20 @@ impl KvickChart {
         self.native_input = Some(input);
         self.native_layout = Some(layout);
         self.data_store.mark_prepared();
+        if std::mem::take(&mut self.columns_appended) {
+            let now = now_ms();
+            self.growth_interval_ms = if self.grown_at_ms > 0.0 {
+                now - self.grown_at_ms
+            } else {
+                0.0
+            };
+            self.grown_at_ms = now;
+            self.growing = true;
+            self.late.failed = false;
+        }
+        self.keep_waiting();
         if !unchanged || self.native_scene_needs_transform() {
+            self.idle_scene = None;
             self.bump_native_scene_revision();
         }
         serde_wasm_bindgen::to_value(&summary).map_err(js_error)
@@ -1391,6 +1595,7 @@ impl KvickChart {
             .as_mut()
             .ok_or_else(|| JsValue::from_str("Native layout is not prepared"))?;
         commit_native_axis_domains(input, layout, &previews).map_err(js_error)?;
+        self.idle_scene = None;
         self.bump_native_scene_revision();
         Ok(())
     }
@@ -1541,7 +1746,7 @@ impl KvickChart {
         }
         let requires_scene_rebuild = native_line_axis_preview(layout, &preview_domains).is_none();
         self.native_axis_domain_preview = Some(preview_domains);
-        if requires_scene_rebuild {
+        if requires_scene_rebuild || self.scene_is_partial {
             self.bump_native_scene_revision();
         }
         Ok(())
@@ -1558,9 +1763,18 @@ impl KvickChart {
         } else {
             serde_wasm_bindgen::from_value(options).map_err(js_error)?
         };
+        // Right after millions of points came, the search for one is not ready. A pointer that
+        // moves on meanwhile must not have to wait for that.
+        const PATIENCE_MS: f64 = 12.0;
+        let start = now_ms();
+        let mut ready = true;
+        while ready && self.index_points() {
+            ready = elapsed_ms(start) < PATIENCE_MS;
+        }
         let result = self
             .native_layout
             .as_ref()
+            .filter(|layout| ready || native_finds_recent_points(layout))
             .map(|layout| {
                 native_pick(
                     native_layout_with_preview_domains(
@@ -1602,18 +1816,25 @@ impl KvickChart {
     /// Prepare without replacing the visible scene mid-refinement.
     /// Returns 0 when complete, 1 to continue, or 2 while waiting for the GPU.
     pub fn prepare_native_scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
+        self.detail.refining = false;
+        self.scene_step(preview_only)
+    }
+}
+
+impl KvickChart {
+    fn scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
         self.renderer.check_context()?;
         self.apply_pending_resize()?;
+        if self.late_frame_step() {
+            return Ok(1);
+        }
         let Some(layout) = self.native_layout.as_ref() else {
             return Ok(0);
         };
         // Resident line/area previews keep their established immediate GPU
-        // path; scatter precision rebases must prepare their indexed view first.
+        // path; a deep zoom into places must prepare its indexed view first.
         if preview_only == Some(true)
-            && layout
-                .series
-                .iter()
-                .any(|series| series.mark != MarkKind::Scatter)
+            && !native_waits_for_rest(layout)
             && (self.renderer.has_native_scene(self.native_scene_revision)
                 || self
                     .native_full_scene_layout
@@ -1622,27 +1843,66 @@ impl KvickChart {
         {
             return Ok(0);
         }
-        let visible_layout =
-            native_layout_with_preview_domains(layout, self.native_axis_domain_preview.as_ref());
-        let layout = visible_layout.as_ref();
         if self.renderer.has_native_scene(self.native_scene_revision) {
             return Ok(if self.renderer.frame_ready() { 0 } else { 2 });
         }
-        if self
-            .native_full_scene_layout
-            .as_ref()
-            .is_some_and(|previous| {
-                native_full_scene_reusable(previous, layout)
-                    && native_axis_preview_precision_reusable(
-                        layout,
-                        &previous.scales,
-                        &HashMap::new(),
-                        self.renderer.scene_metrics(),
-                        self.renderer.native_scene_geometry_metrics(),
-                    )
-            })
-            && self.renderer.reuse_native_scene(self.native_scene_revision)
+        if !self.detail.refining {
+            self.wait_beside_view();
+            self.unpark_scene();
+        }
+        self.extend_resident_scene()?;
+        if self.late.is_in_time() {
+            return Ok(1);
+        }
+        let Some(layout) = self.native_layout.as_ref() else {
+            return Ok(0);
+        };
+        let visible_layout =
+            native_layout_with_preview_domains(layout, self.native_axis_domain_preview.as_ref());
+        let layout = visible_layout.as_ref();
+        if self.shows_scene_of(layout)
+            && self
+                .renderer
+                .reuse_native_scene(self.native_scene_revision, self.late.is_uploading())
         {
+            self.native_scene_builder = None;
+            self.native_scene_upload_basis = None;
+            return Ok(if self.renderer.frame_ready() { 0 } else { 2 });
+        }
+        let moves = self.scene_is_partial && self.moving.is_slow() || self.moves_cells(layout);
+        if self.detail.refining || !moves {
+            self.drop_next_view();
+        } else {
+            let view = layout.clone();
+            if let Some(step) = self.move_shown_scene(&view)? {
+                return Ok(step);
+            }
+        }
+        let Some(layout) = self.native_layout.as_ref() else {
+            return Ok(0);
+        };
+        let visible_layout =
+            native_layout_with_preview_domains(layout, self.native_axis_domain_preview.as_ref());
+        let layout = visible_layout.as_ref();
+        // Nothing if there is no resident scene for this view.
+        let resident = self.native_full_scene_layout.as_ref();
+        let detail = resident
+            .filter(|resident| native_full_scene_reusable(resident, layout))
+            .map(|resident| self.detail_of(layout, &resident.scales, false));
+        let good_enough = match detail {
+            Some(SceneDetail::Enough) => true,
+            Some(SceneDetail::MissingForNow) => !self.detail.refining,
+            // A scene for this view would push the one with the new rows aside.
+            Some(SceneDetail::Missing) => self.late.is_uploading(),
+            None => false,
+        };
+        let is_coming = self.scene_renewal.is_some() || self.late.is_uploading();
+        if good_enough
+            && self
+                .renderer
+                .reuse_native_scene(self.native_scene_revision, is_coming)
+        {
+            self.detail.postpone(detail.expect("a resident scene"));
             self.native_scene_builder = None;
             self.native_scene_upload_basis = None;
             self.native_full_scene_upload_layout = None;
@@ -1655,16 +1915,26 @@ impl KvickChart {
             });
             return Ok(if self.renderer.frame_ready() { 0 } else { 2 });
         }
+        if self.late.is_uploading() {
+            // No other scene can be on its way before this one is there.
+            return Ok(2);
+        }
         let metrics = self.renderer.scene_metrics();
         if let Some(complete) = self
             .renderer
             .upload_native_scene_step(self.native_scene_revision)
         {
             if complete == 0 {
-                self.native_scene_basis = self.native_scene_upload_basis.take();
-                self.native_full_scene_layout = self.native_full_scene_upload_layout.take();
-                // The highlight may have moved since this scene was staged.
-                self.renderer.set_emphasis(self.emphasis.as_ref());
+                let basis = self.native_scene_upload_basis.take();
+                let resident = self.native_full_scene_upload_layout.take();
+                self.publish_scene(basis, resident);
+                self.refine_shown_scene();
+                if std::mem::take(&mut self.scene_is_unfinished) {
+                    let resident = self.native_full_scene_layout.as_ref();
+                    let revision = self.native_scene_revision;
+                    self.scene_renewal =
+                        resident.and_then(|layout| SceneRenewal::new(layout, metrics, revision));
+                }
             }
             return Ok(complete);
         }
@@ -1677,29 +1947,22 @@ impl KvickChart {
             })
         {
             let layout = layout.clone();
-            let scatter_rebase = layout
-                .series
-                .iter()
-                .all(|series| series.mark == MarkKind::Scatter)
-                && self
-                    .native_full_scene_layout
-                    .as_ref()
-                    .is_some_and(|previous| {
-                        native_full_scene_source_unchanged(previous, &layout)
-                            && !native_axis_preview_precision_reusable(
-                                &layout,
-                                self.native_scene_basis
-                                    .as_deref()
-                                    .unwrap_or(&previous.scales),
-                                &HashMap::new(),
-                                metrics,
-                                self.renderer.native_scene_geometry_metrics(),
-                            )
-                    });
-            let mut builder = if scatter_rebase {
+            let one_view = native_waits_for_rest(&layout)
+                && (detail.is_some() || self.detail.has_parked_scene());
+            // Reducing the whole history again for each new row or for each step of a deep zoom
+            // would block the worker while someone waits for the view.
+            self.scene_is_partial = (self.growing
+                || self.scene_is_partial
+                || native_has_long_series(&layout)
+                || self.renderer.has_resident_scene())
+                && native_view_is_cheaper(&layout);
+            if self.scene_is_partial {
+                self.partial_at_ms = now_ms();
+            }
+            let mut builder = if one_view || self.scene_is_partial {
                 NativeSceneBuilder::for_viewport(&layout, metrics)
             } else {
-                NativeSceneBuilder::new(&layout, metrics)
+                NativeSceneBuilder::quick(&layout, metrics)
             };
             let (line_capacity, compact_capacity) = self.renderer.native_scene_capacities();
             builder.scene.line_segments.reserve(line_capacity);
@@ -1708,9 +1971,13 @@ impl KvickChart {
                 .compact_line_segments
                 .reserve(compact_capacity);
             self.native_scene_builder = Some((self.native_scene_revision, layout, builder));
+            self.moving.building_ms = 0.0;
         }
         let (_, layout, builder) = self.native_scene_builder.as_mut().unwrap();
-        match builder.step(layout, &self.data_store) {
+        let start = now_ms();
+        let step = builder.step(layout, &self.data_store);
+        self.moving.building_ms += elapsed_ms(start);
+        match step {
             Ok(false) => return Ok(1),
             Ok(true) => {}
             Err(error) => {
@@ -1718,18 +1985,124 @@ impl KvickChart {
                 return Err(js_error(error));
             }
         }
-        let (revision, layout, mut builder) = self.native_scene_builder.take().unwrap();
-        builder.scene.set_emphasis(self.emphasis.as_ref());
-        self.native_full_scene_upload_layout = builder.full_coverage.then(|| layout.clone());
-        self.native_scene_upload_basis = Some(layout.scales);
-        self.renderer
-            .stage_native_scene(revision, metrics, builder.scene)
-            .map_err(js_error)?;
+        let (revision, layout, builder) = self.native_scene_builder.take().unwrap();
+        self.stage_built_scene(revision, layout, builder)?;
         Ok(1)
     }
 
-    pub fn native_warm_pan_cache(&mut self) -> bool {
-        self.renderer.warm_pan_cache()
+    fn stage_built_scene(
+        &mut self,
+        revision: u64,
+        layout: NativePreparedLayout,
+        mut builder: NativeSceneBuilder,
+    ) -> Result<(), JsValue> {
+        builder.scene.set_emphasis(self.emphasis.as_ref());
+        if builder.full_coverage {
+            self.growing = false;
+        }
+        self.scene_is_unfinished = builder.unfinished && builder.full_coverage;
+        self.native_full_scene_upload_layout = builder.full_coverage.then(|| layout.clone());
+        // The resident scene of so many points would take long to make again.
+        let park = !builder.full_coverage
+            && self
+                .native_full_scene_layout
+                .as_ref()
+                .is_some_and(|resident| {
+                    native_waits_for_rest(resident)
+                        && native_full_scene_source_unchanged(resident, &layout)
+                });
+        if !park {
+            self.scene_renewal = None;
+        }
+        let ms = self.moving.building_ms;
+        self.moving.stage(
+            (!builder.full_coverage)
+                .then(|| moving_view::ViewScene::new(layout.clone(), builder.metrics, ms)),
+        );
+        let one_view = !builder.full_coverage && native_waits_for_rest(&layout);
+        self.detail.staged = one_view.then(|| layout.clone());
+        self.native_scene_upload_basis = Some(layout.scales);
+        self.renderer
+            .stage_native_scene(revision, builder.metrics, builder.scene, park)
+            .map_err(js_error)
+    }
+}
+
+#[wasm_bindgen]
+impl KvickChart {
+    /// Prepares a later interaction while nothing else happens. Returns the milliseconds to wait
+    /// before the next step, or a negative number if there is none: -2 if the chart needs a frame.
+    pub fn native_idle_step(&mut self) -> f64 {
+        match self.idle_scene_step() {
+            Ok(Some(wait)) => wait,
+            Ok(None) if self.index_points() || !self.renderer.warm_pan_cache() => 0.0,
+            // New rows are missing on the screen, so someone has to ask for a frame.
+            Err(_) if std::mem::take(&mut self.late.arrived) => -2.0,
+            // The next ordinary render reports what is wrong.
+            Ok(None) | Err(_) => -1.0,
+        }
+    }
+
+    /// Gets the first search for a point near the pointer ready.
+    fn index_points(&self) -> bool {
+        let layout = self.native_layout.as_ref();
+        layout.is_some_and(|layout| self.data_store.index_points_step(layout))
+    }
+
+    /// Replaces the scene of one view by one for all views, so that a zoom or pan starts at once.
+    fn idle_scene_step(&mut self) -> Result<Option<f64>, JsValue> {
+        if let Some(wait) = self.late_idle_step()? {
+            return Ok(Some(wait));
+        }
+        if let Some(wait) = self.refine_step()? {
+            return Ok(Some(wait));
+        }
+        if self.scene_renewal.is_some()
+            && let Some(live) = self.native_layout.clone()
+            && self.renew_resident_scene(&live, IDLE_MS)?
+        {
+            return Ok(Some(1.0));
+        }
+        if !self.scene_is_partial {
+            // The scene that the last step staged still has to reach the GPU.
+            let staged = self.native_scene_upload_basis.is_some();
+            return Ok((staged && self.prepare_native_scene_step(None)? != 0).then_some(1.0));
+        }
+        let Some(layout) = self.native_layout.as_ref() else {
+            return Ok(None);
+        };
+        if native_has_long_series(layout) {
+            return Ok(None);
+        }
+        // A steady feed would replace the scene again before anyone uses it.
+        let pause = (self.growth_interval_ms * 2.0).clamp(300.0, 10_000.0);
+        // The next step of a zoom would do the same.
+        let wait = (self.grown_at_ms + pause).max(self.partial_at_ms + 300.0) - now_ms();
+        if wait > 0.0 {
+            return Ok(Some(wait));
+        }
+        let metrics = self.renderer.scene_metrics();
+        if self
+            .idle_scene
+            .as_ref()
+            .is_none_or(|(_, builder)| builder.metrics != metrics)
+        {
+            let builder = NativeSceneBuilder::new(layout, metrics);
+            // Too deep a zoom for a scene of all samples.
+            if !builder.full_coverage {
+                return Ok(None);
+            }
+            self.idle_scene = Some((layout.clone(), builder));
+        }
+        let (layout, builder) = self.idle_scene.as_mut().unwrap();
+        if builder.step(layout, &self.data_store).map_err(js_error)? {
+            let (layout, builder) = self.idle_scene.take().unwrap();
+            self.scene_is_partial = false;
+            self.native_scene_builder = None;
+            self.bump_native_scene_revision();
+            self.stage_built_scene(self.native_scene_revision, layout, builder)?;
+        }
+        Ok(Some(0.0))
     }
 
     /// One cached GPU presentation tick. Never prepares or uploads series geometry.
@@ -1755,11 +2128,17 @@ impl KvickChart {
     /// Call when the browser has restored a lost WebGL context, then render again.
     pub fn native_restore_context(&mut self) -> Result<(), JsValue> {
         self.renderer.restore_context()?;
+        self.stop_waiting();
+        self.late = Default::default();
         self.native_scene_builder = None;
         self.native_scene_basis = None;
         self.native_scene_upload_basis = None;
         self.native_full_scene_layout = None;
         self.native_full_scene_upload_layout = None;
+        self.scene_renewal = None;
+        self.detail.drop_scenes();
+        self.moving = Default::default();
+        self.renderer.drop_parked_scene();
         self.bump_native_scene_revision();
         Ok(())
     }
@@ -1768,6 +2147,7 @@ impl KvickChart {
         let state_apply_start = now_ms();
         let applied_resize = self.apply_pending_resize()?;
         let state_apply_ms = elapsed_ms(state_apply_start);
+        self.late.arrived = false;
 
         let render_start = now_ms();
         let renderer_stats = if let Some(native_layout) = self.native_layout.as_ref() {
@@ -1808,7 +2188,9 @@ impl KvickChart {
                     return None;
                 }
                 let prepared = self.native_full_scene_layout.as_ref();
-                let prepared = prepared.filter(|_| self.renderer.has_resident_scene());
+                let prepared = prepared
+                    .filter(|_| self.renderer.has_resident_scene())
+                    .or_else(|| self.moved_cells(domains));
                 prepared.and_then(|prepared| {
                     native_full_scene_source_unchanged(prepared, native_layout)
                         .then(|| {
@@ -1840,12 +2222,14 @@ impl KvickChart {
                             native_layout,
                             native_axis_domain_preview,
                         );
-                        native_refresh_preview_overlays(
-                            layout.as_ref(),
-                            metrics,
-                            emphasis,
-                            overlays,
-                        );
+                        let layout = layout.as_ref();
+                        if layout.series.iter().any(|s| native_is_live(layout, s)) {
+                            *overlays = native_live_scene(layout, data_store, metrics, emphasis)
+                                .map_err(js_error)?;
+                        } else {
+                            native_refresh_preview_overlays(layout, metrics, emphasis, overlays);
+                        }
+                        Ok(())
                     },
                 )?
             } else if let Some(preview) = native_axis_domain_preview.and_then(|domains| {
@@ -1875,6 +2259,7 @@ impl KvickChart {
                 )?;
                 if let Some(scales) = built_scales.into_inner() {
                     self.native_scene_basis = Some(scales);
+                    self.native_full_scene_layout = None;
                 }
                 stats
             } else {
@@ -1894,6 +2279,7 @@ impl KvickChart {
                 )?;
                 if let Some(scales) = built_scales.into_inner() {
                     self.native_scene_basis = Some(scales);
+                    self.native_full_scene_layout = None;
                 }
                 stats
             }
@@ -1965,6 +2351,7 @@ impl KvickChart {
             series.color_override = update.color;
             series.clone()
         };
+        self.stop_waiting();
 
         let Some(layout) = self.native_layout.as_mut() else {
             return Ok(());
@@ -1995,6 +2382,8 @@ impl KvickChart {
         series.opacity = native_series.opacity;
         series.fill_color = resolved_style.fill_color;
         series.stroke_color = resolved_style.stroke_color;
+        series.fill_opacity = resolved_style.fill_opacity;
+        series.stroke_opacity = resolved_style.stroke_opacity;
 
         let [fill, stroke] = colors(series);
         let shown = self.renderer.set_series_colors(
@@ -2080,35 +2469,24 @@ fn native_pane_axis_previews(
             .iter()
             .filter(|s| s.pane_id == pane.pane_id)
             .collect();
-        let independent = series
-            .iter()
-            .all(|s| matches!(s.mark, MarkKind::Line | MarkKind::Area | MarkKind::Scatter));
+        let independent = native_axes_are_independent(layout, &pane.pane_id);
         let mut common = None;
         for series in series {
-            if !matches!(
-                series.mark,
-                MarkKind::Line
-                    | MarkKind::Area
-                    | MarkKind::Scatter
-                    | MarkKind::Heatmap
-                    | MarkKind::Interval
-            ) {
+            let live = native_is_live(layout, series) && !native_has_points(series);
+            if !live
+                && !matches!(
+                    series.mark,
+                    MarkKind::Line | MarkKind::Area | MarkKind::Scatter | MarkKind::Heatmap
+                )
+            {
                 return None;
             }
-            let x = native_axis_basis_preview(
-                layout,
-                basis,
-                domains,
-                &pane.pane_id,
-                &series.x_axis_id,
-            )?;
-            let y = native_axis_basis_preview(
-                layout,
-                basis,
-                domains,
-                &pane.pane_id,
-                &series.y_axis_id,
-            )?;
+            // Nothing on such an axis moves with the scene.
+            let still = live.then_some((1.0, 0.0));
+            let axis = |id: &str| {
+                native_axis_basis_preview(layout, basis, domains, &pane.pane_id, id).or(still)
+            };
+            let [x, y] = [axis(&series.x_axis_id)?, axis(&series.y_axis_id)?];
             let transform = ([x.0 as f32, y.0 as f32], [x.1 as f32, y.1 as f32]);
             if !independent && common.is_some_and(|old| old != transform) {
                 return None;
@@ -2266,14 +2644,22 @@ mod native_layout;
 mod native_picking;
 mod native_reveal;
 mod native_scene;
+mod smooth;
 
 use native_data::*;
 use native_layout::*;
 use native_picking::*;
 use native_scene::*;
+use pixel_columns::{PixelColumns, native_pixel_columns};
 
 #[cfg(test)]
 mod data_store_tests;
 
 #[cfg(test)]
+mod native_mark_rows_tests;
+#[cfg(test)]
 mod native_picking_bench;
+#[cfg(test)]
+mod native_scene_bench;
+#[cfg(test)]
+mod resident_scene_tests;

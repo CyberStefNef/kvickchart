@@ -54,7 +54,7 @@ replacement for every browser presentation: native text layout and locale format
 have their own implementation and require visual qualification for each report family.
 
 ```sh
-cargo test --features native --lib
+cargo test --features native -p kvickchart -p kvickchart-native-css
 PYTHONPATH=packages/python/src examples/python/.venv/bin/python -m unittest discover \
   -s packages/python/tests -p 'test_*.py'
 ```

@@ -1,7 +1,9 @@
 //! Polar geometry is prepared only for radar/radial marks. It shares the native solid pipeline.
+use super::native_mark_rows::MarkReader;
 use super::native_marks::{
     NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point,
 };
+use super::shown_bars::{self, BarView};
 use super::*;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
@@ -82,14 +84,48 @@ pub(super) fn polar_sweep(o: &NativeMarkOptions) -> f64 {
     o.end_angle.unwrap_or(start + TAU) - start
 }
 pub(super) fn radial_band(data: &NativeMarkSeriesData, category: f64, radius: f64) -> (f64, f64) {
+    radial_part(data, data.category_count, category, radius)
+}
+/// One of `count` equal parts from the inner to the outer edge.
+fn radial_part(data: &NativeMarkSeriesData, count: usize, part: f64, radius: f64) -> (f64, f64) {
     let inner = data.options.inner_radius.unwrap_or(0.3) * radius;
     let outer = data.options.outer_radius.unwrap_or(1.0) * radius;
-    let step = (outer - inner) / data.category_count.max(1) as f64;
+    let step = (outer - inner) / count.max(1) as f64;
     let gap = data.options.bar_gap.unwrap_or(4.0).min(step * 0.5);
     (
-        inner + category * step + gap * 0.5,
-        inner + (category + 1.0) * step - gap * 0.5,
+        inner + part * step + gap * 0.5,
+        inner + (part + 1.0) * step - gap * 0.5,
     )
+}
+/// The rings to draw, each with its row. Of categories that share a pixel, the one with the
+/// highest value shows.
+fn radial_rings(
+    data: &NativeMarkSeriesData,
+    radius: f64,
+    device_pixel_ratio: f64,
+) -> Vec<(&NativeMarkRow, (f64, f64))> {
+    let options = &data.options;
+    let extent = options.outer_radius.unwrap_or(1.0) - options.inner_radius.unwrap_or(0.3);
+    let pixels = ((extent * radius * device_pixel_ratio) as usize).max(1);
+    if data.category_count <= pixels {
+        let rows = data.rows.iter();
+        return rows
+            .map(|row| (row, radial_band(data, row.x, radius)))
+            .collect();
+    }
+    let part = pixels as f64 / data.category_count as f64;
+    let ring = |row: &NativeMarkRow| (row.x * part) as usize;
+    let mut highest: Vec<Option<&NativeMarkRow>> = vec![None; pixels];
+    for row in &data.rows {
+        let best = &mut highest[ring(row).min(pixels - 1)];
+        if best.is_none_or(|old| row.y > old.y) {
+            *best = Some(row);
+        }
+    }
+    let rings = highest.into_iter().enumerate();
+    rings
+        .filter_map(|(ring, row)| Some((row?, radial_part(data, pixels, ring as f64, radius))))
+        .collect()
 }
 pub(super) fn polar_anchor(
     layout: &NativePreparedLayout,
@@ -220,7 +256,7 @@ fn corner_radius(inner: f64, outer: f64, sweep: f64, requested: f64) -> f64 {
         .max(0.0)
 }
 #[allow(clippy::too_many_arguments)]
-fn arc(
+pub(super) fn arc(
     out: &mut Vec<SolidVertex>,
     metrics: RenderMetrics,
     center: [f64; 2],
@@ -239,49 +275,70 @@ fn arc(
     } else {
         corner_radius(inner, outer, sweep, corner)
     };
-    let steps = (sweep * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-        .ceil()
-        .clamp(1.0, 4096.0) as usize;
-    // Subdivide only the rounded edge regions. The middle of each ring remains one strip.
+    let steps = |sweep: f64| {
+        (sweep * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
+            .ceil()
+            .clamp(1.0, 4096.0) as usize
+    };
+    let at = |radius: f64, angle: f64| pixel(point(center, radius, start + angle), metrics);
+    let mut quad = |p: [f32; 2], q: [f32; 2], r: [f32; 2], t: [f32; 2]| {
+        native_add_solid_triangle_pixels(out, metrics, p, q, r, color);
+        native_add_solid_triangle_pixels(out, metrics, p, r, t, color);
+    };
+    if corner <= 0.0 {
+        let steps = steps(sweep);
+        for i in 0..steps {
+            let [t0, t1] = [i, i + 1].map(|i| sweep * i as f64 / steps as f64);
+            quad(at(inner, t0), at(outer, t0), at(outer, t1), at(inner, t1));
+        }
+        return;
+    }
+    // The radii at which the rounded ends have their corners.
     let mut radii = vec![inner];
-    if corner > 0.0 {
-        for i in 1..=8 {
-            radii.push(inner + corner * (1.0 - (i as f64 / 8.0 * FRAC_PI_2).cos()));
-        }
-        for i in 0..8 {
-            radii.push(outer - corner + corner * (i as f64 / 8.0 * FRAC_PI_2).sin());
-        }
+    for i in 1..=8 {
+        radii.push(inner + corner * (1.0 - (i as f64 / 8.0 * FRAC_PI_2).cos()));
+    }
+    for i in 0..8 {
+        radii.push(outer - corner + corner * (i as f64 / 8.0 * FRAC_PI_2).sin());
     }
     radii.push(outer);
+    radii.dedup_by(|b, a| *b - *a < 1e-10);
+    let inset = |radius: f64| end_inset(radius, inner, outer, corner);
+    // Behind this angle both edges are plain. The roundings of a short arc meet in its middle.
+    let cap = inset(inner).max(inset(outer)).min(sweep * 0.5);
     for pair in radii.windows(2) {
         let [a, b] = [pair[0], pair[1]];
-        if b - a < 1e-10 {
-            continue;
+        let [near_a, near_b] = [a, b].map(|radius| inset(radius).min(cap));
+        quad(at(a, near_a), at(b, near_b), at(b, cap), at(a, cap));
+        let [far_a, far_b] = [near_a, near_b].map(|angle| sweep - angle);
+        let end = sweep - cap;
+        quad(at(a, end), at(b, end), at(b, far_b), at(a, far_a));
+    }
+    let plain = sweep - 2.0 * cap;
+    if plain <= 0.0 {
+        return;
+    }
+    // The first and the last step share all corners of the ends, so that no gap can open.
+    let steps = steps(plain).max(2);
+    let angle = |i: usize| cap + plain * i as f64 / steps as f64;
+    for i in 1..steps - 1 {
+        let [t0, t1] = [angle(i), angle(i + 1)];
+        quad(at(inner, t0), at(outer, t0), at(outer, t1), at(inner, t1));
+    }
+    for (edge, next) in [(cap, angle(1)), (sweep - cap, angle(steps - 1))] {
+        let tip = at(outer, next);
+        for pair in radii.windows(2) {
+            let [a, b] = [pair[0], pair[1]].map(|radius| at(radius, edge));
+            native_add_solid_triangle_pixels(out, metrics, a, b, tip, color);
         }
-        let ia = end_inset(a, inner, outer, corner);
-        let ib = end_inset(b, inner, outer, corner);
-        for i in 0..steps {
-            let t0 = i as f64 / steps as f64;
-            let t1 = (i + 1) as f64 / steps as f64;
-            let p = pixel(
-                point(center, a, start + ia + (sweep - 2.0 * ia) * t0),
-                metrics,
-            );
-            let q = pixel(
-                point(center, b, start + ib + (sweep - 2.0 * ib) * t0),
-                metrics,
-            );
-            let r = pixel(
-                point(center, b, start + ib + (sweep - 2.0 * ib) * t1),
-                metrics,
-            );
-            let t = pixel(
-                point(center, a, start + ia + (sweep - 2.0 * ia) * t1),
-                metrics,
-            );
-            native_add_solid_triangle_pixels(out, metrics, p, q, r, color);
-            native_add_solid_triangle_pixels(out, metrics, p, r, t, color);
-        }
+        native_add_solid_triangle_pixels(
+            out,
+            metrics,
+            at(inner, edge),
+            tip,
+            at(inner, next),
+            color,
+        );
     }
 }
 #[allow(clippy::too_many_arguments)]
@@ -303,13 +360,14 @@ pub(super) fn render_polar_mark(
     let start = data.options.start_angle.unwrap_or(-FRAC_PI_2);
     if s.mark == MarkKind::Radial {
         let sweep = polar_sweep(&data.options);
-        for row in &data.rows {
-            let (inner, outer) = radial_band(data, row.x, radius);
+        for (row, (inner, outer)) in
+            radial_rings(data, radius, f64::from(metrics.device_pixel_ratio))
+        {
             let track = data
                 .options
                 .track_color
                 .unwrap_or(layout.theme.grid_color());
-            let corner = data.options.corner_radius.unwrap_or(4.0) as f64;
+            let corner = f64::from(s.corner_radius);
             arc(
                 out, metrics, center, inner, outer, start, sweep, corner, track,
             );
@@ -344,7 +402,10 @@ pub(super) fn render_polar_mark(
         let levels = data.options.grid_levels.unwrap_or(4);
         let color = layout.theme.grid_color();
         let width = layout.theme.grid_width() as f64;
-        for i in 0..n {
+        // Closer spokes would only fill the circle.
+        let spacing = TAU * outer * f64::from(metrics.device_pixel_ratio) / n as f64;
+        let every = ((3.0 / spacing).ceil() as usize).max(1);
+        for i in (0..n).step_by(every) {
             line(
                 out,
                 metrics,
@@ -354,12 +415,14 @@ pub(super) fn render_polar_mark(
                 color,
             );
         }
+        let round = (TAU * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
+            .ceil()
+            .clamp(12.0, 4096.0) as usize;
         let segments = if shape == "circle" {
-            (TAU * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-                .ceil()
-                .clamp(12.0, 4096.0) as usize
+            round
         } else {
-            n
+            // With so many sides a polygon is as good as a circle.
+            n.min(round)
         };
         for level in 1..=levels {
             let r = outer * level as f64 / levels as f64;
@@ -383,10 +446,12 @@ pub(super) fn render_polar_mark(
     );
     // Fill first, then the complete joined outline, then unobscured vertex markers.
     // Dictionary slots preserve missing-category gaps regardless of source order.
-    let mut points = vec![None; n];
-    for row in &data.rows {
-        points[row.x as usize] = Some(polar_anchor(layout, s, data, pane, row));
-    }
+    let pixel_angle = round_detail::pixel_angle(outer, f64::from(metrics.device_pixel_ratio));
+    let points: Vec<_> = round_detail::radar_corners(&data.rows, n, pixel_angle)
+        .into_iter()
+        .map(|row| Some(polar_anchor(layout, s, data, pane, row?)))
+        .collect();
+    let n = points.len();
     // A palette slot stores its alpha elsewhere.
     if fill[3] > 0.0 || fill[0] < 0.0 {
         for i in 0..n {
@@ -452,7 +517,10 @@ pub(super) fn render_radar_markers(
         .or(s.color)
         .unwrap_or_else(|| layout.theme.palette_color(index));
     color[3] *= s.opacity.unwrap_or(1.0);
-    for row in &data.rows {
+    let outer = frame(pane).1 * data.options.outer_radius.unwrap_or(0.8);
+    let pixel_angle = round_detail::pixel_angle(outer, f64::from(metrics.device_pixel_ratio));
+    let corners = round_detail::radar_corners(&data.rows, data.category_count, pixel_angle);
+    for row in corners.into_iter().flatten() {
         let center = pixel(polar_anchor(layout, s, data, pane, row), metrics);
         markers.push(MarkerInstance {
             center: native_pixel_to_clip(center, metrics),
@@ -483,24 +551,58 @@ pub(super) fn pick_polar_mark(
         }
         let r = (x - center[0]).hypot(y - center[1]) / radius;
         let angle = (y - center[1]).atan2(x - center[0]);
-        return data.rows.iter().rev().find_map(|row| {
-            let (a, b, start, sweep) = polar_bar_geometry(layout, s, data, row);
-            (r >= a.min(b) && r < a.max(b) && (angle - start).rem_euclid(TAU) < sweep)
-                .then(|| native_extended_point(layout, s, data, row, 0.0))
-        });
+        let width = polar_bar_width(s, &data.options).max(round_detail::pixel_angle(radius, 1.0));
+        let reader = MarkReader::new(data.columns.as_ref()?);
+        let base = radius_fraction(layout, s, data.options.baseline.unwrap_or(0.0));
+        // The last one covers the others. A bar is drawn at least a pixel wide.
+        let hit = reader.shown_bars()?.rows().rev().find(|index| {
+            let Some([x, y]) = reader.place(*index) else {
+                return false;
+            };
+            let turns = (angle - angular_position(&data.options, x) + width * 0.5) / TAU;
+            (turns - turns.floor()) * TAU < width && {
+                let end = radius_fraction(layout, s, y);
+                r >= base.min(end) && r < base.max(end)
+            }
+        })?;
+        let row = &reader.row(hit)?;
+        return Some(native_extended_point(layout, s, data, row, 0.0));
     }
     if s.mark == MarkKind::Radar {
-        // Radar picking is local to its own small category collection; dense XY indices are untouched.
-        return data
-            .rows
-            .iter()
-            .filter_map(|row| {
-                let p = polar_anchor(layout, s, data, pane, row);
-                let distance = (x - p[0]).hypot(y - p[1]);
-                (distance <= tolerance)
-                    .then(|| native_extended_point(layout, s, data, row, distance))
-            })
-            .min_by(|a, b| a.item.distance_px.total_cmp(&b.item.distance_px));
+        let (center, _) = frame(pane);
+        let start = data.options.start_angle.unwrap_or(-FRAC_PI_2);
+        let (dx, dy) = (x - center[0], y - center[1]);
+        let from_center = dx.hypot(dy);
+        let count = data.category_count as f64;
+        let category = (dy.atan2(dx) - start).rem_euclid(TAU) / TAU * count;
+        for tolerance in native_search_steps(data.rows.len(), tolerance) {
+            // The corners within the tolerance lie in these directions.
+            let reach = if tolerance < from_center {
+                (tolerance / from_center).asin() / TAU * count + 1e-6
+            } else {
+                count
+            };
+            let nearest = [-count, 0.0, count]
+                .into_iter()
+                .flat_map(|turn| {
+                    let place = |category: f64| {
+                        let x = |row: &usize| data.rows[*row].x;
+                        data.order.partition_point(|row| x(row) < category + turn)
+                    };
+                    &data.order[place(category - reach)..place(category + reach)]
+                })
+                .filter_map(|position| {
+                    let p = polar_anchor(layout, s, data, pane, &data.rows[*position]);
+                    let distance = (x - p[0]).hypot(y - p[1]);
+                    (distance <= tolerance).then_some((distance, *position))
+                })
+                .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+            if let Some((distance, position)) = nearest {
+                let row = &data.rows[position];
+                return Some(native_extended_point(layout, s, data, row, distance));
+            }
+        }
+        return None;
     }
     let (center, radius) = frame(pane);
     if radius <= 0.0 {
@@ -532,12 +634,7 @@ pub(super) fn pick_polar_mark(
     let corner = if sweep >= TAU - 1e-10 {
         0.0
     } else {
-        corner_radius(
-            a,
-            b,
-            sweep,
-            data.options.corner_radius.unwrap_or(4.0) as f64,
-        )
+        corner_radius(a, b, sweep, f64::from(s.corner_radius))
     };
     let inset = end_inset(r, a, b, corner);
     (angle >= inset && angle <= sweep - inset)
@@ -645,17 +742,26 @@ fn radius_fraction(layout: &NativePreparedLayout, s: &NativePreparedSeries, valu
     };
     f.clamp(0.0, 1.0)
 }
+fn polar_bar_width(s: &NativePreparedSeries, o: &NativeMarkOptions) -> f64 {
+    o.angular_width
+        .map(|v| v * unit(o))
+        .unwrap_or(TAU / s.length.max(1) as f64)
+}
+/// The same in turns, if it does not depend on how many bars there are.
+pub(super) fn polar_bar_turns(o: &NativeMarkOptions) -> Option<f64> {
+    o.angular_width.map(|width| width * unit(o) / TAU)
+}
+/// After how many turns a bar starts. Without a width it starts in its middle.
+pub(super) fn bar_start(o: &NativeMarkOptions, turns: Option<f64>, x: f64) -> f64 {
+    angular_position(o, x) / TAU - turns.unwrap_or(0.0) * 0.5
+}
 pub(super) fn polar_bar_geometry(
     layout: &NativePreparedLayout,
     s: &NativePreparedSeries,
     data: &NativeMarkSeriesData,
     row: &NativeMarkRow,
 ) -> (f64, f64, f64, f64) {
-    let width = data
-        .options
-        .angular_width
-        .map(|v| v * unit(&data.options))
-        .unwrap_or(TAU / s.length.max(1) as f64);
+    let width = polar_bar_width(s, &data.options);
     (
         radius_fraction(layout, s, data.options.baseline.unwrap_or(0.0)),
         radius_fraction(layout, s, row.y),
@@ -721,6 +827,23 @@ fn sector_outline(
             );
         }
     }
+}
+/// So many bars on top of each other hide what is below them.
+fn layers(
+    layout: &NativePreparedLayout,
+    s: &NativePreparedSeries,
+    o: &NativeMarkOptions,
+    index: usize,
+) -> usize {
+    let alpha = if let Some(scale) = &o.color_scale {
+        let colors = scale.colors.iter().map(|color| color[3]);
+        let fill = o.fill.and_then(|fill| fill.opacity).unwrap_or(1.0);
+        colors.fold(1.0, f32::min) * fill
+    } else {
+        let color = s.fill_color.unwrap_or(layout.theme.palette_color(index));
+        color[3].min(s.color_override.map_or(1.0, |color| color[3]))
+    };
+    shown_bars::covering_layers(alpha * s.opacity.unwrap_or(1.0))
 }
 #[allow(clippy::too_many_arguments)]
 fn render_polar_bars(
@@ -816,8 +939,38 @@ fn render_polar_bars(
         }
     }
     let opacity = s.opacity.unwrap_or(1.0) * o.fill.and_then(|v| v.opacity).unwrap_or(1.0);
-    for row in &data.rows {
-        let (a, b, start, sweep) = polar_bar_geometry(layout, s, data, row);
+    let sweep = polar_bar_width(s, o);
+    let pixel_angle = round_detail::pixel_angle(radius, f64::from(metrics.device_pixel_ratio));
+    let base = radius_fraction(layout, s, o.baseline.unwrap_or(0.0));
+    let start = |x: f64| angular_position(o, x) - sweep * 0.5;
+    let Some(columns) = &data.columns else {
+        return;
+    };
+    let reader = MarkReader::new(columns);
+    let Some(shown) = reader.shown_bars() else {
+        return;
+    };
+    let bars = if s.length as f64 * pixel_angle > TAU
+        && (sweep < pixel_angle || o.stroke.is_none() || shown.are_left_out())
+    {
+        let view = BarView {
+            angles: [0.0, 1.0].map(|angle| angular_position(o, angle)),
+            base: o.baseline.unwrap_or(0.0),
+            sweep,
+            pixel: pixel_angle,
+            layers: layers(layout, s, o, index),
+        };
+        shown.in_view(view, |row| reader.place(row), start)
+    } else {
+        // A thinner bar would disappear wherever it lies between two pixel centers.
+        let missing = (pixel_angle - sweep).max(0.0);
+        let rows = shown.rows().filter_map(|row| reader.place(row));
+        rows.map(|[x, y]| ([x, y], start(x) - missing * 0.5))
+            .map(|(row, start)| (row, [start, start + sweep + missing]))
+            .collect()
+    };
+    for ([_, value], [start, end]) in bars {
+        let [a, b, sweep] = [base, radius_fraction(layout, s, value), end - start];
         let mut color = if let Some(scale) = &o.color_scale {
             let colors = if scale.colors.is_empty() {
                 &[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]][..]
@@ -828,7 +981,7 @@ fn render_polar_bars(
             super::native_marks::color_at(
                 colors,
                 if domain[1] > domain[0] {
-                    (row.y - domain[0]) / (domain[1] - domain[0])
+                    (value - domain[0]) / (domain[1] - domain[0])
                 } else {
                     0.5
                 },
@@ -1020,6 +1173,85 @@ fn polar_stroke(
 mod stroke_tests {
     use super::*;
 
+    const RED: Color = [1.0, 0.0, 0.0, 1.0];
+
+    /// The triangles in pixels of a canvas with 400 pixels on each side.
+    fn triangles(vertices: &[SolidVertex]) -> Vec<[[f64; 2]; 3]> {
+        let place = |vertex: &SolidVertex| {
+            let [x, y] = vertex.position.map(f64::from);
+            [(x + 1.0) * 200.0, (1.0 - y) * 200.0]
+        };
+        let (corners, _) = vertices.as_chunks::<3>();
+        corners
+            .iter()
+            .map(|triangle| [0, 1, 2].map(|corner| place(&triangle[corner])))
+            .collect()
+    }
+
+    #[test]
+    fn an_arc_covers_each_of_its_places_once_with_few_triangles() {
+        let metrics = RenderMetrics::new(400, 400, 1.0);
+        let (center, inner, outer, start) = ([200.0, 200.0], 100.0, 130.0, 0.7);
+        for (sweep, corner, most) in [
+            (4.0, 0.0, 250),
+            (4.0, 6.0, 330),
+            (TAU, 6.0, 350),
+            // Its roundings take the whole arc.
+            (0.09, 15.0, 70),
+        ] {
+            let mut vertices = Vec::new();
+            arc(
+                &mut vertices,
+                metrics,
+                center,
+                inner,
+                outer,
+                start,
+                sweep,
+                corner,
+                RED,
+            );
+            let triangles = triangles(&vertices);
+            assert!(triangles.len() <= most, "{} triangles", triangles.len());
+            let corner = if sweep >= TAU - 1e-10 {
+                0.0
+            } else {
+                corner_radius(inner, outer, sweep, corner)
+            };
+            let layers = |at: [f64; 2]| {
+                let covers = |triangle: &&[[f64; 2]; 3]| {
+                    let sides = [0, 1, 2].map(|i| {
+                        let ([ax, ay], [bx, by]) = (triangle[i], triangle[(i + 1) % 3]);
+                        (bx - ax) * (at[1] - ay) - (by - ay) * (at[0] - ax)
+                    });
+                    sides.iter().all(|v| *v > 0.0) || sides.iter().all(|v| *v < 0.0)
+                };
+                triangles.iter().filter(covers).count()
+            };
+            for radial in 0..60 {
+                for along in 0..200 {
+                    let radius = inner - 3.13 + f64::from(radial) * 0.6217;
+                    let angle = (f64::from(along) + 0.37) / 200.0 * TAU;
+                    let inset = end_inset(radius, inner, outer, corner);
+                    // How far inside the arc in pixels.
+                    let depth = (radius - inner)
+                        .min(outer - radius)
+                        .min((angle - inset) * radius)
+                        .min((sweep - inset - angle) * radius);
+                    let expected = if depth > 0.4 {
+                        1
+                    } else if depth < -0.4 {
+                        0
+                    } else {
+                        continue;
+                    };
+                    let at = point(center, radius, start + angle);
+                    assert_eq!(layers(at), expected, "{sweep} {corner} {radius} {angle}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn closed_radar_stroke_covers_corners_once_and_keeps_the_interior_clear() {
         let mut vertices = Vec::new();
@@ -1037,7 +1269,9 @@ mod stroke_tests {
         );
         let coverage = |x: f64, y: f64| {
             vertices
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .filter(|triangle| {
                     let p: Vec<_> = triangle
                         .iter()

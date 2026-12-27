@@ -1,4 +1,4 @@
-import { afterEach, expect, test, vi } from "vitest";
+import { afterEach, expect, test, vi } from "vite-plus/test";
 
 const state = vi.hoisted(() => ({
   chart: {} as Record<string, unknown>,
@@ -31,7 +31,9 @@ test("worker consumes transferred sources and keeps native sample indexes across
     receive = callback;
   });
   const replies = new Map<number, (value: any) => void>();
+  const notices: unknown[] = [];
   vi.stubGlobal("postMessage", (message: any) => {
+    if (message.id === undefined) notices.push(message);
     replies.get(message.id)?.(message);
   });
   let id = 0;
@@ -46,6 +48,9 @@ test("worker consumes transferred sources and keeps native sample indexes across
     [
       "bind_stream_column",
       "begin_source_replacement",
+      "native_rows_that_fit",
+      "native_prepared_rows",
+      "native_keep_values",
       "native_commit_axis_domains",
       "set_series_emphasis",
       "set_series_styles",
@@ -63,7 +68,7 @@ test("worker consumes transferred sources and keeps native sample indexes across
     native_animate_reveal: () => false,
     native_finish_reveal: () => {},
     native_set_axis_navigation: () => false,
-    native_warm_pan_cache: () => true,
+    native_idle_step: () => -1,
     native_axis_ticks: () => ({ active: false }),
     native_resolved_axis_domains: () => ({}),
     native_axis_domain_proposal: () => ({ active: false }),
@@ -195,5 +200,8 @@ test("worker consumes transferred sources and keeps native sample indexes across
   ).toBe("ok");
   expect(appended).toHaveLength(0);
   expect(sources.get("dense")).toEqual([1, 2, 3, 4, 5]);
+  state.chart.native_idle_step = () => -2;
+  await send("render");
+  await vi.waitFor(() => expect(notices).toEqual([{ type: "frameNeeded" }]));
   await send("destroy");
 });

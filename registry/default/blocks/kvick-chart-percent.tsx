@@ -1,112 +1,52 @@
 "use client"
 
-import { useMemo } from "react"
-import { defineChart, useKvickChart } from "@kvickchart/react"
-import { KvickChartFrame, kvickChartThemes } from "@/components/ui/kvick-chart"
+import { KvickChart, defineChart } from "@kvickchart/react"
+import "@kvickchart/react/styles.css"
 
 export type PercentDatum = { category: string; value: number; other: number }
 
 const sampleData = {
-  "category": [
-    "a",
-    "b",
-    "c",
-    "d"
-  ],
-  "value": [
-    12,
-    24,
-    18,
-    30
-  ],
-  "other": [
-    8,
-    14,
-    9,
-    16
-  ]
+  category: ["a", "b", "c", "d"],
+  value: [12, 24, 18, 30],
+  other: [8, 14, 9, 16],
 }
 
 const definition = defineChart<PercentDatum>()({
-  "axes": [
+  axes: [
     {
-      "id": "x",
-      "dimension": "x",
-      "type": "category",
-      "categories": [
-        {
-          "id": "a",
-          "label": "Jan"
-        },
-        {
-          "id": "b",
-          "label": "Feb"
-        },
-        {
-          "id": "c",
-          "label": "Mar"
-        },
-        {
-          "id": "d",
-          "label": "Apr"
-        }
-      ]
-    },
-    {
-      "id": "y",
-      "dimension": "y",
-      "label": "Share",
-      "format": {
-        "notation": "percent"
-      }
-    }
-  ],
-  "panes": [
-    {
-      "id": "main",
-      "xAxes": [
-        "x"
+      id: "x", dimension: "x", type: "category",
+      categories: [
+        { id: "a", label: "Jan" },
+        { id: "b", label: "Feb" },
+        { id: "c", label: "Mar" },
+        { id: "d", label: "Apr" },
       ],
-      "yAxes": [
-        "y"
-      ]
-    }
+    },
+    { id: "y", dimension: "y", label: "Share", format: { notation: "percent" } },
   ],
-  "series": [
+  panes: [{ id: "main", xAxes: ["x"], yAxes: ["y"] }],
+  series: [
     {
-      "id": "actual",
-      "label": "Actual",
-      "pane": "main",
-      "xAxis": "x",
-      "yAxis": "y",
-      "x": "category",
-      "y": "value",
-      "type": "bar",
-      "width": 32,
-      "cornerRadius": 4,
-      "stack": "total",
-      "stackMode": "percent"
+      id: "actual", label: "Actual", type: "bar", pane: "main",
+      x: "category", xAxis: "x", y: "value", yAxis: "y",
+      width: 32, stack: "total", stackMode: "percent",
     },
     {
-      "id": "forecast",
-      "label": "Forecast",
-      "pane": "main",
-      "xAxis": "x",
-      "yAxis": "y",
-      "x": "category",
-      "y": "other",
-      "type": "bar",
-      "width": 32,
-      "cornerRadius": 4,
-      "stack": "total",
-      "stackMode": "percent"
-    }
-  ]
+      id: "forecast", label: "Forecast", type: "bar", pane: "main",
+      x: "category", xAxis: "x", y: "other", yAxis: "y",
+      width: 32, stack: "total", stackMode: "percent",
+    },
+  ],
 })
 
-/** Replace sampleData or pass application rows; edit the copied definition to customize fields. */
-export function KvickChartPercent({ data = sampleData, theme = "light" }: { data?: readonly PercentDatum[] | typeof sampleData; theme?: "light" | "dark" }) {
-  const themedDefinition = useMemo(() => ({ ...definition, theme: kvickChartThemes[theme] }), [theme])
-  const chart = useKvickChart({ data, definition: themedDefinition })
-  return <KvickChartFrame chart={chart} aria-label="Percent stacked bars chart"></KvickChartFrame>
+/** Replace sampleData or pass your own rows. Edit the definition to change the chart. */
+export function KvickChartPercent({ data = sampleData }: { data?: readonly PercentDatum[] | typeof sampleData }) {
+  return (
+    <KvickChart
+      data={data}
+      definition={definition}
+      aria-label="Percent stacked bars chart"
+      className="rounded-lg border"
+    />
+  )
 }

@@ -14,12 +14,12 @@
     "composite": true,
     "rootDir": "../..",
     "outDir": "dist-types",
-    "baseUrl": ".",
     "paths": {
       "@/*": [
         "./src/*"
       ]
     },
+    "types": ["vite/client"],
     "isolatedModules": true,
     "moduleDetection": "force",
     "noUnusedLocals": true,
@@ -32,7 +32,6 @@
     }
   ],
   "include": [
-    "src",
-    "../../registry/default/ui/kvick-chart.tsx"
+    "src"
   ]
 }

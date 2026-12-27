@@ -2,13 +2,12 @@
 name = "kvickchart"
 version = "0.1.0"
 description = "Worker-owned Rust/WebAssembly chart renderer for interactive browser analysis"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 publish = false
 readme = "README.md"
-
-repository = "https://github.com/CyberStefNef/kvickchart"
-homepage = "https://cyberstefnef.github.io/kvickchart/"
+repository.workspace = true
+homepage.workspace = true
 include = ["/src/**", "/examples/native.rs", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE"]
 
 [lib]
@@ -30,15 +29,15 @@ path = "examples/native.rs"
 required-features = ["native-window"]
 
 [dependencies]
-wasm-bindgen = "0.2.108"
-js-sys = "0.3.85"
+wasm-bindgen.workspace = true
+js-sys = "0.3.108"
 
 # The `console_error_panic_hook` crate provides better debugging of panics by
 # logging them with `console.error`. This is great for development, but requires
 # all the `std::fmt` and `std::panicking` infrastructure, so isn't great for
 # code size when deploying.
 console_error_panic_hook = { version = "0.1.7", optional = true }
-web-sys = { version = "0.3.85", features = [
+web-sys = { version = "0.3.108", features = [
     "HtmlCanvasElement",
     "OffscreenCanvas",
     "Element",
@@ -54,21 +53,60 @@ web-sys = { version = "0.3.85", features = [
     "WebGlTexture",
     "WebGlUniformLocation",
 ]}
-bytemuck = { version = "1.22.0", features = ["derive"] }
-serde = { version = "1.0.228", features = ["derive"] }
+bytemuck = { version = "1.25.2", features = ["derive"] }
+serde = { version = "1.0.230", features = ["derive"] }
 serde-wasm-bindgen = "0.6.5"
-serde_json = { version = "1", optional = true }
-resvg = { version = "0.45.1", optional = true }
+serde_json = { workspace = true, optional = true }
+resvg = { version = "0.51.0", default-features = false, features = ["fontdb"], optional = true }
 chrono = { version = "0.4", default-features = false, features = ["std"], optional = true }
 chrono-tz = { version = "0.10", optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-minifb = { version = "0.29", optional = true }
+minifb = { workspace = true, optional = true }
 
-[profile.release]
-# Optimize the interaction hot paths for throughput.
-opt-level = 3
+[workspace]
+members = ["packages/native-css", "packages/python-native", "extensions/mcp/render"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+repository = "https://github.com/CyberStefNef/kvickchart"
+homepage = "https://cyberstefnef.github.io/kvickchart/"
+
+[workspace.dependencies]
+kvickchart = { path = ".", default-features = false }
+kvickchart-native-css = { path = "packages/native-css" }
+minifb = "0.29.1"
+png = "0.18.1"
+serde_json = "1"
+wasm-bindgen = "0.2.131"
+
+# The browser renderer: `cargo build --profile wasm`. Speed while drawing comes first.
+[profile.wasm]
+inherits = "release"
 lto = true
 codegen-units = 1
 panic = "abort"
 strip = "symbols"
+
+# The same file while working on it: seconds instead of minutes.
+[profile.fast]
+inherits = "wasm"
+opt-level = 2
+lto = false
+codegen-units = 16
+incremental = true
+
+# The export of the MCP server, where a small file matters more.
+[profile.mcp]
+inherits = "wasm"
+opt-level = "s"
+strip = "debuginfo"
+
+# The tests work on millions of rows and draw pictures. Without optimization they take ten times longer.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+[profile.dev.package."*"]
+opt-level = 2
+debug = false

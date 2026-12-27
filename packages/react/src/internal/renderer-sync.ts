@@ -1,6 +1,8 @@
 import type { MutableRefObject } from "react";
 
 import type {
+  KvickChartRuntimeStatus,
+  RendererBridgeError,
   RendererFrameResult,
   RendererInput,
   RendererPlotRect,
@@ -62,7 +64,7 @@ export function resolvedRendererPixelRatio(
   return Number.isFinite(resolved) && resolved > 0 ? resolved : 1;
 }
 
-function sameRendererSurfaceConfig(
+export function sameRendererSurfaceConfig(
   current: RendererSurfaceConfig | undefined,
   next: RendererSurfaceConfig,
 ): boolean {
@@ -82,6 +84,8 @@ export async function applyRendererSurfaceUpdate(
   appliedRenderInputRef: MutableRefObject<RendererInput | undefined>,
   shouldApply: () => boolean,
   onRenderFrame: ((frame: RendererFrameResult) => void) | undefined,
+  /** Whether the axes of this input are still the ones to show. */
+  hasLatestAxes: () => boolean = shouldApply,
 ): Promise<void> {
   if (!chart.renderer || !shouldApply()) {
     return;
@@ -115,6 +119,7 @@ export async function applyRendererSurfaceUpdate(
     resized,
     shouldApply,
     onRenderFrame,
+    hasLatestAxes,
   );
 }
 
@@ -125,6 +130,8 @@ async function applyRendererInput(
   forceRender: boolean,
   shouldApply: () => boolean,
   onRenderFrame: ((frame: RendererFrameResult) => void) | undefined,
+  /** Whether the axes of this input are still the ones to show. */
+  hasLatestAxes: () => boolean = shouldApply,
 ): Promise<void> {
   if (!chart.renderer || !input || !shouldApply()) {
     return;
@@ -183,13 +190,25 @@ async function applyRendererInput(
       ? {
           ...status,
           renderStatus: "rendered",
-          error: clearStatusError(status, "render"),
+          error: clearStatusError(status, "render") ??
+            memoryFullError(status, renderResult.value.rowsInMemory),
         }
       : { ...status, renderStatus: "failed", error: renderResult.error },
   );
-  if (renderResult.status === "ok" && resolvedDomains) {
+  if (renderResult.status === "ok" && resolvedDomains && hasLatestAxes()) {
     chart.setRendererAxisDomains(resolvedDomains);
   }
+}
+
+/** The same error object for the same rows, so that later frames change no state. */
+function memoryFullError(
+  status: KvickChartRuntimeStatus,
+  rows: number | undefined,
+): RendererBridgeError | undefined {
+  if (rows === undefined) return undefined;
+  const message = `Memory is full. The chart shows the first ${rows.toLocaleString("en-US")} rows.`;
+  const previous = status.error as RendererBridgeError | undefined;
+  return previous?.message === message ? previous : { code: "memory_full", message };
 }
 
 function sameRendererInput(

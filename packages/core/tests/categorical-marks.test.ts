@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import {
   createKvickChartCore,
   chunkedNumericField,
@@ -68,6 +68,24 @@ test("unknown categories and duplicate dictionary IDs fail validation", () => {
       ],
     }),
   ).toThrow();
+});
+test("a category that was added to the same list is found", () => {
+  const categories = Array.from({ length: 5000 }, (_, index) => `c${index}`);
+  const wide = {
+    ...definition,
+    axes: [{ ...definition.axes[0], categories }, definition.axes[1]],
+  } as unknown as typeof definition;
+  const codes = (category: string) => {
+    const field = normalizeChartData({
+      definition: wide,
+      data: { category: [category, "c3"], value: [1, 2] },
+    }).fields.get("category")!;
+    return field.kind === "numeric" ? [...field.values] : [];
+  };
+  expect(codes("c4999")).toEqual([4999, 3]);
+  expect(() => codes("late")).toThrow();
+  categories.push("late");
+  expect(codes("late")).toEqual([5000, 3]);
 });
 test("native category codes retain their source handles", () => {
   const handle = residentNumericField({ id: "stream", column: 0 }, 3, [0, 2]);
@@ -177,6 +195,22 @@ test.each([
   expect(normalizeChartData({
     definition, data: { category: make([0, NaN]), value: [1, 2] },
   }).fields.get("category")).toMatchObject({ values: Float64Array.from([0, NaN]) });
+});
+
+test("intervals and slices accept a corner radius", () => {
+  for (const patch of [{ type: "pie" as const }, { type: "interval" as const, x2: "value" }]) {
+    const series = { ...definition.series[0], ...patch };
+    const errors = (cornerRadius: number) => {
+      try {
+        normalizeChartDefinition({ ...definition, series: [{ ...series, cornerRadius }] } as never);
+        return "";
+      } catch (error) {
+        return String((error as Error).message);
+      }
+    };
+    expect(errors(8)).not.toContain("cornerRadius");
+    expect(errors(-1)).toContain("cornerRadius");
+  }
 });
 
 test("bar radii accept square ends and reject invalid sizes", () => {

@@ -21,14 +21,16 @@ pub fn png(svg: String, width: u32, height: u32, scale: f32) -> Result<Vec<u8>, 
         .map_err(|error| JsError::new(&error))?;
     let rgb: Vec<u8> = pixels
         .data()
-        .chunks_exact(4)
-        .flat_map(|pixel| [pixel[0], pixel[1], pixel[2]])
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .flat_map(|[red, green, blue, _]| [*red, *green, *blue])
         .collect();
     let mut output = Vec::new();
     let mut encoder = png::Encoder::new(&mut output, pixels.width(), pixels.height());
     encoder.set_color(png::ColorType::Rgb);
-    encoder.set_compression(png::Compression::Best);
-    encoder.set_adaptive_filter(png::AdaptiveFilterType::Adaptive);
+    encoder.set_compression(png::Compression::High);
+    encoder.set_filter(png::Filter::Adaptive);
     let mut writer = encoder.write_header()?;
     writer.write_image_data(&rgb)?;
     writer.finish()?;
