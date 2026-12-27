@@ -19,7 +19,11 @@ pub fn build_axis_tick_values(min: f64, max: f64, tick_count: usize, kind: AxisK
     }
 
     let tick_count = tick_count.clamp(2, 16);
-    let step = axis_tick_step(min, max, tick_count, kind);
+    let step = if kind == AxisKind::Category {
+        ((max - min) / tick_count as f64).ceil().max(1.0)
+    } else {
+        nice_number_step(max - min, tick_count)
+    };
     if !step.is_finite() || step <= 0.0 {
         return Vec::new();
     }
@@ -36,19 +40,6 @@ pub fn build_axis_tick_values(min: f64, max: f64, tick_count: usize, kind: AxisK
     }
 
     ticks
-}
-
-pub fn axis_tick_step(min: f64, max: f64, tick_count: usize, kind: AxisKind) -> f64 {
-    if !min.is_finite() || !max.is_finite() || min >= max {
-        return 0.0;
-    }
-
-    let tick_count = tick_count.clamp(2, 16);
-    match kind {
-        AxisKind::Category => ((max - min) / tick_count as f64).ceil().max(1.0),
-        AxisKind::Number => nice_number_step(max - min, tick_count),
-        AxisKind::Date => nice_date_step_ms(max - min, tick_count),
-    }
 }
 
 fn nice_number_step(span: f64, tick_count: usize) -> f64 {
@@ -72,10 +63,6 @@ fn nice_number_step(span: f64, tick_count: usize) -> f64 {
     nice * magnitude
 }
 
-fn nice_date_step_ms(span_ms: f64, tick_count: usize) -> f64 {
-    time_interval(span_ms, tick_count).approximate_ms()
-}
-
 const SECOND: f64 = 1_000.0;
 const MINUTE: f64 = 60.0 * SECOND;
 const HOUR: f64 = 60.0 * MINUTE;
@@ -92,7 +79,7 @@ pub enum TimeInterval {
     Days(u32),
     Weeks(u32),
     Months(u32),
-    Years(f64),
+    Years(i64),
 }
 
 impl TimeInterval {
@@ -103,7 +90,7 @@ impl TimeInterval {
             Self::Days(count) => f64::from(count) * DAY,
             Self::Weeks(count) => f64::from(count) * 7.0 * DAY,
             Self::Months(count) => f64::from(count) * 30.436_875 * DAY,
-            Self::Years(count) => count * 365.2425 * DAY,
+            Self::Years(count) => count as f64 * 365.2425 * DAY,
         }
     }
 }
@@ -144,9 +131,9 @@ pub fn time_interval(span_ms: f64, tick_count: usize) -> TimeInterval {
         Months(1),
         Months(3),
         Months(6),
-        Years(1.0),
-        Years(2.0),
-        Years(5.0),
+        Years(1),
+        Years(2),
+        Years(5),
     ];
     let tick_count = tick_count.clamp(2, 16);
     let raw = span_ms / (tick_count - 1) as f64;
@@ -158,7 +145,7 @@ pub fn time_interval(span_ms: f64, tick_count: usize) -> TimeInterval {
         .find(|interval| interval.approximate_ms() >= raw)
         .unwrap_or_else(|| {
             let years = nice_number_step(span_ms / (365.2425 * DAY), tick_count);
-            Years(years.max(1.0).round())
+            Years(years.max(1.0).round() as i64)
         })
 }
 
@@ -237,10 +224,7 @@ pub fn build_time_tick_values(
             let aligned = (month - 1) - (month - 1).rem_euclid(i64::from(count)) + 1;
             LocalCursor::Month(year, aligned)
         }
-        TimeInterval::Years(count) => {
-            let count = count as i64;
-            LocalCursor::Year(year - year.rem_euclid(count.max(1)))
-        }
+        TimeInterval::Years(count) => LocalCursor::Year(year - year.rem_euclid(count)),
         TimeInterval::Fixed(_) => unreachable!(),
     };
 
@@ -307,9 +291,7 @@ impl LocalCursor {
                 let index = year * 12 + (month - 1) + i64::from(count);
                 Self::Month(index.div_euclid(12), index.rem_euclid(12) + 1)
             }
-            (Self::Year(year), TimeInterval::Years(count)) => {
-                Self::Year(year + (count as i64).max(1))
-            }
+            (Self::Year(year), TimeInterval::Years(count)) => Self::Year(year + count),
             (cursor, _) => cursor,
         }
     }
@@ -379,11 +361,6 @@ mod tests {
     fn build_axis_tick_values_empty_for_invalid_range() {
         assert!(build_axis_tick_values(10.0, 5.0, 5, AxisKind::Number).is_empty());
     }
-
-    #[test]
-    fn axis_tick_step_zero_for_invalid() {
-        assert_eq!(axis_tick_step(5.0, 5.0, 5, AxisKind::Number), 0.0);
-    }
 }
 
 #[cfg(test)]
@@ -399,11 +376,9 @@ mod modern_tick_tests {
             build_axis_tick_values(18.0, 50.0, 5, AxisKind::Number),
             vec![20.0, 30.0, 40.0, 50.0]
         );
-        for tick in build_axis_tick_values(-0.3, 0.3, 7, AxisKind::Number) {
-            if tick.abs() < 1e-9 {
-                assert_eq!(tick.to_bits(), 0.0f64.to_bits());
-            }
-        }
+        let ticks = build_axis_tick_values(-0.3, 0.3, 7, AxisKind::Number);
+        let zero = ticks.iter().find(|tick| tick.abs() < 1e-9);
+        assert_eq!(zero.expect("a tick at zero").to_bits(), 0.0f64.to_bits());
     }
 }
 
