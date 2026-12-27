@@ -2,28 +2,13 @@
 use anyrender::{AntiAliasing, PaintScene, Scene};
 use kurbo::{Affine, BezPath, Cap, Circle, Join, Rect, Shape, Stroke};
 use kvickchart::native::{
-    PathElement, Presentation, PresentationJoin, PresentationShape, PresentationStroke,
+    PathElement, Presentation, PresentationJoin, PresentationShape, PresentationStroke, srgb8,
 };
 use peniko::{Color, ColorStop, Fill, Gradient};
 
 fn color(c: [f32; 4]) -> Color {
-    // Match SVG's sRGB8 conversion so the new path preserves existing palettes.
-    let srgb = |v: f32| {
-        ((if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        })
-        .clamp(0.0, 1.0)
-            * 255.0)
-            .round() as u8
-    };
-    Color::from_rgba8(
-        srgb(c[0]),
-        srgb(c[1]),
-        srgb(c[2]),
-        (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
-    )
+    let [r, g, b, a] = srgb8(c);
+    Color::from_rgba8(r, g, b, a)
 }
 fn outline(elements: &[PathElement]) -> BezPath {
     let mut path = BezPath::new();

@@ -216,13 +216,36 @@ fn zoom_pan_reset_and_visibility_share_presentation() {
 fn invalid_snapshots_are_errors_not_wasm_panics() {
     let (m, b) = fixture("line");
     assert!(NativeChart::from_snapshot(&m, &b[..5], 800, 440).is_err());
-    let mut v: Value = serde_json::from_str(&m).unwrap();
-    v["definition"]["series"][0]["x"] = json!("missing");
-    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
-    assert!(chart.frame().is_err());
-    v["definition"]["axes"][0]["format"] = json!({"timeZone":"Not/AZone"});
-    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
-    assert!(chart.frame().is_err());
+    let error = |change: &dyn Fn(&mut Value)| {
+        let mut metadata: Value = serde_json::from_str(&m).unwrap();
+        change(&mut metadata["definition"]);
+        NativeChart::from_snapshot(&metadata.to_string(), &b, 800, 440)
+            .and_then(|mut chart| chart.frame())
+            .err()
+            .unwrap()
+    };
+    let repeat = |list: &mut Value| {
+        let first = list[0].clone();
+        list.as_array_mut().unwrap().push(first);
+    };
+    assert_eq!(
+        error(&|chart| chart["series"][0]["x"] = json!("missing")),
+        "Missing x column"
+    );
+    assert_eq!(
+        error(&|chart| chart["axes"][0]["format"] = json!({"timeZone":"Not/AZone"})),
+        "Unknown IANA time zone Not/AZone"
+    );
+    // With a second series the legend asks for the names of both.
+    assert_eq!(
+        error(&|chart| {
+            repeat(&mut chart["series"]);
+            chart["series"][1]["id"] = Value::Null;
+        }),
+        "Missing string id"
+    );
+    assert!(error(&|chart| repeat(&mut chart["series"])).contains("duplicate series s"));
+    assert!(error(&|chart| repeat(&mut chart["axes"])).contains("duplicate axis x"));
 }
 #[test]
 fn native_timezone_has_dst() {

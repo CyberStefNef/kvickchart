@@ -850,9 +850,8 @@ fn reused_rgba_buffer_does_not_leak_previous_opaque_pixels() {
 
 #[test]
 fn physical_dimension_cannot_wrap_the_cpu_canvas() {
-    let (metadata, data) = fixture();
-    let chart = CssChart::new(&metadata, &data, "", 8192, 80).unwrap();
-    assert!(chart.output_size(8.).is_err());
+    assert_eq!(output_size(8192, 80, 7.), Ok((57344, 560)));
+    assert!(output_size(8192, 80, 8.).is_err());
 }
 
 #[test]
