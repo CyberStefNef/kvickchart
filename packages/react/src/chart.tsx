@@ -194,7 +194,7 @@ type KvickChartContextValue = {
   readonly interactionStore: WritableExternalStore<KvickChartInteractionState>;
   readonly interactionActionsRef: MutableRefObject<KvickChartInteractionActions>;
   readonly clearPinnedInspection: () => void;
-  readonly pinInspection: (result: ActivePickResult) => void;
+  readonly pinInspection: (result: ActivePickResult, fromTouch?: boolean) => void;
   readonly setEmphasizedSeries: (seriesId: string | undefined) => void;
   readonly setInteractionTool: (tool: KvickChartInteractionTool) => void;
   readonly setSelectionMode: (mode: KvickChartSelectionMode) => void;
@@ -277,6 +277,8 @@ export type KvickChartInteractionState = {
 export type KvickChartInspectionState = {
   readonly candidateResult?: Extract<RendererPickResult, { readonly active: true }>;
   readonly emphasizedSeriesId?: string;
+  /** A finger pinned the reading. It hides what is below it, and leaves no pointer behind that could hover. */
+  readonly fromTouch?: boolean;
   readonly pinned: boolean;
   readonly pinnedResult?: Extract<RendererPickResult, { readonly active: true }>;
 };
@@ -397,6 +399,8 @@ type AxisDomainProposalBridgeResult = Awaited<
 >;
 
 const BOX_GESTURE_THRESHOLD_PX = 4;
+/** Stands for the finger that draws a box. The keyboard has -1. */
+const TOUCH_BOX_POINTER = -2;
 const DEFAULT_KEYBOARD_INSTRUCTIONS =
   "Press Enter to explore the chart. While exploring, use left and right arrow keys to inspect samples, up and down to change series, Enter or Space to select, P to pin or unpin the current reading, plus and minus to zoom, Control or Command with arrow keys to pan, 0 to reset, and Escape to leave chart exploration. Press S to start interval selection, use arrows to position it, then hold Space and use arrows to size it. Press Shift and Enter to view chart data.";
 const DEFAULT_KEYBOARD_SHORTCUTS =
@@ -602,10 +606,11 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
     });
   }, []);
   const pinInspection = useCallback(
-    (result: ActivePickResult) => {
+    (result: ActivePickResult, fromTouch = false) => {
       pinRef.current = { result, shown: result, input: renderedInputStoreRef.current.get() };
       patchStore(inspectionStoreRef.current, {
         candidateResult: result,
+        fromTouch,
         pinned: true,
         pinnedResult: result,
       });
@@ -940,6 +945,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const touchGestureRef = useRef<{ id: number; mode: KvickChartInteractionMode; target?: RendererAxisNavigationTarget } | undefined>(undefined);
   const touchNavigatingRef = useRef(false);
   const touchDefaultPreventedRef = useRef(false);
+  /** Where a finger is that reads values after a long press. */
+  const heldPointRef = useRef<InteractionPoint | undefined>(undefined);
+  const heldPickInFlightRef = useRef(false);
   const boxStateRef = useRef<BoxInteractionState | undefined>(undefined);
   const boxAnchorRef = useRef<BoxInteractionAnchor | undefined>(undefined);
   const keyboardBoxStateRef = useRef<
@@ -1441,13 +1449,27 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
 
   useEffect(() => {
     const dismiss = (event: PointerEvent) => {
-      if (!inspectionStore.get().pinned || rootElementRef.current?.contains(event.target as Node)) return;
+      if (rootElementRef.current?.contains(event.target as Node)) return;
+      // A mouse takes the focus along, which cancels the box. A finger does not.
+      if (event.pointerType === "touch" && boxAnchorRef.current) cancelBoxInteraction();
+      if (!inspectionStore.get().pinned) return;
       clearTransientHover();
       clearPinnedInspection();
     };
     document.addEventListener("pointerdown", dismiss, true);
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [clearPinnedInspection, clearTransientHover, inspectionStore, rootElementRef]);
+
+  useEffect(() => {
+    // Below a reading that a finger has pinned, the same one would stay as if a mouse were there.
+    let fromTouch = false;
+    const subscription = inspectionStore.subscribe((state) => {
+      const closed = fromTouch && !state.pinned;
+      fromTouch = state.pinned && state.fromTouch === true;
+      if (closed) clearTransientHover();
+    });
+    return () => subscription.unsubscribe();
+  }, [clearTransientHover, inspectionStore]);
 
   const runHoverPick = useCallback(() => {
     hoverFrameRef.current = 0;
@@ -1663,8 +1685,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   }, []);
 
   const pinReading = useCallback(
-    (reading: ActivePickResult) => {
-      pinInspection(reading);
+    (reading: ActivePickResult, touch = false) => {
+      pinInspection(reading, touch);
       const item = reading.items[0];
       announceKeyboardMessage(
         item
@@ -1712,6 +1734,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     [announceKeyboardMessage, interactionStore],
   );
 
+  useEffect(() => {
+    // The start point of a box is a place on the canvas, which turning a phone moves away from its values.
+    if (boxStateRef.current || boxAnchorRef.current) cancelBoxInteraction();
+  }, [cancelBoxInteraction, surfaceSize?.width, surfaceSize?.height]);
+
   const handleDoubleClick = (event: ReactMouseEvent<HTMLCanvasElement>) => {
     onDoubleClick?.(event);
     if (!automaticInteractions || !doubleClickReset || event.defaultPrevented) {
@@ -1743,7 +1770,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   };
 
   const pinInspectionAtPoint = useCallback(
-    (point: InteractionPoint) => {
+    (point: InteractionPoint, touch = false) => {
       const renderer = chart.renderer;
       if (!renderer) {
         return;
@@ -1771,7 +1798,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             announceKeyboardMessage("No nearby chart value to pin");
             return;
           }
-          pinReading(result.value);
+          pinReading({ ...result.value, pointerX: point.x, pointerY: point.y }, touch);
         });
     },
     [announceKeyboardMessage, chart, hoverMode, hoverScope, hoverTolerancePx, pinReading],
@@ -1817,13 +1844,15 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     if (!automaticInteractions || !input || !mode || (!target && (touchDefaultPreventedRef.current || !dragPan || !hasInteractionTarget(input, gesture.startPoint, mode)))) return false;
     interactionProposalSequenceRef.current += 1;
     pendingWheelRef.current = [];
+    // A start point that a tap has set would now lie on other values.
+    cancelBoxInteraction();
     clearTransientHover();
     clearPinnedInspection();
     touchNavigatingRef.current = true;
     touchGestureRef.current = { id: ++dragProposalIdRef.current, mode, ...(target ? { target } : {}) };
     moveTouchNavigation(gesture);
     return true;
-  }, [automaticInteractions, clearPinnedInspection, clearTransientHover, dragPan, dragPanMode, moveTouchNavigation, touchInteractions]);
+  }, [automaticInteractions, cancelBoxInteraction, clearPinnedInspection, clearTransientHover, dragPan, dragPanMode, moveTouchNavigation, touchInteractions]);
 
   const endTouchNavigation = useCallback((gesture?: TouchNavigationGesture) => {
     if (gesture) moveTouchNavigation(gesture);
@@ -1836,18 +1865,185 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     touchNavigatingRef.current = false;
   }, [axisDomainPreviewStore, moveTouchNavigation]);
 
+  /** Reads the values where the finger is, one after another while it moves. */
+  const readUnderFinger = (point: InteractionPoint) => {
+    heldPointRef.current = point;
+    const renderer = chart.renderer;
+    if (heldPickInFlightRef.current || !renderer) return;
+    heldPickInFlightRef.current = true;
+    void renderer.pick(hoverPickRequest(point, hoverMode, hoverScope, hoverTolerancePx)).then((result) => {
+      if (!mountedRef.current || !heldPointRef.current || result.status !== "ok" || !result.value.active) return;
+      const reading = { ...result.value, pointerX: point.x, pointerY: point.y };
+      chart.setHover(reading, "renderer");
+      pinInspection(reading, true);
+    }).finally(() => {
+      heldPickInFlightRef.current = false;
+      const next = heldPointRef.current;
+      if (mountedRef.current && next && next !== point) readUnderFinger(next);
+    });
+  };
+
+  /** Starts a box, or goes on from the start point that a click or tap has set. */
+  const startBox = (input: RendererInput, point: InteractionPoint, pointerId: number, additive: boolean): boolean => {
+    if (interactionTool === "pan") return false;
+    const anchor = boxAnchorRef.current;
+    const mode = anchor?.mode ?? selectionMode;
+    const paneId = anchor?.paneId ?? interactionTargetPane(input, point, mode);
+    const plotRect = input.plotRects.find((rect) => rect.paneId === paneId);
+    if (!paneId || !plotRect || (anchor && !rectContainsPoint(plotRect, point))) {
+      cancelBoxInteraction();
+      return false;
+    }
+    const clampedPoint = clampInteractionPoint(point, plotRect);
+    const state: BoxInteractionState = {
+      additive: anchor?.additive ?? additive,
+      endPoint: clampedPoint,
+      kind: interactionTool,
+      mode,
+      paneId,
+      plotRect,
+      pointerId,
+      startPoint: clampedPoint,
+    };
+    clearTransientHover();
+    boxStateRef.current = state;
+    publishInteractionPreview(
+      interactionStore,
+      state,
+      anchor?.startPoint ?? clampedPoint,
+      clampedPoint,
+      Boolean(anchor),
+    );
+    return true;
+  };
+
+  const moveBox = (boxState: BoxInteractionState, position: InteractionPoint) => {
+    const point = clampInteractionPoint(position, boxState.plotRect);
+    const nextState = { ...boxState, endPoint: point };
+    boxStateRef.current = nextState;
+    publishInteractionPreview(
+      interactionStore,
+      nextState,
+      boxAnchorRef.current?.startPoint ?? nextState.startPoint,
+      point,
+      Boolean(boxAnchorRef.current),
+    );
+  };
+
+  const endBox = (boxState: BoxInteractionState, touch = false) => {
+    const anchor = boxAnchorRef.current;
+    const endPoint = boxState.endPoint;
+    const dragged =
+      interactionDistance(boxState.startPoint, endPoint) >= BOX_GESTURE_THRESHOLD_PX;
+    if (anchor || dragged) {
+      boxAnchorRef.current = undefined;
+      patchStore(interactionStore, {
+        preview: { active: false },
+      });
+      commitBoxInteraction(
+        chart,
+        { ...boxState, ...anchor },
+        endPoint,
+        nextInteractionProposalGuard(),
+        announceKeyboardMessage,
+      );
+      return;
+    }
+    boxAnchorRef.current = {
+      additive: boxState.additive,
+      kind: boxState.kind,
+      mode: boxState.mode,
+      paneId: boxState.paneId,
+      plotRect: boxState.plotRect,
+      startPoint: endPoint,
+    };
+    publishInteractionPreview(interactionStore, boxState, endPoint, endPoint, true);
+    announceKeyboardMessage(
+      `${boxState.kind === "zoom" ? "Zoom" : "Selection"} start set. ${touch ? "Tap the end point" : "Click the end point or press Escape to cancel"}`,
+    );
+  };
+
+  /** Ends the box of the finger that draws one. */
+  const takeTouchBox = () => {
+    const box = boxStateRef.current;
+    if (box?.pointerId !== TOUCH_BOX_POINTER) return undefined;
+    boxStateRef.current = undefined;
+    return box;
+  };
+
   useTouchNavigation({
     elementRef: localRef, rootElementRef, generation: surfaceGeneration,
-    mode: automaticInteractions ? touchInteractions : false,
-    horizontalPan: dragPanMode !== "y",
-    dismissInspection: () => { clearTransientHover(); clearPinnedInspection(); },
-    inspect: automaticHover && touchInspection ? (point) => {
-      if (touchDefaultPreventedRef.current) return;
+    takes: (contacts, dx, dy) => {
+      if (!automaticInteractions || !touchInteractions) return false;
+      if (touchInteractions === true || contacts === 2) return true;
+      // The page scrolls up and down, unless the tool needs that direction.
+      if (interactionTool === "pan" ? dragPanMode !== "y" : selectionMode === "x") return Math.abs(dx) > Math.abs(dy);
+      return interactionTool !== "pan";
+    },
+    leave: () => { clearTransientHover(); clearPinnedInspection(); },
+    tap: (point) => {
+      if (touchDefaultPreventedRef.current) return false;
+      const input = latestRenderInputRef.current;
+      if (automaticInteractions && input && interactionTool !== "pan") {
+        clearPinnedInspection();
+        if (startBox(input, point, TOUCH_BOX_POINTER, false)) endBox(takeTouchBox()!, true);
+        return true;
+      }
+      if (automaticInteractions && input && dragPan && clickSelect && hasInteractionTarget(input, point, dragPanMode)) {
+        selectSeriesAtPoint(chart, point, hoverTolerancePx, false, false, announceKeyboardMessage);
+      }
+      if (!automaticHover || !touchInspection) return false;
       clearTransientHover();
       clearPinnedInspection();
-      pinInspectionAtPoint(point);
-    } : undefined,
-    start: startTouchNavigation, move: moveTouchNavigation, end: endTouchNavigation,
+      pinInspectionAtPoint(point, true);
+      return true;
+    },
+    doubleTap: (point) => {
+      const input = latestRenderInputRef.current;
+      if (touchDefaultPreventedRef.current || !automaticInteractions || !doubleClickReset || !input ||
+        !hasInteractionTarget(input, point, doubleClickResetMode)) return false;
+      cancelBoxInteraction();
+      clearTransientHover();
+      clearPinnedInspection();
+      clearAxisDomainPreview(axisDomainPreviewStore);
+      applyDoubleClickReset(chart, point, doubleClickResetMode, nextInteractionProposalGuard());
+      return true;
+    },
+    hold: {
+      start: (point) => {
+        // With a box tool, people often rest a moment before they draw.
+        if (touchDefaultPreventedRef.current || !automaticHover || !touchInspection || !touchInteractions ||
+          (automaticInteractions && interactionTool !== "pan")) return false;
+        clearTransientHover();
+        clearPinnedInspection();
+        readUnderFinger(point);
+        return true;
+      },
+      move: readUnderFinger,
+      end: () => {
+        const point = heldPointRef.current;
+        heldPointRef.current = undefined;
+        if (point) pinInspectionAtPoint(point, true);
+      },
+    },
+    start: (gesture) => {
+      const input = latestRenderInputRef.current;
+      if (gesture.contacts === 2 || interactionTool === "pan") return startTouchNavigation(gesture);
+      if (!input || touchDefaultPreventedRef.current || !startBox(input, gesture.startPoint, TOUCH_BOX_POINTER, false)) return false;
+      clearPinnedInspection();
+      return true;
+    },
+    move: (gesture) => {
+      const box = boxStateRef.current;
+      if (box?.pointerId === TOUCH_BOX_POINTER) moveBox(box, gesture.point);
+      else moveTouchNavigation(gesture);
+    },
+    end: (gesture, joined) => {
+      const box = takeTouchBox();
+      if (!box) endTouchNavigation(gesture);
+      else if (gesture && !joined) endBox(box, true);
+      else cancelBoxInteraction();
+    },
   });
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLCanvasElement>) => {
@@ -1872,35 +2068,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     event.currentTarget.focus({ preventScroll: true });
     keyboardBoxStateRef.current = undefined;
     if (interactionTool !== "pan") {
-      const anchor = boxAnchorRef.current;
-      const mode = anchor?.mode ?? selectionMode;
-      const paneId = anchor?.paneId ?? interactionTargetPane(input, point, mode);
-      const plotRect = input.plotRects.find((rect) => rect.paneId === paneId);
-      if (!paneId || !plotRect || (anchor && !rectContainsPoint(plotRect, point))) {
-        cancelBoxInteraction();
-        return;
-      }
-      const clampedPoint = clampInteractionPoint(point, plotRect);
-      const state: BoxInteractionState = {
-        additive: anchor?.additive ?? event.shiftKey,
-        endPoint: clampedPoint,
-        kind: interactionTool,
-        mode,
-        paneId,
-        plotRect,
-        pointerId: event.pointerId,
-        startPoint: clampedPoint,
-      };
-      clearTransientHover();
+      if (!startBox(input, point, event.pointerId, event.shiftKey)) return;
       capturePointer(event.currentTarget, event.pointerId);
-      boxStateRef.current = state;
-      publishInteractionPreview(
-        interactionStore,
-        state,
-        anchor?.startPoint ?? clampedPoint,
-        clampedPoint,
-        Boolean(anchor),
-      );
       event.preventDefault();
       return;
     }
@@ -1947,19 +2116,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     }
     const boxState = boxStateRef.current;
     if (boxState?.pointerId === event.pointerId) {
-      const point = clampInteractionPoint(
-        interactionPoint(rootElementRef.current, canvas, event),
-        boxState.plotRect,
-      );
-      const nextState = { ...boxState, endPoint: point };
-      boxStateRef.current = nextState;
-      publishInteractionPreview(
-        interactionStore,
-        nextState,
-        boxAnchorRef.current?.startPoint ?? nextState.startPoint,
-        point,
-        Boolean(boxAnchorRef.current),
-      );
+      moveBox(boxState, interactionPoint(rootElementRef.current, canvas, event));
       event.preventDefault();
       return;
     }
@@ -1995,37 +2152,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     }
     const boxState = finishBoxInteraction(event);
     if (!event.defaultPrevented && boxState) {
-      const anchor = boxAnchorRef.current;
-      const endPoint = boxState.endPoint;
-      const dragged =
-        interactionDistance(boxState.startPoint, endPoint) >= BOX_GESTURE_THRESHOLD_PX;
-      if (anchor || dragged) {
-        boxAnchorRef.current = undefined;
-        patchStore(interactionStore, {
-          preview: { active: false },
-        });
-        commitBoxInteraction(
-          chart,
-          { ...boxState, ...anchor },
-          endPoint,
-          nextInteractionProposalGuard(),
-          announceKeyboardMessage,
-        );
-      } else {
-        const nextAnchor: BoxInteractionAnchor = {
-          additive: boxState.additive,
-          kind: boxState.kind,
-          mode: boxState.mode,
-          paneId: boxState.paneId,
-          plotRect: boxState.plotRect,
-          startPoint: endPoint,
-        };
-        boxAnchorRef.current = nextAnchor;
-        publishInteractionPreview(interactionStore, boxState, endPoint, endPoint, true);
-        announceKeyboardMessage(
-          `${boxState.kind === "zoom" ? "Zoom" : "Selection"} start set. Click the end point or press Escape to cancel`,
-        );
-      }
+      endBox(boxState);
       return;
     }
     const dragState = dragStateRef.current;
@@ -2410,6 +2537,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   useEffect(() => {
     let feedbackTarget: RendererAxisNavigationTarget | undefined;
     const axis: AxisNavigationActions = {
+      touchTakes: (target, contacts, dx, dy) => automaticInteractions && !!touchInteractions && (
+        touchInteractions === true || contacts === 2 || Math.abs(dx) > Math.abs(dy) ||
+        axisTargetMode(latestRenderInputRef.current, target) === "y"
+      ),
       touchStart: startTouchNavigation,
       touchMove: moveTouchNavigation,
       touchEnd: endTouchNavigation,
@@ -2587,6 +2718,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     runDragPan,
     runWheelZoom,
     clearTransientHover,
+    touchInteractions,
     startTouchNavigation,
     moveTouchNavigation,
     endTouchNavigation,
@@ -2661,6 +2793,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           // second bilinear pass when CSS layout lands between physical pixels.
           imageRendering: pixelRatio === "device" ? "pixelated" : undefined,
           touchAction: automaticInteractions && touchInteractions === true ? "none" : undefined,
+          // A long press reads values instead of selecting the text around the chart.
+          ...(touchInspection && touchInteractions ? { userSelect: "none", WebkitUserSelect: "none", WebkitTouchCallout: "none" } : {}),
           ...style,
         }}
         tabIndex={tabIndex ?? (automaticKeyboard ? 0 : undefined)}
@@ -3699,6 +3833,8 @@ export type KvickChartInspectionController = {
   readonly canPin: boolean;
   readonly clearPinned: () => void;
   readonly emphasizedSeriesId?: string;
+  /** A finger pinned the reading. Leave room for the hand when you place it. */
+  readonly fromTouch: boolean;
   readonly pin: () => void;
   readonly pinned: boolean;
   readonly result: RendererPickResult;
@@ -3724,6 +3860,7 @@ export function useChartInspection(): KvickChartInspectionController {
         }
       },
       pinned: state.pinned && Boolean(state.pinnedResult),
+      fromTouch: state.pinned && state.fromTouch === true,
       result,
       setEmphasizedSeries: context.setEmphasizedSeries,
       togglePinned: () => {
@@ -3734,7 +3871,7 @@ export function useChartInspection(): KvickChartInspectionController {
         }
       },
     }),
-    [context, pinTarget, result, state.emphasizedSeriesId, state.pinned],
+    [context, pinTarget, result, state.emphasizedSeriesId, state.fromTouch, state.pinned],
   );
 }
 

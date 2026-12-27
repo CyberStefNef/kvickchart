@@ -144,6 +144,8 @@ export function KvickChartSeriesPanel({ saved, onSavedChange, onClose }: {
   const [failed, setFailed] = useState(false);
   const [pending, setPending] = useState(false);
   const search = useRef<HTMLInputElement>(null);
+  // On a phone, the focus would open the keyboard over the list.
+  const [typing] = useState(() => !globalThis.matchMedia?.("(pointer: coarse)").matches);
   const order = chart.model.seriesOrder;
   const label = (id: string) => styles[id]?.label ?? id;
   const wanted = query.toLocaleLowerCase();
@@ -172,7 +174,7 @@ export function KvickChartSeriesPanel({ saved, onSavedChange, onClose }: {
   }
 
   return (
-    <Panel onClose={onClose} label="Chart series" title={<strong>Series</strong>} closeLabel="Close series" initialFocus={search}>
+    <Panel onClose={onClose} label="Chart series" title={<strong>Series</strong>} closeLabel="Close series" initialFocus={typing ? search : undefined}>
       <input
         ref={search}
         type="search"

@@ -14,14 +14,29 @@ type TouchNavigationOptions = {
   readonly elementRef: RefObject<HTMLElement | null>;
   readonly rootElementRef: RefObject<HTMLElement | null>;
   readonly generation?: number;
-  readonly mode: TouchNavigationMode;
-  readonly horizontalPan: boolean;
-  readonly inspect?: (point: InteractionPoint) => void;
-  readonly dismissInspection?: () => void;
+  /** Whether a movement belongs to the chart. The page scrolls or zooms with the others. */
+  readonly takes: (contacts: 1 | 2, dx: number, dy: number) => boolean;
+  /** Taps and holds say whether they did something. The browser handles the others. */
+  readonly tap?: (point: InteractionPoint) => boolean;
+  readonly doubleTap?: (point: InteractionPoint) => boolean;
+  readonly hold?: {
+    readonly start: (point: InteractionPoint) => boolean;
+    readonly move: (point: InteractionPoint) => void;
+    readonly end: () => void;
+  };
+  /** The finger scrolls the page. */
+  readonly leave?: () => void;
   readonly start: (gesture: TouchNavigationGesture) => boolean;
   readonly move: (gesture: TouchNavigationGesture) => void;
-  readonly end: (gesture?: TouchNavigationGesture) => void;
+  /** Without a gesture it was cancelled. `joined` says that a second finger starts another one. */
+  readonly end: (gesture?: TouchNavigationGesture, joined?: boolean) => void;
 };
+
+/** A finger never stays on one pixel. Browsers start to scroll after about 10. */
+const SLOP_PX = 8;
+const HOLD_MS = 400;
+export const DOUBLE_TAP_MS = 300;
+const DOUBLE_TAP_PX = 30;
 
 /** Arbitrate native page scrolling before claiming chart gestures. */
 export function useTouchNavigation(options: TouchNavigationOptions): void {
@@ -30,13 +45,14 @@ export function useTouchNavigation(options: TouchNavigationOptions): void {
   useEffect(() => {
     const element = options.elementRef.current;
     if (!element) return;
-    let origin: InteractionPoint | undefined;
+    // `open` until the finger has moved, waited or left; `done` leaves the rest to the browser.
+    let phase: "open" | "active" | "hold" | "done" = "done";
+    let origin: InteractionPoint = { x: 0, y: 0 };
     let distance = 0;
     let gesture: TouchNavigationGesture | undefined;
-    let active = false;
-    let moved = false;
-    let finished = false;
     let ids: number[] = [];
+    let holdTimer: ReturnType<typeof setTimeout> | undefined;
+    let lastTap: { readonly time: number; readonly point: InteractionPoint } | undefined;
     const point = (touch: Touch): InteractionPoint => {
       const bounds = latest.current.rootElementRef.current?.getBoundingClientRect();
       return { x: touch.clientX - (bounds?.left ?? 0), y: touch.clientY - (bounds?.top ?? 0) };
@@ -50,87 +66,98 @@ export function useTouchNavigation(options: TouchNavigationOptions): void {
         distance: Math.hypot(second.x - first.x, second.y - first.y),
       };
     };
-    const touchesFor = (event: TouchEvent) => Array.from(event.touches).filter((touch) => ids.includes(touch.identifier));
+    const finish = (joined: boolean, result: TouchNavigationGesture | undefined) => {
+      clearTimeout(holdTimer);
+      if (phase === "active") latest.current.end(result, joined);
+      if (phase === "hold") latest.current.hold?.end();
+      phase = "done";
+    };
     const start = (event: TouchEvent) => {
       if (event.defaultPrevented) return;
       const touches = Array.from(event.touches).filter((touch) => element.contains(touch.target as Node));
       if (touches.length === 0) return;
+      finish(true, gesture);
+      ids = touches.map((touch) => touch.identifier);
+      const next = geometry(touches);
+      origin = next.center;
+      distance = next.distance;
+      gesture = undefined;
       if (event.touches.length === 1) {
-        ids = [touches[0]!.identifier];
-        origin = point(touches[0]!);
-        distance = 0;
-        active = moved = finished = false;
-        gesture = undefined;
-      } else if (touches.length === 2 && latest.current.mode && !finished) {
-        if (active) latest.current.end(gesture);
-        ids = touches.map((touch) => touch.identifier);
-        const next = geometry(touches);
-        origin = next.center;
-        distance = next.distance;
-        moved = true;
-        gesture = { contacts: 2, startPoint: origin, point: origin, scale: 1 };
-        active = distance > 0 && latest.current.start(gesture);
-        if (active) event.preventDefault();
-      } else {
-        if (active) latest.current.end(gesture);
-        active = false;
-        moved = finished = true;
+        phase = "open";
+        holdTimer = setTimeout(() => {
+          if (phase === "open" && latest.current.hold?.start(origin)) phase = "hold";
+        }, HOLD_MS);
+        return;
+      }
+      lastTap = undefined;
+      // The browser cannot be stopped any more once it scrolls.
+      if (event.touches.length !== 2 || touches.length !== 2 || !event.cancelable || !latest.current.takes(2, 0, 0)) return;
+      gesture = { contacts: 2, startPoint: origin, point: origin, scale: 1 };
+      if (distance > 0 && latest.current.start(gesture)) {
+        phase = "active";
+        event.preventDefault();
       }
     };
     const move = (event: TouchEvent) => {
-      if (!origin || finished) return;
-      const touches = touchesFor(event);
-      if (touches.length !== ids.length || touches.length === 0) return;
+      if (phase === "done") return;
+      const touches = Array.from(event.touches).filter((touch) => ids.includes(touch.identifier));
+      if (touches.length !== ids.length) return;
       const next = geometry(touches);
-      const dx = next.center.x - origin.x, dy = next.center.y - origin.y;
-      if (!moved && Math.hypot(dx, dy) >= 4) {
-        moved = true;
-        latest.current.dismissInspection?.();
+      if (phase === "hold") {
+        event.preventDefault();
+        latest.current.hold?.move(next.center);
+        return;
       }
-      const updated = {
+      if (phase === "open") {
+        const dx = next.center.x - origin.x, dy = next.center.y - origin.y;
+        if (Math.hypot(dx, dy) < SLOP_PX) return;
+        clearTimeout(holdTimer);
+        lastTap = undefined;
+        phase = "done";
+        if (!event.cancelable || !latest.current.takes(1, dx, dy)) return latest.current.leave?.();
+        if (!latest.current.start({ contacts: 1, startPoint: origin, point: origin, scale: 1 })) return;
+        phase = "active";
+      }
+      event.preventDefault();
+      gesture = {
         contacts: ids.length as 1 | 2,
         startPoint: origin,
         point: next.center,
         scale: distance > 0 && next.distance > 0 ? distance / next.distance : 1,
       };
-      if (!active && ids.length === 1 && moved) {
-        if (!latest.current.mode || (latest.current.mode === "cooperative" && (!latest.current.horizontalPan || Math.abs(dx) <= Math.abs(dy)))) {
-          finished = true;
-          return;
-        }
-        active = latest.current.start({ ...updated, point: origin });
-      }
-      if (!active) return;
-      event.preventDefault();
-      gesture = updated;
-      latest.current.move(updated);
+      latest.current.move(gesture);
     };
     const end = (event: TouchEvent) => {
-      if (!Array.from(event.changedTouches).some((touch) => ids.includes(touch.identifier))) return;
-      if (active) {
+      const touch = Array.from(event.changedTouches).find((touch) => ids.includes(touch.identifier));
+      if (!touch || phase === "done") return;
+      const cancelled = event.type === "touchcancel";
+      if (phase !== "open") {
         event.preventDefault();
-        latest.current.end(event.type === "touchcancel" ? undefined : gesture);
-      } else if (event.type !== "touchcancel" && origin && !moved && !finished) {
-        const touch = Array.from(event.changedTouches).find((touch) => touch.identifier === ids[0]);
-        if (touch && latest.current.inspect) {
-          event.preventDefault();
-          latest.current.inspect(point(touch));
-        }
+        finish(false, cancelled ? undefined : gesture);
+        return;
       }
-      active = false;
-      finished = true;
-      if (event.touches.length === 0) origin = undefined;
+      finish(false, undefined);
+      if (cancelled) return;
+      const tapped = point(touch);
+      const again = lastTap && event.timeStamp - lastTap.time < DOUBLE_TAP_MS &&
+        Math.hypot(tapped.x - lastTap.point.x, tapped.y - lastTap.point.y) < DOUBLE_TAP_PX;
+      lastTap = again ? undefined : { time: event.timeStamp, point: tapped };
+      if ((again && latest.current.doubleTap?.(tapped)) || latest.current.tap?.(tapped)) event.preventDefault();
     };
+    // Some phones open a menu for a long press, which would end it.
+    const menu = (event: Event) => { if (phase === "hold") event.preventDefault(); };
     element.addEventListener("touchstart", start, { passive: false });
     element.addEventListener("touchmove", move, { passive: false });
     element.addEventListener("touchend", end, { passive: false });
     element.addEventListener("touchcancel", end, { passive: false });
+    element.addEventListener("contextmenu", menu);
     return () => {
       element.removeEventListener("touchstart", start);
       element.removeEventListener("touchmove", move);
       element.removeEventListener("touchend", end);
       element.removeEventListener("touchcancel", end);
-      if (active) latest.current.end();
+      element.removeEventListener("contextmenu", menu);
+      finish(false, undefined);
     };
   }, [options.elementRef, options.generation]);
 }

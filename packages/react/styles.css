@@ -513,6 +513,25 @@
     font-weight: 600;
   }
   @media (pointer: coarse) {
+    /* Fingers get more room than what shows. Rows of names are 24 pixels apart. */
+    .kvick-legend-item {
+      position: relative;
+    }
+    button.kvick-legend-item::after {
+      content: "";
+      position: absolute;
+      inset: -2px -8px;
+    }
+    .kvick-line-names .kvick-legend-item {
+      position: absolute;
+    }
+    .kvick-line-names .kvick-legend-item::after {
+      inset: 0 -8px;
+    }
+    .kvick-series-list label {
+      flex: 1;
+      min-height: 36px;
+    }
     .kvick-unpin {
       min-width: 44px;
       min-height: 44px;
