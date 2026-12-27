@@ -220,6 +220,10 @@ struct NativeRenderAxis {
     kind: crate::axis_ticks::AxisKind,
     side: String,
     #[serde(default)]
+    #[cfg_attr(
+        not(feature = "native"),
+        expect(dead_code, reason = "only native output draws axis titles")
+    )]
     label: Option<String>,
     #[serde(default)]
     tick_count: Option<usize>,

@@ -976,7 +976,7 @@ pub(super) fn native_pick_nearest_line_placement(
     let (visible_start, visible_end) =
         access
             .x_column
-            .x_index_range(length, x0.min(x1), x0.max(x1), increasing, true);
+            .x_index_range(length, x0.min(x1), x0.max(x1), increasing);
     let scan_start = visible_start.saturating_sub(1);
     let scan_end = (visible_end + 1).min(length);
     if scan_start >= scan_end {
@@ -1017,7 +1017,6 @@ pub(super) fn native_pick_nearest_line_placement(
             column_x0.min(column_x1),
             column_x0.max(column_x1),
             increasing,
-            true,
         );
         let start = start.max(visible_start).min(length);
         let end = end.min(visible_end).min(length);
