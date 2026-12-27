@@ -15,7 +15,7 @@
         "./src/*"
       ]
     },
-    "types": ["vite/client"]
+    "types": ["vite/client", "node"]
   },
   "references": [
     {
@@ -23,6 +23,8 @@
     }
   ],
   "include": [
-    "src"
+    "src",
+    "tests",
+    "../../scripts/first-point.ts"
   ]
 }

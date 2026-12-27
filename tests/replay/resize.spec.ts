@@ -1,4 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
+import { rangeField } from "../../packages/core/dist/index.js";
 import { openReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
@@ -20,7 +21,7 @@ function source(kind: keyof typeof series, growth: number) {
     kind: "snapshot",
     snapshot: {
       data: {
-        time: { kind: "range", start: 0, step: 1, length: samples },
+        time: rangeField({ start: 0, step: 1, length: samples }),
         a: Float64Array.from({ length: samples }, (_, i) => 40 * Math.sin(i * 0.0007) + 9 * Math.sin(i * 0.31)),
         b: Float64Array.from({ length: samples }, (_, i) => 30 * Math.cos(i * 0.0011) + 3 * Math.sin(i * 0.17)),
       },
@@ -29,7 +30,7 @@ function source(kind: keyof typeof series, growth: number) {
         panes: [{ id: "main", xAxes: ["time"], yAxes: ["value"] }],
         series: series[kind].map((s, i) => ({
           ...s, id: `s${i}`, x: "time", xAxis: "time", yAxis: "value", pane: "main",
-          color: [[0.1, 0.4, 0.8, 1], [0.8, 0.3, 0.1, 1], [0.1, 0.6, 0.3, 1]][i],
+          color: ([[0.1, 0.4, 0.8, 1], [0.8, 0.3, 0.1, 1], [0.1, 0.6, 0.3, 1]] as const)[i],
         })),
       },
       initialState: { axisDomains: { value: { source: "fixed", domain: [-60, 60] } } },

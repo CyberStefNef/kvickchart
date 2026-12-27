@@ -439,7 +439,8 @@ async function installPerfProbe(page: Page): Promise<void> {
           }
         >();
         const originalPostMessage = this.postMessage.bind(this);
-        this.postMessage = (message: unknown, transfer?: Transferable[]) => {
+        this.postMessage = (message: unknown, options?: Transferable[] | StructuredSerializeOptions) => {
+          const transfer = Array.isArray(options) ? options : options?.transfer;
           const messageType = workerMessageType(message);
           const messageId = workerMessageId(message);
           const messageMode = workerMessageMode(message);

@@ -167,7 +167,7 @@ test.describe("high-DPI radar", () => {
     for (const [kind, ratio] of [["line", 1], ["radar", 2]] as const) {
       const { chart } = await markFor(page, kind);
       await expect(async () => {
-        const size = await chart.locator("canvas").evaluate(canvas => ({ width: canvas.width, cssWidth: canvas.getBoundingClientRect().width }));
+        const size = await chart.locator("canvas").evaluate((canvas: HTMLCanvasElement) => ({ width: canvas.width, cssWidth: canvas.getBoundingClientRect().width }));
         expect(size.width).toBe(Math.floor(size.cssWidth) * ratio);
       }).toPass({ timeout: 10_000 });
     }
@@ -229,7 +229,7 @@ test("radar dots stay filled on hover and refresh resolution when the pixel rati
       width: viewport.width + index + 1, height: viewport.height, deviceScaleFactor: dpr, mobile: false,
     });
     await expect(async () => {
-      const size = await canvas.evaluate(c => ({ width: c.width, cssWidth: c.getBoundingClientRect().width }));
+      const size = await canvas.evaluate((c: HTMLCanvasElement) => ({ width: c.width, cssWidth: c.getBoundingClientRect().width }));
       expect(size.width).toBeCloseTo(Math.round(Math.floor(size.cssWidth) * dpr), 0);
     }).toPass({ timeout: 10_000 });
     await page.mouse.move(0, 0);

@@ -27,7 +27,7 @@ test("[correctness] a captured session becomes a self-contained case with checkp
   );
   // CDP acknowledgement can precede compositor delivery of a wheel event.
   // Start the checkpoint only after the recorder has actually received it.
-  await page.waitForFunction(() => window.__probe.delivered.some((event) => event.type === "wheel"));
+  await page.waitForFunction(() => window.__probe.delivered.some((event: any) => event.type === "wheel"));
   await settle(page);
   await page.evaluate(() =>
     window.__recorder.checkpoint("zoom", {
@@ -45,7 +45,7 @@ test("[correctness] a captured session becomes a self-contained case with checkp
     ],
     box,
   );
-  await page.waitForFunction(() => window.__probe.delivered.some((event) => event.type === "pointerup"));
+  await page.waitForFunction(() => window.__probe.delivered.some((event: any) => event.type === "pointerup"));
   // Headed Chromium can deliver a final hover move after releasing capture.
   // Let the actual delivered sequence finish before asking for a checkpoint.
   await settle(page);

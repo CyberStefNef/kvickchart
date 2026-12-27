@@ -111,7 +111,12 @@ function installProbe() {
 export function smokeCase() {
   return parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
 }
-/** Opens the fixture page with a case. `wasm` is the file of another renderer to compare with. */
+/**
+ * Opens the fixture page with a case. `wasm` is the file of another renderer to compare with.
+ * @param {import("@playwright/test").Page} page
+ * @param {import("./support/case.ts").ReplayCase} replay
+ * @param {{ path?: string, wasm?: string }} [options]
+ */
 export async function openReplay(page, replay, { path = "/", wasm } = {}) {
   await page.addInitScript(installProbe);
   await page.route("**/case.json", (route) =>
@@ -150,6 +155,13 @@ export async function dispatchInputs(cdp, events, box) {
   await Promise.all(promises);
   return dispatched;
 }
+/**
+ * @param {import("@playwright/test").Page} page
+ * @param {import("./support/case.ts").ReplayCase} replay
+ * @param {import("@playwright/test").TestInfo} info
+ * @param {(name: string, run: () => Promise<void>) => Promise<void>} step
+ * @param {string} [sourceFile]
+ */
 export async function runReplay(page, replay, info, step, sourceFile) {
   const caseFile = sourceFile ?? info.outputPath("recorded-case.replay.json");
   if (!sourceFile) await writeFile(caseFile, stringifyReplay(replay));

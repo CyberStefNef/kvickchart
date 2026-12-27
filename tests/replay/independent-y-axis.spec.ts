@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { rangeField } from "../../packages/core/dist/index.js";
 import { openReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
@@ -14,7 +15,7 @@ test("[correctness] independent value axes use resident transforms during held d
     kind: "snapshot",
     snapshot: {
       data: {
-        time: { kind: "range", start: 1_788_134_400_000, step: 60_000, length: samples },
+        time: rangeField({ start: 1_788_134_400_000, step: 60_000, length: samples }),
         ...Object.fromEntries(series.map((s, i) => [s.y,
           Float64Array.from({ length: samples }, (_, n) => 50 + i + 10 * Math.sin(n * 0.017 + i)),
         ])),
