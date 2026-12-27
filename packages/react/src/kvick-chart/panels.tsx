@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ComponentProps, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { Chart, useChartData, useChartSeries, useKvickChartInstance } from "../chart.tsx";
-import { cx, pageLength } from "./shared.ts";
+import { cx } from "./shared.ts";
 
 type PanelProps = Omit<ComponentProps<"div">, "title"> & {
   readonly label: string;
@@ -51,59 +51,40 @@ function Pages({ page, count, onChange, suffix = "", children }: {
   );
 }
 
-/** Props for `KvickChartDataTable`. */
-export type KvickChartDataTableProps = Omit<ComponentProps<"div">, "children" | "title"> & {
-  /** Shown instead of the table when the browser does not hold the values. */
-  readonly unavailable?: ReactNode;
-  readonly formatValue?: (value: number, fieldId: string, rowIndex: number) => ReactNode;
-  readonly onClose?: () => void;
-  readonly pageSize?: number;
-  /** Fields shown side by side. More of them get their own pages. */
-  readonly columnPageSize?: number;
-  /** IDs of the fields to show, in this order. Defaults to all. */
-  readonly fields?: readonly string[];
-};
+const tableRows = 50;
+/** Fields shown side by side. More of them get their own pages. */
+const tableColumns = 8;
+const listedSeries = 20;
 
 /** The data of the chart as a table over it, one page at a time. */
-export function KvickChartDataTable({
-  className,
-  formatValue = (value) => (Number.isFinite(value) ? String(value) : "—"),
-  pageSize = 50,
-  columnPageSize = 8,
-  fields: fieldIds,
-  unavailable = "A data table is not available for this source. Use the chart to inspect individual values.",
-  ...props
-}: KvickChartDataTableProps) {
+export function KvickChartDataTable({ unavailable, onClose }: {
+  /** Shown instead of the table when the browser does not hold the values. */
+  readonly unavailable?: ReactNode;
+  readonly onClose?: () => void;
+}) {
   const data = useChartData();
   const [page, setPage] = useState(0);
   const [columnPage, setColumnPage] = useState(0);
-  const rows = pageLength(pageSize, 50);
-  const columns = pageLength(columnPageSize, 8);
   const rowCount = data?.rowCount ?? 0;
-  const pageCount = Math.max(1, Math.ceil(rowCount / rows));
+  const pageCount = Math.max(1, Math.ceil(rowCount / tableRows));
   const currentPage = Math.min(page, pageCount - 1);
-  const start = currentPage * rows;
-  const end = Math.min(rowCount, start + rows);
+  const start = currentPage * tableRows;
+  const end = Math.min(rowCount, start + tableRows);
   const firstRow = rowCount === 0 ? 0 : start + 1;
   const all = data?.fields ?? [];
-  const selected = fieldIds ? fieldIds.flatMap((id) => all.filter((field) => field.id === id)) : all;
-  const columnPageCount = Math.max(1, Math.ceil(selected.length / columns));
+  const columnPageCount = Math.max(1, Math.ceil(all.length / tableColumns));
   const currentColumnPage = Math.min(columnPage, columnPageCount - 1);
-  const columnStart = currentColumnPage * columns;
-  const fields = selected.slice(columnStart, columnStart + columns);
-  const fieldRange = `${columnStart + 1}–${columnStart + fields.length} of ${selected.length}`;
+  const columnStart = currentColumnPage * tableColumns;
+  const fields = all.slice(columnStart, columnStart + tableColumns);
+  const fieldRange = `${columnStart + 1}–${columnStart + fields.length} of ${all.length}`;
 
-  useEffect(() => { setPage(0); }, [data?.revision, rows]);
-  // An inline `fields` array is new on every render, so its content decides.
-  const fieldKey = fieldIds?.join("\u0000");
-  useEffect(() => { setColumnPage(0); }, [fieldKey, columns]);
+  useEffect(() => { setPage(0); }, [data?.revision]);
 
   return (
     <Panel
       data-slot="kvick-chart-data-table"
-      {...props}
       label="Chart data"
-      className={className}
+      onClose={onClose}
       title={<>
         <strong>Chart data</strong>
         <div className="kvick-quiet">
@@ -132,7 +113,7 @@ export function KvickChartDataTable({
                     <th scope="row">{row + 1}</th>
                     {fields.map(({ id }) => {
                       const value = data.getValue(id, row);
-                      return <td key={id} className="kvick-value">{value === undefined ? "—" : formatValue(value, id, row)}</td>;
+                      return <td key={id} className="kvick-value">{Number.isFinite(value) ? String(value) : "—"}</td>;
                     })}
                   </tr>
                 );
@@ -149,19 +130,15 @@ export function KvickChartDataTable({
   );
 }
 
-/** Props for `KvickChartSeriesPanel`. */
-export type KvickChartSeriesPanelProps = Omit<ComponentProps<"div">, "children" | "title"> & {
-  readonly onClose?: () => void;
-  readonly pageSize?: number;
-  /** What was visible before the first series was isolated. The chart keeps it while the panel is closed. */
-  readonly saved: SeriesVisibility | undefined;
-  readonly onSavedChange: (saved: SeriesVisibility | undefined) => void;
-};
-
 export type SeriesVisibility = Readonly<Record<string, boolean>>;
 
 /** A searchable list for charts with too many series for a legend. */
-export function KvickChartSeriesPanel({ pageSize = 20, saved, onSavedChange, ...props }: KvickChartSeriesPanelProps) {
+export function KvickChartSeriesPanel({ saved, onSavedChange, onClose }: {
+  /** What was visible before the first series was isolated. The chart keeps it while the panel is closed. */
+  readonly saved: SeriesVisibility | undefined;
+  readonly onSavedChange: (saved: SeriesVisibility | undefined) => void;
+  readonly onClose?: () => void;
+}) {
   const chart = useKvickChartInstance();
   const styles = useChartSeries();
   const [query, setQuery] = useState("");
@@ -173,8 +150,7 @@ export function KvickChartSeriesPanel({ pageSize = 20, saved, onSavedChange, ...
   const label = (id: string) => styles[id]?.label ?? id;
   const wanted = query.toLocaleLowerCase();
   const matches = order.filter((id) => `${id} ${label(id)}`.toLocaleLowerCase().includes(wanted));
-  const size = pageLength(pageSize, 20);
-  const pageCount = Math.max(1, Math.ceil(matches.length / size));
+  const pageCount = Math.max(1, Math.ceil(matches.length / listedSeries));
   const currentPage = Math.min(page, pageCount - 1);
   const setAll = (ids: readonly string[], visible: (id: string) => boolean): SeriesVisibility =>
     Object.fromEntries(ids.map((id) => [id, visible(id)]));
@@ -198,7 +174,7 @@ export function KvickChartSeriesPanel({ pageSize = 20, saved, onSavedChange, ...
   }
 
   return (
-    <Panel {...props} label="Chart series" title={<strong>Series</strong>} closeLabel="Close series" initialFocus={search}>
+    <Panel onClose={onClose} label="Chart series" title={<strong>Series</strong>} closeLabel="Close series" initialFocus={search}>
       <input
         ref={search}
         type="search"
@@ -216,7 +192,7 @@ export function KvickChartSeriesPanel({ pageSize = 20, saved, onSavedChange, ...
       <Chart.Subscribe source={chart.atoms.seriesVisibility}>
         {(visibility) => (
           <ul className="kvick-panel-body kvick-series-list">
-            {matches.slice(currentPage * size, (currentPage + 1) * size).map((id) => (
+            {matches.slice(currentPage * listedSeries, (currentPage + 1) * listedSeries).map((id) => (
               <li key={id} className="kvick-between">
                 <label>
                   <input type="checkbox" checked={visibility[id] ?? true} disabled={pending} onChange={(event) => void apply({ [id]: event.target.checked })} />

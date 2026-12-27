@@ -12,12 +12,12 @@ export function textWidth(texts: readonly string[], font: string): number {
 
 /** Round values in a domain, about as many as an axis of this chart shows. */
 function roundValues([start, end]: readonly [number, number], count: number): number[] {
-  const raw = Math.abs(end - start) / count;
+  const raw = (end - start) / count;
   const power = 10 ** Math.floor(Math.log10(raw));
   const step = power * [1, 2, 5, 10].find((factor) => factor * power >= raw * 0.999)!;
-  const low = Math.ceil(Math.min(start, end) / step);
-  const high = Math.floor(Math.max(start, end) / step);
-  return high - low < 100 ? Array.from({ length: Math.max(0, high - low + 1) }, (_, index) => (low + index) * step) : [];
+  const low = Math.ceil(start / step);
+  const high = Math.floor(end / step);
+  return Array.from({ length: high - low + 1 }, (_, index) => (low + index) * step);
 }
 
 function labels(axis: NormalizedAxisDefinition, domain: readonly [number, number]): readonly string[] {

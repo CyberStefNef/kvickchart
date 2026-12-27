@@ -52,8 +52,8 @@ JavaScript-owned rows. A bounded native row reader is not currently shipped.
 
 `useChartData()` exposes a UI data view with explicit local/native field access,
 row count, and opt-in indexed reads. Native reads return `undefined` without
-worker traffic. `KvickChartDataTable` checks that capability and shows customizable
-unavailable content for native sources. Local reads traverse chunks without
+worker traffic. The data table of `KvickChart` checks that capability and shows
+the `dataView` prop instead for native sources. Local reads traverse chunks without
 materializing complete numeric columns.
 
 `useChartRendererInput()` exposes advanced normalized renderer input. Resident

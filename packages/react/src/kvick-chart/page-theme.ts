@@ -114,6 +114,5 @@ export function useSurroundingColors(
     };
     apply();
     return watchPage(element, apply);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ref, chart, colorCount, ...dependencies]);
 }
