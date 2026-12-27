@@ -323,37 +323,6 @@ type UnionToIntersection<Union> = (
   ? Intersection
   : never;
 
-type FeatureStateForFeatures<
-  Features extends readonly ChartFeature<any, any, any, any, any>[],
-> =
-  UnionToIntersection<FeatureStateEntry<Features[number]>> extends infer State
-    ? State extends Record<string, unknown>
-      ? { readonly [Key in keyof State & string]: State[Key] }
-      : Record<string, unknown>
-    : Record<string, unknown>;
-
-type FeatureMethodsForFeatures<
-  Features extends readonly ChartFeature<any, any, any, any, any>[],
-> =
-  UnionToIntersection<
-    FeatureMethodsEntry<Features[number]>
-  > extends infer Methods
-    ? Methods extends object
-      ? Methods
-      : Record<never, never>
-    : Record<never, never>;
-
-type FeatureResolvedStateForFeatures<
-  Features extends readonly ChartFeature<any, any, any, any, any>[],
-> =
-  UnionToIntersection<
-    FeatureResolvedEntry<Features[number]>
-  > extends infer Resolved
-    ? Resolved extends Record<string, unknown>
-      ? { readonly [Key in keyof Resolved & string]: Resolved[Key] }
-      : Record<never, never>
-    : Record<never, never>;
-
 /** Key used to register and address a chart feature's state slice. */
 export type KvickChartFeatureKey = string;
 
@@ -464,7 +433,12 @@ export type KvickChartFeatureState<
 /** Infers the combined state record contributed by a feature tuple. */
 export type KvickChartFeatureStateForFeatures<
   Features extends readonly AnyChartFeature[],
-> = FeatureStateForFeatures<Features>;
+> =
+  UnionToIntersection<FeatureStateEntry<Features[number]>> extends infer State
+    ? State extends Record<string, unknown>
+      ? { readonly [Key in keyof State & string]: State[Key] }
+      : Record<string, unknown>
+    : Record<string, unknown>;
 
 /** Narrows feature state IDs to the literal IDs in a chart definition. */
 export type KvickChartFeatureStateForDefinition<
@@ -499,12 +473,26 @@ type KvickChartInitialStateForDefinition<
 /** Infers the methods contributed to a chart instance by a feature tuple. */
 export type KvickChartFeatureMethodsForFeatures<
   Features extends readonly AnyChartFeature[],
-> = FeatureMethodsForFeatures<Features>;
+> =
+  UnionToIntersection<
+    FeatureMethodsEntry<Features[number]>
+  > extends infer Methods
+    ? Methods extends object
+      ? Methods
+      : Record<never, never>
+    : Record<never, never>;
 
 /** Infers the resolved-state fields contributed by a feature tuple. */
 export type KvickChartFeatureResolvedStateForFeatures<
   Features extends readonly AnyChartFeature[],
-> = FeatureResolvedStateForFeatures<Features>;
+> =
+  UnionToIntersection<
+    FeatureResolvedEntry<Features[number]>
+  > extends infer Resolved
+    ? Resolved extends Record<string, unknown>
+      ? { readonly [Key in keyof Resolved & string]: Resolved[Key] }
+      : Record<never, never>
+    : Record<never, never>;
 
 /** Writable internal atoms for registered feature state slices. */
 export type KvickChartBaseAtoms<
@@ -1620,7 +1608,7 @@ export function createKvickChartCore<
       } else {
         next[seriesId] = { color: patch.color };
       }
-      if (sameRendererSeriesStyleOverrides(previous, next)) {
+      if (sameState(previous, next)) {
         return { status: "applied", events: [] };
       }
       seriesStyleOverridesAtom.set(next);
@@ -1751,7 +1739,7 @@ export function createKvickChartCore<
     panAxisDomain: (axisId, delta, source = "drag") =>
       panAxisDomain(instance, axisId, delta, source),
     resetAxisDomain: (axisId, source = "doubleClick") =>
-      resetAxisDomain(instance, axisId, source),
+      followAxisData(instance, axisId, source, "resetAxisDomain"),
     resetAxisDomainsToInitial: (source = "api") =>
       resetAxisDomainsToInitial(instance, source),
     resetAxisDomainsToDefault: (source = "api") =>
@@ -1884,24 +1872,7 @@ function createResolvedAtoms(options: {
     const model = options.modelAtom.get();
     const data = options.dataAtom.get();
     const seriesVisibility = readSeriesVisibility(model, options.atoms);
-    const resolved = resolveStackedChartData(
-      model.definition,
-      data,
-      seriesVisibility,
-    );
-    if (resolved.definition === model.definition) {
-      return { data: resolved.data, model };
-    }
-    return {
-      data: resolved.data,
-      model: {
-        ...model,
-        definition: resolved.definition,
-        seriesById: new Map(
-          resolved.definition.series.map((series) => [series.id, series]),
-        ),
-      },
-    };
+    return resolveStackedChart(model, data, seriesVisibility);
   });
   const axisDomains = createAtom(() => {
     const sourceModel = options.modelAtom.get();
@@ -1966,6 +1937,26 @@ function createResolvedAtoms(options: {
   };
 }
 
+/** Replaces the values of stacked areas by their sums. */
+function resolveStackedChart(
+  model: CoreChartModel,
+  data: NormalizedChartData,
+  seriesVisibility: SeriesVisibilityState,
+): { readonly model: CoreChartModel; readonly data: NormalizedChartData } {
+  const { definition, data: stackedData } = resolveStackedChartData(model.definition, data, seriesVisibility);
+  return {
+    data: stackedData,
+    model:
+      definition === model.definition
+        ? model
+        : {
+            ...model,
+            definition,
+            seriesById: new Map(definition.series.map((series) => [series.id, series])),
+          },
+  };
+}
+
 function mergeBaseTheme(
   base: ChartBaseTheme | null,
   theme: ChartThemeInput | undefined,
@@ -1974,15 +1965,12 @@ function mergeBaseTheme(
   return theme ? mergeSettings(base, theme) : base;
 }
 
-const isGroup = (value: unknown): value is Readonly<Record<string, unknown>> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
 /** Settings that are missing or undefined in `own` come from `base`, in nested groups too. */
 function mergeSettings<Settings extends object>(base: Settings, own: Settings): Settings {
   const merged = { ...base } as Record<string, unknown>;
   for (const [name, value] of Object.entries(own)) {
     const inherited = merged[name];
-    if (value !== undefined) merged[name] = isGroup(value) && isGroup(inherited) ? mergeSettings(inherited, value) : value;
+    if (value !== undefined) merged[name] = isRecord(value) && isRecord(inherited) ? mergeSettings(inherited, value) : value;
   }
   return merged as unknown as Settings;
 }
@@ -3510,9 +3498,18 @@ async function setAxisDomain<Row>(
     return failed("setAxisDomain", error, source);
   }
 
+  return writeAxisDomain(chart, axisId, { source: "fixed", domain }, source);
+}
+
+function writeAxisDomain<Row>(
+  chart: AnyKvickChartCoreInstance<Row>,
+  axisId: string,
+  value: AxisDomainState,
+  source: ChangeSource,
+): CommandResult {
   return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
     ...state,
-    [axisId]: { source: "fixed", domain },
+    [axisId]: value,
   }));
 }
 
@@ -3520,14 +3517,12 @@ async function followAxisData<Row>(
   chart: AnyKvickChartCoreInstance<Row>,
   axisId: string,
   source: ChangeSource,
+  command = "followAxisData",
 ): Promise<CommandResult> {
   if (!chart.model.axesById.has(axisId)) {
-    return failed("followAxisData", { code: "missing_axis", axisId }, source);
+    return failed(command, { code: "missing_axis", axisId }, source);
   }
-  return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
-    ...state,
-    [axisId]: { source: "data" },
-  }));
+  return writeAxisDomain(chart, axisId, { source: "data" }, source);
 }
 
 async function fitAxisDomain<Row>(
@@ -3538,23 +3533,17 @@ async function fitAxisDomain<Row>(
   if (!chart.model.axesById.has(axisId)) {
     return failed("fitAxisDomain", { code: "missing_axis", axisId }, source);
   }
-  const seriesVisibility =
-    (chart.store.state.seriesVisibility as SeriesVisibilityState | undefined) ??
-    defaultSeriesVisibility(chart.model);
   const domain = fittedAxisDomain(
     chart,
     chart.model,
     chart.data,
-    seriesVisibility,
+    readSeriesVisibility(chart.model, chart.atoms),
     axisId,
   );
   if ("code" in domain) {
     return failed("fitAxisDomain", domain, source);
   }
-  return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
-    ...state,
-    [axisId]: { source: "fixed", domain },
-  }));
+  return writeAxisDomain(chart, axisId, { source: "fixed", domain }, source);
 }
 
 async function zoomAxisDomain<Row>(
@@ -3607,10 +3596,7 @@ async function zoomAxisDomain<Row>(
   if (error) {
     return failed("zoomAxisDomain", error, source);
   }
-  return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
-    ...state,
-    [axisId]: { source: "fixed", domain: nextDomain },
-  }));
+  return writeAxisDomain(chart, axisId, { source: "fixed", domain: nextDomain }, source);
 }
 
 async function panAxisDomain<Row>(
@@ -3654,24 +3640,7 @@ async function panAxisDomain<Row>(
   if (error) {
     return failed("panAxisDomain", error, source);
   }
-  return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
-    ...state,
-    [axisId]: { source: "fixed", domain: nextDomain },
-  }));
-}
-
-async function resetAxisDomain<Row>(
-  chart: AnyKvickChartCoreInstance<Row>,
-  axisId: string,
-  source: ChangeSource,
-): Promise<CommandResult> {
-  if (!chart.model.axesById.has(axisId)) {
-    return failed("resetAxisDomain", { code: "missing_axis", axisId }, source);
-  }
-  return writeStateSlice(chart, "axisDomains", [axisId], source, (state) => ({
-    ...state,
-    [axisId]: { source: "data" },
-  }));
+  return writeAxisDomain(chart, axisId, { source: "fixed", domain: nextDomain }, source);
 }
 
 function resolvedDomainForAxis<Row>(
@@ -3750,7 +3719,7 @@ function minimumInteractionDomainSpan(
   domain: readonly [number, number],
 ): number {
   const magnitude = Math.max(Math.abs(domain[0]), Math.abs(domain[1]), 1);
-  return Math.max(magnitude * Number.EPSILON * 1024, Number.EPSILON * 1024);
+  return magnitude * Number.EPSILON * 1024;
 }
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -4014,18 +3983,7 @@ function writeStateSlice<Row, Key extends keyof KvickChartState>(
     | undefined;
   const target = externalAtom ?? writableAtom;
   if (!target) {
-    return {
-      status: "blocked",
-      reason: "feature_not_registered",
-      events: [
-        {
-          type: "stateChangeBlocked",
-          slice: key,
-          reason: "featureNotRegistered",
-          source,
-        },
-      ],
-    };
+    return blockedFeatureNotRegistered(key, source);
   }
 
   const previousResolvedAxisDomains = resolveCurrentAxisDomains(chart);
@@ -4072,50 +4030,9 @@ function writeInternalStateSlice<Row, Key extends keyof KvickChartState>(
   source: ChangeSource,
   value: KvickChartState[Key],
 ): CommandResult {
-  if (!chart.atoms[key]) {
-    return blockedFeatureNotRegistered(key, source);
-  }
-  if (chart.externalAtoms[key]) {
-    return blockedExternalAtomOwned(key, source);
-  }
-  const target = chart.baseAtoms[key] as Atom<KvickChartState[Key]> | undefined;
-  if (!target) {
-    return blockedFeatureNotRegistered(key, source);
-  }
-
-  const previousResolvedAxisDomains = resolveCurrentAxisDomains(chart);
-  const nextResolvedAxisDomains = resolveAxisDomainsForStateSlice(
-    chart,
-    key,
-    value,
-  );
-  batch(() => {
-    target.set(value);
-  });
-
-  const events: ChartEvent[] = [
-    {
-      type: "stateChanged",
-      slice: key,
-      changed,
-      owner: "internal",
-      source,
-    },
-  ];
-  const resolvedStateEvent = resolvedAxisDomainsChangedEvent(
-    previousResolvedAxisDomains,
-    nextResolvedAxisDomains,
-    source,
-  );
-  if (resolvedStateEvent) {
-    events.push(resolvedStateEvent);
-  }
-  emitChartEvents(chart.onChartEvent, events);
-
-  return {
-    status: "applied",
-    events,
-  };
+  return chart.externalAtoms[key]
+    ? blockedExternalAtomOwned(key, source)
+    : writeStateSlice(chart, key, changed, source, () => value);
 }
 
 function emitChartEvents(
@@ -4147,14 +4064,14 @@ function resolveAxisDomainsForStateSlice<
   const seriesVisibility =
     key === "seriesVisibility"
       ? (value as KvickChartState["seriesVisibility"])
-      : currentSeriesVisibilityState(chart);
+      : readSeriesVisibility(chart.model, chart.atoms);
   return resolveAxisDomains({
     model: chart.model,
     data: chart.data,
     axisDomains:
       key === "axisDomains"
         ? (value as KvickChartState["axisDomains"])
-        : currentAxisDomainsState(chart),
+        : readAxisDomains(chart.model, chart.atoms),
     seriesVisibility,
     rendered: renderedAxisDomains(
       rendererAxisDomainSnapshots.get(chart)?.get(), chart.model, chart.data, seriesVisibility,
@@ -4182,30 +4099,9 @@ type RenderedAxisDomains = {
   readonly sameData: boolean;
 };
 
-function currentAxisDomainsState<Row>(
-  chart: AnyKvickChartCoreInstance<Row>,
-): Readonly<Record<string, AxisDomainState>> {
-  return (
-    ((chart.externalAtoms.axisDomains ?? chart.baseAtoms.axisDomains)?.get() as
-      | Readonly<Record<string, AxisDomainState>>
-      | undefined) ?? defaultAxisDomains(chart.model)
-  );
-}
-
-function currentSeriesVisibilityState<Row>(
-  chart: AnyKvickChartCoreInstance<Row>,
-): SeriesVisibilityState {
-  return (
-    ((
-      chart.externalAtoms.seriesVisibility ?? chart.baseAtoms.seriesVisibility
-    )?.get() as SeriesVisibilityState | undefined) ??
-    defaultSeriesVisibility(chart.model)
-  );
-}
-
 function resolvedAxisDomainsChangedEvent(
-  previous: Readonly<Record<string, ResolvedAxisDomain>> | undefined,
-  next: Readonly<Record<string, ResolvedAxisDomain>> | undefined,
+  previous: Readonly<Record<string, ResolvedAxisDomain>>,
+  next: Readonly<Record<string, ResolvedAxisDomain>>,
   source: ChangeSource,
 ): ChartEvent | undefined {
   const changed = changedResolvedAxisDomainIds(previous, next);
@@ -4280,12 +4176,9 @@ function sameRendererInput(
     previous.data === next.data &&
     changedResolvedAxisDomainIds(previous.axisDomains, next.axisDomains)
       .length === 0 &&
-    sameSeriesVisibility(previous.seriesVisibility, next.seriesVisibility) &&
-    sameRendererSeriesStyleOverrides(
-      previous.seriesStyleOverrides,
-      next.seriesStyleOverrides,
-    ) &&
-    sameRendererPlotRectList(previous.plotRects, next.plotRects),
+    sameState(previous.seriesVisibility, next.seriesVisibility) &&
+    sameState(previous.seriesStyleOverrides, next.seriesStyleOverrides) &&
+    sameState(previous.plotRects, next.plotRects),
   );
 }
 
@@ -4374,57 +4267,6 @@ function isValidColor(color: Color): boolean {
   );
 }
 
-function sameRendererSeriesStyleOverrides(
-  previous: RendererSeriesStyleOverrides,
-  next: RendererSeriesStyleOverrides,
-): boolean {
-  const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const id of ids) {
-    const left = previous[id]?.color;
-    const right = next[id]?.color;
-    if (
-      left !== right &&
-      (!left ||
-        !right ||
-        left[0] !== right[0] ||
-        left[1] !== right[1] ||
-        left[2] !== right[2] ||
-        left[3] !== right[3])
-    ) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sameSeriesVisibility(
-  previous: Readonly<Record<string, boolean>>,
-  next: Readonly<Record<string, boolean>>,
-): boolean {
-  const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
-  for (const id of ids) {
-    if (previous[id] !== next[id]) {
-      return false;
-    }
-  }
-  return true;
-}
-
-function sameRendererPlotRectList(
-  previous: readonly RendererPlotRect[],
-  next: readonly RendererPlotRect[],
-): boolean {
-  if (previous.length !== next.length) {
-    return false;
-  }
-  for (let index = 0; index < previous.length; index += 1) {
-    if (!sameRendererPlotRect(previous[index], next[index])) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function sameRendererPlotRect(
   previous: RendererPlotRect | undefined,
   next: RendererPlotRect | undefined,
@@ -4449,19 +4291,13 @@ function sameResolvedLayoutDiagnostics(
 }
 
 function changedResolvedAxisDomainIds(
-  previous: Readonly<Record<string, ResolvedAxisDomain>> | undefined,
-  next: Readonly<Record<string, ResolvedAxisDomain>> | undefined,
+  previous: Readonly<Record<string, ResolvedAxisDomain>>,
+  next: Readonly<Record<string, ResolvedAxisDomain>>,
 ): readonly string[] {
-  if (!previous && !next) {
-    return [];
-  }
-  const ids = new Set([
-    ...Object.keys(previous ?? {}),
-    ...Object.keys(next ?? {}),
-  ]);
+  const ids = new Set([...Object.keys(previous), ...Object.keys(next)]);
   const changed: string[] = [];
   for (const axisId of ids) {
-    if (!sameResolvedAxisDomain(previous?.[axisId], next?.[axisId])) {
+    if (!sameResolvedAxisDomain(previous[axisId], next[axisId])) {
       changed.push(axisId);
     }
   }
@@ -4615,9 +4451,6 @@ function normalizeSelectionState(
   state: unknown,
 ): NormalizedFeatureState<KvickChartState["selection"]> {
   const errors: ChartValidationError[] = [];
-  if (state === undefined) {
-    return { state: defaultSelection(), errors };
-  }
   if (!isRecord(state)) {
     return { state: defaultSelection(), errors };
   }
@@ -5011,23 +4844,9 @@ function fittedAxisDomain<Row>(
         "fitting transformed or stacked bar series requires a renderer-resolved data extent",
     };
   }
-  const stacked = resolveStackedChartData(
-    model.definition,
-    data,
-    seriesVisibility,
-  );
-  const stackedModel =
-    stacked.definition === model.definition
-      ? model
-      : {
-          ...model,
-          definition: stacked.definition,
-          seriesById: new Map(
-            stacked.definition.series.map((series) => [series.id, series]),
-          ),
-        };
+  const stacked = resolveStackedChart(model, data, seriesVisibility);
   return (
-    dataDomainForAxis(stackedModel, stacked.data, contributors, axisId) ?? {
+    dataDomainForAxis(stacked.model, stacked.data, contributors, axisId) ?? {
       code: "invalid_axis_domain",
       axisId,
       reason: "no finite visible data extent",
@@ -5068,7 +4887,7 @@ function visibleSeriesForAxis(
 
 function readAxisDomains(
   model: CoreChartModel,
-  atoms: Record<string, ReadonlyAtom<unknown>>,
+  atoms: Record<string, ReadonlyAtom<unknown> | undefined>,
 ): Readonly<Record<string, AxisDomainState>> {
   const value = atoms.axisDomains?.get();
   return isRecord(value)
@@ -5078,7 +4897,7 @@ function readAxisDomains(
 
 function readSeriesVisibility(
   model: CoreChartModel,
-  atoms: Record<string, ReadonlyAtom<unknown>>,
+  atoms: Record<string, ReadonlyAtom<unknown> | undefined>,
 ): SeriesVisibilityState {
   const value = atoms.seriesVisibility?.get();
   return isRecord(value)
