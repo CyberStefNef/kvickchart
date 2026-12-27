@@ -29,8 +29,9 @@ The MCP server and the editor extensions get the version but are
 
 A version without a suffix goes to npm's `latest` tag, one such as `0.6.0-alpha.1` to
 `alpha`. KvickChart uses plain versions, because pip ignores prereleases by default and
-PyPI spells them differently. Before 1.0, a feature (`feat`) or a breaking change raises
-the middle number, and everything else the last one.
+PyPI spells them differently. Each release raises only the last number, also with a feature
+(`feat`) or a breaking change. For another version, set `release-as` in
+`release-please-config.json`, and remove it after the release.
 
 The release notes come from the titles of the merged pull requests. If one title is not
 enough, add this to the description of that pull request, also after the merge, and run the
