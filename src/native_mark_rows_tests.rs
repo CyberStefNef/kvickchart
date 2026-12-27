@@ -929,3 +929,25 @@ fn hover_finds_the_row_under_the_pointer_among_many() {
     assert_eq!(on.item.distance_px, 0.0);
     assert!(pick(50_000.0, 9.5, 5.0).is_none());
 }
+
+#[test]
+fn hover_finds_a_wide_bar_from_edge_to_edge() {
+    let bar = options(|o| o.band_width = Some(8.0));
+    let mut chart = Chart::new(MarkKind::Bar, &[("a", "x", "y", bar)])
+        .column("x", vec![10.0, 30.0])
+        .column("y", vec![5.0, 5.0]);
+    chart.view("timeAxis", [0.0, 40.0]);
+    chart.view("temperatureAxis", [0.0, 10.0]);
+    let layout = chart.layout();
+    let y = position(&layout, "temperatureAxis", 2.0);
+    let pick = |x: f64| {
+        let x = position(&layout, "timeAxis", x);
+        let found = native_extended_pick(&layout, &layout.panes[0], x, y, 1.0);
+        found.map(|found| (found.item.index, found.item.distance_px))
+    };
+    for x in [6.1, 10.0, 13.9] {
+        assert_eq!(pick(x), Some((0, 0.0)), "{x}");
+    }
+    assert_eq!(pick(33.9), Some((1, 0.0)));
+    assert_eq!(pick(15.0), None);
+}

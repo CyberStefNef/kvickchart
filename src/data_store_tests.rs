@@ -241,6 +241,26 @@ fn dropped_rows_do_not_return_through_a_window() {
 }
 
 #[test]
+fn a_filter_needs_a_known_operator_and_both_ends_of_a_range() {
+    let mut store = DataStore::default();
+    store.register_range("x".to_string(), 0.0, 1.0, 6).unwrap();
+    let filter = |operator: &str, max| {
+        let filter = NativeDataTransform::Filter {
+            field: "x".to_string(),
+            operator: operator.to_string(),
+            value: 4.0,
+            max,
+        };
+        let pair = store.transform_pair("x", "x", &[filter]);
+        pair.map(|pair| pair.x)
+    };
+    assert_eq!(filter("between", Some(2.0)).unwrap(), [2.0, 3.0, 4.0]);
+    assert!(filter("between", None).is_err());
+    assert!(filter("between", Some(f64::NAN)).is_err());
+    assert!(filter("like", None).is_err());
+}
+
+#[test]
 fn filtering_every_row_before_bin_or_histogram_yields_an_empty_series() {
     let mut store = DataStore::default();
     store
@@ -2321,6 +2341,77 @@ fn native_pick_nearest_mode_uses_line_envelope_for_dense_windows() {
 }
 
 #[test]
+fn nearest_mode_finds_a_steep_line_below_the_pointer_at_any_density() {
+    // Between two samples the line crosses the whole plot.
+    for count in [200, 5_000, 100_000] {
+        let values = (0..count).map(|row| f64::from(row % 2) * 100.0).collect();
+        let (input, store) = plain_line(values, [0.0, 100.0]);
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        for (x, y) in [(330.0, 170.0), (211.3, 97.0)] {
+            let picked = native_pick(&layout, &store, x, y, nearest(3.0));
+            assert!(picked.active, "{count}");
+            assert!(picked.items[0].distance_px <= 1.5, "{count}");
+            assert!((picked.canvas_y.unwrap() - y).abs() <= 1.5, "{count}");
+        }
+    }
+}
+
+#[test]
+fn nearest_mode_finds_a_sample_between_gaps() {
+    let gap = f64::NAN;
+    let (input, store) = plain_line(vec![1.0, gap, 3.0, gap, 5.0, 6.0], [0.0, 10.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let at = |x: f64, y: f64| {
+        let [x, y] =
+            [(x, 0), (y, 1)].map(|(v, i)| interpolate_scale_position(v, &layout.scales[i]));
+        native_pick(&layout, &store, x + 1.0, y, nearest(4.0))
+    };
+    for (index, value) in [(0, 1.0), (2, 3.0)] {
+        let picked = at(index as f64, value);
+        assert!(picked.active, "{index}");
+        assert_eq!(picked.items[0].index, index);
+        assert!(matches!(
+            picked.items[0].geometry,
+            NativePickGeometry::Point
+        ));
+    }
+    // Nothing is drawn in the gap.
+    assert!(!at(1.0, 2.0).active);
+}
+
+#[test]
+fn nearest_mode_finds_a_bar_where_it_is_drawn() {
+    let (mut input, mut store) = plain_line(vec![5.0; 3], [0.0, 10.0]);
+    input.series[0].mark = MarkKind::Bar;
+    add_column(&mut input, &mut store, "time", vec![0.0, 1.0, 10.0]);
+    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 12.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let hits = |x: f64| {
+        let x = interpolate_scale_position(x, &layout.scales[0]);
+        native_pick(&layout, &store, x, 280.0, nearest(1.0)).active
+    };
+    // The smallest step decides on the width of all bars.
+    assert!(hits(10.0) && hits(10.3) && hits(0.7));
+    assert!(!hits(9.0) && !hits(8.0) && !hits(11.0));
+}
+
+#[test]
+fn nearest_mode_finds_the_body_of_a_bar_or_an_area_on_a_log_axis() {
+    for mark in [MarkKind::Area, MarkKind::Bar] {
+        let (mut input, store) = plain_line(vec![10.0; 20], [1.0, 100.0]);
+        input.series[0].mark = mark;
+        input.axes[1].scale.kind = NativeScaleType::Log;
+        input.axes[1].scale.base = 10.0;
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let x = interpolate_scale_position(10.0, &layout.scales[0]);
+        let picked = native_pick(&layout, &store, x, 270.0, nearest(2.0));
+        assert!(picked.active, "{mark:?}");
+        assert_eq!(picked.items[0].distance_px, 0.0);
+        assert!(!native_pick(&layout, &store, x, 100.0, nearest(2.0)).active);
+    }
+}
+
+#[test]
 fn native_pick_nearest_mode_does_not_fall_back_after_line_envelope_miss() {
     let (input, store) = plain_line(vec![10.0; 100_000], [0.0, 100.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
@@ -3281,10 +3372,7 @@ fn style_updates_repaint_plain_layers_and_rebuild_item_colors() {
         Arc::make_mut(&mut layout.series)[0].area_gradient = gradient;
         let mut scene = native_prepared_scene(&layout, &store, metrics).unwrap();
         let series = &layout.series[0];
-        let fill_alpha = match mark {
-            MarkKind::Area => 0.28,
-            _ => 1.0,
-        };
+        let fill_alpha = native_default_fill_alpha(mark);
         let fill = native_series_fill_color(&layout.theme, series, 0, fill_alpha);
         let stroke = native_series_stroke_color(&layout.theme, series, 0, 1.0);
         let new = [0.1, 0.2, 0.3, 0.5];
@@ -5909,6 +5997,54 @@ fn native_polar_bars_preserve_negative_radius_baselines_and_reject_invalid_frame
 }
 
 #[test]
+fn polar_bars_with_the_same_frame_share_a_pane_however_they_spell_it() {
+    let mut input = polar_bar_input();
+    let mut other = input.series[0].clone();
+    other.id = "other".into();
+    let options = other.options.as_mut().unwrap();
+    options.angle_unit = Some("degrees".into());
+    options.zero_angle = Some(-std::f64::consts::FRAC_PI_2);
+    options.clockwise = Some(true);
+    options.outer_radius = Some(0.8);
+    options.grid_levels = Some(5);
+    input.series.push(other);
+    let store = native_render_data_store();
+    prepare_native_layout(&input, &store).unwrap();
+    let options = input.series[1].options.as_mut().unwrap();
+    options.grid_levels = Some(4);
+    assert!(prepare_native_layout(&input, &store).is_err());
+}
+
+#[test]
+fn a_polar_bar_below_the_pointer_has_its_own_color_or_none() {
+    let mut input = polar_bar_input();
+    for (id, change) in [("plain", None), ("dynamic", Some([1.0, 0.0, 0.0, 1.0]))] {
+        let mut other = input.series[0].clone();
+        other.id = id.into();
+        other.color_override = change;
+        input.series.push(other);
+    }
+    let mut painted = input.series[0].clone();
+    painted.id = "painted".into();
+    painted.color = Some([0.0, 1.0, 0.0, 1.0]);
+    input.series.push(painted);
+    let store = native_render_data_store();
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let color = |index: usize| {
+        let series = &layout.series[index];
+        let data = native_mark_series(&layout, series).unwrap();
+        let row = data.row(0).unwrap();
+        native_extended_point(&layout, series, data, &row, 0.0)
+            .item
+            .color
+    };
+    // Without one, the tooltip takes that of the series.
+    assert_eq!([color(0), color(1)], [None; 2]);
+    assert_eq!(color(2), Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(color(3), Some([0.0, 1.0, 0.0, 1.0]));
+}
+
+#[test]
 fn native_polar_bar_dynamic_series_color_keeps_gpu_geometry() {
     let mut input = polar_bar_input();
     input.series[0].color_override = Some([1.0, 0.0, 0.0, 1.0]);
@@ -6119,7 +6255,13 @@ fn all_markers(scene: &PreparedScene) -> Vec<MarkerInstance> {
 }
 
 fn group_markers(scene: &PreparedScene, group: usize) -> Vec<MarkerInstance> {
-    let series = scene.series_with_markers(group);
+    let others = scene.draw_groups[group].marker.clone();
+    let series = (0..scene.layer_ranges.len()).filter(|series| {
+        let marker = &scene.layer_ranges[*series].marker;
+        let mut points = scene.point_layers.iter();
+        !marker.is_empty() && others.contains(&marker.start)
+            || points.any(|points| points.series == *series && points.group == group)
+    });
     series.flat_map(|index| scene.markers(index)).collect()
 }
 
@@ -6507,6 +6649,9 @@ fn a_reading_from_a_second_x_axis_sits_on_its_own_mark() {
     let picked = native_pick(&layout, &store, 205.0, 170.0, NativePickOptions::default());
     assert_eq!(picked.x_axis_id.as_deref(), Some("x2"));
     assert_eq!(picked.canvas_x, Some(205.0));
+    let picked = native_pick(&layout, &store, 205.0, 126.0, nearest(4.0));
+    assert_eq!(picked.x_axis_id.as_deref(), Some("x2"));
+    assert_close(picked.x.unwrap(), 150.0);
 }
 
 #[test]

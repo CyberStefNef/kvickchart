@@ -406,11 +406,13 @@ pub(super) fn prepare_native_marks(
             if other.mark != MarkKind::PolarBar
                 || other.x_axis != s.x_axis
                 || other.y_axis != s.y_axis
-                || o.angle_unit != b.angle_unit
-                || o.zero_angle != b.zero_angle
-                || o.clockwise != b.clockwise
-                || o.outer_radius != b.outer_radius
-                || o.grid_levels != b.grid_levels
+                || o.angle_unit.as_deref().unwrap_or("degrees")
+                    != b.angle_unit.as_deref().unwrap_or("degrees")
+                || o.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                    != b.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                || o.clockwise.unwrap_or(true) != b.clockwise.unwrap_or(true)
+                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
+                || o.grid_levels.unwrap_or(5) != b.grid_levels.unwrap_or(5)
                 || o.angular_ticks != b.angular_ticks
             {
                 return Err(KvickError::message(
@@ -930,7 +932,17 @@ fn candle_color(options: &NativeMarkOptions, row: &NativeMarkRow) -> Color {
         options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
     }
 }
-fn color_at(colors: &[Color], fraction: f64) -> Color {
+impl NativeMarkOptions {
+    /// The color of a slice or a ring.
+    pub(super) fn slice_color(&self, theme: &ThemeSpec, index: usize) -> Color {
+        match self.colors.len() {
+            0 => theme.palette_color(index),
+            count => self.colors[index % count],
+        }
+    }
+}
+
+pub(super) fn color_at(colors: &[Color], fraction: f64) -> Color {
     if colors.is_empty() {
         return [0.1, 0.5, 0.8, 1.0];
     }
@@ -1230,12 +1242,7 @@ fn render_pie(
     let pad = data.options.pad_angle;
     let pixel = round_detail::pixel_angle(outer, f64::from(dpr));
     for (row, [start, end]) in round_detail::pie_slices(&data.rows, pad, pixel) {
-        let palette = &data.options.colors;
-        let mut color = if palette.is_empty() {
-            layout.theme.palette_color(row.x as usize)
-        } else {
-            palette[row.x as usize % palette.len()]
-        };
+        let mut color = data.options.slice_color(&layout.theme, row.x as usize);
         color[3] *= series.opacity.unwrap_or(1.0);
         super::native_polar::arc(
             solids,
@@ -1368,14 +1375,10 @@ pub(super) fn native_extended_point(
         {
             Some(data.options.colors[row.values[4] as usize])
         }
-        MarkKind::Pie | MarkKind::Radial => Some(if data.options.colors.is_empty() {
-            layout.theme.palette_color(row.x as usize)
-        } else {
-            data.options.colors[row.x as usize % data.options.colors.len()]
-        }),
-        MarkKind::PolarBar if data.options.color_scale.is_none() => {
-            Some(native_series_fill_color(&layout.theme, series, 0, 1.0))
+        MarkKind::Pie | MarkKind::Radial => {
+            Some(data.options.slice_color(&layout.theme, row.x as usize))
         }
+        MarkKind::PolarBar if data.options.color_scale.is_none() => series.fill_color,
         MarkKind::Heatmap | MarkKind::PolarBar => Some(scale_color(data, row.values[0])),
         MarkKind::Candlestick | MarkKind::Ohlc => Some(candle_color(&data.options, row)),
         _ => None,
@@ -1548,7 +1551,10 @@ pub(super) fn native_extended_pick(
         let Some(reader) = data.columns.as_ref().map(MarkReader::new) else {
             continue;
         };
-        let places = reader.places(a.min(b) - 0.5, a.max(b) + 0.5);
+        // The width of a bar can be one on the axis.
+        let columns = data.columns.as_ref();
+        let reach = (columns.map_or(0.0, MarkColumns::width) * 0.5).max(0.5);
+        let places = reader.places(a.min(b) - reach, a.max(b) + reach);
         let winner = nearest_shape(layout, series, data, &reader, places, [x, y], tolerance);
         if let Some((row, distance)) = winner
             && best.as_ref().is_none_or(|b| distance < b.item.distance_px)

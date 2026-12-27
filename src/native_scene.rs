@@ -1915,7 +1915,12 @@ fn native_append_series_scene(
                     series,
                     native_device_rect(pane.rect, metrics.device_pixel_ratio),
                     device_pixel_ratio,
-                    native_series_fill_color(theme, series, series_index, 1.0),
+                    native_series_fill_color(
+                        theme,
+                        series,
+                        series_index,
+                        native_default_fill_alpha(series.mark),
+                    ),
                     series.stroke_color.map(|color| {
                         (
                             (f64::from(series.line_width) * device_pixel_ratio) as f32,
@@ -1938,7 +1943,12 @@ fn native_append_series_scene(
                     native_series_area_pixel_path(layout, data_store, series, device_pixel_ratio)?
                 };
                 let clip_rect = native_device_rect(pane.rect, metrics.device_pixel_ratio);
-                let fill = native_series_fill_color(theme, series, series_index, 0.28);
+                let fill = native_series_fill_color(
+                    theme,
+                    series,
+                    series_index,
+                    native_default_fill_alpha(series.mark),
+                );
                 native_add_area_fills(fills, metrics, series, &points, clip_rect, fill);
                 type AreaEdge = fn(NativeAreaPixelPoint) -> [f32; 2];
                 let top = |point: NativeAreaPixelPoint| point.top;
@@ -4580,13 +4590,7 @@ pub(super) fn native_add_bars(
     stroke: Option<(f32, Color)>,
 ) -> KvickResult<()> {
     let y_scale = &layout.scales[series.y_scale_index];
-    let width = match series.bar_width {
-        Some(width) => width * device_pixel_ratio as f32,
-        None => native_automatic_bar_width(series.x_step.map(|step| {
-            let positions = scale::ScalePositions::new(&layout.scales[series.x_scale_index]);
-            positions.distance(step) * device_pixel_ratio
-        })),
-    };
+    let width = native_series_bar_width(layout, series, device_pixel_ratio);
     let half_width = width * 0.5;
     let points = native_bar_pixels(layout, data_store, series, device_pixel_ratio, half_width)?;
     let edge = (native_edge_position(series.baseline, y_scale) * device_pixel_ratio) as f32;
@@ -4618,6 +4622,21 @@ pub(super) fn native_add_bars(
         );
     }
     Ok(())
+}
+
+/// How wide the bars of a series are, in device pixels.
+pub(super) fn native_series_bar_width(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    device_pixel_ratio: f64,
+) -> f32 {
+    if let Some(width) = series.bar_width {
+        return width * device_pixel_ratio as f32;
+    }
+    native_automatic_bar_width(series.x_step.map(|step| {
+        let positions = scale::ScalePositions::new(&layout.scales[series.x_scale_index]);
+        positions.distance(step) * device_pixel_ratio
+    }))
 }
 
 /// The ends of the bars that a view shows, with less of them where many share a pixel.
@@ -4704,7 +4723,7 @@ pub(super) fn native_add_clipped_solid_rect_pixels(
 /// The part of the step between two bars that a bar without a width takes.
 pub(super) const NATIVE_BAR_SHARE: f64 = 0.72;
 
-pub(super) fn native_automatic_bar_width(step: Option<f64>) -> f32 {
+fn native_automatic_bar_width(step: Option<f64>) -> f32 {
     step.map_or(18.0, |step| (step * NATIVE_BAR_SHARE).max(1.0) as f32)
 }
 
@@ -4730,6 +4749,11 @@ pub(super) fn native_series_stroke_color(
         series.stroke_color,
         series.stroke_opacity.unwrap_or(fallback_alpha),
     )
+}
+
+/// How much an area or a shape covers if nothing says so.
+pub(super) fn native_default_fill_alpha(mark: MarkKind) -> f32 {
+    if mark == MarkKind::Area { 0.28 } else { 1.0 }
 }
 
 pub(super) fn native_series_fill_color(

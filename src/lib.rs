@@ -2328,11 +2328,7 @@ impl KvickChart {
         };
         let resolved_style = native_resolve_series_style(&layout.theme, &native_series);
         let colors = |series: &NativePreparedSeries| {
-            let fill_alpha = match series.mark {
-                MarkKind::Bar => 0.82,
-                MarkKind::Area => 0.28,
-                _ => 1.0,
-            };
+            let fill_alpha = native_default_fill_alpha(series.mark);
             [
                 native_series_fill_color(&layout.theme, series, series_index, fill_alpha),
                 native_series_stroke_color(&layout.theme, series, series_index, 1.0),

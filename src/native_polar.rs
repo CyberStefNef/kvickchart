@@ -234,6 +234,22 @@ fn stroke_polygon(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+fn grid_ring(
+    out: &mut Vec<SolidVertex>,
+    metrics: RenderMetrics,
+    center: [f64; 2],
+    radius: f64,
+    start: f64,
+    segments: usize,
+    width: f64,
+    color: Color,
+) {
+    let corner = |i: usize| point(center, radius, start + TAU * i as f64 / segments as f64);
+    let ring: Vec<_> = (0..segments).map(corner).collect();
+    stroke_polygon(out, metrics, &ring, width, color);
+}
+
 // Rounded corners in radial/arc-length coordinates, shared with picking.
 fn end_inset(radius: f64, inner: f64, outer: f64, corner: f64) -> f64 {
     let edge = (radius - (inner + outer) * 0.5).abs() - ((outer - inner) * 0.5 - corner);
@@ -366,11 +382,7 @@ pub(super) fn render_polar_mark(
             arc(
                 out, metrics, center, inner, outer, start, sweep, corner, track,
             );
-            let mut color = if data.options.colors.is_empty() {
-                layout.theme.palette_color(row.x as usize)
-            } else {
-                data.options.colors[row.x as usize % data.options.colors.len()]
-            };
+            let mut color = data.options.slice_color(&layout.theme, row.x as usize);
             color[3] *= s.opacity.unwrap_or(1.0);
             arc(
                 out,
@@ -419,10 +431,7 @@ pub(super) fn render_polar_mark(
         };
         for level in 1..=levels {
             let r = outer * level as f64 / levels as f64;
-            let ring: Vec<_> = (0..segments)
-                .map(|i| point(center, r, start + TAU * i as f64 / segments as f64))
-                .collect();
-            stroke_polygon(out, metrics, &ring, width, color);
+            grid_ring(out, metrics, center, r, start, segments, width, color);
         }
     }
     let fill = native_series_fill_color(&layout.theme, s, index, 1.0);
@@ -755,59 +764,6 @@ fn polar_bar_frame(pane: &NativePreparedPane, o: &NativeMarkOptions) -> ([f64; 2
     let (center, r) = frame(pane);
     (center, r * o.outer_radius.unwrap_or(0.8))
 }
-fn sector_outline(
-    out: &mut Vec<SolidVertex>,
-    metrics: RenderMetrics,
-    center: [f64; 2],
-    [inner, outer]: [f64; 2],
-    [start, sweep]: [f64; 2],
-    width: f64,
-    color: Color,
-) {
-    if width <= 0.0 || color[3] <= 0.0 {
-        return;
-    }
-    if sweep < TAU - 1e-10 {
-        line(
-            out,
-            metrics,
-            point(center, inner, start),
-            point(center, outer, start),
-            width,
-            color,
-        );
-        if sweep > 0.0 {
-            line(
-                out,
-                metrics,
-                point(center, inner, start + sweep),
-                point(center, outer, start + sweep),
-                width,
-                color,
-            );
-        }
-    }
-    if sweep <= 0.0 {
-        return;
-    }
-    let steps = arc_steps(sweep, outer, metrics);
-    for radius in [inner, outer] {
-        for i in 0..steps {
-            line(
-                out,
-                metrics,
-                point(center, radius, start + sweep * i as f64 / steps as f64),
-                point(
-                    center,
-                    radius,
-                    start + sweep * (i + 1) as f64 / steps as f64,
-                ),
-                width,
-                color,
-            );
-        }
-    }
-}
 /// So many bars on top of each other hide what is below them.
 fn layers(
     layout: &NativePreparedLayout,
@@ -848,15 +804,9 @@ fn render_polar_bars(
         let width = layout.theme.grid_width() as f64;
         let levels = o.grid_levels.unwrap_or(5);
         for level in 1..=levels {
-            sector_outline(
-                out,
-                metrics,
-                center,
-                [0.0, radius * level as f64 / levels as f64],
-                [0.0, TAU],
-                width,
-                color,
-            );
+            let r = radius * level as f64 / levels as f64;
+            let segments = arc_steps(TAU, r, metrics).max(3);
+            grid_ring(out, metrics, center, r, 0.0, segments, width, color);
         }
         for angle in polar_angles(o) {
             line(
