@@ -2,12 +2,9 @@
 use super::native_mark_rows::MarkReader;
 use super::*;
 use crate::data_store_tests::{native_render_input, set_fixed_axis_domain};
+use crate::test_numbers::noise;
 
 const METRICS: (u32, u32) = (800, 400);
-
-fn noise(index: usize) -> f64 {
-    ((index as u64).wrapping_mul(2_654_435_761) % 4_294_967_296) as f64 / 4_294_967_296.0
-}
 
 /// A chart with one series per entry: its id, its x field, its y field and its options.
 struct Chart {

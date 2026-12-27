@@ -103,6 +103,7 @@ pub(super) fn radar_corners(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_numbers::mixed;
 
     fn row(index: usize, x: f64, y: f64) -> NativeMarkRow {
         NativeMarkRow {
@@ -112,14 +113,6 @@ mod tests {
             rect: [x, 0.0, x, y],
             values: [0.0; 5],
         }
-    }
-
-    /// Numbers without a pattern.
-    fn mixed(index: usize) -> f64 {
-        (index as f64 * 12.9898)
-            .sin()
-            .mul_add(43758.5453, 0.0)
-            .rem_euclid(1.0)
     }
 
     #[test]

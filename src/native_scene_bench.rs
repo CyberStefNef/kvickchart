@@ -1,12 +1,9 @@
 //! The scene of every kind of chart, with many samples in each column of pixels.
 //! For timings, run `cargo test --release scene_of_every_mark -- --ignored --nocapture`.
 use super::*;
-use crate::data_store_tests::native_render_input;
+use crate::data_store_tests::{add_column, native_render_input};
+use crate::test_numbers::noise;
 use std::time::Instant;
-
-fn noise(index: usize) -> f64 {
-    ((index as u64).wrapping_mul(2_654_435_761) % 4_294_967_296) as f64 / 4_294_967_296.0
-}
 
 fn input_of(
     mark: MarkKind,
@@ -22,19 +19,6 @@ fn input_of(
     input.data.fields[0].kind = "numeric".into();
     input.data.fields[0].length = length;
     input
-}
-
-fn add_column(input: &mut NativeRenderInput, store: &mut DataStore, id: &str, values: Vec<f64>) {
-    let length = values.len();
-    store.register_numeric(id.into(), values).unwrap();
-    input.data.fields.retain(|field| field.field_id != id);
-    input.data.fields.push(NativeRenderDataField {
-        field_id: id.into(),
-        kind: "numeric".into(),
-        length,
-        start: None,
-        step: None,
-    });
 }
 
 fn time<T>(work: impl FnOnce() -> T) -> (f64, T) {

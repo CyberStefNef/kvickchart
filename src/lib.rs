@@ -2663,3 +2663,5 @@ mod native_picking_bench;
 mod native_scene_bench;
 #[cfg(test)]
 mod resident_scene_tests;
+#[cfg(test)]
+mod test_numbers;

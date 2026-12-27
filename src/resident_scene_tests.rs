@@ -1,6 +1,7 @@
 //! The rows that a growing chart adds to its scene must look as if they had been there before.
 use super::*;
-use crate::data_store_tests::native_render_input;
+use crate::data_store_tests::{add_column, native_render_input, nearest};
+use crate::test_numbers::noise;
 
 const METRICS: RenderMetrics = RenderMetrics {
     width: 800,
@@ -25,14 +26,7 @@ impl Growing {
         input.data.fields.clear();
         change(&mut input);
         for (id, values) in ["time", "temperature", "low"].into_iter().zip(columns) {
-            store.register_numeric(id.into(), values.to_vec()).unwrap();
-            input.data.fields.push(NativeRenderDataField {
-                field_id: id.into(),
-                kind: "numeric".into(),
-                length: values.len(),
-                start: None,
-                step: None,
-            });
+            add_column(&mut input, &mut store, id, values.to_vec());
         }
         for series in &mut input.series {
             series.length = columns[0].len();
@@ -73,10 +67,6 @@ impl Growing {
         while !builder.step(layout, &self.store).unwrap() {}
         builder.scene
     }
-}
-
-fn noise(index: usize) -> f64 {
-    ((index as u64).wrapping_mul(2_654_435_761) % 4_294_967_296) as f64 / 4_294_967_296.0
 }
 
 /// The runs of a line as drawn, without what only pads them.
@@ -528,12 +518,13 @@ fn an_index_of_points_gets_ready_in_steps_and_follows_new_rows() {
     let check = |chart: &Growing, at: [f64; 2]| {
         let [canvas_x, canvas_y] =
             [0, 1].map(|axis| interpolate_scale_position(at[axis], &chart.layout.scales[axis]));
-        let options = NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(24.0),
-        };
-        let picked = native_pick(&chart.layout, &chart.store, canvas_x, canvas_y, options);
+        let picked = native_pick(
+            &chart.layout,
+            &chart.store,
+            canvas_x,
+            canvas_y,
+            nearest(24.0),
+        );
         // Point by point.
         let series = &chart.layout.series[0];
         let expected = native_pick_nearest_series_placement(
@@ -1076,14 +1067,13 @@ fn long_heatmap(count: usize, end: f64) -> Growing {
 #[test]
 fn a_deep_zoom_waits_for_the_scene_of_all_cells() {
     // The first rows filled the view, and then the cells reached very far.
-    let chart = long_heatmap(4_000_000 >> 4, 10.0);
+    let chart = long_heatmap(250_000, 10.0);
     let view = &chart.layout;
     assert!(!NativeSceneBuilder::quick(view, METRICS).full_coverage);
     let all = native_view_of_all(view).unwrap();
     assert!(NativeSceneBuilder::quick(&all, METRICS).full_coverage);
     assert_eq!(all.series[0].length, view.series[0].length);
-    let last = 4_000_000.0 / 16.0;
-    assert!(all.scales[0].domain[0] <= 0.0 && all.scales[0].domain[1] >= last - 1.0);
+    assert!(all.scales[0].domain[0] <= 0.0 && all.scales[0].domain[1] >= 249_999.0);
     assert_eq!(view.scales[0].domain, [0.0, 10.0]);
     // A line has its min/max envelopes for this.
     assert!(native_view_of_all(&view_of(&long_line(), [0.4, 0.4001])).is_none());

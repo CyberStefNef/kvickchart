@@ -540,10 +540,7 @@ fn native_prepared_layout_extends_series_metadata_after_append() {
     store
         .append_numeric("temperature".to_string(), vec![25.0, 5.0])
         .unwrap();
-    input.data.row_count = 5;
-    input.data.fields[0].length = 5;
-    input.data.fields[1].length = 5;
-    input.series[0].length = 5;
+    set_length(&mut input, 5);
 
     let next_layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
     let series = &next_layout.series[0];
@@ -880,26 +877,21 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
     assert_eq!(segments[1].caps, [0.0, 1.0]);
 }
 
-#[test]
-fn native_prepared_scene_preserves_adjacent_resident_series_draw_order() {
+fn temperature_and_pressure() -> (NativeRenderInput, DataStore) {
     let mut input = native_render_input();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "pressure".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "pressure", vec![11.0, 18.0, 16.0]);
     let mut pressure = input.series[0].clone();
     pressure.id = "pressure".to_string();
     pressure.y = "pressure".to_string();
     input.series.push(pressure);
     input.series_visibility.insert("pressure".to_string(), true);
+    (input, store)
+}
 
-    let mut store = native_render_data_store();
-    store
-        .register_numeric("pressure".to_string(), vec![11.0, 18.0, 16.0])
-        .unwrap();
+#[test]
+fn native_prepared_scene_preserves_adjacent_resident_series_draw_order() {
+    let (input, store) = temperature_and_pressure();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -920,28 +912,14 @@ fn native_line_width_uses_thin_antialias_fringe() {
 
 #[test]
 fn native_prepared_scene_reduces_dense_monotonic_line_segments() {
-    let length = 2_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-1.0, 1.0]);
+    let length = 2_000;
+    let (mut input, store) = plain_line(
+        (0..length)
+            .map(|index| (index as f64 / 20.0).sin())
+            .collect(),
+        [-1.0, 1.0],
+    );
     input.plot_rects[0].width = 100.0;
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length)
-                .map(|index| ((index as f64) / 20.0).sin())
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -972,18 +950,12 @@ fn native_prepared_scene_reduces_dense_monotonic_line_segments() {
 #[test]
 fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
     let length = 2_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "lower".to_string(),
-        kind: "numeric".to_string(),
-        length,
-        start: None,
-        step: None,
-    });
-    input.series[0].length = length;
+    let mut upper = vec![20.0; length];
+    upper[777] = 110.0;
+    let mut lower = vec![-20.0; length];
+    lower[778] = -110.0;
+    let (mut input, mut store) = plain_line(upper, [-120.0, 120.0]);
+    add_column(&mut input, &mut store, "lower", lower);
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline_field = Some("lower".to_string());
     input.series[0].stroke = StrokeStyle {
@@ -994,21 +966,6 @@ fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
         join: None,
     };
     input.plot_rects[0].width = 100.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-120.0, 120.0]);
-
-    let mut upper = vec![20.0; length];
-    upper[777] = 110.0;
-    let mut lower = vec![-20.0; length];
-    lower[778] = -110.0;
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), upper)
-        .unwrap();
-    store.register_numeric("lower".to_string(), lower).unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let path = native_series_area_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
@@ -1026,25 +983,9 @@ fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
 
 #[test]
 fn native_exact_monotonic_line_path_uses_visible_index_window() {
-    let length = 100_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) =
+        plain_line((0..100_000).map(f64::from).collect(), [49_990.0, 50_040.0]);
     set_fixed_axis_domain(&mut input, "timeAxis", [50_000.25, 50_030.75]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [49_990.0, 50_040.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let path = native_series_line_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
@@ -1074,23 +1015,7 @@ fn native_exact_monotonic_line_path_uses_visible_index_window() {
 
 #[test]
 fn native_prepared_scene_preserves_line_gaps_without_reduction() {
-    let mut input = native_render_input();
-    input.data.row_count = 5;
-    input.data.fields[0].length = 5;
-    input.data.fields[1].length = 5;
-    input.series[0].length = 5;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 4.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 2.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, 5)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            vec![0.0, 1.0, f64::NAN, 1.0, 2.0],
-        )
-        .unwrap();
+    let (input, store) = plain_line(vec![0.0, 1.0, f64::NAN, 1.0, 2.0], [0.0, 2.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -1107,25 +1032,9 @@ fn native_prepared_scene_preserves_line_gaps_without_reduction() {
 
 #[test]
 fn native_prepared_scene_reduces_dense_gap_series_without_joining_across_nulls() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    input.plot_rects[0].width = 500.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 2.0]);
-
-    let mut values = vec![1.0; length];
+    let mut values = vec![1.0; 10_000];
     values[4_000..6_000].fill(f64::NAN);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), values)
-        .unwrap();
+    let (input, store) = plain_line(values, [0.0, 2.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -1241,29 +1150,9 @@ fn native_prepared_scene_groups_geometry_by_measured_pane_scissor() {
         height: 100.0,
     });
     input.series.push(NativeRenderSeries {
-        point_styles: Vec::new(),
-        options: None,
         id: "diagnosticTemperature".to_string(),
-        mark: MarkKind::Line,
         pane: "diagnostics".to_string(),
-        x: "time".to_string(),
-        x_axis: "timeAxis".to_string(),
-        y: "temperature".to_string(),
-        y_axis: "temperatureAxis".to_string(),
-        visible: true,
-        length: 3,
-        color: None,
-        color_override: None,
-        opacity: None,
-        stroke: StrokeStyle::default(),
-        fill: FillStyle::default(),
-        marker: MarkerStyle::default(),
-        show_markers: false,
-        width: None,
-        baseline: None,
-        baseline_field: None,
-        stacked: false,
-        curve: LineCurve::Linear,
+        ..input.series[0].clone()
     });
     input
         .series_visibility
@@ -1444,23 +1333,9 @@ fn native_prepared_scene_renders_line_markers_from_theme() {
 
 #[test]
 fn native_prepared_scene_renders_every_dense_scatter_marker() {
-    let point_count = 6_001usize;
-    let mut input = native_render_input();
-    input.data.row_count = point_count;
-    input.data.fields[0].length = point_count;
-    input.data.fields[1].length = point_count;
+    let point_count = 6_001;
+    let (mut input, store) = plain_line(vec![0.5; point_count], [0.0, 1.0]);
     input.series[0].mark = MarkKind::Scatter;
-    input.series[0].length = point_count;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (point_count - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, point_count)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), vec![0.5; point_count])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -1646,18 +1521,9 @@ fn native_prepared_scene_renders_variable_baseline_area_bands() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline_field = Some("lower".to_string());
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "lower".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 20.0]);
     let mut store = native_render_data_store();
-    store
-        .register_numeric("lower".to_string(), vec![5.0, 8.0, 12.0])
-        .unwrap();
+    add_column(&mut input, &mut store, "lower", vec![5.0, 8.0, 12.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     assert_eq!(layout.axis_extents[1].domain, [5.0, 20.0]);
@@ -2120,44 +1986,14 @@ fn native_keyboard_navigation_moves_between_visible_samples_and_reports_boundari
 #[test]
 fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
     let mut input = native_render_input();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "offsetTime".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "pressure".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "offsetTime", vec![0.2, 1.4, 1.8]);
+    add_column(&mut input, &mut store, "pressure", vec![12.0, 18.0, 14.0]);
     input.series.push(NativeRenderSeries {
-        point_styles: Vec::new(),
-        options: None,
         id: "pressure".to_string(),
-        mark: MarkKind::Line,
-        pane: "main".to_string(),
         x: "offsetTime".to_string(),
-        x_axis: "timeAxis".to_string(),
         y: "pressure".to_string(),
-        y_axis: "temperatureAxis".to_string(),
-        visible: true,
-        length: 3,
-        color: None,
-        color_override: None,
-        opacity: None,
-        stroke: StrokeStyle::default(),
-        fill: FillStyle::default(),
-        marker: MarkerStyle::default(),
-        show_markers: false,
-        width: None,
-        baseline: None,
-        baseline_field: None,
-        stacked: false,
-        curve: LineCurve::Linear,
+        ..input.series[0].clone()
     });
     input
         .axis_domains
@@ -2172,14 +2008,6 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
         .contributors
         .push("pressure".to_string());
     input.series_visibility.insert("pressure".to_string(), true);
-
-    let mut store = native_render_data_store();
-    store
-        .register_numeric("offsetTime".to_string(), vec![0.2, 1.4, 1.8])
-        .unwrap();
-    store
-        .register_numeric("pressure".to_string(), vec![12.0, 18.0, 14.0])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let canvas_x = interpolate_axis_position(1.24, layout.scales[0].domain, layout.scales[0].range);
 
@@ -2235,30 +2063,11 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
 
 #[test]
 fn stacked_areas_report_what_they_add_wherever_they_are_picked() {
-    let mut input = native_render_input();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "below".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
-    input.series.truncate(1);
+    // On its own the area is 14.6, 0.2 and then -5.
+    let (mut input, mut store) = plain_line(vec![24.6, 0.1 + 0.2, 35.0], [0.0, 60.0]);
+    add_column(&mut input, &mut store, "below", vec![10.0, 0.1, 40.0]);
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline_field = Some("below".into());
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 2.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 60.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, 3)
-        .unwrap();
-    // On its own the area is 14.6, 0.2 and then -5.
-    let below = vec![10.0, 0.1, 40.0];
-    let edge = vec![24.6, 0.1 + 0.2, 35.0];
-    store.register_numeric("below".to_string(), below).unwrap();
-    store
-        .register_numeric("temperature".to_string(), edge)
-        .unwrap();
     let mut values = |curve: LineCurve, stacked: bool, mode: &str, x: f64, y: f64| {
         input.series[0].curve = curve;
         input.series[0].stacked = stacked;
@@ -2323,25 +2132,7 @@ fn stacked_areas_report_what_they_add_wherever_they_are_picked() {
 
 #[test]
 fn native_pick_x_mode_uses_monotonic_x_acceleration() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     let canvas_x =
@@ -2359,25 +2150,7 @@ fn native_pick_x_mode_uses_monotonic_x_acceleration() {
 
 #[test]
 fn native_pick_x_mode_treats_monotonic_acceleration_miss_as_final() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     let canvas_x =
@@ -2453,40 +2226,12 @@ fn native_pick_nearest_mode_anchors_to_closest_point() {
 
 #[test]
 fn native_pick_nearest_mode_projects_to_line_segments() {
-    let length = 100usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 99.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 99.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..100).map(f64::from).collect(), [0.0, 99.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let canvas_x = interpolate_axis_position(10.5, layout.scales[0].domain, layout.scales[0].range);
     let canvas_y = interpolate_axis_position(10.5, layout.scales[1].domain, layout.scales[1].range);
 
-    let pick = native_pick(
-        &layout,
-        &store,
-        canvas_x,
-        canvas_y,
-        NativePickOptions {
-            mode: "nearest".to_string(),
-            tolerance_px: Some(1.0),
-            ..NativePickOptions::default()
-        },
-    );
+    let pick = native_pick(&layout, &store, canvas_x, canvas_y, nearest(1.0));
 
     assert!(pick.active);
     assert_close(pick.x.unwrap(), 10.5);
@@ -2518,17 +2263,7 @@ fn native_pick_nearest_mode_uses_bar_geometry() {
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
-    let pick = native_pick(
-        &layout,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".to_string(),
-            tolerance_px: Some(1.0),
-            ..NativePickOptions::default()
-        },
-    );
+    let pick = native_pick(&layout, &store, 330.0, 170.0, nearest(1.0));
 
     assert!(pick.active);
     assert_eq!(pick.items.len(), 1);
@@ -2546,25 +2281,7 @@ fn native_pick_nearest_mode_uses_bar_geometry() {
 
 #[test]
 fn native_pick_nearest_mode_uses_monotonic_x_window_acceleration() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     let canvas_x =
@@ -2642,22 +2359,7 @@ fn native_pick_nearest_mode_uses_line_envelope_for_dense_windows() {
 
 #[test]
 fn native_pick_nearest_mode_does_not_fall_back_after_line_envelope_miss() {
-    let length = 100_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 100.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), vec![10.0; length])
-        .unwrap();
+    let (input, store) = plain_line(vec![10.0; 100_000], [0.0, 100.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     assert!(series.line_envelope.is_some());
@@ -2881,17 +2583,65 @@ pub(super) fn set_fixed_axis_domain(
     axis.domain = domain;
 }
 
+fn set_length(input: &mut NativeRenderInput, length: usize) {
+    input.data.row_count = length;
+    for field in &mut input.data.fields {
+        field.length = length;
+    }
+    input.series[0].length = length;
+}
+
+/// One line in a plot from x 80 to 580 and y 40 to 300, with fixed axes.
+fn plain_line(values: Vec<f64>, domain: [f64; 2]) -> (NativeRenderInput, DataStore) {
+    let length = values.len();
+    let mut input = native_render_input();
+    set_length(&mut input, length);
+    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
+    set_fixed_axis_domain(&mut input, "temperatureAxis", domain);
+    let mut store = DataStore::default();
+    store
+        .register_range("time".into(), 0.0, 1.0, length)
+        .unwrap();
+    store
+        .register_numeric("temperature".into(), values)
+        .unwrap();
+    (input, store)
+}
+
+pub(super) fn add_column(
+    input: &mut NativeRenderInput,
+    store: &mut DataStore,
+    id: &str,
+    values: Vec<f64>,
+) {
+    let length = values.len();
+    store.register_numeric(id.into(), values).unwrap();
+    input.data.fields.retain(|field| field.field_id != id);
+    input.data.fields.push(NativeRenderDataField {
+        field_id: id.into(),
+        kind: "numeric".into(),
+        length,
+        start: None,
+        step: None,
+    });
+}
+
+pub(super) fn nearest(tolerance_px: f64) -> NativePickOptions {
+    NativePickOptions {
+        mode: "nearest".into(),
+        tolerance_px: Some(tolerance_px),
+        ..Default::default()
+    }
+}
+
 fn native_non_monotonic_pick_fixture() -> (NativeRenderInput, DataStore, usize) {
     let length = NATIVE_X_PICK_INDEX_BLOCK * 4;
     let target_index = NATIVE_X_PICK_INDEX_BLOCK + 42;
     let mut input = native_render_input();
-    input.data.row_count = length;
+    set_length(&mut input, length);
     input.data.fields[0].kind = "numeric".to_string();
-    input.data.fields[0].length = length;
     input.data.fields[0].start = None;
     input.data.fields[0].step = None;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
     set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 3_063.0]);
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, length as f64]);
 
@@ -2951,17 +2701,17 @@ fn native_clip_to_pixel(position: [f32; 2], metrics: RenderMetrics) -> [f32; 2] 
 
 #[test]
 fn native_scene_refinement_advances_one_series_and_preserves_draw_order() {
-    let input = native_render_input();
-    let store = native_render_data_store();
+    let (input, store) = temperature_and_pressure();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let mut builder = NativeSceneBuilder::new(&layout, RenderMetrics::new(800, 400, 1.0));
-    for _ in 0..layout.series.len() {
+    for series in 0..2 {
         assert!(!builder.step(&layout, &store).unwrap());
+        let draws: Vec<_> = builder.scene.line_draws.iter().map(|d| d.kind).collect();
+        assert_eq!(draws.len(), series + 1);
+        assert_eq!(draws[series], LineSceneKind::Resident(series));
     }
     assert!(builder.step(&layout, &store).unwrap());
-    assert_eq!(builder.scene.layer_ranges.len(), layout.series.len());
-    assert!(!builder.scene.resident_points.is_empty());
-    assert_eq!(builder.scene.draw_groups.len(), layout.panes.len());
+    assert_eq!(builder.scene.draw_groups[0].line_draws, 0..2);
 }
 
 #[test]
@@ -3042,24 +2792,10 @@ fn wheel_proposal_uses_explicit_basis_after_stale_layout_installation() {
 
 #[test]
 fn overscan_does_not_count_empty_space_as_occupied_pixel_columns() {
-    let length = 3001;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 3000.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length).map(|index| (index % 2) as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line(
+        (0..3001).map(|index| f64::from(index % 2)).collect(),
+        [0.0, 1.0],
+    );
     let layout = prepare_native_layout(&input, &store).unwrap();
     let mut builder = NativeSceneBuilder::for_viewport(&layout, RenderMetrics::new(800, 400, 1.0));
     while !builder.step(&layout, &store).unwrap() {}
@@ -3071,26 +2807,13 @@ fn overscan_does_not_count_empty_space_as_occupied_pixel_columns() {
 #[test]
 fn resident_noisy_lines_preserve_spikes_at_every_time_zoom() {
     let length = 2000;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(
+        (0..length)
+            .map(|i| if i % 2 == 0 { -1.0 } else { 1.0 })
+            .collect(),
+        [-1.0, 1.0],
+    );
     input.plot_rects[0].width = 100.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-1.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| if i % 2 == 0 { -1.0 } else { 1.0 })
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
@@ -3110,20 +2833,8 @@ fn coalesced_wheel_zoom_preserves_all_input_under_load() {
 #[test]
 fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
     let length = 101;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(vec![0.5; length], [0.0, 1.0]);
     set_fixed_axis_domain(&mut input, "timeAxis", [25.0, 75.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), vec![0.5; length])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
@@ -3175,32 +2886,19 @@ fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
 
 #[test]
 fn shared_resident_points_preserve_runs_and_stroke_without_expanded_instances() {
-    let length = 10000;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(
+        (0..10_000)
+            .map(|i| {
+                if (5000..6000).contains(&i) {
+                    f64::NAN
+                } else {
+                    f64::from(i % 2)
+                }
+            })
+            .collect(),
+        [0.0, 1.0],
+    );
     set_fixed_axis_domain(&mut input, "timeAxis", [4000.0, 4100.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| {
-                    if (5000..6000).contains(&i) {
-                        f64::NAN
-                    } else {
-                        (i % 2) as f64
-                    }
-                })
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     assert!(scene.line_segments.is_empty());
@@ -3308,32 +3006,18 @@ fn resident_test_segments(scene: &PreparedScene) -> Vec<LineSegmentInstance> {
 
 #[test]
 fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_extent_claim() {
-    let length = 8193;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 8192.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| {
-                    if (2048..4096).contains(&i) {
-                        f64::NAN
-                    } else {
-                        (i % 2) as f64
-                    }
-                })
-                .collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line(
+        (0..8193)
+            .map(|i| {
+                if (2048..4096).contains(&i) {
+                    f64::NAN
+                } else {
+                    f64::from(i % 2)
+                }
+            })
+            .collect(),
+        [0.0, 1.0],
+    );
     let mut layout = prepare_native_layout(&input, &store).unwrap();
     // A clamped axis cannot claim reusable complete-source geometry.
     layout.scales[0].scale.clamp = true;
@@ -3363,11 +3047,7 @@ fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_e
 fn oversized_source_selects_viewport_geometry_before_allocating_full_history_lods() {
     let mut input = native_render_input();
     let length = 43_201;
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     let mut store = DataStore::default();
     store
         .register_range("time".to_string(), 0.0, 1.0, length)
@@ -3478,14 +3158,7 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
             ("high", vec![30.0, 40.0, 50.0]),
             ("open", vec![8.0, 22.0, 12.0]),
         ] {
-            store.register_numeric(name.into(), values).unwrap();
-            input.data.fields.push(NativeRenderDataField {
-                field_id: name.into(),
-                kind: "numeric".into(),
-                length: 3,
-                start: None,
-                step: None,
-            });
+            add_column(&mut input, &mut store, name, values);
         }
         input.series[0].mark = mark;
         input.series[0].options = Some(NativeMarkOptions {
@@ -3519,11 +3192,7 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
             &store,
             point.canvas_x,
             point.canvas_y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(2.0),
-            },
+            nearest(2.0),
         );
         assert!(picked.active, "{mark:?}");
         assert!(picked.items[0].values.is_some());
@@ -3582,14 +3251,7 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
             ("low", vec![1.0, 2.0, 3.0]),
             ("high", vec![30.0, 40.0, 50.0]),
         ] {
-            store.register_numeric(field.into(), values).unwrap();
-            input.data.fields.push(NativeRenderDataField {
-                field_id: field.into(),
-                kind: "numeric".into(),
-                length: 3,
-                start: None,
-                step: None,
-            });
+            add_column(&mut input, &mut store, field, values);
         }
         input.series[0].mark = mark;
         if mark == MarkKind::Candlestick {
@@ -3777,27 +3439,13 @@ fn native_donut_has_a_real_hole_and_slice_provenance() {
         &store,
         point.canvas_x,
         point.canvas_y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(2.0),
-        },
+        nearest(2.0),
     );
     assert_eq!(picked.items[0].provenance.source_indices, vec![1]);
     assert!(
         (picked.items[0].values.as_ref().unwrap().fraction.unwrap() - 20.0 / 45.0).abs() < 1e-12
     );
-    let center = native_pick(
-        &layout,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(2.0),
-        },
-    );
+    let center = native_pick(&layout, &store, 330.0, 170.0, nearest(2.0));
     assert!(!center.active);
 }
 
@@ -3974,17 +3622,7 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
     for (index, expected) in [(1, Some(4.0)), (2, None)] {
         let x = interpolate_scale_position(10.0 + index as f64, &layout.scales[0]);
         let y = interpolate_scale_position(17.0, &layout.scales[1]);
-        let picked = native_pick(
-            &layout,
-            &store,
-            x,
-            y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(0.0),
-            },
-        );
+        let picked = native_pick(&layout, &store, x, y, nearest(0.0));
         assert_eq!(picked.active, expected.is_some());
         if let Some(value) = expected {
             assert_eq!(picked.items[0].index, index);
@@ -4022,32 +3660,14 @@ fn a_dense_heatmap_keeps_all_cells_and_a_deep_view_builds_only_its_own() {
     let mut store = DataStore::default();
     let side = 256usize;
     let length = side * side;
-    store
-        .register_numeric(
-            "time".into(),
-            (0..length).map(|i| (i % side) as f64).collect(),
-        )
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length).map(|i| (i / side) as f64).collect(),
-        )
-        .unwrap();
-    store
-        .register_numeric("intensity".into(), (0..length).map(|i| i as f64).collect())
-        .unwrap();
+    let mut add = |id: &str, value: fn(usize, usize) -> usize| {
+        let values = (0..length).map(|i| value(i, side) as f64).collect();
+        add_column(&mut input, &mut store, id, values);
+    };
+    add("time", |i, side| i % side);
+    add("temperature", |i, side| i / side);
+    add("intensity", |i, _| i);
     input.data.row_count = length;
-    input.data.fields = vec!["time", "temperature", "intensity"]
-        .into_iter()
-        .map(|field| NativeRenderDataField {
-            field_id: field.into(),
-            kind: "numeric".into(),
-            length,
-            start: None,
-            step: None,
-        })
-        .collect();
     input.series[0].mark = MarkKind::Heatmap;
     input.series[0].length = length;
     input.series[0].options = Some(NativeMarkOptions {
@@ -4080,17 +3700,7 @@ fn a_dense_heatmap_keeps_all_cells_and_a_deep_view_builds_only_its_own() {
             .iter()
             .all(|cell| cell.sides[0] < cell.sides[1] && cell.ends[0] > cell.ends[1])
     );
-    let picked = native_pick(
-        &zoomed,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
-    );
+    let picked = native_pick(&zoomed, &store, 330.0, 170.0, nearest(0.0));
     assert!(picked.active);
     assert_eq!(picked.items[0].index, 122 * side + 102);
     assert_eq!(
@@ -4201,10 +3811,7 @@ fn automatic_domains_follow_a_changed_baseline() {
     store
         .append_numeric("temperature".into(), vec![180.0])
         .unwrap();
-    input.data.row_count = 4;
-    input.data.fields[0].length = 4;
-    input.data.fields[1].length = 4;
-    input.series[0].length = 4;
+    set_length(&mut input, 4);
     let appended = prepare_native_layout_with_previous(&input, &store, Some(&zero)).unwrap();
     assert_eq!(appended.scales[1].domain, expected.scales[1].domain);
 }
@@ -4414,8 +4021,7 @@ fn automatic_category_hover_collects_visible_members_from_cached_indexes() {
             y,
             NativePickOptions {
                 mode: "auto".into(),
-                scope: "pane".into(),
-                tolerance_px: None,
+                ..Default::default()
             },
         );
         assert!(result.active);
@@ -4437,8 +4043,7 @@ fn automatic_category_hover_collects_visible_members_from_cached_indexes() {
         50.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert_eq!(result.items.len(), 1);
@@ -4456,8 +4061,7 @@ fn automatic_hover_uses_existing_line_coordinates_and_bounded_scatter_picks() {
         280.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert!(result.active);
@@ -4473,8 +4077,7 @@ fn automatic_hover_uses_existing_line_coordinates_and_bounded_scatter_picks() {
         280.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert!(!result.active);
@@ -4574,11 +4177,7 @@ fn radial_categories_that_share_a_pixel_show_the_highest_of_them() {
         let options = input.series[0].options.as_mut().unwrap();
         (options.inner_radius, options.colors) = (Some(0.5), Vec::new());
         input.axes[0].category_count = Some(count);
-        input.series[0].length = count;
-        input.data.row_count = count;
-        for field in &mut input.data.fields {
-            field.length = count;
-        }
+        set_length(&mut input, count);
         let mut store = DataStore::default();
         let value = |row: usize| if row % 100 == 42 { 20.0 } else { 0.0 };
         for (id, values) in [
@@ -5267,42 +4866,20 @@ fn full_extent_preflight_bounds_area_and_marker_allocations_before_building() {
 
 #[test]
 fn full_area_zoom_keeps_baseline_gaps_and_rejects_changed_baseline_source() {
-    let mut input = native_render_input();
     let length = 4097;
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    let mut field = input.data.fields[1].clone();
-    field.field_id = "baseline".into();
-    input.data.fields.push(field);
-    input.series[0].length = length;
-    input.series[0].mark = MarkKind::Area;
-    input.series[0].baseline_field = Some("baseline".into());
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-10.0, 20.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| 10.0 + (i as f64 * 0.01).sin())
-                .collect(),
-        )
-        .unwrap();
-    let baseline: Vec<_> = (0..length)
-        .map(|i| {
-            if i == 2048 {
-                f64::NAN
-            } else {
-                (i as f64 * 0.013).cos()
-            }
+    let upper = (0..length)
+        .map(|i| 10.0 + (f64::from(i) * 0.01).sin())
+        .collect();
+    let baseline = (0..length)
+        .map(|i| match i {
+            2048 => f64::NAN,
+            _ => (f64::from(i) * 0.013).cos(),
         })
         .collect();
-    store.register_numeric("baseline".into(), baseline).unwrap();
+    let (mut input, mut store) = plain_line(upper, [-10.0, 20.0]);
+    add_column(&mut input, &mut store, "baseline", baseline);
+    input.series[0].mark = MarkKind::Area;
+    input.series[0].baseline_field = Some("baseline".into());
     let layout = prepare_native_layout(&input, &store).unwrap();
     for density in [1.0, 2.0, 3.0] {
         let metrics =
@@ -5327,7 +4904,7 @@ fn full_area_zoom_keeps_baseline_gaps_and_rejects_changed_baseline_source() {
     zoom.scales[0].domain = [2000.0, 2100.0];
     assert!(native_full_scene_reusable(&layout, &zoom));
     store
-        .register_numeric("baseline".into(), vec![0.0; length])
+        .register_numeric("baseline".into(), vec![0.0; length as usize])
         .unwrap();
     let changed = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
     assert!(!native_full_scene_source_unchanged(&layout, &changed));
@@ -5382,14 +4959,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
         ("finish", vec![4.0, 1.5, 2.5]),
         ("colors", vec![0.0, 1.0, 0.0]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.series[0].mark = MarkKind::Interval;
     input.series[0].options = Some(NativeMarkOptions {
@@ -5406,17 +4976,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
     let series = &layout.series[0];
     let x = interpolate_scale_position(3.0, &layout.scales[series.x_scale_index]);
     let y = interpolate_scale_position(10.0, &layout.scales[series.y_scale_index]);
-    let pick = native_pick(
-        &layout,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
-    );
+    let pick = native_pick(&layout, &store, x, y, nearest(0.0));
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 0);
     assert_eq!(pick.items[0].values.as_ref().unwrap().start, Some(0.0));
@@ -5429,11 +4989,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
             &store,
             interpolate_scale_position(at, &layout.scales[series.x_scale_index]),
             y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(0.0),
-            },
+            nearest(0.0),
         );
         assert!(overlap.active);
         // The later painted rectangle wins, and its original end is exclusive.
@@ -5637,12 +5193,8 @@ fn native_navigation_data_bounds_keep_empty_categories_and_reversed_axes() {
 fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
     let length = 7;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
-    input.series[0].length = length;
     input.series[0].marker.radius = Some(1.5);
     set_fixed_axis_domain(&mut input, "timeAxis", [30.0, 60.0]);
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
@@ -5691,17 +5243,7 @@ fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
     }
     let x = interpolate_scale_position(100.0, &moved.scales[0]);
     let y = interpolate_scale_position(0.5, &moved.scales[1]);
-    let picked = native_pick(
-        &moved,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.01),
-        },
-    );
+    let picked = native_pick(&moved, &store, x, y, nearest(0.01));
     assert!(picked.active);
     assert_eq!(picked.items[0].index, 1);
     let mut changed = moved.into_owned();
@@ -5739,11 +5281,7 @@ fn scatter_y_zoom_reuses_geometry_without_relaxing_line_refinement_in_other_pane
 fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() {
     let length = 16_384;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
     let mut store = DataStore::default();
     store
@@ -5797,17 +5335,7 @@ fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() 
     assert_eq!(store.columns["time"].length(), length);
     let x = interpolate_scale_position(1000.0, &layout.scales[0]);
     let y = interpolate_scale_position(0.5, &layout.scales[1]);
-    let pick = native_pick(
-        &layout,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.01),
-        },
-    );
+    let pick = native_pick(&layout, &store, x, y, nearest(0.01));
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 1000);
 }
@@ -5845,11 +5373,7 @@ fn indexed_scatter_keeps_offscreen_marker_footprints_and_clamped_sources() {
 fn full_scatter_reset_yields_within_a_series_and_preserves_every_original_marker() {
     let length = 33_001;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
     let mut store = DataStore::default();
     store
@@ -6076,27 +5600,12 @@ fn shared_time_zoom_reuses_symlog_and_stepped_area_geometry() {
 
 #[test]
 fn full_step_area_retains_collinear_intervals_and_gaps() {
-    let mut input = native_render_input();
-    let values = vec![1.0, 2.0, 3.0, f64::NAN, 4.0, 5.0, 6.0];
-    let length = values.len();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(vec![1.0, 2.0, 3.0, f64::NAN, 4.0, 5.0, 6.0], [0.0, 10.0]);
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline = Some(0.0);
     input.series[0].stroke.color = Some([0.2, 0.5, 0.8, 1.0]);
     input.series[0].curve = LineCurve::StepBefore;
     set_fixed_axis_domain(&mut input, "timeAxis", [1.0, 5.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), values)
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let metrics = RenderMetrics::new(800, 400, 1.0);
     let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
@@ -6129,14 +5638,7 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
         ("finish", vec![0.0001, 1.0001, f64::NAN]),
         ("lane", vec![0.0; 3]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.axes[1].scale.kind = NativeScaleType::Symlog;
     input.axes[1].scale.constant = 0.1;
@@ -6238,11 +5740,7 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
         &store,
         interpolate_scale_position(1.00005, &zoomed.scales[state.x_scale_index]),
         interpolate_scale_position(0.0, &zoomed.scales[state.y_scale_index]),
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
+        nearest(0.0),
     );
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 1);
@@ -6273,14 +5771,7 @@ fn native_reset_domain_preserves_requested_window_with_older_shared_intervals() 
         ("ends", vec![1.0, 2.0, 20.0]),
         ("lanes", vec![0.0; 3]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.panes.push(NativeRenderPane {
         id: "state".into(),
@@ -6662,27 +6153,6 @@ fn resubmitted_input_with_another_plot_rect_reuses_the_resident_scene() {
     assert!(native_full_scene_reusable(&layout, &next));
 }
 
-/// One line in a plot from x 80 to 580 and y 40 to 300, with fixed axes.
-fn plain_line(values: Vec<f64>, domain: [f64; 2]) -> (NativeRenderInput, DataStore) {
-    let length = values.len();
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", domain);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), values)
-        .unwrap();
-    (input, store)
-}
-
 /// The markers of all series, whether they look the same or not.
 fn all_markers(scene: &PreparedScene) -> Vec<MarkerInstance> {
     let series = 0..scene.layer_ranges.len();
@@ -6966,13 +6436,7 @@ fn appended_series_metadata_matches_a_new_scan() {
                 .unwrap();
             store.append_range("time".into(), rows).unwrap();
             length += rows;
-            input.data.row_count = length;
-            input
-                .data
-                .fields
-                .iter_mut()
-                .for_each(|field| field.length = length);
-            input.series[0].length = length;
+            set_length(&mut input, length);
             layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
             store.mark_prepared();
             let fresh = prepare_native_layout(&input, &store).unwrap();
@@ -7004,11 +6468,7 @@ fn appended_series_metadata_matches_a_new_scan() {
 #[test]
 fn a_chart_can_show_fewer_rows_than_its_columns_have() {
     let (mut input, store) = plain_line((0..100).map(f64::from).collect(), [0.0, 100.0]);
-    input.data.row_count = 40;
-    for field in &mut input.data.fields {
-        field.length = 40;
-    }
-    input.series[0].length = 40;
+    set_length(&mut input, 40);
     let layout = prepare_native_layout(&input, &store).unwrap();
     assert_eq!(layout.series[0].bounds.unwrap().y_max, 39.0);
 
