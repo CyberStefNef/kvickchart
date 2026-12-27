@@ -13,8 +13,9 @@ export type LatestTaskController = {
 };
 
 export function createLatestTaskController(options: {
-  readonly onError?: (error: unknown) => void;
-} = {}): LatestTaskController {
+  /** Receives what a task throws, unless it was cancelled. */
+  readonly onError: (error: unknown) => void;
+}): LatestTaskController {
   let revision = 0;
   let running = false;
   let cancellation = 0;
@@ -34,7 +35,7 @@ export function createLatestTaskController(options: {
         isActive: () => cancellation === activeCancellation,
       });
     } catch (error) {
-      options.onError?.(error);
+      if (cancellation === activeCancellation) options.onError(error);
     } finally {
       running = false;
       if (pending) {

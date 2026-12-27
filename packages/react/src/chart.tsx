@@ -951,7 +951,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const wheelPreviewPendingCountRef = useRef(0);
   const mountedRef = useRef(true);
   const rendererSurfaceControllerRef = useRef<LatestTaskController | undefined>(undefined);
-  rendererSurfaceControllerRef.current ??= createLatestTaskController();
+  const latestChartRef = useRef(chart);
+  latestChartRef.current = chart;
+  rendererSurfaceControllerRef.current ??= createLatestTaskController({
+    onError: (error) => latestChartRef.current.setStatus({ renderStatus: "failed", error }),
+  });
   const interactionProposalSequenceRef = useRef(0);
   const surfaceCleanupTimeoutRef = useRef<ReturnType<typeof globalThis.setTimeout> | undefined>(
     undefined,
@@ -968,7 +972,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       }
       if (style?.objectPosition === undefined && canvas.style.objectPosition !== "left top") canvas.style.objectPosition = "left top";
     }
-    onRenderFrame?.(frame);
+    try {
+      onRenderFrame?.(frame);
+    } catch (error) {
+      reportError(error);
+    }
   };
 
   const cursorPointRef = useRef<InteractionPoint | undefined>(undefined);
