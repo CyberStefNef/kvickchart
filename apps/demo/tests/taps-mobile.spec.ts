@@ -19,7 +19,8 @@ test("taps and moving fingers reach a chart on an iPhone", async ({ page }) => {
     await canvas.dispatchEvent("touchend", { touches: [], targetTouches: [], changedTouches: fingers(steps[steps.length - 1]!) });
   };
 
-  await tapAt(page, await at(0.3, 0.5));
+  // Far from the next tap on the plot. A fast computer would make a double tap of the two.
+  await tapAt(page, await at(0.6, 0.5));
   await expect(reading(root)).toBeVisible();
   await page.getByRole("heading").tap();
   await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
