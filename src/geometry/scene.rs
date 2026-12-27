@@ -122,16 +122,6 @@ pub struct LineSegmentInstance {
     pub join: [f32; 2],
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
-pub struct CompactLineSegmentInstance {
-    pub start: [f32; 2],
-    pub end: [f32; 2],
-    pub color: Color,
-    pub width: f32,
-    pub antialias: f32,
-}
-
 /// Points are shared by adjacent segments. Six identical style vertices supply
 /// one style per draw without duplicating it for every instance.
 #[repr(C)]
@@ -158,15 +148,6 @@ pub(crate) const fn resident_point_layout(attributes: &'static [(u32, usize)]) -
         attributes,
         integer: None,
     }
-}
-
-impl CompactLineSegmentInstance {
-    pub(crate) const LAYOUT: Layout = Layout {
-        stride: std::mem::size_of::<Self>(),
-        instanced: true,
-        attributes: &[(2, 2), (3, 2), (4, 4), (5, 1), (6, 1)],
-        integer: None,
-    };
 }
 
 impl LineSegmentInstance {
@@ -267,7 +248,6 @@ pub struct PreparedScene {
     pub(crate) dimmed_layers: Vec<Option<crate::renderer::emphasis::DimmedLayer>>,
     pub draw_groups: Vec<SceneDrawGroup>,
     pub line_segments: Vec<LineSegmentInstance>,
-    pub compact_line_segments: Vec<CompactLineSegmentInstance>,
     pub line_draws: Vec<LineSceneRange>,
     /// Whether resident geometry covers the entire source extent, including offscreen data.
     pub resident_full_coverage: bool,
@@ -480,7 +460,6 @@ pub struct LayerSceneRange {
     pub solid: Range<usize>,
     pub fill: Range<usize>,
     pub line: Range<usize>,
-    pub compact_line: Range<usize>,
     pub marker: Range<usize>,
     /// Binary-search culling requires monotonic source X; arbitrary scatter
     /// layers keep their original order and rely on the GPU scissor.
@@ -490,8 +469,6 @@ pub struct LayerSceneRange {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LineSceneKind {
     Expanded,
-    #[expect(dead_code, reason = "Retained compact-line renderer representation")]
-    Compact,
     Resident(usize),
 }
 
@@ -514,7 +491,6 @@ pub struct SceneDrawGroup {
     pub data_solid: Range<usize>,
     pub fill: Range<usize>,
     pub line: Range<usize>,
-    pub compact_line: Range<usize>,
     pub line_draws: Range<usize>,
     pub marker: Range<usize>,
     pub overlay_solid: Range<usize>,

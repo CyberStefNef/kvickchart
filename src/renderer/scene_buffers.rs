@@ -5,7 +5,6 @@ pub(super) struct SceneBuffers {
     pub solids: Buffer,
     pub fills: Buffer,
     pub segments: Buffer,
-    pub compact_segments: Buffer,
     pub markers: Buffer,
     pub points: Buffer,
     pub styles: Buffer,
@@ -24,7 +23,6 @@ impl SceneBuffers {
             solids: empty(),
             fills: empty(),
             segments: empty(),
-            compact_segments: empty(),
             markers: empty(),
             points: empty(),
             styles: empty(),
@@ -45,7 +43,6 @@ impl SceneBuffers {
         self.solids.replace(&scene.solid_vertices);
         self.fills.replace(&scene.fills);
         self.segments.replace(&scene.line_segments);
-        self.compact_segments.replace(&scene.compact_line_segments);
         self.points.replace(&scene.resident_points);
         self.styles.replace(&scene.resident_styles);
         self.cells.replace(&scene.cells);
@@ -67,11 +64,6 @@ impl SceneBuffers {
         write_range(&self.solids, &scene.solid_vertices, layer.solid);
         write_range(&self.fills, &scene.fills, layer.fill);
         write_range(&self.segments, &scene.line_segments, layer.line);
-        write_range(
-            &self.compact_segments,
-            &scene.compact_line_segments,
-            layer.compact_line,
-        );
         for (layer, style) in scene.cell_layers.iter().zip(&self.cell_styles) {
             if layer.series == index {
                 cells::write_style(style, layer);

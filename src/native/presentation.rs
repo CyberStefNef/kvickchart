@@ -344,18 +344,6 @@ fn lines(
                     out.push(path(elements, None, stroke(first.color, first.width)));
                 }
             }
-            LineSceneKind::Compact => {
-                for s in &scene.compact_line_segments[draw.range.clone()] {
-                    out.push(path(
-                        vec![
-                            MoveTo(s.start[0] as f64, s.start[1] as f64),
-                            LineTo(s.end[0] as f64, s.end[1] as f64),
-                        ],
-                        None,
-                        stroke(s.color, s.width),
-                    ));
-                }
-            }
         }
     }
 }
@@ -477,7 +465,6 @@ pub(super) fn present(
                         }
                         LineSceneKind::Resident(_) => return None,
                         LineSceneKind::Expanded => layer.line.clone(),
-                        LineSceneKind::Compact => layer.compact_line.clone(),
                     };
                     let range =
                         draw.range.start.max(allowed.start)..draw.range.end.min(allowed.end);

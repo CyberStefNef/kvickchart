@@ -160,7 +160,6 @@ impl ChartRenderer {
                     bytemuck::cast_slice::<_, u8>(&overlays.solid_vertices),
                     bytemuck::cast_slice(&overlays.fills),
                     bytemuck::cast_slice(&overlays.line_segments),
-                    bytemuck::cast_slice(&overlays.compact_line_segments),
                     bytemuck::cast_slice(&overlays.resident_points),
                     bytemuck::cast_slice(&overlays.marker_instances),
                 ]

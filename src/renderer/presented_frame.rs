@@ -19,7 +19,6 @@ impl PresentedFrame {
         scene.draw_groups.len() == 1
             && scene.line_draws.len() >= 32
             && scene.line_segments.is_empty()
-            && scene.compact_line_segments.is_empty()
             && scene.marker_instances.is_empty()
             && scene.point_layers.is_empty()
             && scene.fills.is_empty()

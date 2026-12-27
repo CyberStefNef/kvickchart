@@ -854,15 +854,12 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
     assert_eq!(all_markers(&scene).len(), 0);
     assert_eq!(scene.layer_ranges.len(), 1);
     assert_eq!(scene.layer_ranges[0].line, 0..0);
-    assert_eq!(scene.layer_ranges[0].compact_line, 0..0);
     assert_eq!(scene.layer_ranges[0].line, group.line);
-    assert_eq!(group.compact_line, 0..0);
     assert_eq!(group.line_draws, 0..1);
     assert_eq!(scene.line_draws.len(), 1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert_eq!(scene.line_draws[0].range, 0..5);
     assert_eq!(segments.len(), 2);
-    assert_eq!(scene.compact_line_segments.len(), 0);
     assert_eq!(segments[0].previous, [80.0, 300.0]);
     assert_eq!(segments[0].start, [80.0, 300.0]);
     assert_eq!(segments[0].end, [330.0, 40.0]);
@@ -928,11 +925,8 @@ fn native_prepared_scene_reduces_dense_monotonic_line_segments() {
     assert!(layout.series[0].line_envelope.is_some());
     assert_eq!(layout.series[0].x_direction, Some(1));
     assert!(!segments.is_empty());
-    assert_eq!(scene.compact_line_segments.len(), 0);
     assert_eq!(scene.layer_ranges[0].line, 0..0);
-    assert_eq!(scene.layer_ranges[0].compact_line, 0..0);
     assert_eq!(scene.draw_groups[0].line, 0..0);
-    assert_eq!(scene.draw_groups[0].compact_line, 0..0);
     assert_eq!(scene.draw_groups[0].line_draws, 0..1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert_eq!(scene.line_draws[0].range.len(), segments.len() + 3);
@@ -978,7 +972,6 @@ fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
     assert!(!scene.fills.is_empty());
     assert!(scene.fills.len() < length / 2);
     assert!(scene.line_segments.len() < length / 2);
-    assert_eq!(scene.compact_line_segments.len(), 0);
 }
 
 #[test]
@@ -2902,7 +2895,6 @@ fn shared_resident_points_preserve_runs_and_stroke_without_expanded_instances() 
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     assert!(scene.line_segments.is_empty());
-    assert!(scene.compact_line_segments.is_empty());
     assert_eq!(scene.line_draws.len(), 1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert!(scene.resident_points.len() >= 9010);
@@ -3025,7 +3017,6 @@ fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_e
     assert!(!scene.resident_full_coverage);
     assert!(scene.resident_lods.iter().all(Vec::is_empty));
     assert!(scene.line_segments.is_empty());
-    assert!(scene.compact_line_segments.is_empty());
     let segments = resident_test_segments(&scene);
     assert!(!segments.is_empty());
     for segment in &segments {
@@ -3282,7 +3273,6 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
                 solid: 0..0,
                 fill: 0..0,
                 line: 0..0,
-                compact_line: 0..0,
                 marker: 0..0,
                 marker_monotonic: false,
             });

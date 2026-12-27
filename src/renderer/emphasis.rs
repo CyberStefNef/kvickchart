@@ -115,12 +115,6 @@ impl PreparedScene {
                 .map(|v| &mut v.color),
         );
         visitor.visit(
-            Paint::Stroke,
-            self.compact_line_segments[layer.compact_line]
-                .iter_mut()
-                .map(|v| &mut v.color),
-        );
-        visitor.visit(
             Paint::Fill,
             self.marker_instances[layer.marker]
                 .iter_mut()

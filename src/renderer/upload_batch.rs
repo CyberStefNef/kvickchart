@@ -1,7 +1,7 @@
 use std::ops::Range;
 
 /// The vertex buffers of a scene.
-pub(super) const SCENE_BUFFERS: usize = 8;
+pub(super) const SCENE_BUFFERS: usize = 7;
 
 /// A byte budget shared by all geometry buffers in one GPU submission.
 /// Empty buffers still get an allocation, but never spend upload budget.
@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn tiny_scene_batches_all_buffers_and_preserves_empty_allocations() {
-        let mut batch = UploadBatch::new([144, 1024, 0, 64, 0, 0, 0, 0], 0, 0, BUDGET);
+        let mut batch = UploadBatch::new([144, 1024, 0, 64, 0, 0, 0], 0, 0, BUDGET);
         let ranges: Vec<_> = batch.by_ref().collect();
         assert_eq!(
             ranges,
@@ -63,8 +63,7 @@ mod tests {
                 (3, 0..64),
                 (4, 0..0),
                 (5, 0..0),
-                (6, 0..0),
-                (7, 0..0)
+                (6, 0..0)
             ]
         );
         assert_eq!(batch.kind, SCENE_BUFFERS);
@@ -74,7 +73,7 @@ mod tests {
     fn twenty_million_resident_points_stay_bounded_and_upload_exactly_once() {
         // A partial buffer before the large resident column exercises budget
         // sharing across buffer boundaries, not just splitting one array.
-        let lengths = [144, 0, BUDGET + 12, 0, 20_000_000 * 8, 6 * 64, 0, 0];
+        let lengths = [144, BUDGET + 12, 0, 20_000_000 * 8, 6 * 64, 0, 0];
         let mut written = [0; SCENE_BUFFERS];
         let (mut kind, mut offset, mut submissions) = (0, 0, 0);
         while kind < SCENE_BUFFERS {
@@ -97,15 +96,11 @@ mod tests {
 
     #[test]
     fn exact_budget_and_trailing_empty_buffers_finish_without_another_submission() {
-        let mut first = UploadBatch::new([BUDGET, 0, 0, 0, 0, 0, 0, 0], 0, 0, BUDGET);
+        let mut first = UploadBatch::new([BUDGET, 0, 0, 0, 0, 0, 0], 0, 0, BUDGET);
         assert_eq!(first.next(), Some((0, 0..BUDGET)));
         assert_eq!(first.next(), None);
-        let mut final_batch = UploadBatch::new(
-            [BUDGET, 0, 0, 0, 0, 0, 0, 0],
-            first.kind,
-            first.offset,
-            BUDGET,
-        );
+        let mut final_batch =
+            UploadBatch::new([BUDGET, 0, 0, 0, 0, 0, 0], first.kind, first.offset, BUDGET);
         assert_eq!(
             final_batch
                 .by_ref()

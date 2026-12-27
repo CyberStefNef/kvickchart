@@ -60,19 +60,6 @@ static RESIDENT_LINE: ProgramSpec = ProgramSpec {
     strip: true,
 };
 
-static COMPACT_LINE: ProgramSpec = ProgramSpec {
-    label: "compact line",
-    vertex: &[
-        PRELUDE,
-        COLOR,
-        PALETTE,
-        include_str!("../shaders/compact_line.vert"),
-    ],
-    fragment: &[PRELUDE, include_str!("../shaders/compact_line.frag")],
-    layouts: &[LineQuadVertex::LAYOUT, CompactLineSegmentInstance::LAYOUT],
-    strip: false,
-};
-
 const MARKER_VERTEX: &[&str] = &[
     PRELUDE,
     COLOR,
@@ -146,7 +133,7 @@ static IMAGE: ProgramSpec = ProgramSpec {
 
 pub(super) struct Programs {
     gl: Rc<Gl>,
-    cells: [OnceCell<Program>; 11],
+    cells: [OnceCell<Program>; 10],
 }
 
 macro_rules! programs {
@@ -163,14 +150,13 @@ programs! {
     solid: 0 SOLID,
     line: 1 LINE,
     resident_line: 2 RESIDENT_LINE,
-    compact_line: 3 COMPACT_LINE,
-    marker: 4 MARKER,
-    point: 5 POINT,
-    heatmap: 6 HEATMAP,
-    image: 7 IMAGE,
-    fill: 8 FILL,
-    cells: 9 CELLS,
-    cell_grid: 10 CELL_GRID,
+    marker: 3 MARKER,
+    point: 4 POINT,
+    heatmap: 5 HEATMAP,
+    image: 6 IMAGE,
+    fill: 7 FILL,
+    cells: 8 CELLS,
+    cell_grid: 9 CELL_GRID,
 }
 
 impl Programs {

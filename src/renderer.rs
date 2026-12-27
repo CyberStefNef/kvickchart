@@ -21,9 +21,9 @@ use wasm_bindgen::JsValue;
 use web_sys::{HtmlCanvasElement, OffscreenCanvas};
 
 use crate::geometry::{
-    CompactLineSegmentInstance, FillInstance, LineQuadVertex, LineSegmentInstance, LineUniforms,
-    MarkerInstance, MarkerUniforms, PaletteUniforms, PointLayer, PreparedScene, QuadVertex,
-    RenderMetrics, SolidUniforms, SolidVertex,
+    FillInstance, LineQuadVertex, LineSegmentInstance, LineUniforms, MarkerInstance,
+    MarkerUniforms, PaletteUniforms, PointLayer, PreparedScene, QuadVertex, RenderMetrics,
+    SolidUniforms, SolidVertex,
 };
 use crate::gl::{Buffer, Gl, Pass, Target, Texture};
 use crate::gpu::GpuContext;
@@ -140,7 +140,6 @@ impl RendererFrameStats {
         self.solid_vertices = scene.solid_vertices.len();
         self.fills = scene.fills.len();
         self.line_segments = scene.line_segments.len()
-            + scene.compact_line_segments.len()
             + scene
                 .line_draws
                 .iter()
@@ -450,26 +449,11 @@ impl ChartRenderer {
         self.generated_scene_cache.is_some()
     }
 
-    pub(crate) fn native_scene_capacities(&self) -> (usize, usize) {
-        self.generated_scene_cache
-            .as_ref()
-            .map(|cache| {
-                (
-                    cache
-                        .scene
-                        .line_segments
-                        .len()
-                        .saturating_mul(2)
-                        .min(240 * 1024 * 1024 / std::mem::size_of::<LineSegmentInstance>()),
-                    cache
-                        .scene
-                        .compact_line_segments
-                        .len()
-                        .saturating_mul(2)
-                        .min(240 * 1024 * 1024 / std::mem::size_of::<CompactLineSegmentInstance>()),
-                )
-            })
-            .unwrap_or_default()
+    pub(crate) fn native_scene_capacity(&self) -> usize {
+        self.generated_scene_cache.as_ref().map_or(0, |cache| {
+            let segments = cache.scene.line_segments.len().saturating_mul(2);
+            segments.min(240 * 1024 * 1024 / std::mem::size_of::<LineSegmentInstance>())
+        })
     }
 
     pub(crate) fn stage_native_scene(
@@ -486,7 +470,6 @@ impl ChartRenderer {
         for bytes in [
             scene.solid_vertices.len() * std::mem::size_of::<SolidVertex>(),
             scene.line_segments.len() * std::mem::size_of::<LineSegmentInstance>(),
-            scene.compact_line_segments.len() * std::mem::size_of::<CompactLineSegmentInstance>(),
             std::mem::size_of_val(scene.marker_instances.as_slice()),
             scene.resident_points.len() * 8,
             scene.resident_styles.len() * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
@@ -573,7 +556,6 @@ impl ChartRenderer {
             let buffers: [&[u8]; upload_batch::SCENE_BUFFERS] = [
                 bytemuck::cast_slice(&scene.solid_vertices),
                 bytemuck::cast_slice(&scene.line_segments),
-                bytemuck::cast_slice(&scene.compact_line_segments),
                 bytemuck::cast_slice(&scene.marker_instances),
                 bytemuck::cast_slice(&scene.resident_points),
                 bytemuck::cast_slice(&scene.resident_styles),
@@ -633,7 +615,6 @@ impl ChartRenderer {
         self.buffers = SceneBuffers {
             solids: next(),
             segments: next(),
-            compact_segments: next(),
             markers: next(),
             points: next(),
             styles: next(),
@@ -1057,17 +1038,11 @@ impl ChartRenderer {
 
     /// Compile what a scene draws, so the driver can work ahead of the first draw.
     fn ensure_scene_programs(&self, scene: &PreparedScene) {
-        // Large lines can change representation on zoom. Prepare their line
-        // family up front rather than compiling an alternate line shader on zoom.
-        let warm_line_family = scene.raw_points > SCENE_UPLOAD_CHUNK_BYTES / 8
-            && (!scene.line_segments.is_empty()
-                || !scene.compact_line_segments.is_empty()
-                || !scene.resident_points.is_empty());
-        if warm_line_family || !scene.line_segments.is_empty() {
+        // Large lines can change representation on zoom. Prepare the other line
+        // shader up front rather than compiling it on zoom.
+        let is_large = scene.raw_points > SCENE_UPLOAD_CHUNK_BYTES / 8;
+        if !scene.line_segments.is_empty() || is_large && !scene.resident_points.is_empty() {
             self.programs.line();
-        }
-        if warm_line_family || !scene.compact_line_segments.is_empty() {
-            self.programs.compact_line();
         }
         for layer in &scene.cell_layers {
             if layer.grid.is_some() {
@@ -1539,8 +1514,6 @@ impl ChartRenderer {
             }
             if part_group.line_draws.is_empty() {
                 self.draw_expanded_segments(pass, buffers, part_group.line.clone(), uniforms);
-                let compact = part_group.compact_line.clone();
-                self.draw_compact_segments(pass, buffers, compact, uniforms);
             }
             for line_draw in &scene.line_draws[part_group.line_draws.clone()] {
                 self.draw_line_range(pass, buffers, line_draw, scene, group.scissor, uniforms);
@@ -1603,27 +1576,6 @@ impl ChartRenderer {
         pass.draw_instances(6, segments);
     }
 
-    fn draw_compact_segments<'a>(
-        &'a self,
-        pass: &mut Pass<'a>,
-        buffers: &'a SceneBuffers,
-        segments: std::ops::Range<usize>,
-        uniforms: &LineUniforms,
-    ) {
-        if segments.is_empty() {
-            return;
-        }
-        pass.program(
-            self.programs.compact_line(),
-            bytemuck::cast(*uniforms),
-            true,
-        );
-        pass.block(&self.palette);
-        pass.vertices(0, &self.line_quad_buffer, 0);
-        pass.vertices(1, &buffers.compact_segments, 0);
-        pass.draw_instances(6, segments);
-    }
-
     fn draw_resident_segments<'a>(
         &'a self,
         pass: &mut Pass<'a>,
@@ -1669,9 +1621,6 @@ impl ChartRenderer {
             }
             crate::geometry::LineSceneKind::Expanded => {
                 self.draw_expanded_segments(pass, buffers, line_draw.range.clone(), uniforms);
-            }
-            crate::geometry::LineSceneKind::Compact => {
-                self.draw_compact_segments(pass, buffers, line_draw.range.clone(), uniforms);
             }
         }
     }
@@ -1972,7 +1921,6 @@ mod tests {
             dimmed_layers: Vec::new(),
             draw_groups: Vec::new(),
             line_segments: Vec::new(),
-            compact_line_segments: Vec::new(),
             line_draws: Vec::new(),
             resident_full_coverage: false,
             resident_points: Vec::new(),
@@ -2014,7 +1962,6 @@ mod tests {
             data_solid: 0..0,
             fill: 0..0,
             line: 0..0,
-            compact_line: 0..0,
             line_draws: 0..32,
             marker: 0..0,
             overlay_solid: 0..0,
@@ -2079,7 +2026,8 @@ mod tests {
     }
 
     #[test]
-    fn frame_stats_count_expanded_and_compact_line_segments() {
+    fn frame_stats_count_line_segments() {
+        use crate::geometry::{LineSceneKind, LineSceneRange};
         let metrics = RenderMetrics::new(800, 600, 1.0);
         let mut stats = RendererFrameStats::new(metrics);
         let mut scene = scene_with_plot_area([0, 0, 800, 600]);
@@ -2095,19 +2043,16 @@ mod tests {
             caps: [1.0, 1.0],
             join: [0.0, 2.0],
         });
-        scene
-            .compact_line_segments
-            .push(CompactLineSegmentInstance {
-                start: [2.0, 2.0],
-                end: [3.0, 3.0],
-                color: [0.0, 1.0, 0.0, 1.0],
-                width: 1.0,
-                antialias: 0.5,
-            });
+        for (kind, range) in [
+            (LineSceneKind::Expanded, 0..1),
+            (LineSceneKind::Resident(0), 0..3),
+        ] {
+            scene.line_draws.push(LineSceneRange { kind, range });
+        }
 
         stats.set_scene_counts(&scene);
 
-        assert_eq!(stats.line_segments, 2);
+        assert_eq!(stats.line_segments, 4);
         assert_eq!(stats.raw_points, 7);
     }
 }

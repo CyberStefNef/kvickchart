@@ -310,19 +310,6 @@ pub(super) fn present(
                         stroke(&mut out, &path, first.color, first.width);
                     }
                 }
-                LineSceneKind::Compact => {
-                    for s in &scene.compact_line_segments[draw.range.clone()] {
-                        stroke(
-                            &mut out,
-                            &format!(
-                                "M{:.2},{:.2}L{:.2},{:.2}",
-                                s.start[0], s.start[1], s.end[0], s.end[1]
-                            ),
-                            s.color,
-                            s.width,
-                        );
-                    }
-                }
             }
         }
         for series in scene.series_with_markers(i) {

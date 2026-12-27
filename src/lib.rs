@@ -50,9 +50,9 @@ use drawing_memory::memory_has_room_to_draw;
 use error::{KvickError, KvickResult};
 use finite_runs::FiniteRuns;
 use geometry::{
-    CompactLineSegmentInstance, FillInstance, LayerSceneRange, LineSceneKind, LineSceneRange,
-    LineSegmentInstance, LineUniforms, MarkerInstance, MarkerUniforms, PALETTE_CAPACITY,
-    PaletteUniforms, PointLayer, PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
+    FillInstance, LayerSceneRange, LineSceneKind, LineSceneRange, LineSegmentInstance,
+    LineUniforms, MarkerInstance, MarkerUniforms, PALETTE_CAPACITY, PaletteUniforms, PointLayer,
+    PreparedScene, RenderMetrics, SceneDrawGroup, SolidVertex,
 };
 use line_envelope::{ChunkedMinMaxBuilder, ChunkedMinMaxPyramid, MinMax};
 use numeric_values::{
@@ -1957,12 +1957,8 @@ impl KvickChart {
             } else {
                 NativeSceneBuilder::quick(&layout, metrics)
             };
-            let (line_capacity, compact_capacity) = self.renderer.native_scene_capacities();
-            builder.scene.line_segments.reserve(line_capacity);
-            builder
-                .scene
-                .compact_line_segments
-                .reserve(compact_capacity);
+            let capacity = self.renderer.native_scene_capacity();
+            builder.scene.line_segments.reserve(capacity);
             self.native_scene_builder = Some((self.native_scene_revision, layout, builder));
             self.moving.building_ms = 0.0;
         }

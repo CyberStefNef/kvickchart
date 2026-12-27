@@ -21,7 +21,6 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
         dimmed_layers: Vec::new(),
         draw_groups: Vec::new(),
         line_segments: Vec::new(),
-        compact_line_segments: Vec::new(),
         line_draws: Vec::new(),
         resident_full_coverage: false,
         resident_points: Vec::new(),
@@ -645,10 +644,6 @@ fn native_scene_geometry_bytes(scene: &PreparedScene) -> usize {
             .len()
             .saturating_mul(std::mem::size_of::<LineSegmentInstance>()),
         scene
-            .compact_line_segments
-            .len()
-            .saturating_mul(std::mem::size_of::<CompactLineSegmentInstance>()),
-        scene
             .solid_vertices
             .len()
             .saturating_mul(std::mem::size_of::<SolidVertex>()),
@@ -1059,7 +1054,6 @@ impl NativeSceneBuilder {
                 solid: 0..0,
                 fill: 0..0,
                 line: 0..0,
-                compact_line: 0..0,
                 marker: 0..0,
                 marker_monotonic: false,
             };
@@ -1139,8 +1133,6 @@ impl NativeSceneBuilder {
                     data_solid: scene.solid_vertices.len()..scene.solid_vertices.len(),
                     fill: scene.fills.len()..scene.fills.len(),
                     line: scene.line_segments.len()..scene.line_segments.len(),
-                    compact_line: scene.compact_line_segments.len()
-                        ..scene.compact_line_segments.len(),
                     line_draws: scene.line_draws.len()..scene.line_draws.len(),
                     marker: scene.marker_instances.len()..scene.marker_instances.len(),
                 });
@@ -1169,7 +1161,6 @@ impl NativeSceneBuilder {
                         previous.data_solid.end = scene.solid_vertices.len();
                         previous.fill.end = scene.fills.len();
                         previous.line.end = scene.line_segments.len();
-                        previous.compact_line.end = scene.compact_line_segments.len();
                         previous.line_draws.end = scene.line_draws.len();
                         previous.marker.end = scene.marker_instances.len();
                         let mut next = previous.clone();
@@ -1177,8 +1168,6 @@ impl NativeSceneBuilder {
                         next.data_solid = scene.solid_vertices.len()..scene.solid_vertices.len();
                         next.fill = scene.fills.len()..scene.fills.len();
                         next.line = scene.line_segments.len()..scene.line_segments.len();
-                        next.compact_line =
-                            scene.compact_line_segments.len()..scene.compact_line_segments.len();
                         next.line_draws = scene.line_draws.len()..scene.line_draws.len();
                         next.marker = scene.marker_instances.len()..scene.marker_instances.len();
                         previous.overlay_solid = 0..0;
@@ -1322,7 +1311,6 @@ impl NativeSceneBuilder {
             group.data_solid.end = scene.solid_vertices.len();
             group.fill.end = scene.fills.len();
             group.line.end = scene.line_segments.len();
-            group.compact_line.end = scene.compact_line_segments.len();
             group.line_draws.end = scene.line_draws.len();
             group.marker.end = scene.marker_instances.len();
             scene.draw_groups.push(group);
@@ -1689,7 +1677,6 @@ fn native_append_series_scene(
         solid_vertices,
         fills,
         line_segments,
-        compact_line_segments,
         line_draws,
         resident_points,
         resident_styles,
@@ -1703,7 +1690,6 @@ fn native_append_series_scene(
     let solid_start = solid_vertices.len();
     let fill_start = fills.len();
     let series_line_start = line_segments.len();
-    let series_compact_line_start = compact_line_segments.len();
     let mut series_has_line_draw = false;
     let series_marker_start = marker_instances.len();
     if let Some(mark) = native_mark_series(layout, series) {
@@ -2101,13 +2087,11 @@ fn native_append_series_scene(
         solid: solid_start..solid_vertices.len(),
         fill: fill_start..fills.len(),
         line: series_line_start..line_segments.len(),
-        compact_line: series_compact_line_start..compact_line_segments.len(),
         marker: series_marker_start..marker_instances.len(),
         marker_monotonic: matches!(series.x_direction, Some(1) | Some(-1)),
     };
     if !series_has_line_draw {
         debug_assert_eq!(series_line_start, line_segments.len());
-        debug_assert_eq!(series_compact_line_start, compact_line_segments.len());
     }
     Ok(())
 }
@@ -4467,36 +4451,6 @@ impl NativeDashState {
     }
 }
 
-#[expect(dead_code, reason = "Retained compact-line geometry path")]
-pub(super) fn native_add_compact_line_path_pixels(
-    line_segments: &mut Vec<CompactLineSegmentInstance>,
-    points: &[Option<NativeSeriesPixelPoint>],
-    clip_rect: [f32; 4],
-    width: f32,
-    color: Color,
-) {
-    if points.len() < 2 {
-        return;
-    }
-
-    for pair in points.windows(2) {
-        let [Some(start), Some(end)] = pair else {
-            continue;
-        };
-        let Some(clipped) = native_clip_line_segment_to_rect(start.pixel, end.pixel, clip_rect)
-        else {
-            continue;
-        };
-        native_add_compact_line_segment_pixels(
-            line_segments,
-            clipped.start,
-            clipped.end,
-            width,
-            color,
-        );
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
 pub(super) struct NativeClippedLineSegment {
     pub(super) start: [f32; 2],
@@ -4600,27 +4554,6 @@ pub(super) fn native_line_join_code(join: LineJoin) -> f32 {
         LineJoin::Round => 1.0,
         LineJoin::Bevel => 2.0,
     }
-}
-
-pub(super) fn native_add_compact_line_segment_pixels(
-    line_segments: &mut Vec<CompactLineSegmentInstance>,
-    start: [f32; 2],
-    end: [f32; 2],
-    width: f32,
-    color: Color,
-) {
-    let dx = end[0] - start[0];
-    let dy = end[1] - start[1];
-    if dx * dx + dy * dy <= f32::EPSILON {
-        return;
-    }
-    line_segments.push(CompactLineSegmentInstance {
-        start,
-        end,
-        color,
-        width,
-        antialias: native_line_antialias_for_width(width),
-    });
 }
 
 /// Points may have a color, an opacity and a radius of their own.

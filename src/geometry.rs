@@ -11,11 +11,10 @@ pub(crate) use scene::{
 
 pub(crate) use scene::resident_point_layout;
 pub use scene::{
-    AxisNavigation, AxisSceneRange, CompactLineSegmentInstance, FillInstance, LayerSceneRange,
-    LineQuadVertex, LineSceneKind, LineSceneRange, LineSegmentInstance, LineUniforms,
-    MarkerInstance, MarkerUniforms, PALETTE_CAPACITY, PaletteUniforms, PreparedScene, QuadVertex,
-    RenderMetrics, ResidentLineBox, ResidentLineLod, ResidentLineStyle, SceneDrawGroup,
-    SolidUniforms, SolidVertex,
+    AxisNavigation, AxisSceneRange, FillInstance, LayerSceneRange, LineQuadVertex, LineSceneKind,
+    LineSceneRange, LineSegmentInstance, LineUniforms, MarkerInstance, MarkerUniforms,
+    PALETTE_CAPACITY, PaletteUniforms, PreparedScene, QuadVertex, RenderMetrics, ResidentLineBox,
+    ResidentLineLod, ResidentLineStyle, SceneDrawGroup, SolidUniforms, SolidVertex,
 };
 
 #[cfg(test)]
