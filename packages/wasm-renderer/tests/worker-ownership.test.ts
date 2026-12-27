@@ -1,7 +1,11 @@
+import type { RendererPickResult } from "@kvickchart/core";
 import { afterEach, expect, test, vi } from "vite-plus/test";
 
+import type { WasmKvickChart } from "../src/native.ts";
+import { nativeChart } from "./native-chart.ts";
+
 const state = vi.hoisted(() => ({
-  chart: {} as Record<string, unknown>,
+  chart: undefined as unknown as WasmKvickChart,
 }));
 vi.mock("../src/native.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/native.ts")>();
@@ -11,8 +15,7 @@ vi.mock("../src/native.ts", async (importOriginal) => {
       original.createWasmRendererBridge({
         ...options,
         loadWasm: async () => ({
-          create_chart_offscreen: async () =>
-            state.chart as unknown as import("../src/native.ts").WasmKvickChart,
+          create_chart_offscreen: async () => state.chart,
         }),
       }),
   };
@@ -44,55 +47,21 @@ test("worker consumes transferred sources and keeps native sample indexes across
     });
   const sources = new Map<string, number[]>();
   let ingestions = 0;
-  state.chart = Object.fromEntries(
-    [
-      "bind_stream_column",
-      "begin_source_replacement",
-      "native_rows_that_fit",
-      "native_prepared_rows",
-      "native_keep_values",
-      "native_commit_axis_domains",
-      "set_series_emphasis",
-      "set_series_styles",
-      "native_preview_axis_domains",
-      "register_range_column",
-      "replace_range_column",
-      "append_range_column",
-      "remove_column",
-      "set_render_input",
-      "render",
-    ].map((name) => [name, () => undefined]),
-  );
-  Object.assign(state.chart, {
-    prepare_native_scene_step: () => 0,
-    native_animate_reveal: () => false,
-    native_finish_reveal: () => {},
-    native_set_axis_navigation: () => false,
-    native_idle_step: () => -1,
-    native_axis_ticks: () => ({ active: false }),
-    native_resolved_axis_domains: () => ({}),
-    native_axis_domain_proposal: () => ({ active: false }),
-    apply_series_transforms: () => [],
-    register_numeric_column: (id: string, values: Float64Array) => {
+  state.chart = nativeChart({
+    register_numeric_column: (id, values) => {
       sources.set(id, [...values]);
       ingestions++;
     },
-    replace_numeric_column: (id: string, values: Float64Array) => {
+    replace_numeric_column: (id, values) => {
       sources.set(id, [...values]);
       ingestions++;
     },
-    append_numeric_column: (id: string, values: Float64Array) => {
+    append_numeric_column: (id, values) => {
       sources.get(id)!.push(...values);
       ingestions++;
     },
-    reset_nullable_column: (id: string) => sources.set(id, []),
-    append_nullable_chunk: (
-      id: string,
-      _length: number,
-      _presence: number,
-      _bitmap: Uint8Array,
-      values: Float64Array,
-    ) => {
+    reset_nullable_column: (id) => sources.set(id, []),
+    append_nullable_chunk: (id, _length, _presence, _bitmap, values) => {
       sources.get(id)!.push(...values);
       ingestions++;
     },
@@ -106,8 +75,7 @@ test("worker consumes transferred sources and keeps native sample indexes across
           provenance: { sourceIndices: [100_002] },
         },
       ],
-    }),
-    native_navigate_pick: (request: unknown) => request,
+    }) as unknown as RendererPickResult,
   });
   await import("../src/worker.ts");
   expect(
@@ -200,7 +168,7 @@ test("worker consumes transferred sources and keeps native sample indexes across
   ).toBe("ok");
   expect(appended).toHaveLength(0);
   expect(sources.get("dense")).toEqual([1, 2, 3, 4, 5]);
-  state.chart.native_idle_step = () => -2;
+  Object.assign(state.chart, { native_idle_step: () => -2 });
   await send("render");
   await vi.waitFor(() => expect(notices).toEqual([{ type: "frameNeeded" }]));
   await send("destroy");

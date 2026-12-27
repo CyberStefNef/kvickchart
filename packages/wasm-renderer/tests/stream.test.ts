@@ -69,7 +69,7 @@ test("large fragmented source headers and metadata updates preserve every byte",
     loaded.source.free();
   }
 });
-test("fetch starts before WASM is ready and the first prefix renders before EOF", async () => {
+test("fetch starts before WASM is ready", async () => {
   let ready!: (factory: (lengths: Uint32Array) => any) => void;
   const factory = new Promise<(lengths: Uint32Array) => any>((resolve) => {
     ready = resolve;

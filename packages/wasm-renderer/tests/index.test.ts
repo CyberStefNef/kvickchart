@@ -6,8 +6,11 @@ import {
   rangeField,
   residentNumericField,
   type NormalizedDataField,
+  type RendererAxisDomainProposalResult,
+  type RendererAxisTicksResult,
   type RendererInput,
   type RendererPickRequest,
+  type RendererPickResult,
 } from "@kvickchart/core";
 import {
   createWorkerWasmRendererBridge,
@@ -17,6 +20,7 @@ import {
   type WasmRendererWorkerLike,
 } from "../src/index";
 import { yieldToRendererInput } from "../src/yield.ts";
+import { nativeChart } from "./native-chart.ts";
 
 const originalOffscreenCanvas = globalThis.OffscreenCanvas;
 
@@ -233,14 +237,12 @@ describe("WASM renderer bridge", () => {
   });
 
   test("appends that arrive between two frames send only the values that are missing", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+    const { worker, bridge } = await initializedWorkerBridge();
     const answer = async (result: Promise<unknown>) => {
       await flushPromises();
       worker.respond((worker.messages[worker.messages.length - 1]!.message as RendererWorkerRequest).id, { status: "ok", value: undefined });
       return result;
     };
-    await answer(bridge.initialize(surface()));
     const input = rendererInput();
     const history = { length: 0 };
     const field = (revision: number, chunks: Float64Array[], change: object) => ({
@@ -384,10 +386,7 @@ describe("WASM renderer bridge", () => {
       render: () => calls.push("render"),
       free: () => calls.push("free"),
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const rendering = bridge.render();
     await bridge.pick({ x: 100, y: 100 });
     bridge.destroy();
@@ -412,10 +411,7 @@ describe("WASM renderer bridge", () => {
       },
       free: () => calls.push("free"),
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const rendering = bridge.render();
     await bridge.pick({ x: 100, y: 100 });
     bridge.destroy();
@@ -444,10 +440,7 @@ describe("WASM renderer bridge", () => {
         ],
       }),
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const request = {
       type: "wheel" as const,
       basis: { timeAxis: [0, 2] as const },
@@ -510,10 +503,7 @@ describe("WASM renderer bridge", () => {
         ],
       }),
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const input = rendererInput();
     await bridge.setRenderInput(input);
     const pan = {
@@ -558,11 +548,8 @@ describe("WASM renderer bridge", () => {
         return warms === 2 ? 500 : 0;
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
+    const bridge = await initializedBridge(chart);
     try {
-      await bridge.initialize(surface());
       await bridge.setRenderInput(rendererInput());
       await bridge.render();
       await vi.advanceTimersByTimeAsync(79);
@@ -646,15 +633,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge forwards keyboard navigation without column transfers", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await initialization;
-
+    const { worker, bridge } = await initializedWorkerBridge();
     const navigation = bridge.navigatePick({
       paneId: "main",
       current: { seriesId: "temperature", index: 4 },
@@ -731,19 +710,8 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge sends only domains when source input is unchanged", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
+    const { worker, bridge } = await initializedWorkerBridge();
     const input = rendererInput();
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await expect(initialization).resolves.toEqual({
-      status: "ok",
-      value: undefined,
-    });
 
     const firstUpdate = bridge.setRenderInput(input);
     const firstRequest = worker.messages[1]?.message as RendererWorkerRequest;
@@ -785,10 +753,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("resident inputs bind metadata without transfers and domain updates do not repost sources", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
+    const { worker, bridge } = await initializedWorkerBridge();
     const base = rendererInput();
     const input: RendererInput = {
       ...base,
@@ -801,12 +766,6 @@ describe("WASM renderer bridge", () => {
         },
       }),
     };
-    const initialization = bridge.initialize(surface());
-    worker.respond((worker.messages[0].message as RendererWorkerRequest).id, {
-      status: "ok",
-      value: undefined,
-    });
-    await initialization;
     const update = bridge.setRenderInput(input);
     const request = worker.messages[1].message as RendererWorkerRequest;
     const payload = request.payload as RendererInput;
@@ -834,10 +793,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge transfers packed nullable columns without dense null slots", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
+    const { worker, bridge } = await initializedWorkerBridge();
     const base = rendererInput();
     const presence = Uint8Array.from([0b0101]);
     const packedValues = Float64Array.from([10, 15]);
@@ -852,11 +808,6 @@ describe("WASM renderer bridge", () => {
         },
       }),
     };
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await initialization;
 
     const update = bridge.setRenderInput(input);
     const request = worker.messages[1]?.message as RendererWorkerRequest;
@@ -892,19 +843,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge sends live series colors without renderer input or column payloads", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await expect(initialization).resolves.toEqual({
-      status: "ok",
-      value: undefined,
-    });
-
+    const { worker, bridge } = await initializedWorkerBridge();
     const inputUpdate = bridge.setRenderInput(rendererInput());
     const inputRequest = worker.messages[1]?.message as RendererWorkerRequest;
     worker.respond(inputRequest.id, { status: "ok", value: undefined });
@@ -940,16 +879,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge sends transient series emphasis without data payloads", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await initialization;
-
+    const { worker, bridge } = await initializedWorkerBridge();
     const emphasis = bridge.setSeriesEmphasis!({
       seriesId: "temperature",
       dimOpacity: 0.18,
@@ -969,11 +899,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("retrying a failed post includes columns the worker never received", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
-    const initialization = bridge.initialize(surface());
-    worker.respond(1, { status: "ok", value: undefined });
-    await initialization;
+    const { worker, bridge } = await initializedWorkerBridge();
     const input = rendererInput();
     vi.spyOn(worker, "postMessage").mockImplementationOnce(() => {
       throw new Error("Could not clone message");
@@ -1000,19 +926,8 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge coalesces waiting domains after installing the source input", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
+    const { worker, bridge } = await initializedWorkerBridge();
     const input = rendererInput();
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await expect(initialization).resolves.toEqual({
-      status: "ok",
-      value: undefined,
-    });
 
     const firstUpdate = bridge.setRenderInput(input);
     const firstRequest = worker.messages[1]?.message as RendererWorkerRequest;
@@ -1061,19 +976,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("worker bridge resizes without reposting the transferred canvas", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({
-      createWorker: () => worker,
-    });
-
-    const initialization = bridge.initialize(surface());
-    const initializeRequest = worker.messages[0]?.message as RendererWorkerRequest;
-    worker.respond(initializeRequest.id, { status: "ok", value: undefined });
-    await expect(initialization).resolves.toEqual({
-      status: "ok",
-      value: undefined,
-    });
-
+    const { worker, bridge } = await initializedWorkerBridge();
     const resize = bridge.resize(surface());
     const resizeRequest = worker.messages[1]?.message as RendererWorkerRequest;
     expect(resizeRequest).toEqual({
@@ -1253,9 +1156,6 @@ describe("WASM renderer bridge", () => {
         throw new Error("Nullable data must stay packed");
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
     const input = rendererInput();
     const normalized = normalizeChartData<Record<string, number>>({
       definition: {
@@ -1275,7 +1175,7 @@ describe("WASM renderer bridge", () => {
       },
     });
     const packedInput = { ...input, data: normalized };
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     expect((await bridge.setRenderInput(packedInput)).status).toBe("ok");
     expect(operations).toEqual([
       ["reset", "temperature"],
@@ -1351,13 +1251,8 @@ describe("WASM renderer bridge", () => {
         operations.push({ type: "set_render_input", input });
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput(rendererInput());
 
     expect(operations.map((operation) => (operation as { type: string }).type)).toEqual([
@@ -1464,8 +1359,7 @@ describe("WASM renderer bridge", () => {
   test("forwards explicit reset domains to the native axes", async () => {
     const renderInputs: unknown[] = [];
     const chart = nativeChart({ set_render_input: (input) => renderInputs.push(input) });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const input = rendererInput();
     await bridge.setRenderInput({ ...input, definition: { ...input.definition, axes: input.definition.axes.map((axis, index) => index === 0 ? { ...axis, resetDomain: [100, 200] } : axis) } });
     const native = renderInputs[renderInputs.length - 1] as { axes: { resetDomain?: readonly [number, number] }[] };
@@ -1477,8 +1371,7 @@ describe("WASM renderer bridge", () => {
   test("forwards opt-in data navigation bounds to the native axes", async () => {
     const renderInputs: unknown[] = [];
     const chart = nativeChart({ set_render_input: (input) => renderInputs.push(input) });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const input = rendererInput();
     await bridge.setRenderInput({ ...input, definition: { ...input.definition, axes: input.definition.axes.map((axis, index) => index === 0 ? { ...axis, constrainToData: true } : axis) } });
     const native = renderInputs[renderInputs.length - 1] as { axes: { constrainToData?: boolean }[] };
@@ -1491,9 +1384,6 @@ describe("WASM renderer bridge", () => {
     const renderInputs: unknown[] = [];
     const chart = nativeChart({
       set_render_input: (input) => renderInputs.push(input),
-    });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
     });
     const input = rendererInput();
     const definition: RendererInput["definition"] = {
@@ -1519,7 +1409,7 @@ describe("WASM renderer bridge", () => {
       ),
     };
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput({ ...input, definition });
 
     expect(renderInputs[renderInputs.length - 1]).toMatchObject({
@@ -1548,8 +1438,7 @@ describe("WASM renderer bridge", () => {
   test("tells the engine which areas stand on others", async () => {
     const renderInputs: unknown[] = [];
     const chart = nativeChart({ set_render_input: (input) => renderInputs.push(input) });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const input = rendererInput();
     const series = input.definition.series.map((series, index) => ({
       ...series, type: "area" as const, ...(index === 0 ? { stack: "all" } : {}),
@@ -1594,13 +1483,8 @@ describe("WASM renderer bridge", () => {
         operations.push({ type: "set_render_input" });
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const firstInput = rangeRendererInput(3);
     await bridge.setRenderInput(firstInput);
     operations.length = 0;
@@ -1644,10 +1528,7 @@ describe("WASM renderer bridge", () => {
         fields.push([...data.fields.values()].map((field) => field.length));
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const three = rangeRendererInput(3);
     expect(await bridge.setRenderInput(three)).toMatchObject({ status: "ok" });
     expect((await bridge.render() as { value: object }).value).not.toHaveProperty("rowsInMemory");
@@ -1686,10 +1567,7 @@ describe("WASM renderer bridge", () => {
         return 0;
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const input = rangeRendererInput(400_000);
     expect(await bridge.setRenderInput(input)).toMatchObject({ status: "ok" });
     // As many as fit, in whole blocks.
@@ -1724,14 +1602,9 @@ describe("WASM renderer bridge", () => {
         operations.push({ type: "set_render_input" });
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
     const input = rendererInput();
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput(input);
     operations.length = 0;
     const replacementData = normalizeChartData<Record<string, number>>({
@@ -1778,9 +1651,6 @@ describe("WASM renderer bridge", () => {
         renderInputs.push(input);
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
     const input = rendererInput();
     const transformedInput: RendererInput = {
       ...input,
@@ -1797,7 +1667,7 @@ describe("WASM renderer bridge", () => {
       },
     };
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput(transformedInput);
     await bridge.setRenderInput({
       ...transformedInput,
@@ -1855,9 +1725,6 @@ describe("WASM renderer bridge", () => {
           }));
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
     const input = rendererInput();
     const window = { type: "window", field: "y", operation: "mean", size: 2 } as const;
     const transformedInput: RendererInput = {
@@ -1871,7 +1738,7 @@ describe("WASM renderer bridge", () => {
       },
     };
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput(transformedInput);
     const replacement = normalizeChartData<Record<string, number>>({
       definition: input.definition,
@@ -1898,26 +1765,22 @@ describe("WASM renderer bridge", () => {
 
   test("forwards native axis ticks", async () => {
     const calls: unknown[] = [];
+    const result: RendererAxisTicksResult = {
+      active: true,
+      paneId: "main",
+      axisId: "temperatureAxis",
+      dimension: "y",
+      side: "left",
+      ticks: [{ value: 10, position: 300, x: 80, y: 300 }],
+    };
     const chart = nativeChart({
       native_axis_ticks: (paneId, axisId, tickCount) => {
         calls.push({ paneId, axisId, tickCount });
-        return {
-          active: true,
-          paneId,
-          axisId,
-          dimension: "y",
-          side: "left",
-          ticks: [{ value: 10, position: 300, x: 80, y: 300 }],
-        };
+        return structuredClone(result);
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(
       bridge.axisTicks({
@@ -1925,17 +1788,7 @@ describe("WASM renderer bridge", () => {
         axisId: "temperatureAxis",
         tickCount: 4,
       }),
-    ).resolves.toEqual({
-      status: "ok",
-      value: {
-        active: true,
-        paneId: "main",
-        axisId: "temperatureAxis",
-        dimension: "y",
-        side: "left",
-        ticks: [{ value: 10, position: 300, x: 80, y: 300 }],
-      },
-    });
+    ).resolves.toEqual({ status: "ok", value: result });
     expect(calls).toEqual([{ paneId: "main", axisId: "temperatureAxis", tickCount: 4 }]);
   });
 
@@ -1945,11 +1798,8 @@ describe("WASM renderer bridge", () => {
       native_resolved_axis_domains: () =>
         new Map(Object.entries(domains)) as unknown as typeof domains,
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(bridge.resolvedAxisDomains()).resolves.toEqual({
       status: "ok",
@@ -1964,8 +1814,7 @@ describe("WASM renderer bridge", () => {
       render: () => { frames++; },
       last_frame_stats: () => ({ renderer: { presented: frames >= 3, path: frames < 3 ? "native-pane-pan-preview-coalesced" : "native-pane-pan-preview" } }),
     });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const result = await bridge.axisDomainProposal({ type: "pan", interactionId: "drag", startX: 100, startY: 100, x: 120, y: 100, mode: "x", preview: true });
     expect(result.status).toBe("ok");
     expect(frames).toBe(3);
@@ -1986,8 +1835,7 @@ describe("WASM renderer bridge", () => {
       }),
       render: () => { frames++; },
     });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const request = { type: "wheel" as const, basis: { timeAxis: [0, 1] as const }, x: 120, y: 100, deltaY: -60, mode: "x" as const, preview: true };
     const pending = bridge.axisDomainProposal(request);
     await bridge.pick({ x: 120, y: 100 });
@@ -2009,8 +1857,7 @@ describe("WASM renderer bridge", () => {
       native_axis_domain_proposal: (request) => request.type === "reset" ? { active: false } : ({ active: true, paneId: "main", axes: [{ axisId: "timeAxis", dimension: "x", next: { source: "fixed", domain: [0.5, 1.5] } }] }),
       last_frame_stats: () => ({ renderer: { presented: false, path: "native-pane-pan-preview-coalesced" } }),
     });
-    const bridge = createWasmRendererBridge({ loadWasm: async () => ({ create_chart_offscreen: async () => chart }) });
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     const pending = bridge.axisDomainProposal({ type: "pan", interactionId: "drag", startX: 100, startY: 100, x: 120, y: 100, mode: "x", preview: true });
     const reset = bridge.axisDomainProposal({ type: "reset", x: 120, y: 100, mode: "x" });
     await expect(pending).resolves.toEqual({ status: "ok", value: { active: false } });
@@ -2021,20 +1868,21 @@ describe("WASM renderer bridge", () => {
   test("forwards native axis-domain proposals and renders immediate native previews", async () => {
     let forwardedRequest: unknown;
     const operations: unknown[] = [];
+    const proposal: RendererAxisDomainProposalResult = {
+      active: true,
+      paneId: "main",
+      axes: [
+        {
+          axisId: "timeAxis",
+          dimension: "x",
+          next: { source: "fixed", domain: [0.5, 1.5] },
+        },
+      ],
+    };
     const chart = nativeChart({
       native_axis_domain_proposal: (request) => {
         forwardedRequest = request;
-        return {
-          active: true,
-          paneId: "main",
-          axes: [
-            {
-              axisId: "timeAxis",
-              dimension: "x",
-              next: { source: "fixed", domain: [0.5, 1.5] },
-            },
-          ],
-        };
+        return structuredClone(proposal);
       },
       native_preview_axis_domains: (previews) => {
         operations.push({ type: "native_preview_axis_domains", previews });
@@ -2042,11 +1890,6 @@ describe("WASM renderer bridge", () => {
       render: () => {
         operations.push({ type: "render" });
       },
-    });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
     });
     const request = {
       type: "wheel" as const,
@@ -2058,22 +1901,12 @@ describe("WASM renderer bridge", () => {
       preview: true,
     };
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
     await bridge.setRenderInput(rendererInput());
 
     await expect(bridge.axisDomainProposal(request)).resolves.toEqual({
       status: "ok",
-      value: {
-        active: true,
-        paneId: "main",
-        axes: [
-          {
-            axisId: "timeAxis",
-            dimension: "x",
-            next: { source: "fixed", domain: [0.5, 1.5] },
-          },
-        ],
-      },
+      value: proposal,
     });
     expect(forwardedRequest).toEqual(request);
     expect(operations).toEqual([
@@ -2109,13 +1942,8 @@ describe("WASM renderer bridge", () => {
         operations.push({ type: "render" });
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(
       bridge.axisDomainProposal({ type: "reset", x: 330, y: 170, mode: "x" }),
@@ -2143,67 +1971,41 @@ describe("WASM renderer bridge", () => {
 
   test("forwards native pick requests", async () => {
     let forwardedOptions: unknown;
+    const result: RendererPickResult = {
+      active: true,
+      paneId: "main",
+      xAxisId: "timeAxis",
+      x: 1,
+      canvasX: 200,
+      canvasY: 120,
+      items: [
+        {
+          paneId: "main",
+          seriesId: "temperature",
+          xAxisId: "timeAxis",
+          yAxisId: "temperatureAxis",
+          index: 1,
+          x: 1,
+          y: 20,
+          distancePx: 0,
+          mark: "line",
+          provenance: { sourceIndices: [1] },
+          geometry: { kind: "point" },
+        },
+      ],
+    };
     const chart = nativeChart({
       native_pick: (_x, _y, options) => {
         forwardedOptions = options;
-        return {
-          active: true,
-          paneId: "main",
-          xAxisId: "timeAxis",
-          x: 1,
-          canvasX: 200,
-          canvasY: 120,
-          items: [
-            {
-              paneId: "main",
-              seriesId: "temperature",
-              xAxisId: "timeAxis",
-              yAxisId: "temperatureAxis",
-              index: 1,
-              x: 1,
-              y: 20,
-              distancePx: 0,
-              mark: "line",
-              provenance: { sourceIndices: [1] },
-              geometry: { kind: "point" },
-            },
-          ],
-        };
+        return structuredClone(result);
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(bridge.pick({ x: 200, y: 120, mode: "x", scope: "axis" })).resolves.toEqual({
       status: "ok",
-      value: {
-        active: true,
-        paneId: "main",
-        xAxisId: "timeAxis",
-        x: 1,
-        canvasX: 200,
-        canvasY: 120,
-        items: [
-          {
-            paneId: "main",
-            seriesId: "temperature",
-            xAxisId: "timeAxis",
-            yAxisId: "temperatureAxis",
-            index: 1,
-            x: 1,
-            y: 20,
-            distancePx: 0,
-            mark: "line",
-            provenance: { sourceIndices: [1] },
-            geometry: { kind: "point" },
-          },
-        ],
-      },
+      value: result,
     });
     expect(forwardedOptions).toEqual({ mode: "x", scope: "axis" });
 
@@ -2242,18 +2044,13 @@ describe("WASM renderer bridge", () => {
         return { active: false };
       },
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
     const request = {
       paneId: "main",
       current: { seriesId: "temperature", index: 1 },
       direction: "next-series" as const,
     };
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(bridge.navigatePick(request)).resolves.toEqual({
       status: "ok",
@@ -2275,11 +2072,8 @@ describe("WASM renderer bridge", () => {
       set_render_input: install,
       render: draw,
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({ create_chart_offscreen: async () => chart }),
-    });
+    const bridge = await initializedBridge(chart);
     try {
-      await bridge.initialize(surface());
       await bridge.setRenderInput({
         ...rendererInput(),
         reveal: { mode: "initial", duration: 220 },
@@ -2303,11 +2097,7 @@ describe("WASM renderer bridge", () => {
   });
 
   test("a reveal completion update crosses the worker boundary even when data and domains stay unchanged", async () => {
-    const worker = new FakeRendererWorker();
-    const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
-    const init = bridge.initialize(surface());
-    worker.respond(1, { status: "ok", value: undefined });
-    await init;
+    const { worker, bridge } = await initializedWorkerBridge();
     const input = { ...rendererInput(), reveal: { mode: "append" as const, complete: false } };
     const first = bridge.setRenderInput(input);
     await flushPromises();
@@ -2727,13 +2517,8 @@ describe("WASM renderer bridge", () => {
       backend: () => "webgl",
       render: () => ({ path: "native-scene", lineSegments: 2 }),
     });
-    const bridge = createWasmRendererBridge({
-      loadWasm: async () => ({
-        create_chart_offscreen: async () => chart,
-      }),
-    });
 
-    await bridge.initialize(surface());
+    const bridge = await initializedBridge(chart);
 
     await expect(bridge.render()).resolves.toEqual({
       status: "ok",
@@ -2745,43 +2530,6 @@ describe("WASM renderer bridge", () => {
   });
 });
 
-function nativeChart(overrides: Partial<WasmKvickChart> = {}): WasmKvickChart {
-  return {
-    prepare_native_scene_step: () => 0,
-    set_render_input: () => undefined,
-    native_animate_reveal: () => false,
-    native_finish_reveal: () => {},
-    native_set_axis_navigation: () => false,
-    native_idle_step: () => -1,
-    native_commit_axis_domains: () => undefined,
-    set_series_emphasis: () => undefined,
-    set_series_styles: () => undefined,
-    native_axis_ticks: () => ({ active: false }),
-    native_resolved_axis_domains: () => ({}),
-    native_axis_domain_proposal: () => ({ active: false }),
-    native_preview_axis_domains: () => undefined,
-    native_pick: () => ({ active: false }),
-    native_navigate_pick: () => ({ active: false }),
-    bind_stream_column: () => undefined,
-    begin_source_replacement: () => undefined,
-    native_rows_that_fit: () => 0,
-    native_prepared_rows: () => 0,
-    native_keep_values: () => undefined,
-    reset_nullable_column: () => undefined,
-    append_nullable_chunk: () => undefined,
-    register_numeric_column: () => undefined,
-    replace_numeric_column: () => undefined,
-    append_numeric_column: () => undefined,
-    register_range_column: () => undefined,
-    replace_range_column: () => undefined,
-    append_range_column: () => undefined,
-    remove_column: () => undefined,
-    apply_series_transforms: () => [],
-    render: () => undefined,
-    ...overrides,
-  };
-}
-
 async function initializedBridge(
   chart: WasmKvickChart,
   options: Pick<WasmRendererBridgeOptions, "releaseSource"> = {},
@@ -2792,6 +2540,15 @@ async function initializedBridge(
   });
   await bridge.initialize(surface());
   return bridge;
+}
+
+async function initializedWorkerBridge() {
+  const worker = new FakeRendererWorker();
+  const bridge = createWorkerWasmRendererBridge({ createWorker: () => worker });
+  const initialization = bridge.initialize(surface());
+  worker.respond(1, { status: "ok", value: undefined });
+  await initialization;
+  return { worker, bridge };
 }
 
 /** The columns of these inputs only tell their rows, so that a missing or repeated one shows. */
