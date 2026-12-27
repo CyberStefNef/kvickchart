@@ -1568,17 +1568,14 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       dragPreviewQueuedRef.current = true;
       return;
     }
+    const renderer = chart.renderer;
+    if (!renderer) return;
     dragPreviewInFlightRef.current = true;
     const shouldApply = nextInteractionProposalGuard();
-    void previewDragPanDomains(chart, dragState, point, shouldApply)
+    void renderer
+      .axisDomainProposal(dragPanProposalRequest(dragState, point))
       .then((result) => {
-        if (!shouldApply() || !result) {
-          return;
-        }
-        if (result.status === "ok") {
-          publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-          applyAxisDomainProposalResult(chart, result, "drag");
-        }
+        if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "drag");
       })
       .finally(() => {
         dragPreviewInFlightRef.current = false;
@@ -1600,6 +1597,11 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     if (wheelPreviewPendingCountRef.current > 0) {
       return;
     }
+    const renderer = chart.renderer;
+    if (!renderer) {
+      pendingWheelRef.current = [];
+      return;
+    }
     pendingWheelRef.current.shift();
     const basis = {
       ...Object.fromEntries(
@@ -1612,29 +1614,22 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     };
     const shouldApply = nextInteractionProposalGuard();
     wheelPreviewPendingCountRef.current += 1;
-    void requestWheelZoomProposal(
-      chart,
-      pendingWheel.point,
-      pendingWheel.deltaYPixels,
-      0,
-      pendingWheel.mode,
-      basis,
-      true,
-      shouldApply,
-      pendingWheel.target,
-    )
+    void renderer
+      .axisDomainProposal({
+        type: "wheel",
+        ...(pendingWheel.target ? { target: pendingWheel.target } : {}),
+        basis,
+        x: pendingWheel.point.x,
+        y: pendingWheel.point.y,
+        deltaY: pendingWheel.deltaYPixels,
+        deltaMode: 0,
+        mode: pendingWheel.mode,
+        preview: true,
+      })
       .then((result) => {
-        if (!shouldApply() || !result) {
-          return;
-        }
-        if (result.status !== "ok") {
-          chart.setStatus({ renderStatus: "failed", error: result.error });
-          return;
-        }
-        publishAxisDomainPreview(axisDomainPreviewStore, result.value, basis);
         // Commit each accepted proposal. Refinement yields to input and the
         // latest-task controller replaces pending work on completion.
-        applyAxisDomainProposalResult(chart, result, "wheel");
+        if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "wheel", basis);
       })
       .finally(() => {
         wheelPreviewPendingCountRef.current = Math.max(0, wheelPreviewPendingCountRef.current - 1);
@@ -1834,9 +1829,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     const sequence = interactionProposalSequenceRef.current;
     const shouldApply = () => mountedRef.current && sequence === interactionProposalSequenceRef.current;
     void renderer.axisDomainProposal(request).then((result) => {
-      if (!shouldApply()) return;
-      if (result.status === "ok") publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-      applyAxisDomainProposalResult(chart, result, "drag");
+      if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "drag");
     }).finally(() => {
       touchProposalInFlightRef.current = false;
       if (mountedRef.current) runNextTouchNavigation();
@@ -2567,11 +2560,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
             preview: true,
           })
           .then((result) => {
-            if (shouldApply()) {
-              if (result.status === "ok")
-                publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-              applyAxisDomainProposalResult(chart, result, "keyboard");
-            }
+            if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "keyboard");
           });
         return true;
       },
@@ -4229,72 +4218,6 @@ function joinAttributeValues(left: string | undefined, right: string): string {
   return left ? `${left} ${right}` : right;
 }
 
-function requestWheelZoomProposal(
-  chart: KvickChartContextChart,
-  point: InteractionPoint,
-  deltaY: number,
-  deltaMode: number,
-  mode: KvickChartInteractionMode,
-  previewDomains: Readonly<Record<string, readonly [number, number]>>,
-  preview: boolean,
-  shouldApply: () => boolean,
-  target?: RendererAxisNavigationTarget,
-): Promise<AxisDomainProposalBridgeResult | undefined> {
-  const renderer = chart.renderer;
-  if (!renderer || !shouldApply()) {
-    return Promise.resolve(undefined);
-  }
-  return renderer
-    .axisDomainProposal({
-      type: "wheel",
-      ...(target ? { target } : {}),
-      basis: {
-        ...Object.fromEntries(
-          Object.entries(chart.resolvedStore.state.axisDomains).map(([id, axis]) => [
-            id,
-            axis.domain,
-          ]),
-        ),
-        ...previewDomains,
-      },
-      x: point.x,
-      y: point.y,
-      deltaY,
-      deltaMode,
-      mode,
-      preview,
-    })
-    .then((result) => {
-      if (!preview && shouldApply()) {
-        applyAxisDomainProposalResult(chart, result, "wheel");
-      }
-      return result;
-    });
-}
-
-function previewDragPanDomains(
-  chart: KvickChartContextChart,
-  dragState: DragInteractionState,
-  point: InteractionPoint,
-  shouldApply: () => boolean,
-): Promise<AxisDomainProposalBridgeResult | undefined> {
-  const renderer = chart.renderer;
-  if (!renderer || !shouldApply()) {
-    return Promise.resolve(undefined);
-  }
-  return renderer
-    .axisDomainProposal(dragPanProposalRequest(dragState, point, true))
-    .then((result) => {
-      if (!shouldApply()) {
-        return;
-      }
-      if (result.status !== "ok") {
-        chart.setStatus({ renderStatus: "failed", error: result.error });
-      }
-      return result;
-    });
-}
-
 function commitDragPan(
   chart: KvickChartContextChart,
   dragState: DragInteractionState,
@@ -4308,19 +4231,15 @@ function commitDragPan(
     return;
   }
   void renderer
-    .axisDomainProposal(dragPanProposalRequest(dragState, point, true))
+    .axisDomainProposal(dragPanProposalRequest(dragState, point))
     .then((result) => {
-      if (shouldApply()) {
-        if (result.status === "ok") publishAxisDomainPreview(axisDomainPreviewStore, result.value);
-        applyAxisDomainProposalResult(chart, result, "drag");
-      }
+      if (shouldApply()) showAxisDomainProposal(chart, axisDomainPreviewStore, result, "drag");
     });
 }
 
 function dragPanProposalRequest(
   dragState: DragInteractionState,
   point: InteractionPoint,
-  preview: boolean,
 ): RendererAxisDomainProposalRequest {
   return {
     type: "pan",
@@ -4331,7 +4250,7 @@ function dragPanProposalRequest(
     x: point.x,
     y: point.y,
     mode: dragState.mode,
-    preview,
+    preview: true,
   };
 }
 
@@ -4359,9 +4278,21 @@ function applyDoubleClickReset(
     });
 }
 
+/** Moves the axes at once, without waiting for the frame that has the new domains. */
+function showAxisDomainProposal(
+  chart: KvickChartContextChart,
+  axisDomainPreviewStore: WritableExternalStore<AxisDomainPreviewState>,
+  result: AxisDomainProposalBridgeResult,
+  source: ChangeSource,
+  basis?: Readonly<Record<string, readonly [number, number]>>,
+): void {
+  if (result.status === "ok") publishAxisDomainPreview(axisDomainPreviewStore, result.value, basis);
+  applyAxisDomainProposalResult(chart, result, source);
+}
+
 function applyAxisDomainProposalResult(
   chart: KvickChartContextChart,
-  result: Awaited<ReturnType<KvickRendererBridge["axisDomainProposal"]>>,
+  result: AxisDomainProposalBridgeResult,
   source: ChangeSource,
 ): void {
   if (result.status !== "ok") {
