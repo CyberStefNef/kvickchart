@@ -1,0 +1,25 @@
+# One pull request a month for each kind of dependency.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: {interval: monthly}
+    commit-message: {prefix: build}
+    groups: {packages: {patterns: ['*']}}
+    ignore:
+      # The browser images in ci.yml must have the same version.
+      - dependency-name: '@playwright/test'
+      - dependency-name: playwright
+  - package-ecosystem: cargo
+    directory: /
+    schedule: {interval: monthly}
+    commit-message: {prefix: build}
+    groups: {crates: {patterns: ['*']}}
+    ignore:
+      # scripts/wasm-bindgen.mjs downloads the same version and knows its checksum.
+      - dependency-name: wasm-bindgen
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: {interval: monthly}
+    commit-message: {prefix: ci}
+    groups: {actions: {patterns: ['*']}}

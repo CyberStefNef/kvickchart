@@ -3,17 +3,31 @@ name: PR title
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize]
+  # The Release workflow starts this for its own pull request, which triggers nothing by itself.
+  workflow_dispatch:
+    inputs:
+      number:
+        description: Number of the pull request
+        type: string
+        required: true
 
 permissions: {}
 
 jobs:
   validate:
     name: Validate conventional title
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       pull-requests: read
     steps:
       - name: Validate pull request title
-        uses: amannn/action-semantic-pull-request@66e72920af32222769c386d81f89656ebcb6d6d5 # v6.1.4
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.pull_request.number || inputs.number }}
+        run: |
+          title=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" --jq .title)
+          types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
+          if ! printf '%s\n' "$title" | grep -qE "^($types)(\([^()]+\))?!?: [^ ]"; then
+            echo "::error::The title must look like 'fix(python): what changed'. Allowed types: ${types//|/, }"
+            exit 1
+          fi

@@ -68,14 +68,14 @@ on the exact source revision.
 ## Publish from this repository
 
 The `Python release` workflow (`native-release.yml`) runs the Python and native CI
-jobs and qualifies the sdist and every platform wheel. The version tag that Release
-Please creates, such as `v0.5.0`, publishes that version to the public `kvickchart`
-PyPI project only after all of them and CI on `main` for the same commit pass, so a
-release never misses a platform. Pull
-requests that change the packaging run the same wheel jobs without publishing. The
-release pull request skips them, because it only raises versions. The tag must match
-the shared version. A manual run qualifies without uploading; publishing from a manual
-run requires selecting the matching version tag and enabling `publish`.
+jobs and qualifies the sdist and every platform wheel. The Release workflow starts it for
+each version tag that Release Please creates, such as `v0.5.0`. It publishes that version
+to the public `kvickchart` PyPI project only after all of them and CI on `main` for the
+same commit pass, so a release never misses a platform. Pull requests that change the
+packaging run the same wheel jobs without publishing. The release pull request skips them,
+because it only raises versions. The tag must match the shared version. A manual run
+qualifies without uploading; publishing from a manual run requires selecting the matching
+version tag and enabling `publish`.
 
 Configure a PyPI Trusted Publisher for owner `CyberStefNef`, repository
 `kvickchart`, workflow `native-release.yml`, environment `pypi`. The publishing
