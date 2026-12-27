@@ -84,7 +84,10 @@ export const tapAt = (page: Page, { x, y }: Point) => page.touchscreen.tap(x, y)
 export async function resetByDoubleTap(
   page: Page, point: Point, domain: () => Promise<readonly [number, number]>, wanted: readonly [number, number],
 ): Promise<void> {
+  const close = page.getByRole("button", { name: "Unpin chart reading" });
   await expect(async () => {
+    // Two slow taps open a reading, which can cover the place.
+    if (await close.count()) await close.first().tap();
     await tapAt(page, point);
     await tapAt(page, { x: point.x + 4, y: point.y + 3 });
     await expect.poll(domain, { timeout: 2000 }).toEqual(wanted);
