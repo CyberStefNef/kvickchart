@@ -1,6 +1,6 @@
 [package]
 name = "kvickchart-python-native"
-version = "0.6.1"
+version = "0.6.2"
 edition.workspace = true
 publish = false
 repository.workspace = true

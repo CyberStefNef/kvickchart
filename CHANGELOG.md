@@ -3,6 +3,13 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.2](https://github.com/CyberStefNef/kvickchart/compare/v0.6.1...v0.6.2) (2026-12-27)
+
+
+### Bug Fixes
+
+* keep the gaps between pie slices equally wide ([#29](https://github.com/CyberStefNef/kvickchart/issues/29)) ([8ca25fb](https://github.com/CyberStefNef/kvickchart/commit/8ca25fb1c5ab56158c8fc44dc584f898eebf1bce))
+
 ## [0.6.1](https://github.com/CyberStefNef/kvickchart/compare/v0.6.0...v0.6.1) (2026-12-27)
 
 
