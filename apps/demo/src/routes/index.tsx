@@ -102,8 +102,6 @@ type DemoField = Extract<keyof DemoRow, string>;
 
 type DemoPaneStyle = {
   readonly title?: string;
-  readonly leftLabel?: string;
-  readonly rightLabel?: string;
   readonly xLabel?: string;
   readonly height?: number;
 };
@@ -114,8 +112,6 @@ type DemoPaneView = {
   readonly yAxisIds: readonly string[];
   readonly yAxisLabels: readonly DemoAxisLabelView[];
   readonly title: string;
-  readonly leftLabel: string;
-  readonly rightLabel: string;
   readonly xLabel: string;
   readonly height: number;
   readonly removable: boolean;
@@ -305,8 +301,6 @@ function Demo() {
   const [paneStyles, setPaneStyles] = useState<Record<string, DemoPaneStyle>>({
     main: {
       title: "Main workspace",
-      leftLabel: "Temperature",
-      rightLabel: "Pressure / Power",
       xLabel: "Time",
       height: 420,
     },
@@ -434,8 +428,6 @@ function Demo() {
       if (result.status === "applied") {
         registerPaneView(paneId, {
           title: `${source.label} pane ${paneNumber}`,
-          leftLabel: source.side === "left" ? source.axisLabel : "",
-          rightLabel: source.side === "right" ? source.unit : "",
           xLabel: "Time",
           height: 300,
         });
@@ -559,8 +551,6 @@ function Demo() {
       if (result.status === "applied") {
         registerPaneView("diagnostics", {
           title: "Diagnostics",
-          leftLabel: "Power",
-          rightLabel: "kW",
           xLabel: "Time",
           height: 300,
         });
@@ -595,8 +585,6 @@ function Demo() {
         } else {
           registerPaneView("pressurePane", {
             title: "Pressure",
-            leftLabel: "Pressure",
-            rightLabel: "bar",
             xLabel: "Time",
             height: 300,
           });
@@ -1654,7 +1642,7 @@ function PaneLayoutCard({
   readonly removePaneView: (paneId: string) => void;
   readonly updatePaneStyle: (paneId: string, update: DemoPaneStyle) => void;
 }) {
-  const { title, leftLabel, rightLabel, xLabel, height } = pane;
+  const { title, xLabel, height } = pane;
 
   return (
     <Card size="sm" data-demo-pane-card={pane.id}>
@@ -1702,24 +1690,6 @@ function PaneLayoutCard({
                 height: Number.isFinite(next) ? Math.max(1, next) : height,
               });
             }}
-          />
-        </Field>
-        <Field label="Left label">
-          <Input
-            aria-label={`${pane.id} pane left label`}
-            value={leftLabel}
-            onChange={(event) =>
-              updatePaneStyle(pane.id, { leftLabel: event.currentTarget.value })
-            }
-          />
-        </Field>
-        <Field label="Right label">
-          <Input
-            aria-label={`${pane.id} pane right label`}
-            value={rightLabel}
-            onChange={(event) =>
-              updatePaneStyle(pane.id, { rightLabel: event.currentTarget.value })
-            }
           />
         </Field>
         <Field className="sm:col-span-2" label="X label">
@@ -1923,8 +1893,6 @@ function buildPaneViews(
           text: axisTitleText(axis),
         })),
         title: style?.title ?? defaultTitle,
-        leftLabel: style?.leftLabel ?? paneSideLabel(yAxes, "left"),
-        rightLabel: style?.rightLabel ?? paneSideLabel(yAxes, "right"),
         xLabel: style?.xLabel ?? paneXAxisLabel(xAxes),
         height: style?.height ?? (paneId === "main" ? 420 : 300),
         removable: paneId !== "main",
@@ -1976,17 +1944,6 @@ function reorderPaneIdsToIndex(
   nextVisibleOrder.splice(isMovedDown ? dropIndex - 1 : dropIndex, 0, sourcePaneId);
   const hiddenPaneIds = currentPaneOrder.filter((paneId) => !nextVisibleOrder.includes(paneId));
   return [...nextVisibleOrder, ...hiddenPaneIds];
-}
-
-function paneSideLabel(
-  axes: readonly DemoAxisView[],
-  side: "left" | "right",
-): string {
-  const sideAxes = axes.filter((axis) => axis.side === side);
-  if (sideAxes.length === 1 && side === "right" && sideAxes[0].unit) {
-    return sideAxes[0].unit;
-  }
-  return sideAxes.map((axis) => axis.label ?? axisLabel(axis.id)).join(" / ");
 }
 
 function axisTitleText(axis: DemoAxisView): string {
