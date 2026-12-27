@@ -69,7 +69,7 @@ jobs:
           if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== tag)
             throw new Error(`The release tag must be ${tag}`);
           JS
-          pnpm run build:python
+          pnpm vp run viewer
           cd packages/python
           pipx run --spec maturin==1.16.0 maturin sdist --out ../../dist/python
       - name: Upload the source archive

@@ -142,8 +142,7 @@ jobs:
           path: packages/wasm-renderer/src/generated
       - name: Build viewer assets, the VS Code extension and the MCP server
         run: |
-          pnpm run build:python
-          pnpm run build:vscode
+          pnpm vp run vscode
           pnpm vp run mcp
       - name: Build sdist, then the wheel from that sdist
         run: |

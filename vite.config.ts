@@ -83,6 +83,13 @@ export default defineConfig({
       mcp: task("node extensions/mcp/build.mjs", [...nativeCss, ...packages, ...viewer, "packages/python-native/OFL.txt", "extensions/mcp/**", "!extensions/mcp/{dist,tests}/**"], {
         needs: ["packages"], output: ["extensions/mcp/dist/**"], env: ["CI", "KVICKCHART_MCP_PROFILE"],
       }),
+      // The page of notebooks, the Python viewer and the editors.
+      viewer: task(["tsc -p packages/python/viewer/tsconfig.json", "node packages/python/viewer/build.mjs"], tracked, {
+        needs: ["packages"], output: ["packages/python/src/kvickchart/viewer.js", "packages/python/THIRD_PARTY_NOTICES.txt"],
+      }),
+      vscode: task("node extensions/vscode/build.mjs", tracked, {
+        needs: ["viewer"], output: ["extensions/vscode/{assets/**,compatibility.json}"],
+      }),
 
       // Checks without a browser.
       "test:rust": task([
@@ -101,7 +108,7 @@ export default defineConfig({
         "node scripts/check-docs.mjs",
         "node scripts/generate-api-docs.mjs --check",
       ], tracked, { needs: ["packages"] }),
-      "test:python": task("node scripts/test-python.mjs", tracked, { needs: ["packages"], env: ["KVICKCHART_PYTHON"] }),
+      "test:python": task("node scripts/test-python.mjs", tracked, { needs: ["vscode"], env: ["KVICKCHART_PYTHON"] }),
 
       // Checks in a browser.
       "test:site": task(`${siteTests} --project=chromium --project=phone`, siteInput, { needs: ["site"] }),

@@ -177,7 +177,6 @@ Serialization, worker and GPU copies require additional memory.
 ```sh
 pnpm install
 pnpm setup:python
-pnpm build:vscode
 pnpm vp run test:python
 node packages/python/tests/check_preview.mjs
 pnpm pack:python
