@@ -102,6 +102,7 @@ export default defineConfig({
       "test:types": task([
         "pnpm run typecheck",
         "tsc -p registry/tsconfig.json",
+        "tsc -p extensions/mcp/tsconfig.json",
         "shadcn registry validate registry.json",
       ], tracked, { needs: ["packages"] }),
       "test:docs": task([
