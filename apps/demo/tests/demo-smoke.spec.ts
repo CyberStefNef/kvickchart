@@ -224,6 +224,25 @@ test("moves the pressure bars together with the pressure line", async ({ page })
   await expectRendererReady(page);
 });
 
+test("commands go to an axis that exists after the selected one is removed", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  await page.getByRole("button", { name: "Diagnostics preset" }).click();
+  await expect(page.getByText("Add diagnostics pane: applied")).toBeVisible();
+  await page.getByRole("tab", { name: "State" }).click();
+  const axis = page.getByLabel("Axis", { exact: true });
+  await axis.click();
+  await page.getByRole("option", { name: "Diagnostic Power" }).click();
+  await page.getByRole("tab", { name: "Layout" }).click();
+  await page.getByRole("button", { name: "Remove diagnostics", exact: true }).click();
+  await expect(page.getByText("Remove Diagnostics: applied")).toBeVisible();
+  await page.getByRole("tab", { name: "State" }).click();
+  await expect(axis).toHaveText("Time");
+  await page.getByRole("button", { name: "Zoom selected" }).click();
+  await expect(page.getByText("Zoom selected axis: applied")).toBeVisible();
+});
+
 test("can hide axes that have no visible series contributors", async ({ page }) => {
   await page.goto("/");
   await expectRendererReady(page);

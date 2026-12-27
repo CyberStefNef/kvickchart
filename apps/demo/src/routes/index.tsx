@@ -291,7 +291,7 @@ export const Route = createFileRoute("/")({
 function Demo() {
   const { tool } = Route.useSearch();
   const [activePanel, setActivePanel] = useState<DemoPanel>("state");
-  const [selectedAxis, setSelectedAxis] = useState("timeAxis");
+  const [chosenAxis, setSelectedAxis] = useState("timeAxis");
   const [zoomScale, setZoomScale] = useState(0.65);
   const [panPercent, setPanPercent] = useState(10);
   const [targetSampleCount, setTargetSampleCount] = useState(INITIAL_SAMPLE_COUNT);
@@ -352,6 +352,8 @@ function Demo() {
   const pressureBarsActive = chart.model.seriesById.has("pressureBars");
   const powerAreaActive = chart.model.seriesById.has("powerArea");
   const axisIds = chart.model.axisOrder;
+  // The chosen axis is gone after its pane is removed.
+  const selectedAxis = axisIds.includes(chosenAxis) ? chosenAxis : "timeAxis";
   const paneViews = buildPaneViews(chart, paneOrder, paneStyles);
 
   const runCommand = async (label: string, command: () => Promise<CommandResult>) => {
