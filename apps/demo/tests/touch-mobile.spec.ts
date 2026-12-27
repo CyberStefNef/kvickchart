@@ -83,7 +83,8 @@ test("two fingers zoom and move in every tool, also when the first one has begun
       [left], [{ x: left.x + 12, y: left.y }],
       ...pinch({ x: (left.x + right.x) / 2, y: left.y }, 30, 60),
     ]);
-    await expect.poll(async () => span((await view()).x) / span(before.x), tool).toBeCloseTo(0.5, 1);
+    // Exactly, because the last movement can still be on its way.
+    await expect.poll(async () => span((await view()).x) / span(before.x), tool).toBeCloseTo(0.5, 5);
     const zoomed = await view();
     expect(zoomed.y).toEqual(before.y);
     expect(zoomed.intervals).toEqual([]);
@@ -213,13 +214,14 @@ test("touchInteractions decides who gets a swipe", async ({ page }) => {
 test("linked charts follow each other under a finger", async ({ page }) => {
   const { root, at, view } = await open(page);
   const second = await chartNamed(page, "Second");
+  const same = () => expect(async () => expect((await second.view()).x).toEqual((await view()).x)).toPass({ timeout: 10_000 });
   await trustedGesture(page, pinch(await at(0.5, 0.5)));
-  await expect.poll(async () => span((await view()).x)).toBeLessThan(250);
-  await expect.poll(async () => (await second.view()).x).toEqual((await view()).x);
+  await expect.poll(async () => span((await view()).x)).toBeCloseTo(133, 3);
+  await same();
   await useTool(root, "zoom", "x");
   await trustedGesture(page, swipe(await at(0.25, 0.5), await at(0.75, 0.5)));
-  await expect.poll(async () => span((await view()).x)).toBeLessThan(125);
-  await expect.poll(async () => (await second.view()).x).toEqual((await view()).x);
+  await expect.poll(async () => span((await view()).x)).toBeCloseTo(66.5, 0);
+  await same();
   await second.root.scrollIntoViewIfNeeded();
   await resetByDoubleTap(page, await second.at(0.5, 0.5), async () => (await view()).x, [0, 399]);
 });
