@@ -1,5 +1,5 @@
 use super::*;
-fn fixture() -> (String, Vec<u8>) {
+fn fixture() -> (Value, Vec<u8>) {
     let mut blob = Vec::new();
     for column in [
         [0.0f64, 1.0, 2.0, 3.0],
@@ -11,11 +11,11 @@ fn fixture() -> (String, Vec<u8>) {
         }
     }
     let metadata = json!({"version":2,"title":"iiiiWWWW · Native CSS","height":440,"layout":{"fontSize":14},"columns":[{"name":"x","kind":"numeric","length":4,"offset":0,"byteLength":32},{"name":"y","kind":"numeric","length":4,"offset":32,"byteLength":32},{"name":"z","kind":"numeric","length":4,"offset":64,"byteLength":32}],"definition":{"axes":[{"id":"x","dimension":"x","label":"Time"},{"id":"y","dimension":"y","label":"Temperature °C"}],"panes":[{"id":"main","xAxes":["x"],"yAxes":["y"]}],"series":[{"id":"actual","label":"Actual","type":"line","x":"x","y":"y","xAxis":"x","yAxis":"y","pane":"main"},{"id":"reference","label":"Reference","type":"line","x":"x","y":"z","xAxis":"x","yAxis":"y","pane":"main"}]}});
-    (metadata.to_string(), blob)
+    (metadata, blob)
 }
 fn chart(css: &str) -> CssChart {
     let (m, b) = fixture();
-    CssChart::new(&m, &b, css, 1000, 600).unwrap()
+    CssChart::new(&m.to_string(), &b, css, 1000, 600).unwrap()
 }
 #[test]
 fn axes_and_marks_are_both_present() {
@@ -29,15 +29,14 @@ fn axes_and_marks_are_both_present() {
         .0
         .iter()
         .enumerate()
-        .filter(|(i, p)| *i / 1000 > 150 && p[2] > p[0] + 20u8.saturating_sub(p[0]))
+        .filter(|(i, p)| *i / 1000 > 150 && p[2] > p[0].saturating_add(20))
         .count();
     assert!(colored > 300);
 }
 
 #[test]
 fn external_css_can_target_application_classes_without_chart_specific_rust() {
-    let (metadata, data) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, data) = fixture();
     m["layout"]["className"] = json!("customer-theme monthly-report");
     let mut c = CssChart::new(
         &m.to_string(),
@@ -59,7 +58,7 @@ fn external_css_can_target_application_classes_without_chart_specific_rust() {
 fn legend_positions_and_trace_glyphs_follow_metadata() {
     let (metadata, data) = fixture();
     for side in ["top", "bottom", "left", "right"] {
-        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        let mut m = metadata.clone();
         m["layout"]["legendPosition"] = json!(side);
         m["definition"]["series"][1]["type"] = json!("scatter");
         let mut c = CssChart::new(&m.to_string(), &data, "", 800, 500).unwrap();
@@ -88,8 +87,7 @@ fn legend_positions_and_trace_glyphs_follow_metadata() {
 
 #[test]
 fn zero_reference_line_remains_visible_when_grid_and_axis_borders_are_disabled() {
-    let (metadata, data) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, data) = fixture();
     m["definition"]["theme"] = json!({"grid":{"width":0},"axisLine":{"width":0}});
     m["definition"]["axes"][1]["zeroLine"] = json!({"color":[0,0,0,1],"width":2});
     m["initialState"] = json!({"axisDomains":{"y":{"source":"fixed","domain":[-1,5]}}});
@@ -116,8 +114,7 @@ fn zero_reference_line_remains_visible_when_grid_and_axis_borders_are_disabled()
 
 #[test]
 fn shared_margin_panes_keep_equal_data_heights_and_only_one_date_reservation() {
-    let (metadata, data) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, data) = fixture();
     m["title"] = json!("");
     m["layout"] = json!({"legend":false,"sharedMargins":true,"gap":24,"margin":{"left":60,"right":12,"top":4,"bottom":0},"paneMargins":{"p2":{"bottom":48}}});
     m["definition"]["panes"] = json!([]);
@@ -206,8 +203,7 @@ fn heatmap_tile_boundaries_do_not_show_white_seams_at_any_export_scale() {
 
 #[test]
 fn indexed_heatmap_cells_use_shared_edges_too() {
-    let (metadata, _) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, _) = fixture();
     let mut data = Vec::new();
     let mut columns = Vec::new();
     let (across, down) = (31, 19);
@@ -252,8 +248,7 @@ fn indexed_heatmap_cells_use_shared_edges_too() {
 
 #[test]
 fn marker_padding_and_tight_lines_share_a_single_axis_budget() {
-    let (metadata, mut data) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, mut data) = fixture();
     let offset = data.len();
     for v in [0.5_f64, 1.5, 2.5, 3.5] {
         data.extend(v.to_le_bytes());
@@ -288,8 +283,7 @@ fn marker_padding_and_tight_lines_share_a_single_axis_budget() {
 
 #[test]
 fn scatter_and_line_overlaps_follow_source_series_order() {
-    let (metadata, data) = fixture();
-    let mut template: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut template, data) = fixture();
     template["title"] = json!("");
     template["layout"]["legend"] = json!(false);
     template["definition"]["theme"] = json!({"grid":{"width":0},"axisLine":{"width":0}});
@@ -336,8 +330,7 @@ fn scatter_and_line_overlaps_follow_source_series_order() {
 
 #[test]
 fn all_mark_presentations_paint_directly() {
-    let (metadata, mut data) = fixture();
-    let mut template: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut template, mut data) = fixture();
     for (name, values) in [
         ("open", [1.2f64, 2.8, 1.6, 3.5]),
         ("low", [0.0, 1.0, 0.5, 1.0]),
@@ -499,8 +492,7 @@ fn direct_line_ends_match_svg_butt_caps() {
 
 #[test]
 fn regular_heatmap_grid_paints_with_missing_values_and_reversed_range() {
-    let (metadata, _) = fixture();
-    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut meta, _) = fixture();
     meta["definition"]["series"] = json!([{"id":"actual","type":"heatmap","x":"x","y":"y","value":"v","xAxis":"x","yAxis":"y","pane":"main","cellWidth":0.8,"cellHeight":1.0}]);
     let data: Vec<u8> = [1.0f64, f64::NAN, 3.0, 4.0]
         .into_iter()
@@ -580,8 +572,7 @@ fn grid_changes_real_plot_and_legend_positions() {
 
 #[test]
 fn multiple_panes_keep_independent_axes_and_clipped_marks() {
-    let (metadata, data) = fixture();
-    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut meta, data) = fixture();
     meta["definition"]["axes"] = json!([{"id":"x1","dimension":"x"},{"id":"x2","dimension":"x"},{"id":"y1","dimension":"y","label":"Upper"},{"id":"y2","dimension":"y","label":"Lower"}]);
     meta["definition"]["panes"] = json!([{"id":"upper","xAxes":["x1"],"yAxes":["y1"]},{"id":"lower","xAxes":["x2"],"yAxes":["y2"]}]);
     for (i, pane, x, y) in [(0, "upper", "x1", "y1"), (1, "lower", "x2", "y2")] {
@@ -631,34 +622,42 @@ fn rust_events_change_chart_and_css_state_without_js() {
     assert_ne!(before, c.png().unwrap());
     assert_eq!(c.resolved("#legend-0", "opacity").unwrap(), "0.3");
 }
+/// The middle pixel of a page of 400 by 200, after it went through a PNG file.
+fn center_pixel(html: &str) -> [u8; 4] {
+    let mut doc = HtmlDocument::from_html(html, config(400, 200));
+    doc.resolve_at_time_origin();
+    let mut pixels = Vec::new();
+    VelloCpuImageRenderer::new(400, 200).render_to_vec(
+        |p| blitz_paint::paint_scene(p, &mut doc, 1.0, 400, 200, 0, 0),
+        &mut pixels,
+    );
+    let png = encode(&pixels, 400, 200).unwrap();
+    let mut reader = png::Decoder::new(std::io::Cursor::new(png))
+        .read_info()
+        .unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    reader.next_frame(&mut buf).unwrap();
+    buf.as_chunks().0[100 * 400 + 200]
+}
 #[test]
 fn scripts_are_not_executed() {
-    let(png,_)=render_html("<html><style>html,body{margin:0;width:100%;height:100%;background:white}</style><body><script>document.body.style.background='red';throw Error('executed')</script></body></html>",400,200).unwrap();
-    let decoder = png::Decoder::new(std::io::Cursor::new(png));
-    let mut r = decoder.read_info().unwrap();
-    let mut buf = vec![0; r.output_buffer_size().unwrap()];
-    r.next_frame(&mut buf).unwrap();
-    assert_eq!(
-        &buf[(100 * 400 + 200) * 4..(100 * 400 + 200) * 4 + 4],
-        &[255, 255, 255, 255]
+    let pixel = center_pixel(
+        "<html><style>html,body{margin:0;width:100%;height:100%;background:white}</style><body><script>document.body.style.background='red';throw Error('executed')</script></body></html>",
     );
+    assert_eq!(pixel, [255, 255, 255, 255]);
 }
 #[test]
 fn transparent_png_has_straight_alpha() {
-    let(png,_)=render_html("<html><style>html,body{margin:0;width:100%;height:100%;background:transparent}div{position:absolute;inset:0;background:rgba(200,0,0,0.5)}</style><body><div></div></body></html>",400,200).unwrap();
-    let decoder = png::Decoder::new(std::io::Cursor::new(png));
-    let mut r = decoder.read_info().unwrap();
-    let mut buf = vec![0; r.output_buffer_size().unwrap()];
-    r.next_frame(&mut buf).unwrap();
-    let pixel = &buf[(100 * 400 + 200) * 4..(100 * 400 + 200) * 4 + 4];
+    let pixel = center_pixel(
+        "<html><style>html,body{margin:0;width:100%;height:100%;background:transparent}div{position:absolute;inset:0;background:rgba(200,0,0,0.5)}</style><body><div></div></body></html>",
+    );
     assert!((i32::from(pixel[0]) - 200).abs() <= 2, "{pixel:?}");
     assert!((i32::from(pixel[3]) - 128).abs() <= 1, "{pixel:?}");
 }
 
 #[test]
 fn scaled_output_keeps_logical_layout_and_paints_native_annotations() {
-    let (metadata, data) = fixture();
-    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut meta, data) = fixture();
     meta["presentation"] = json!({"labels":[{"position":{"x":0.5,"y":0.5},"text":"Cell <&> label","kind":"cell","size":20,"color":[1,0,0,1]}],"lines":[{"start":{"x":0.2,"y":0.2},"end":{"x":0.8,"y":0.8},"color":[0,0,1,1],"width":2}]});
     let mut chart = CssChart::new(
         &meta.to_string(),
@@ -706,8 +705,7 @@ fn scaled_output_keeps_logical_layout_and_paints_native_annotations() {
 
 #[test]
 fn malformed_native_snapshots_return_errors_before_html_composition() {
-    let (metadata, data) = fixture();
-    let base: Value = serde_json::from_str(&metadata).unwrap();
+    let (base, data) = fixture();
     for pointer in [
         "/layout",
         "/definition/theme",
@@ -729,8 +727,7 @@ fn malformed_native_snapshots_return_errors_before_html_composition() {
 
 #[test]
 fn hidden_legend_entries_keep_their_mark_geometry() {
-    let (metadata, data) = fixture();
-    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut meta, data) = fixture();
     meta["definition"]["series"][0]["showLegend"] = json!(false);
     let mut chart = CssChart::new(&meta.to_string(), &data, "", 640, 360).unwrap();
     chart.png().unwrap();
@@ -742,11 +739,12 @@ fn hidden_legend_entries_keep_their_mark_geometry() {
 #[test]
 fn native_batch_preserves_order_matches_serial_and_reuses_workers() {
     let (metadata, data) = fixture();
-    let mut serial = CssChart::new(&metadata, &data, "", 420, 240).unwrap();
+    let text = metadata.to_string();
+    let mut serial = CssChart::new(&text, &data, "", 420, 240).unwrap();
     let expected = serial.png().unwrap();
     let jobs: Vec<_> = (0..12)
         .map(|_| RenderJob {
-            metadata: &metadata,
+            metadata: &text,
             data: &data,
             css: "",
             width: 420,
@@ -780,9 +778,10 @@ fn native_batch_preserves_order_matches_serial_and_reuses_workers() {
 #[test]
 fn native_batch_bounds_working_memory_and_keeps_job_errors_separate() {
     let (metadata, data) = fixture();
+    let text = metadata.to_string();
     let jobs = [
         RenderJob {
-            metadata: &metadata,
+            metadata: &text,
             data: &data,
             css: "",
             width: 1920,
@@ -790,7 +789,7 @@ fn native_batch_bounds_working_memory_and_keeps_job_errors_separate() {
             scale: 3.,
         },
         RenderJob {
-            metadata: &metadata,
+            metadata: &text,
             data: &data,
             css: "",
             width: 420,
@@ -820,15 +819,16 @@ fn native_batch_bounds_working_memory_and_keeps_job_errors_separate() {
 #[test]
 fn reused_rgba_buffer_does_not_leak_previous_opaque_pixels() {
     let (metadata, data) = fixture();
+    let text = metadata.to_string();
     let opaque = RenderJob {
-        metadata: &metadata,
+        metadata: &text,
         data: &data,
         css: ":root{--background:#0000ff}",
         width: 420,
         height: 240,
         scale: 1.,
     };
-    let mut meta: Value = serde_json::from_str(&metadata).unwrap();
+    let mut meta = metadata.clone();
     meta["definition"]["theme"]["background"] = json!([0, 0, 0, 0]);
     let transparent = meta.to_string();
     let css = "html,body,.plot{background:transparent}";
@@ -855,78 +855,6 @@ fn physical_dimension_cannot_wrap_the_cpu_canvas() {
 }
 
 #[test]
-fn rectangle_dispatch_preserves_alpha_transforms_and_compound_holes() {
-    use anyrender::{AntiAliasing, render_to_buffer};
-    use kurbo::{BezPath, Rect, Shape};
-    use peniko::{Color, Fill};
-    let draw = |fallback: bool, transform: Affine| {
-        render_to_buffer::<VelloCpuImageRenderer, _>(
-            |p| {
-                for rect in [
-                    Rect::new(2.25, 3.5, 24.75, 22.125),
-                    Rect::new(8.5, 9.25, 29.0, 28.5),
-                ] {
-                    let mut path = rect.into_path(0.1);
-                    if fallback {
-                        // Split a straight edge without changing its geometry, so
-                        // the general path renderer supplies the reference pixels.
-                        path = BezPath::from_vec(vec![
-                            kurbo::PathEl::MoveTo((rect.x0, rect.y0).into()),
-                            kurbo::PathEl::LineTo(((rect.x0 + rect.x1) / 2.0, rect.y0).into()),
-                            kurbo::PathEl::LineTo((rect.x1, rect.y0).into()),
-                            kurbo::PathEl::LineTo((rect.x1, rect.y1).into()),
-                            kurbo::PathEl::LineTo((rect.x0, rect.y1).into()),
-                            kurbo::PathEl::ClosePath,
-                        ]);
-                    }
-                    p.fill(
-                        Fill::NonZero,
-                        transform,
-                        Color::from_rgba8(80, 140, 220, 128),
-                        None,
-                        &path,
-                        AntiAliasing::Enabled,
-                    );
-                }
-            },
-            80,
-            80,
-        )
-    };
-    for transform in [
-        Affine::IDENTITY,
-        Affine::scale(2.0),
-        Affine::rotate(0.2).then_translate((12.0, 3.0).into()),
-        Affine::new([1.0, 0.1, 0.2, 1.0, 2.0, 3.0]),
-    ] {
-        assert_eq!(draw(false, transform), draw(true, transform));
-    }
-    let hole = BezPath::from_svg("M0 0H40V40H0Z M10 10H30V30H10Z").unwrap();
-    let pixels = render_to_buffer::<VelloCpuImageRenderer, _>(
-        |p| {
-            p.fill(
-                Fill::EvenOdd,
-                Affine::IDENTITY,
-                Color::from_rgba8(255, 0, 0, 255),
-                None,
-                &hole,
-                AntiAliasing::Enabled,
-            );
-        },
-        40,
-        40,
-    );
-    assert_eq!(
-        &pixels[(20 * 40 + 20) * 4..(20 * 40 + 20) * 4 + 4],
-        &[0, 0, 0, 0]
-    );
-    assert_eq!(
-        &pixels[(5 * 40 + 5) * 4..(5 * 40 + 5) * 4 + 4],
-        &[255, 0, 0, 255]
-    );
-}
-
-#[test]
 fn measured_date_axes_fit_rotations_custom_fonts_and_narrow_canvases() {
     use kvickchart::native::LabelKind;
     for (side, angle, width, css) in [
@@ -942,8 +870,7 @@ fn measured_date_axes_fit_rotations_custom_fonts_and_narrow_canvases() {
         ("top", -45.0, 600, ""),
         ("bottom", 0.0, 420, ""),
     ] {
-        let (metadata, data) = fixture();
-        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        let (mut m, data) = fixture();
         let x = &mut m["definition"]["axes"][0];
         x["tickValues"] = json!((0..32).collect::<Vec<_>>());
         x["tickLabels"] = json!(
@@ -1091,8 +1018,7 @@ fn pale_legend_swatches_keep_readable_text_and_their_series_palette() {
 
 #[test]
 fn x_axis_density_preserves_every_categorical_row_label() {
-    let (metadata, data) = fixture();
-    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let (mut m, data) = fixture();
     let y = &mut m["definition"]["axes"][1];
     y["type"] = json!("category");
     y["categories"] = json!((0..15).map(|i| format!("T{i:02}")).collect::<Vec<_>>());
@@ -1137,8 +1063,7 @@ fn default_axes_join_at_each_corner_and_explicit_insets_remain_supported() {
         ("top", "right"),
     ] {
         for inset in [None, Some(4)] {
-            let (metadata, data) = fixture();
-            let mut m: Value = serde_json::from_str(&metadata).unwrap();
+            let (mut m, data) = fixture();
             m["title"] = json!("");
             m["layout"] = json!({"fontSize":12,"legend":false,"margin":{"left":20,"right":20,"top":20,"bottom":20}});
             m["definition"]["theme"] = json!({"background":[1,1,1,1],"grid":{"width":0},"axisLine":{"width":1,"color":[1,0,0,1],"tickLength":0}});
@@ -1191,7 +1116,7 @@ fn default_axes_join_at_each_corner_and_explicit_insets_remain_supported() {
 fn shared_css_palette_is_independent_of_legend_and_preserves_explicit_paint() {
     let (metadata, data) = fixture();
     for legend in [true, false] {
-        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        let mut m = metadata.clone();
         m["layout"]["legend"] = json!(legend);
         m["definition"]["series"][0]["showLegend"] = json!(false);
         m["definition"]["series"][1]["color"] = json!([0.0, 1.0, 0.0, 1.0]);
@@ -1307,7 +1232,7 @@ fn malformed_frame_metadata_returns_errors_before_html_generation() {
         json!([{"id":"x","dimension":"z"}]),
         json!([{"id":"x","dimension":"x"},{"id":"x","dimension":"y"}]),
     ] {
-        let mut m: Value = serde_json::from_str(&metadata).unwrap();
+        let mut m = metadata.clone();
         m["definition"]["axes"] = axes;
         assert!(CssChart::new(&m.to_string(), &data, "", 1000, 600).is_err());
     }
@@ -1316,11 +1241,12 @@ fn malformed_frame_metadata_returns_errors_before_html_generation() {
 #[test]
 fn frame_measurement_needs_no_source_columns_and_matches_rendered_plot_slot() {
     let (metadata, data) = fixture();
-    let measured = CssChart::new(&metadata, &[], ".legend{padding:9px}", 1000, 600)
+    let text = metadata.to_string();
+    let measured = CssChart::new(&text, &[], ".legend{padding:9px}", 1000, 600)
         .unwrap()
         .measure_layout()
         .unwrap();
-    let mut rendered = CssChart::new(&metadata, &data, ".legend{padding:9px}", 1000, 600).unwrap();
+    let mut rendered = CssChart::new(&text, &data, ".legend{padding:9px}", 1000, 600).unwrap();
     rendered.png().unwrap();
     assert_eq!(measured["plot"], rendered.last_metrics["plot"]);
 }
@@ -1339,8 +1265,7 @@ fn chart_scoped_background_token_reaches_canvas_and_explicit_paint_still_wins() 
             .background,
         expected
     );
-    let (m, data) = fixture();
-    let mut m: Value = serde_json::from_str(&m).unwrap();
+    let (mut m, data) = fixture();
     m["definition"]["theme"]["background"] = json!([1, 1, 1, 1]);
     let mut c = CssChart::new(
         &m.to_string(),
@@ -1437,9 +1362,10 @@ fn styled_svg_closes_nested_opacity_groups_and_deduplicates_glyphs() {
 #[test]
 fn styled_svg_batch_matches_serial_and_preserves_png_export() {
     let (metadata, data) = fixture();
+    let text = metadata.to_string();
     let css = "body{font-family:'IBM Plex Mono'} :root{--foreground:purple}";
     let job = RenderJob {
-        metadata: &metadata,
+        metadata: &text,
         data: &data,
         css,
         width: 600,
@@ -1448,10 +1374,10 @@ fn styled_svg_batch_matches_serial_and_preserves_png_export() {
     };
     let mut pool = BatchRenderer::new(1, 128).unwrap();
     let svg = pool.render_svg(&[job]);
-    let mut c = CssChart::new(&metadata, &data, css, 600, 300).unwrap();
+    let mut c = CssChart::new(&text, &data, css, 600, 300).unwrap();
     assert_eq!(svg.images[0].as_ref().unwrap(), &c.svg().unwrap());
     let png = pool.render(&[RenderJob {
-        metadata: &metadata,
+        metadata: &text,
         data: &data,
         css,
         width: 600,

@@ -256,44 +256,16 @@ impl LabelLayout {
                 if ticks.is_empty() {
                     continue;
                 }
-                let p = &self.placed[i];
+                let title = &self.placed[i].bounds;
+                let edge = |of: fn(&Bounds) -> f64, pick: fn(f64, f64) -> f64| {
+                    let edges = ticks.iter().map(|i| of(&self.placed[*i].bounds));
+                    edges.reduce(pick).unwrap()
+                };
                 let delta = match axis.side.as_str() {
-                    "bottom" => {
-                        ticks
-                            .iter()
-                            .map(|i| self.placed[*i].bounds.y1)
-                            .fold(f64::NEG_INFINITY, f64::max)
-                            + gap
-                            + 4.0
-                            - p.bounds.y0
-                    }
-                    "top" => {
-                        ticks
-                            .iter()
-                            .map(|i| self.placed[*i].bounds.y0)
-                            .fold(f64::INFINITY, f64::min)
-                            - gap
-                            - 4.0
-                            - p.bounds.y1
-                    }
-                    "left" => {
-                        ticks
-                            .iter()
-                            .map(|i| self.placed[*i].bounds.x0)
-                            .fold(f64::INFINITY, f64::min)
-                            - gap
-                            - 4.0
-                            - p.bounds.x1
-                    }
-                    _ => {
-                        ticks
-                            .iter()
-                            .map(|i| self.placed[*i].bounds.x1)
-                            .fold(f64::NEG_INFINITY, f64::max)
-                            + gap
-                            + 4.0
-                            - p.bounds.x0
-                    }
+                    "bottom" => edge(|b| b.y1, f64::max) + gap + 4.0 - title.y0,
+                    "top" => edge(|b| b.y0, f64::min) - gap - 4.0 - title.y1,
+                    "left" => edge(|b| b.x0, f64::min) - gap - 4.0 - title.x1,
+                    _ => edge(|b| b.x1, f64::max) + gap + 4.0 - title.x0,
                 };
                 let p = &mut self.placed[i];
                 if horizontal {

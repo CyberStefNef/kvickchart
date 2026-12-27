@@ -253,23 +253,23 @@ impl CssChart {
         let mut legend = String::new();
         // Resolve palette tokens independently of optional legend DOM.
         let mut probes = String::new();
+        let series = self.metadata["definition"]["series"].as_array().unwrap();
         let palette = self.metadata["definition"]["theme"]["palette"].as_array();
-        for (i, series) in self.metadata["definition"]["series"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
+        let paint = |i: usize, series: &Value| {
             let explicit =
                 rgba(&series["color"]).or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
             let fallback = hex(explicit.unwrap_or_else(|| look_color(self.dark, i)));
-            let paint = if explicit.is_some() || palette.is_some() {
+            if explicit.is_some() || palette.is_some() {
                 fallback
             } else {
                 format!("var(--kvick-series-{i},{fallback})")
-            };
-            probes +=
-                &format!("<span id=\"paint-{i}\" style=\"display:none;color:{paint}\"></span>");
+            }
+        };
+        for (i, s) in series.iter().enumerate() {
+            probes += &format!(
+                "<span id=\"paint-{i}\" style=\"display:none;color:{}\"></span>",
+                paint(i, s)
+            );
         }
         for (name, token) in [
             ("grid", "--kvick-grid-color"),
@@ -299,50 +299,39 @@ impl CssChart {
                 escape(side)
             );
         }
-        let series = self.metadata["definition"]["series"].as_array().unwrap();
         let visible = self.native.as_ref().map(NativeChart::series);
-        {
-            let mut entries: Vec<_> = series.iter().enumerate().collect();
-            if self.metadata["layout"]["legendOrder"] == "reversed" {
-                entries.reverse();
+        let mut entries: Vec<_> = series.iter().enumerate().collect();
+        if self.metadata["layout"]["legendOrder"] == "reversed" {
+            entries.reverse();
+        }
+        for (i, s) in entries {
+            if s["showLegend"] == false {
+                continue;
             }
-            for (i, s) in entries {
-                if s["showLegend"] == false {
-                    continue;
-                }
-                let id = s["id"].as_str().unwrap();
-                let label = s["label"].as_str().unwrap_or(id);
-                let explicit =
-                    rgba(&s["color"]).or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
-                let fallback = hex(explicit.unwrap_or_else(|| look_color(self.dark, i)));
-                let paint = if explicit.is_some() || palette.is_some() {
-                    fallback
-                } else {
-                    format!("var(--kvick-series-{i},{fallback})")
-                };
-                let hidden = visible
-                    .as_ref()
-                    .and_then(|v| v.get(i))
-                    .is_some_and(|v| !v.2);
-                let kind = match s["type"].as_str() {
-                    Some("line") => "line",
-                    Some("scatter") => "scatter",
-                    _ => "block",
-                };
-                let dash = match s["stroke"]["dash"].as_str().unwrap_or("solid") {
-                    "dot" => " dotted",
-                    "solid" => "",
-                    _ => " dashed",
-                };
-                let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
-                legend += &format!(
-                    "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
-                    if hidden { " hidden" } else { "" },
-                    escape(id),
-                    paint,
-                    escape(label)
-                );
-            }
+            let id = s["id"].as_str().unwrap();
+            let label = s["label"].as_str().unwrap_or(id);
+            let hidden = visible
+                .as_ref()
+                .and_then(|v| v.get(i))
+                .is_some_and(|v| !v.2);
+            let kind = match s["type"].as_str() {
+                Some("line") => "line",
+                Some("scatter") => "scatter",
+                _ => "block",
+            };
+            let dash = match s["stroke"]["dash"].as_str().unwrap_or("solid") {
+                "dot" => " dotted",
+                "solid" => "",
+                _ => " dashed",
+            };
+            let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
+            legend += &format!(
+                "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
+                if hidden { " hidden" } else { "" },
+                escape(id),
+                paint(i, s),
+                escape(label)
+            );
         }
         let background = rgba(&self.metadata["definition"]["theme"]["background"])
             .map(hex)
@@ -436,9 +425,6 @@ impl CssChart {
         meta["title"] = json!("");
         meta["layout"]["legend"] = json!(false);
         meta["layout"]["fontSize"] = json!(font);
-        if meta["layout"].is_null() {
-            return Err("Invalid layout".into());
-        }
         // The element's real CSS color also styles the native chart background.
         if meta["definition"]["theme"]["background"].is_null() {
             if !doc
@@ -774,21 +760,6 @@ fn encode(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
         w.write_image_data(pixels).map_err(|e| e.to_string())?;
     }
     Ok(png)
-}
-pub fn render_html(html: &str, width: u32, height: u32) -> Result<(Vec<u8>, String)> {
-    let start = Instant::now();
-    let mut doc = HtmlDocument::from_html(html, config(width, height));
-    doc.resolve_at_time_origin();
-    let mut renderer = VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    renderer.render_to_vec(
-        |p| blitz_paint::paint_scene(p, &mut doc, 1.0, width, height, 0, 0),
-        &mut pixels,
-    );
-    Ok((
-        encode(&pixels, width, height)?,
-        json!({"total":start.elapsed().as_secs_f64()}).to_string(),
-    ))
 }
 #[cfg(test)]
 mod tests;
