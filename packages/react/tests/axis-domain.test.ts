@@ -64,7 +64,7 @@ beforeEach(() => {
 function linked(chart: ReturnType<typeof fakeChart>) {
   const reports: (Domain | undefined)[] = [];
   const render = (domain: Domain | undefined, current = chart) => react.render(() => useChartAxisDomain({
-    chart: current as never, axisId: "x", domain, onDomainChange: (next) => { reports.push(next); },
+    chart: current as never, axisId: "x" as never, domain, onDomainChange: (next) => { reports.push(next); },
   }));
   return { render, reports };
 }
