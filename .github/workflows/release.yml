@@ -28,8 +28,6 @@ jobs:
     runs-on: ubuntu-24.04
     if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && !inputs.recovery_run_id)
     permissions: {}
-    outputs:
-      releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
       - name: Create repository release token
         id: app-token
@@ -41,7 +39,6 @@ jobs:
           permission-issues: write
           permission-pull-requests: write
       - name: Create or update the release pull request
-        id: release
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           token: ${{ steps.app-token.outputs.token }}
@@ -188,6 +185,7 @@ jobs:
   deploy_docs:
     name: Deploy matching documentation
     needs: [candidate, publish]
+    # npm has the packages now, so the documentation follows even if the run is cancelled.
     if: ${{ always() && needs.publish.result == 'success' }}
     runs-on: ubuntu-24.04
     environment:
@@ -218,6 +216,7 @@ jobs:
     # Installing runs dependency scripts, so this job can neither publish nor deploy.
     name: Verify public install
     needs: [candidate, deploy_docs]
+    # Also after a cancel, like the documentation.
     if: ${{ always() && needs.deploy_docs.result == 'success' }}
     runs-on: ubuntu-24.04
     permissions:

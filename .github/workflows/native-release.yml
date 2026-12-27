@@ -54,21 +54,18 @@ jobs:
         with:
           cache: true
       - name: Set up Rust
-        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4
-        with:
-          toolchain: 1.101.0
-          targets: wasm32-unknown-unknown
+        # rust-toolchain.toml says which version, components and targets.
+        run: rustup toolchain install
       - name: Build the chart engine
         run: pnpm vp run wasm
       - name: Check versions and build the source archive
         run: |
           node scripts/check-versions.mjs
-          node --input-type=module <<'JS'
-          import {checkVersions} from './scripts/check-versions.mjs';
-          const tag = `v${checkVersions()}`;
-          if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== tag)
-            throw new Error(`The release tag must be ${tag}`);
-          JS
+          tag="v$(node -p 'require("./package.json").version')"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$tag" ]; then
+            echo "::error::The release tag must be $tag"
+            exit 1
+          fi
           pnpm vp run viewer
           cd packages/python
           pipx run --spec maturin==1.16.0 maturin sdist --out ../../dist/python
