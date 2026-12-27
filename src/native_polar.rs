@@ -1,7 +1,7 @@
 //! Polar geometry is prepared only for radar/radial marks. It shares the native solid pipeline.
 use super::native_mark_rows::MarkReader;
 use super::native_marks::{
-    NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point,
+    NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point, scale_color,
 };
 use super::shown_bars::{self, BarView};
 use super::*;
@@ -971,27 +971,13 @@ fn render_polar_bars(
     };
     for ([_, value], [start, end]) in bars {
         let [a, b, sweep] = [base, radius_fraction(layout, s, value), end - start];
-        let mut color = if let Some(scale) = &o.color_scale {
-            let colors = if scale.colors.is_empty() {
-                &[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]][..]
-            } else {
-                &scale.colors
-            };
-            let domain = scale.domain.unwrap_or(data.color_domain);
-            super::native_marks::color_at(
-                colors,
-                if domain[1] > domain[0] {
-                    (value - domain[0]) / (domain[1] - domain[0])
-                } else {
-                    0.5
-                },
-            )
+        let color = if o.color_scale.is_some() {
+            let mut color = scale_color(data, value);
+            color[3] *= opacity;
+            color
         } else {
             native_series_fill_color(&layout.theme, s, index, 1.0)
         };
-        if o.color_scale.is_some() {
-            color[3] *= opacity;
-        }
         arc(
             out,
             metrics,

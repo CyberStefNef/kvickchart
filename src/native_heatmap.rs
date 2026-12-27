@@ -13,7 +13,11 @@ pub(super) fn cell_colors(data: &native_marks::NativeMarkSeriesData) -> &[Color]
     if data.options.color_field.is_some() {
         return &data.options.colors;
     }
-    let scale = data.options.color_scale.as_ref();
+    scale_colors(data.options.color_scale.as_ref())
+}
+
+/// The colors of a scale from its lowest to its highest value.
+pub(super) fn scale_colors(scale: Option<&native_marks::NativeColorScale>) -> &[Color] {
     scale
         .map(|scale| scale.colors.as_slice())
         .filter(|colors| !colors.is_empty())
@@ -169,10 +173,7 @@ impl HeatmapGrid {
         });
         let scale = options.color_scale.as_ref();
         domain = scale.and_then(|scale| scale.domain).unwrap_or(domain);
-        let colors = scale
-            .map(|scale| scale.colors.clone())
-            .filter(|colors| !colors.is_empty())
-            .unwrap_or_else(|| vec![[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]]);
+        let colors = scale_colors(scale).to_vec();
         // The uniform palette is bounded; longer user palettes retain the
         // existing generic path rather than silently truncating their colors.
         if colors.len() > 64 {

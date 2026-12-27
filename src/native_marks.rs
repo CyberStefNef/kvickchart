@@ -961,7 +961,26 @@ fn pie_frame(pane: &NativePreparedPane, options: &NativeMarkOptions) -> (f64, f6
         radius * options.inner_radius.unwrap_or(0.0),
     )
 }
-pub(super) fn color_at(colors: &[Color], fraction: f64) -> Color {
+/// The color of a value on the scale of a mark, before the opacity of the series.
+pub(super) fn scale_color(data: &NativeMarkSeriesData, value: f64) -> Color {
+    let [low, high] = data.color_domain;
+    let fraction = if high > low {
+        (value - low) / (high - low)
+    } else {
+        0.5
+    };
+    let scale = data.options.color_scale.as_ref();
+    color_at(super::native_heatmap::scale_colors(scale), fraction)
+}
+/// The color of a rising or falling candle, before the opacity of the series.
+fn candle_color(options: &NativeMarkOptions, row: &NativeMarkRow) -> Color {
+    if row.y >= row.values[0] {
+        options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
+    } else {
+        options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
+    }
+}
+fn color_at(colors: &[Color], fraction: f64) -> Color {
     if colors.is_empty() {
         return [0.1, 0.5, 0.8, 1.0];
     }
@@ -1049,20 +1068,7 @@ pub(super) fn render_native_mark(
                 color[3] *= series.opacity.unwrap_or(1.0);
                 color
             } else if series.mark == MarkKind::Heatmap {
-                let colors = super::native_heatmap::cell_colors(data);
-                let span = data.color_domain[1] - data.color_domain[0];
-                let mut color = color_at(
-                    colors,
-                    if span > 0.0 {
-                        (row.values[0] - data.color_domain[0]) / span
-                    } else {
-                        0.5
-                    },
-                );
-                color[3] *= series.opacity.unwrap_or(1.0);
-                color
-            } else if series.mark == MarkKind::Interval && data.options.color_field.is_some() {
-                let mut color = data.options.colors[row.values[0] as usize];
+                let mut color = scale_color(data, row.values[0]);
                 color[3] *= series.opacity.unwrap_or(1.0);
                 color
             } else {
@@ -1175,11 +1181,7 @@ pub(super) fn render_native_mark(
         let center = (left + right) * 0.5;
         let mut color = base;
         if matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc) {
-            color = if row.y >= row.values[0] {
-                data.options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
-            } else {
-                data.options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
-            };
+            color = candle_color(&data.options, row);
             color[3] *= series.opacity.unwrap_or(1.0);
         }
         let mut wide_line = |a: [f64; 2], b: [f64; 2], width: f32| {
@@ -1426,29 +1428,8 @@ pub(super) fn native_extended_point(
         MarkKind::PolarBar if data.options.color_scale.is_none() => {
             Some(native_series_fill_color(&layout.theme, series, 0, 1.0))
         }
-        MarkKind::Heatmap | MarkKind::PolarBar => {
-            let colors = data
-                .options
-                .color_scale
-                .as_ref()
-                .map(|s| s.colors.as_slice())
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]]);
-            let span = data.color_domain[1] - data.color_domain[0];
-            Some(color_at(
-                colors,
-                if span > 0.0 {
-                    (row.values[0] - data.color_domain[0]) / span
-                } else {
-                    0.5
-                },
-            ))
-        }
-        MarkKind::Candlestick | MarkKind::Ohlc => Some(if row.y >= row.values[0] {
-            data.options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
-        } else {
-            data.options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
-        }),
+        MarkKind::Heatmap | MarkKind::PolarBar => Some(scale_color(data, row.values[0])),
+        MarkKind::Candlestick | MarkKind::Ohlc => Some(candle_color(&data.options, row)),
         _ => None,
     };
     item.values = Some(Box::new(values));
