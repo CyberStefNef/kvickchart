@@ -111,6 +111,7 @@ pub(super) fn format_tick(
             .filter(|n| *n <= 20)
             .ok_or("maximumFractionDigits must be an integer from 0 to 20")? as usize
     };
+    let raw_value = value;
     let percent = notation == "percent";
     let value = if percent { value * 100.0 } else { value };
     let (value, suffix) = if notation == "si" {
@@ -149,6 +150,23 @@ pub(super) fn format_tick(
             return Err("siPrefix requires SI notation".into());
         }
         (value, "")
+    };
+    // Neighbors need different labels, unless the chart says how many decimals it wants.
+    let step = step.unwrap_or(raw_value.abs()) * (value / raw_value).abs();
+    let size = if axis["scale"]["type"] == "log" {
+        step.min(value.abs())
+    } else {
+        step
+    };
+    let decimals = if format["maximumFractionDigits"].is_null() && size.is_finite() {
+        (decimals..20)
+            .find(|decimals| {
+                let power = 10_f64.powi(*decimals as i32);
+                (value * power - (value * power).round()).abs() <= size * power / 20.0
+            })
+            .unwrap_or(20)
+    } else {
+        decimals
     };
     let mut label = format!("{value:.decimals$}");
     if label.contains('.') {

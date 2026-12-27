@@ -53,9 +53,11 @@ export function formatAxisTickValues(
   try {
     if (axis.type !== "time") {
       const scale = resolveNumberScale(axis, options.domain ?? values);
-      return values.map((value) =>
+      const scaled = values.map((value) => value / scale.factor);
+      const digits = tickFractionDigits(scaled, axis);
+      return scaled.map((value) =>
         Number.isFinite(value)
-          ? formatNumber(value / scale.factor, locale, axis, false)
+          ? formatNumber(value, locale, axis, Math.max(digits, Math.abs(value) >= 10 ? 1 : 2))
           : "—",
       );
     }
@@ -104,7 +106,8 @@ export function formatAxisDetailValue(
 
   const references = options.domain ?? options.ticks ?? [value];
   const scale = resolveNumberScale(axis, references);
-  const formatted = formatNumber(value / scale.factor, locale, axis, true);
+  const scaled = value / scale.factor;
+  const formatted = formatNumber(scaled, locale, axis, detailFractionDigits(scaled, references, scale.factor));
   const unit = axis?.unit ? `${scale.prefix}${axis.unit}` : undefined;
   return unit ? `${formatted}\u00a0${unit}` : formatted;
 }
@@ -126,12 +129,40 @@ function formatNumber(
   value: number,
   locale: string | string[] | undefined,
   axis: NormalizedAxisDefinition | undefined,
-  detail: boolean,
+  digits: number,
 ): string {
-  const configuredDigits = axis?.format.maximumFractionDigits;
-  const maximumFractionDigits =
-    configuredDigits ?? (detail ? 2 : Math.abs(value) >= 10 ? 1 : 2);
+  const maximumFractionDigits = axis?.format.maximumFractionDigits ?? digits;
   return cachedNumberFormat(locale, { maximumFractionDigits, ...(axis?.format.notation === "percent" ? { style: "percent" } : {}) }).format(value === 0 ? 0 : value);
+}
+
+/** Older engines accept no more. */
+const MAXIMUM_FRACTION_DIGITS = 20;
+
+/** The digits that keep neighboring ticks apart, and each label close to the place of its tick. */
+function tickFractionDigits(values: readonly number[], axis: NormalizedAxisDefinition): number {
+  const factor = axis.format.notation === "percent" ? 100 : 1;
+  const finite = values.filter(Number.isFinite);
+  const step = tickStep(finite) ?? Math.abs(finite[0] ?? 0);
+  let digits = 0;
+  for (const value of finite) {
+    // The distances between the ticks of a log axis grow with their values.
+    const size = axis.scale.type === "log" ? Math.min(step, Math.abs(value)) : step;
+    while (digits < MAXIMUM_FRACTION_DIGITS) {
+      const scaled = value * factor * 10 ** digits;
+      if (Math.abs(scaled - Math.round(scaled)) <= (size * factor * 10 ** digits) / 20) break;
+      digits += 1;
+    }
+  }
+  return digits;
+}
+
+/** Two digits, and more where a value or the range around it is too small for them. */
+function detailFractionDigits(value: number, references: readonly number[], factor: number): number {
+  const finite = references.filter(Number.isFinite);
+  const span = finite.length ? (Math.max(...finite) - Math.min(...finite)) / factor : 0;
+  // Without a range nothing tells a small value from the rounding error of a calculation.
+  const [size, most] = span > 0 ? [span, MAXIMUM_FRACTION_DIGITS] : [Math.abs(value), 8];
+  return size > 0 ? Math.min(most, Math.max(2, 1 - Math.floor(Math.log10(size)))) : 2;
 }
 
 function resolveNumberScale(
