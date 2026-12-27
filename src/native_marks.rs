@@ -198,7 +198,7 @@ impl NativeMarkSeriesData {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct NativeBarGroup {
     widths: Vec<f64>,
     gap: f64,
@@ -483,7 +483,8 @@ pub(super) fn prepare_native_marks(
                 .all(|(name, old)| store.keeps_values_of(name, old.revision(), old.length()))
     });
     let previous_columns = |id: &str| previous?.series.get(id)?.columns.as_ref();
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+    let mut bar_groups: HashMap<String, (Vec<String>, NativeBarGroup)> = HashMap::new();
+    let mut bar_slots: HashMap<&str, (String, usize)> = HashMap::new();
     let mut stacks: HashMap<String, Vec<StackSource>> = HashMap::new();
     for s in sources
         .iter()
@@ -497,10 +498,22 @@ pub(super) fn prepare_native_marks(
             .as_ref()
             .map(|name| format!("stack:{name}"))
             .unwrap_or_else(|| format!("series:{}", s.id));
-        let members = groups.entry(key.clone()).or_default();
-        if !members.contains(&slot) {
-            members.push(slot.clone());
+        let gap = o.bar_gap.unwrap_or(4.0);
+        if !gap.is_finite() || gap < 0.0 {
+            return Err(KvickError::message(
+                "Bar gap must be finite and nonnegative",
+            ));
         }
+        let (slots, group) = bar_groups.entry(key.clone()).or_default();
+        let index = slots.iter().position(|other| *other == slot);
+        let index = index.unwrap_or_else(|| {
+            slots.push(slot.clone());
+            group.widths.push(f64::INFINITY);
+            slots.len() - 1
+        });
+        group.gap = group.gap.max(gap);
+        group.widths[index] = group.widths[index].min(o.width.unwrap_or(f64::INFINITY));
+        bar_slots.insert(&s.id, (key.clone(), index));
         if o.stack.is_none() {
             continue;
         }
@@ -528,43 +541,9 @@ pub(super) fn prepare_native_marks(
                 .zip(values),
         );
     }
-    let mut bar_groups: HashMap<String, NativeBarGroup> = groups
-        .iter()
-        .map(|(key, slots)| {
-            (
-                key.clone(),
-                NativeBarGroup {
-                    widths: vec![f64::INFINITY; slots.len()],
-                    gap: 0.0,
-                },
-            )
-        })
-        .collect();
-    for series in sources
-        .iter()
-        .filter(|s| s.visible && s.mark == MarkKind::Bar)
-    {
-        let options = series.options.clone().unwrap_or_default();
-        let gap = options.bar_gap.unwrap_or(4.0);
-        if !gap.is_finite() || gap < 0.0 {
-            return Err(KvickError::message(
-                "Bar gap must be finite and nonnegative",
-            ));
-        }
-        let key = group_key(series, options.orientation.as_deref() == Some("horizontal"));
-        let name = options
-            .stack
-            .as_ref()
-            .map(|s| format!("stack:{s}"))
-            .unwrap_or_else(|| format!("series:{}", series.id));
-        let slot = groups[&key].iter().position(|s| s == &name).unwrap();
-        let group = bar_groups.get_mut(&key).unwrap();
-        group.gap = group.gap.max(gap);
-        group.widths[slot] = group.widths[slot].min(options.width.unwrap_or(f64::INFINITY));
-    }
     let bar_groups: HashMap<_, _> = bar_groups
         .into_iter()
-        .map(|(key, group)| (key, Arc::new(group)))
+        .map(|(key, (_, group))| (key, Arc::new(group)))
         .collect();
     let mut result = HashMap::new();
     let mut columns = Vec::new();
@@ -642,21 +621,9 @@ pub(super) fn prepare_native_marks(
                 "Heatmap cell dimensions must be positive",
             ));
         }
-        let slots = if s.mark == MarkKind::Bar {
-            let key = group_key(s, horizontal);
-            let name = o
-                .stack
-                .as_ref()
-                .map(|name| format!("stack:{name}"))
-                .unwrap_or_else(|| format!("series:{}", s.id));
-            let members = &groups[&key];
-            Some((
-                members.iter().position(|member| member == &name).unwrap(),
-                members.len(),
-            ))
-        } else {
-            None
-        };
+        let bar_slot = bar_slots
+            .get(s.id.as_str())
+            .map(|(key, slot)| (*slot, bar_groups[key].clone()));
         let x_count = input
             .axes
             .iter()
@@ -697,8 +664,8 @@ pub(super) fn prepare_native_marks(
             if s.mark == MarkKind::Interval {
                 size[1] = o.cell_height.unwrap_or(0.8);
             }
-            if let Some((slot, count)) = slots {
-                let width = o.band_width.unwrap_or(0.8 / count as f64);
+            if let Some((slot, group)) = &bar_slot {
+                let width = o.band_width.unwrap_or(0.8 / group.widths.len() as f64);
                 if !width.is_finite() || width <= 0.0 {
                     return Err(KvickError::message(
                         "Bar bandWidth must be finite and positive",
@@ -708,7 +675,7 @@ pub(super) fn prepare_native_marks(
                 shift = if o.band_width.is_some() {
                     [width * 0.5, 0.0]
                 } else {
-                    [0.4, slot as f64 * width]
+                    [0.4, *slot as f64 * width]
                 };
                 if let Some(stack) = stacked.remove(s.id.as_str()) {
                     base = BarBase::Stack(stack);
@@ -736,8 +703,7 @@ pub(super) fn prepare_native_marks(
                 s.id.clone(),
                 NativeMarkSeriesData {
                     grid: None,
-                    bar_slot: slots
-                        .map(|(slot, _)| (slot, bar_groups[&group_key(s, horizontal)].clone())),
+                    bar_slot,
                     rows: Vec::new(),
                     order: Vec::new(),
                     horizontal,
