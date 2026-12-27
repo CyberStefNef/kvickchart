@@ -44,7 +44,6 @@ pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedSce
             _padding: [0.0; 2],
         },
         clear_color: [1.0; 4],
-        plot_area: [0, 0, metrics.width.max(1), metrics.height.max(1)],
     }
 }
 
@@ -1031,7 +1030,6 @@ impl NativeSceneBuilder {
         scene.resident_full_coverage = full_coverage;
         let background = layout.theme.background_color();
         scene.clear_color = crate::chart::surface_clear_color(background);
-        scene.plot_area = native_scene_plot_area(layout, metrics);
         scene.raw_points = layout
             .series
             .iter()
@@ -5021,38 +5019,6 @@ pub(super) fn native_emphasis_color(mut color: Color, alpha_multiplier: f32) -> 
 
 pub(super) fn native_line_antialias_for_width(width: f32) -> f32 {
     (width * 0.25).clamp(0.5, 1.0)
-}
-
-pub(super) fn native_scene_plot_area(
-    layout: &NativePreparedLayout,
-    metrics: RenderMetrics,
-) -> [u32; 4] {
-    let device_pixel_ratio = f64::from(metrics.device_pixel_ratio);
-    let mut left = f64::INFINITY;
-    let mut top = f64::INFINITY;
-    let mut right = f64::NEG_INFINITY;
-    let mut bottom = f64::NEG_INFINITY;
-    for pane in &layout.panes {
-        let [x, y, width, height] = pane.rect;
-        left = left.min(x * device_pixel_ratio);
-        top = top.min(y * device_pixel_ratio);
-        right = right.max((x + width) * device_pixel_ratio);
-        bottom = bottom.max((y + height) * device_pixel_ratio);
-    }
-    if !left.is_finite() || !top.is_finite() || !right.is_finite() || !bottom.is_finite() {
-        return [0, 0, metrics.width.max(1), metrics.height.max(1)];
-    }
-
-    let x = left.floor().max(0.0).min(metrics.width as f64) as u32;
-    let y = top.floor().max(0.0).min(metrics.height as f64) as u32;
-    let right = right.ceil().max(0.0).min(metrics.width as f64) as u32;
-    let bottom = bottom.ceil().max(0.0).min(metrics.height as f64) as u32;
-    [
-        x,
-        y,
-        right.saturating_sub(x).max(1),
-        bottom.saturating_sub(y).max(1),
-    ]
 }
 
 pub(super) fn native_device_rect(rect: [f64; 4], device_pixel_ratio: f32) -> [f32; 4] {

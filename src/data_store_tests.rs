@@ -838,7 +838,6 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
 
-    assert_eq!(scene.plot_area, [80, 40, 500, 260]);
     assert_eq!(scene.draw_groups.len(), 1);
     let group = &scene.draw_groups[0];
     assert_eq!(group.scissor, [80, 40, 500, 260]);
@@ -1054,7 +1053,7 @@ fn native_prepared_scene_scales_css_layout_to_device_pixels() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(1600, 800, 2.0)).unwrap();
     let segments = resident_test_segments(&scene);
 
-    assert_eq!(scene.plot_area, [160, 80, 1000, 520]);
+    assert_eq!(scene.draw_groups[0].scissor, [160, 80, 1000, 520]);
     assert_eq!(segments.len(), 2);
     assert_eq!(segments[0].start, [160.0, 600.0]);
     assert_eq!(segments[0].end, [660.0, 80.0]);

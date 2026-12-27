@@ -1806,6 +1806,8 @@ fn marker_quad_vertices() -> [QuadVertex; 6] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::native_empty_prepared_scene;
+
     #[test]
     fn marker_culling_matches_affine_projection_and_keeps_edge_radii() {
         for direction in [-1.0, 1.0] {
@@ -1907,59 +1909,16 @@ mod tests {
         assert!(visible(180..180).is_empty());
     }
 
-    fn scene_with_plot_area(plot_area: [u32; 4]) -> PreparedScene {
-        PreparedScene {
-            heatmaps: Vec::new(),
-            cells: Vec::new(),
-            cell_layers: Vec::new(),
-            palette: PaletteUniforms {
-                colors: [[0.0; 4]; crate::geometry::PALETTE_CAPACITY],
-            },
-            solid_vertices: Vec::new(),
-            fills: Vec::new(),
-            axis_ranges: Vec::new(),
-            layer_ranges: Vec::new(),
-            layer_ids: Vec::new(),
-            dimmed_layers: Vec::new(),
-            draw_groups: Vec::new(),
-            line_segments: Vec::new(),
-            line_draws: Vec::new(),
-            resident_full_coverage: false,
-            resident_points: Vec::new(),
-            resident_styles: Vec::new(),
-            resident_lods: Vec::new(),
-            resident_boxes: Vec::new(),
-            resident_limits: Vec::new(),
-            raw_points: 0,
-            line_uniforms: LineUniforms {
-                viewport: [800.0, 600.0],
-                scale: [1.0, 1.0],
-                translate: [0.0, 0.0],
-                _padding: [0.0, 0.0],
-            },
-            point_layers: Vec::new(),
-            marker_instances: Vec::new(),
-            marker_uniforms: MarkerUniforms {
-                viewport: [800.0, 600.0],
-                translate: [0.0, 0.0],
-                scale: [1.0, 1.0],
-                _padding: [0.0; 2],
-            },
-            clear_color: [1.0; 4],
-            plot_area,
-        }
-    }
-
     #[test]
     fn identical_dense_frames_skip_only_when_all_visual_inputs_match() {
         use crate::geometry::{LineSceneKind, LineSceneRange, SceneDrawGroup};
-        let mut scene = scene_with_plot_area([0, 0, 800, 600]);
+        let mut scene = native_empty_prepared_scene(RenderMetrics::new(800, 600, 1.0));
         scene.draw_groups.push(SceneDrawGroup {
             axes: None,
             dynamic_data: false,
             multisample: false,
             pane_id: "main".into(),
-            scissor: scene.plot_area,
+            scissor: [0, 0, 800, 600],
             grid_solid: 0..0,
             data_solid: 0..0,
             fill: 0..0,
@@ -2016,7 +1975,7 @@ mod tests {
             cache_key: 7,
             metrics,
             geometry_metrics: metrics,
-            scene: scene_with_plot_area([0, 0, 800, 600]),
+            scene: native_empty_prepared_scene(metrics),
             buffers_current: true,
             overlays_current: true,
         };
@@ -2032,7 +1991,7 @@ mod tests {
         use crate::geometry::{LineSceneKind, LineSceneRange};
         let metrics = RenderMetrics::new(800, 600, 1.0);
         let mut stats = RendererFrameStats::new(metrics);
-        let mut scene = scene_with_plot_area([0, 0, 800, 600]);
+        let mut scene = native_empty_prepared_scene(metrics);
         scene.raw_points = 7;
         scene.line_segments.push(LineSegmentInstance {
             previous: [0.0, 0.0],

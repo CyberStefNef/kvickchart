@@ -272,7 +272,6 @@ pub struct PreparedScene {
     pub marker_instances: Vec<MarkerInstance>,
     pub marker_uniforms: MarkerUniforms,
     pub(crate) clear_color: ClearColor,
-    pub plot_area: [u32; 4],
 }
 
 #[cfg(any(test, feature = "native"))]

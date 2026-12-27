@@ -10,7 +10,6 @@ pub(super) struct PresentedFrame {
     solids: Vec<u8>,
     styles: Vec<u8>,
     clear: crate::gl::ClearColor,
-    plot: [u32; 4],
     groups: Vec<crate::geometry::SceneDrawGroup>,
     draws: Vec<crate::geometry::LineSceneRange>,
 }
@@ -36,7 +35,6 @@ impl PresentedFrame {
             solids: bytemuck::cast_slice(&scene.solid_vertices).to_vec(),
             styles: bytemuck::cast_slice(&scene.resident_styles).to_vec(),
             clear: scene.clear_color,
-            plot: scene.plot_area,
             groups: scene.draw_groups.clone(),
             draws: scene.line_draws.clone(),
         })
@@ -49,7 +47,6 @@ impl PresentedFrame {
             && self.solids == bytemuck::cast_slice::<_, u8>(&scene.solid_vertices)
             && self.styles == bytemuck::cast_slice::<_, u8>(&scene.resident_styles)
             && self.clear == scene.clear_color
-            && self.plot == scene.plot_area
             && self.groups == scene.draw_groups
             && self.draws == scene.line_draws
     }
