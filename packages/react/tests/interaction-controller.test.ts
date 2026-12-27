@@ -1,6 +1,10 @@
 import { describe, expect, test } from "vite-plus/test";
 
-import { queueWheelInteraction, wheelDeltaPixels } from "../src/controllers/interaction-controller";
+import {
+  enqueueWheelInteraction,
+  wheelDeltaPixels,
+  type WheelInteractionState,
+} from "../src/controllers/interaction-controller";
 
 describe("interaction controller", () => {
   test("normalizes wheel delta modes to pixels", () => {
@@ -9,21 +13,22 @@ describe("interaction controller", () => {
     expect(wheelDeltaPixels(2, 2)).toBe(1_600);
   });
 
-  test("coalesces wheel input for one mode and replaces state when the mode changes", () => {
+  test("coalesces wheel input for one mode and starts again when the mode changes", () => {
     const point = { x: 10, y: 20 };
-    const first = queueWheelInteraction(undefined, point, 2, 1, "x");
-    const second = queueWheelInteraction(first, { x: 30, y: 40 }, 3, 0, "x");
-    const changedMode = queueWheelInteraction(second, point, 1, 0, "xy");
+    const queue: WheelInteractionState[] = [];
+    enqueueWheelInteraction(queue, point, 2, 1, "x");
+    enqueueWheelInteraction(queue, { x: 30, y: 40 }, 3, 0, "x");
+    enqueueWheelInteraction(queue, point, 1, 0, "xy");
 
-    expect(second).toEqual({ deltaYPixels: 35, mode: "x", point: { x: 30, y: 40 } });
-    expect(changedMode).toEqual({ deltaYPixels: 1, mode: "xy", point });
-    expect(queueWheelInteraction(second, point, Number.NaN, 0, "x")).toBeUndefined();
+    expect(queue).toEqual([
+      { deltaYPixels: 35, mode: "x", point: { x: 30, y: 40 } },
+      { deltaYPixels: 1, mode: "xy", point },
+    ]);
   });
 });
 
-test("wheel queues preserve each axis and pane while accumulating rapid reversals", async () => {
-  const { enqueueWheelInteraction } = await import("../src/controllers/interaction-controller");
-  const queue: import("../src/controllers/interaction-controller").WheelInteractionState[] = [];
+test("wheel queues preserve each axis and pane while accumulating rapid reversals", () => {
+  const queue: WheelInteractionState[] = [];
   const point = { x: 20, y: 30 };
   const left = { paneId: "top", axisId: "left" };
   const right = { paneId: "top", axisId: "right" };

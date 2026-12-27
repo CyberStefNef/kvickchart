@@ -6,7 +6,7 @@ import {
   type HTMLAttributes,
   type MutableRefObject,
 } from "react";
-import type { AxisSide, RendererAxisNavigationTarget, RendererAxisNavigationState } from "@kvickchart/core";
+import type { RendererAxisNavigationTarget, RendererAxisNavigationState } from "@kvickchart/core";
 import { capturePointer, releasePointerCapture } from "./pointer-capture.ts";
 import type { InteractionPoint } from "../controllers/interaction-controller.ts";
 import { useTouchNavigation, type TouchNavigationGesture } from "./touch-navigation.ts";
@@ -35,7 +35,6 @@ export type AxisNavigationActions = {
 
 type AxisNavigationOptions = {
   enabled: boolean;
-  side?: AxisSide;
   label: string;
   target: RendererAxisNavigationTarget;
   rootElementRef: MutableRefObject<HTMLDivElement | null>;
@@ -57,8 +56,6 @@ export function useAxisNavigation({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [dragging, setDragging] = useState(false);
-  const latest = useRef({ enabled, target });
-  latest.current = { enabled, target };
   useTouchNavigation({
     elementRef: ref, rootElementRef,
     mode: enabled,
@@ -87,15 +84,8 @@ export function useAxisNavigation({
     const lane = ref.current;
     if (!enabled || !lane) return;
     const wheel = (event: WheelEvent) => {
-      if (event.defaultPrevented || !latest.current.enabled) return;
-      if (
-        actionsRef.current.axis?.wheel(
-          latest.current.target,
-          point(event),
-          event.deltaY,
-          event.deltaMode,
-        )
-      ) {
+      if (event.defaultPrevented) return;
+      if (actionsRef.current.axis?.wheel(target, point(event), event.deltaY, event.deltaMode)) {
         event.preventDefault();
       }
     };

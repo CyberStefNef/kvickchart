@@ -25,16 +25,16 @@ describe("latest task controller", () => {
     const currentChecks: Array<() => boolean> = [];
     const controller = createLatestTaskController();
 
-    controller.schedule(async ({ revision, isCurrent }) => {
-      runs.push(revision);
+    controller.schedule(async ({ isCurrent }) => {
+      runs.push(1);
       currentChecks.push(isCurrent);
       await first.promise;
     });
-    controller.schedule(({ revision }) => {
-      runs.push(revision);
+    controller.schedule(() => {
+      runs.push(2);
     });
-    controller.schedule(({ revision }) => {
-      runs.push(revision);
+    controller.schedule(() => {
+      runs.push(3);
     });
 
     expect(runs).toEqual([1]);

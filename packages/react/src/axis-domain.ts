@@ -67,7 +67,6 @@ export function useChartAxisDomain({ chart, axisId, domain, onDomainChange, lock
     let frame = 0;
     let pending: Domain | undefined;
     const axisDomains = chart.resolvedAtoms.axisDomains;
-    if (!axisDomains) return;
     const read = (domains: ReturnType<typeof axisDomains.get>): Domain | undefined => {
       const axis = domains[axisId];
       return axis?.source === "fixed" ? axis.domain : undefined;

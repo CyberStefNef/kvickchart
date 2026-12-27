@@ -76,6 +76,7 @@ import {
 } from "./controllers/latest-task-controller.ts";
 import {
   enqueueWheelInteraction,
+  interactionModeForEvent,
   type KvickChartInteractionMode,
   type InteractionPoint,
   type WheelInteractionState,
@@ -377,11 +378,6 @@ type HoverFrameHandle =
 type InteractionCoordinateEvent = {
   readonly clientX: number;
   readonly clientY: number;
-};
-
-type InteractionModifierEvent = {
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
 };
 
 type DragInteractionState = {
@@ -3116,9 +3112,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
   const snapshot = useChartRendererInput(
     (input) => axisTickSnapshot(input, targetPaneId, axisId, side), sameAxisTickSnapshot,
   );
-  const tickRequestKey = snapshot
-    ? axisTickRequestKey(snapshot.axis, snapshot.domain, snapshot.plotRect, undefined, snapshot.polarFrame)
-    : undefined;
+  const tickRequestKey = snapshot && axisTickRequestKey(snapshot);
   const previewDomain = useSelector(axisDomainPreviewStore, (state) => {
     const domain = liveDuringInteraction && state.active ? state.domains[axisId] : undefined;
     // Nothing moves on an axis that is there already, with the numbers for it.
@@ -3126,7 +3120,6 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
   }, { compare: sameDomain });
   const axisNavigation = useAxisNavigation({
     enabled: navigation && !!snapshot && !snapshot.polarFrame?.length,
-    side: snapshot?.side,
     label: snapshot?.axis.label ?? axisId,
     target: { axisId, paneId: targetPaneId },
     rootElementRef,
@@ -3135,17 +3128,13 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
   });
   const renderedTickRequestKey = useSelector(renderedInputStore, (input) => {
     const rendered = axisTickSnapshot(input, targetPaneId, axisId, side);
-    return rendered
-      ? axisTickRequestKey(rendered.axis, rendered.domain, rendered.plotRect, undefined, rendered.polarFrame)
-      : undefined;
+    return rendered && axisTickRequestKey(rendered);
   });
   const displaySnapshot =
     snapshot && previewDomain && isValidDomain(previewDomain)
       ? { ...snapshot, domain: previewDomain }
       : snapshot;
-  const displayTickRequestKey = displaySnapshot
-    ? axisTickRequestKey(displaySnapshot.axis, displaySnapshot.domain, displaySnapshot.plotRect, undefined, displaySnapshot.polarFrame)
-    : undefined;
+  const displayTickRequestKey = displaySnapshot && axisTickRequestKey(displaySnapshot);
   const nameCount = snapshot && categoryNameCount(snapshot);
   // Preview, commit and presentation share one native request. An external
   // domain update waits until native has installed it. Initial ticks can arrive
@@ -3369,7 +3358,6 @@ const ChartAxisLabel = forwardRef<HTMLDivElement, ChartAxisLabelProps>(function 
 
   const axisNavigation = useAxisNavigation({
     enabled: navigation && !!snapshot,
-    side: snapshot?.side,
     label: snapshot?.axis.label ?? axisId,
     target: { axisId, paneId: targetPaneId },
     rootElementRef,
@@ -4210,19 +4198,6 @@ function axisTargetMode(
   return (axis.dimension === "x" ? pane.xAxes : pane.yAxes).includes(axis.id)
     ? axis.dimension
     : undefined;
-}
-
-function interactionModeForEvent(
-  event: InteractionModifierEvent,
-  fallback: KvickChartInteractionMode,
-): KvickChartInteractionMode {
-  if (event.shiftKey) {
-    return "xy";
-  }
-  if (event.altKey) {
-    return "y";
-  }
-  return fallback;
 }
 
 function hasInteractionTarget(
