@@ -335,7 +335,12 @@ export async function runReplay(page, replay, info, step, sourceFile) {
                   Math.round(box.width * dpr),
                   Math.round(box.height * dpr),
                 ).data;
-                // Count coloured chart ink, excluding monochrome DOM labels/grid.
+                const digest = async () =>
+                  Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", pixels)), (b) =>
+                    b.toString(16).padStart(2, "0"),
+                  ).join("");
+                const pixelDigest = await digest();
+                // Only the marks have color. Labels and grid lines become black.
                 let count = 0;
                 for (let i = 0; i < pixels.length; i += 4)
                   if (
@@ -344,16 +349,9 @@ export async function runReplay(page, replay, info, step, sourceFile) {
                     24
                   )
                     count++;
+                  else pixels.fill(0, i, i + 4);
                 bitmap.close();
-                const digest = new Uint8Array(
-                  await crypto.subtle.digest("SHA-256", pixels),
-                );
-                return {
-                  coloredPixels: count,
-                  pixelDigest: Array.from(digest, (b) =>
-                    b.toString(16).padStart(2, "0"),
-                  ).join(""),
-                };
+                return { coloredPixels: count, pixelDigest, markDigest: await digest() };
               },
               { png: png.toString("base64"), box },
             );
@@ -370,6 +368,9 @@ export async function runReplay(page, replay, info, step, sourceFile) {
           initial,
           metrics.requests,
         );
+        // Labels alone also change the picture.
+        if (phase.expect.pixelsChanged && final.observation.markDigest === phases.at(-1)?.final.markDigest)
+          failures.push("the marks did not change since the previous checkpoint");
         errors.push(
           ...final.probe.errors,
           ...requests

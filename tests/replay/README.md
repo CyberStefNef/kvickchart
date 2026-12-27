@@ -46,7 +46,7 @@ state can contain the original bug and is not an expected result.
 | `hoverSeries`, `selectedCount` | Inspection and selection |
 | `minColoredPixels` | Visible chart ink |
 | `minLiveRenders` | Presented render requests or acknowledged native previews completed during input |
-| `pixelsChanged` | Movement changed the previous checkpoint image |
+| `pixelsChanged` | Movement changed the marks, not only the labels, since the previous checkpoint |
 | `pixelsUnchanged` | Release preserved the previous checkpoint image |
 | `pixelsStableAfterMs` | Early output matches the settled image |
 

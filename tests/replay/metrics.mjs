@@ -74,7 +74,7 @@ export function countLiveRenders(requests, events, performanceRun, lastInputAt, 
   const end = !performanceRun && heldButtons ? browserEnd : lastInputAt;
   return requests.filter(request => {
     const presented = request.type === "render"
-      ? request.stats?.renderer?.presented !== false
+      ? request.stats?.renderer?.presented === true
       : request.type === "axisDomainProposal" && request.previewPresented === true;
     return presented && request.end <= end && !request.error;
   }).length;

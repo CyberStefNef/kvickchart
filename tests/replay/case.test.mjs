@@ -18,11 +18,12 @@ import { checkBudgets, chartFrameIntervals, countLiveRenders, mouseCommand } fro
 import { smokeCase } from "./runner.mjs";
 
 test("held-gesture correctness waits for refinement without extending performance acceptance", () => {
+  const stats = { renderer: { presented: true } };
   const requests = [
-    { type: "render", end: 1500 },
-    { type: "render", end: 1700, error: "failed" },
+    { type: "render", end: 1500, stats },
+    { type: "render", end: 1700, stats, error: "failed" },
     { type: "axisTicks", end: 1800 },
-    { type: "render", end: 2500 },
+    { type: "render", end: 2500, stats },
   ];
   const held = [{ type: "down", buttons: 1 }, { type: "move", buttons: 1 }];
   assert.equal(countLiveRenders(requests, held, false, 1000, 2000), 1);
@@ -432,6 +433,7 @@ test("live rendering includes presented native previews and excludes cancelled o
     { type: "axisDomainProposal", end: 140 },
     { type: "axisDomainProposal", end: 160, previewPresented: true, error: "failed" },
     { type: "render", end: 180, stats: { renderer: { presented: false } } },
+    { type: "render", end: 190 },
     { type: "render", end: 200, stats: { renderer: { presented: true } } },
     { type: "axisDomainProposal", end: 300, previewPresented: true },
   ];
