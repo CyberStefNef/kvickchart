@@ -173,7 +173,8 @@ export type WasmRendererBridgeOptions = {
  * Creates an in-thread bridge from a WASM loader.
  *
  * Use this when workers are unavailable or deliberately managed elsewhere. The
- * bridge reports an unsupported result when no compatible constructor is loaded.
+ * surface must hold an `OffscreenCanvas`; otherwise `initialize` returns
+ * `unsupported_renderer`. Bindings without `create_chart_offscreen` give `wasm_load_failed`.
  */
 export function createWasmRendererBridge(
   options: WasmRendererBridgeOptions,
@@ -454,11 +455,8 @@ export function createWasmRendererBridge(
         installedSourceSignature = undefined;
         applyResize(chart, surface);
         if (latestInput) {
-          const sourceSignature = rendererSourceSignature(latestInput);
-          if (lifecycleSequence !== initializeSequence || chart !== nextChart)
-            return ok(undefined);
           installInput(chart, latestInput);
-          installedSourceSignature = sourceSignature;
+          installedSourceSignature = rendererSourceSignature(latestInput);
         }
         if (latestSeriesEmphasis) {
           applyNativeSeriesEmphasis(chart, latestSeriesEmphasis);
@@ -507,7 +505,6 @@ export function createWasmRendererBridge(
           };
           return ok(undefined);
         }
-        latestInput = input;
         const target = chart;
         const restoreView = () => {
           if (previewSequence !== sequence || acceptedPreview >= 0)
@@ -1471,30 +1468,20 @@ function syncRangeColumn(
     snapshots.set(fieldId, numericSnapshot(field));
     return;
   }
+  if (previous?.kind === "range" && previous.revision === field.revision) return;
   if (!previous) {
-    registerRangeColumn(chart, fieldId, field);
-    snapshots.set(fieldId, rangeSnapshot(field));
-    return;
-  }
-  if (previous.kind !== "range") {
-    replaceRangeColumn(chart, fieldId, field);
-    snapshots.set(fieldId, rangeSnapshot(field));
-    return;
-  }
-  if (previous.revision === field.revision) {
-    return;
-  }
-  if (
+    chart.register_range_column(fieldId, field.start, field.step, field.length);
+  } else if (
+    previous.kind === "range" &&
     field.start === previous.start &&
     field.step === previous.step &&
     field.length >= previous.length
   ) {
     if (field.length > previous.length)
-      appendRangeColumn(chart, fieldId, field.length - previous.length);
-    snapshots.set(fieldId, rangeSnapshot(field));
-    return;
+      chart.append_range_column(fieldId, field.length - previous.length);
+  } else {
+    chart.replace_range_column(fieldId, field.start, field.step, field.length);
   }
-  replaceRangeColumn(chart, fieldId, field);
   snapshots.set(fieldId, rangeSnapshot(field));
 }
 
@@ -1612,30 +1599,6 @@ function takeValues(chunks: Float64Array[], count: number): Float64Array[] {
   return taken;
 }
 
-function registerRangeColumn(
-  chart: WasmKvickChart,
-  fieldId: string,
-  field: Extract<NormalizedDataField, { readonly kind: "range" }>,
-): void {
-  chart.register_range_column(fieldId, field.start, field.step, field.length);
-}
-
-function replaceRangeColumn(
-  chart: WasmKvickChart,
-  fieldId: string,
-  field: Extract<NormalizedDataField, { readonly kind: "range" }>,
-): void {
-  chart.replace_range_column(fieldId, field.start, field.step, field.length);
-}
-
-function appendRangeColumn(
-  chart: WasmKvickChart,
-  fieldId: string,
-  appendedLength: number,
-): void {
-  chart.append_range_column(fieldId, appendedLength);
-}
-
 export function numericSnapshot(
   field: Exclude<NormalizedDataField, { readonly kind: "range" }> | { readonly length: number; readonly revision: number },
 ): NumericColumnSnapshot {
@@ -1690,13 +1653,6 @@ export function rangeSnapshot(
     step: field.step,
     length: field.length,
   };
-}
-
-export function tightFloat64Array(values: Float64Array): Float64Array {
-  return values.byteOffset === 0 &&
-    values.byteLength === values.buffer.byteLength
-    ? values
-    : values.slice();
 }
 
 /** Cooperative preparation shared by committed frames and scatter previews. */
@@ -1836,41 +1792,8 @@ async function createChart(
   );
 }
 
-type RequiredNativeChartMethod =
-  | "prepare_native_scene_step"
-  | "set_render_input"
-  | "native_set_axis_navigation"
-  | "native_idle_step"
-  | "native_animate_reveal"
-  | "native_finish_reveal"
-  | "native_commit_axis_domains"
-  | "set_series_emphasis"
-  | "set_series_styles"
-  | "native_axis_ticks"
-  | "native_resolved_axis_domains"
-  | "native_axis_domain_proposal"
-  | "native_preview_axis_domains"
-  | "native_pick"
-  | "native_navigate_pick"
-  | "bind_stream_column"
-  | "begin_source_replacement"
-  | "native_rows_that_fit"
-  | "native_prepared_rows"
-  | "native_keep_values"
-  | "reset_nullable_column"
-  | "append_nullable_chunk"
-  | "register_numeric_column"
-  | "replace_numeric_column"
-  | "append_numeric_column"
-  | "register_range_column"
-  | "replace_range_column"
-  | "append_range_column"
-  | "remove_column"
-  | "apply_series_transforms"
-  | "render";
-
 function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
-  const requiredMethods: readonly RequiredNativeChartMethod[] = [
+  const requiredMethods = [
     "prepare_native_scene_step",
     "native_set_axis_navigation",
     "set_render_input",
@@ -1902,7 +1825,7 @@ function assertNativeChartCapabilities(chart: WasmKvickChart): WasmKvickChart {
     "remove_column",
     "apply_series_transforms",
     "render",
-  ];
+  ] as const satisfies readonly (keyof WasmKvickChart)[];
   for (const method of requiredMethods) {
     if (typeof chart[method] !== "function") {
       throw new Error(

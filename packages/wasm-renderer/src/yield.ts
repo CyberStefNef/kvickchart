@@ -1,7 +1,7 @@
 let channel: MessageChannel | undefined;
 const pending: (() => void)[] = [];
 
-/** Give queued interaction messages a turn between structural refinement steps. */
+/** Lets the worker handle the messages that came in the meantime. */
 export function yieldToRendererInput(): Promise<void> {
   channel ??= createChannel();
   return new Promise((resolve) => {

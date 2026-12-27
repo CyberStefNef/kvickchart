@@ -265,9 +265,7 @@ function hydrateWorkerRendererInput(
   payload: WorkerRendererInputPayloadValue,
 ): RendererInput {
   const fields = new Map<string, NormalizedDataField>();
-  const seenFields = new Set<string>();
   for (const [fieldId, field] of payload.data.fields) {
-    seenFields.add(fieldId);
     if (field.kind === "numeric") {
       fields.set(fieldId, hydrateNumericField(fieldId, field));
       continue;
@@ -280,7 +278,7 @@ function hydrateWorkerRendererInput(
   }
 
   for (const fieldId of numericColumns.keys()) {
-    if (!seenFields.has(fieldId)) {
+    if (!payload.data.fields.has(fieldId)) {
       numericColumns.delete(fieldId);
     }
   }

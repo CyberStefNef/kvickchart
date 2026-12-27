@@ -30,7 +30,6 @@ import {
   rendererSourceSignature,
   rendererSourcesEqual,
   supportsWorkerOwnedSurface,
-  tightFloat64Array,
   type RendererBridgeFailure,
   type RendererDataColumnSnapshot,
   type RendererSourceSignature,
@@ -271,7 +270,7 @@ export function createWorkerWasmRendererBridge(
   let renderInputInFlight = false;
   let queuedRenderInput: QueuedWorkerRenderInput | undefined;
   const renderInputIdleWaiters: Array<() => void> = [];
-  let dataColumnSnapshots = new Map<string, WorkerRendererDataColumnSnapshot>();
+  let dataColumnSnapshots = new Map<string, RendererDataColumnSnapshot>();
   const pendingRequests = new Map<number, PendingWorkerRequest<unknown>>();
   const contextListeners = new Set<() => void>();
   const frameListeners = new Set<() => void>();
@@ -762,116 +761,70 @@ export type WorkerRendererInputPayloadValue = Omit<RendererInput, "data"> & {
   };
 };
 
-type WorkerRendererDataColumnSnapshot = RendererDataColumnSnapshot;
-
 function cloneRendererInputForWorker(
   input: RendererInput,
-  snapshots: Map<string, WorkerRendererDataColumnSnapshot>,
+  snapshots: Map<string, RendererDataColumnSnapshot>,
 ): WorkerRendererInputPayload {
   const transfer: Transferable[] = [];
   const fields = new Map<string, WorkerRendererDataFieldPayload>();
-  const seenFields = new Set<string>();
   for (const [fieldId, field] of input.data.fields) {
-    seenFields.add(fieldId);
-    if (field.kind === "residentNumeric") {
-      const previous = snapshots.get(fieldId);
-      const unchanged =
-        previous?.kind === "numeric" && previous.revision === field.revision;
-      fields.set(fieldId, {
-        kind: "numeric",
-        length: field.length,
-        domain: field.domain,
-        revision: field.revision,
-        sync: unchanged ? "none" : "replace",
-        ...(unchanged ? {} : { source: field.source, chunks: [] }),
-      });
-      if (!unchanged)
-        snapshots.set(fieldId, numericSnapshot(field));
-      continue;
-    }
-    if (field.kind !== "numeric") {
-      if (field.kind === "nullableNumeric") {
-        const previous = snapshots.get(fieldId);
-        if (
-          previous?.kind === "numeric" &&
-          previous.revision === field.revision
-        ) {
-          fields.set(fieldId, {
-            kind: "nullableNumeric",
-            length: field.length,
-            domain: field.domain,
-            revision: field.revision,
-            sync: "none",
-          });
-          continue;
-        }
-        const chunks = field.chunks.map((chunk) => {
-          const values = field.transferOwnership
-            ? tightFloat64Array(chunk.values)
-            : cloneFloat64ArrayForWorker(chunk.values);
-          if (values.buffer instanceof ArrayBuffer) {
-            transfer.push(values.buffer);
-          }
-          if (chunk.presence instanceof Uint8Array) {
-            const presence = field.transferOwnership
-              ? tightUint8Array(chunk.presence)
-              : chunk.presence.slice();
-            if (presence.buffer instanceof ArrayBuffer) {
-              transfer.push(presence.buffer);
-            }
-            return { ...chunk, presence, values };
-          }
-          return { ...chunk, values };
-        });
-        fields.set(fieldId, {
-          kind: "nullableNumeric",
-          length: field.length,
-          domain: field.domain,
-          revision: field.revision,
-          sync: "replace",
-          chunks,
-        });
-        snapshots.set(fieldId, numericSnapshot(field));
-        continue;
-      }
+    if (field.kind === "range") {
       fields.set(fieldId, field);
       snapshots.set(fieldId, rangeSnapshot(field));
       continue;
     }
     const previous = snapshots.get(fieldId);
-    if (previous?.kind === "numeric" && previous.revision === field.revision) {
-      fields.set(fieldId, {
-        kind: "numeric",
-        length: field.length,
-        domain: field.domain,
-        revision: field.revision,
-        sync: "none",
-      });
-      continue;
-    }
-    const appended =
-      previous?.kind === "numeric" ? appendedChunks(field, previous) : undefined;
-    const chunks = (appended ?? field.chunks).map((chunk) =>
-      cloneFloat64ArrayForWorker(chunk),
-    );
-    for (const chunk of chunks) {
-      if (chunk.buffer instanceof ArrayBuffer) {
-        transfer.push(chunk.buffer);
-      }
-    }
-    fields.set(fieldId, {
-      kind: "numeric",
+    const column = {
       length: field.length,
       domain: field.domain,
       revision: field.revision,
-      sync: appended ? "append" : "replace",
-      baseRevision: appended ? previous?.revision : undefined,
-      chunks,
-    });
+    };
+    if (previous?.kind === "numeric" && previous.revision === field.revision) {
+      const kind = field.kind === "nullableNumeric" ? field.kind : "numeric";
+      fields.set(fieldId, { ...column, kind, sync: "none" });
+      continue;
+    }
     snapshots.set(fieldId, numericSnapshot(field));
+    if (field.kind === "residentNumeric") {
+      fields.set(fieldId, {
+        ...column,
+        kind: "numeric",
+        sync: "replace",
+        source: field.source,
+        chunks: [],
+      });
+    } else if (field.kind === "nullableNumeric") {
+      const chunks = field.chunks.map((chunk) => {
+        const values = field.transferOwnership ? tight(chunk.values) : chunk.values.slice();
+        if (values.buffer instanceof ArrayBuffer) {
+          transfer.push(values.buffer);
+        }
+        if (typeof chunk.presence === "string") return { ...chunk, values };
+        const presence = field.transferOwnership
+          ? tight(chunk.presence)
+          : chunk.presence.slice();
+        if (presence.buffer instanceof ArrayBuffer) {
+          transfer.push(presence.buffer);
+        }
+        return { ...chunk, presence, values };
+      });
+      fields.set(fieldId, { ...column, kind: "nullableNumeric", sync: "replace", chunks });
+    } else {
+      const appended =
+        previous?.kind === "numeric" ? appendedChunks(field, previous) : undefined;
+      const chunks = (appended ?? field.chunks).map((chunk) => chunk.slice());
+      for (const chunk of chunks) transfer.push(chunk.buffer);
+      fields.set(fieldId, {
+        ...column,
+        kind: "numeric",
+        sync: appended ? "append" : "replace",
+        baseRevision: appended ? previous?.revision : undefined,
+        chunks,
+      });
+    }
   }
   for (const fieldId of snapshots.keys()) {
-    if (!seenFields.has(fieldId)) {
+    if (!input.data.fields.has(fieldId)) {
       snapshots.delete(fieldId);
     }
   }
@@ -897,7 +850,7 @@ function cloneRendererInputForWorker(
 /** A renderer that restarts cannot copy buffers that an earlier worker received. */
 function hasTransferredData(
   input: RendererInput,
-  snapshots: ReadonlyMap<string, WorkerRendererDataColumnSnapshot>,
+  snapshots: ReadonlyMap<string, RendererDataColumnSnapshot>,
 ): boolean {
   return [...input.data.fields].some(([fieldId, field]) => {
     if (field.kind !== "nullableNumeric" || !field.transferOwnership) return false;
@@ -917,18 +870,8 @@ type WorkerRendererInputPayload = {
   readonly transfer: readonly Transferable[];
 };
 
-function cloneFloat64ArrayForWorker(values: Float64Array): Float64Array {
-  return values.byteOffset === 0 &&
-    values.byteLength === values.buffer.byteLength
-    ? values.slice()
-    : tightFloat64Array(values);
-}
-
-function tightUint8Array(values: Uint8Array): Uint8Array {
-  return values.byteOffset === 0 &&
-    values.byteLength === values.buffer.byteLength
-    ? values
-    : values.slice();
+function tight<T extends Float64Array | Uint8Array>(values: T): T {
+  return values.byteLength === values.buffer.byteLength ? values : (values.slice() as T);
 }
 
 export { colorsFromCss, themeFromCss } from "./css-theme.ts";

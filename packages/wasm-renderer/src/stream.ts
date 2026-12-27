@@ -1,18 +1,7 @@
+import { yieldToRendererInput } from "./yield.ts";
 import type { StreamRequest, StreamResult, WasmStreamSource } from "./index.ts";
 
 type SourceFactory = (lengths: Uint32Array) => WasmStreamSource;
-
-/** Lets the worker handle the messages that came in the meantime. */
-function waitingMessages(): Promise<void> {
-  return new Promise((resolve) => {
-    const { port1, port2 } = new MessageChannel();
-    port1.onmessage = () => {
-      port1.close();
-      resolve();
-    };
-    port2.postMessage(undefined);
-  });
-}
 
 /** The browser transports bytes; WASM decodes all observation frames. */
 export async function readWasmStream(
@@ -148,7 +137,7 @@ export async function readWasmStream(
     while (!source.memory_full()) {
       // Values that arrive faster than they are stored would keep the chart from drawing.
       if (onUpdate && performance.now() - busySince > 4) {
-        await waitingMessages();
+        await yieldToRendererInput();
         busySince = performance.now();
       }
       const next = await reader.read();
