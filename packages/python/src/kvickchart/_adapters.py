@@ -213,9 +213,7 @@ def adapt_column(values):
         return _numpy_column(values)
     if hasattr(values, '__dlpack__'):
         return _numpy_column(_numpy().from_dlpack(values))
-    if module == 'xarray' and hasattr(values, 'to_numpy'):
-        return _numpy_column(values.to_numpy())
-    if isinstance(values, Number) or isinstance(values, (datetime, date)):
+    if isinstance(values, Number):
         return AdaptedColumn([values])
     return AdaptedColumn(values)
 
@@ -228,7 +226,7 @@ def frame_columns(data, column_names=None):
         if hasattr(data, 'data_vars'):
             return {name: data[name] for name in list(data.data_vars) + [key for key in data.coords if key not in data.data_vars]}
         return None
-    if isinstance(data, Mapping) and module != 'xarray':
+    if isinstance(data, Mapping):
         return data
     if isinstance(data, (list, tuple)) and data and isinstance(data[0], Mapping):
         if not all(isinstance(row, Mapping) for row in data):
@@ -271,8 +269,6 @@ def frame_columns(data, column_names=None):
             if len(names) != values.shape[1] or len(set(names)) != len(names):
                 raise ValueError('Matrix column names must match its width and be unique')
             return {name: values[:, i] for i, name in enumerate(names)}
-    if module == 'xarray' and hasattr(data, 'data_vars'):
-        return {name: data[name] for name in list(data.data_vars) + [key for key in data.coords if key not in data.data_vars]}
     if hasattr(data, '__dataframe__'):
         try:
             from pandas.api.interchange import from_dataframe

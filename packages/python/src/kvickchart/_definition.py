@@ -119,7 +119,7 @@ def _default_bindings(definition, x, y, x_axis, y_axis, pane):
 
 def add_series(definition, series_id=None, *, type, x, y, x_axis=None, y_axis=None, pane=None, **options):
     # An unknown type is structural, so it fails at the chart boundary.
-    if type in _spec.SERIES_TYPES:
+    if type in _validate.SERIES:
         _validate.series_options(type, options)
     result = _copy(definition)
     key = _internal_id(type, result['series']) if series_id is None else _id(series_id, SeriesId)

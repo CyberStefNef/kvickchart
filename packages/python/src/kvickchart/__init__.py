@@ -33,6 +33,7 @@ from ._definition import (define_chart, add_axis, add_pane, add_series, remove_a
     set_series_x, set_series_y, set_series_x_axis, set_series_y_axis,
     move_series_before, move_series_after, bind_definition)
 from ._types import AxisDefinitionInput, PaneDefinitionInput, SeriesDefinitionInput, ChartDefinitionInput, SeriesType, Color
+from .native import NativeFigure, NativeRenderer, BatchRenderError
 
 __version__ = CONTRACT["pythonVersion"]
 __all__ = ["NativeFigure", "NativeRenderer", "BatchRenderError", "plot", "encode_columns", "Chart", "Renderer", "RangeField", "range_field", "color", "AxisDefinitionInput", "PaneDefinitionInput", "SeriesDefinitionInput", "ChartDefinitionInput", "SeriesType", "Color", "Column", "Schema", "Source", "define_source", "schema_code", "column", "DisplayHandle", "AxisId", "XAxisId", "YAxisId", "PaneId", "SeriesId", "define_chart", "add_axis", "add_pane", "add_series", "remove_axis", "remove_pane", "remove_series", "set_pane_x_axes", "set_pane_y_axes", "set_series_pane", "set_series_x", "set_series_y", "set_series_x_axis", "set_series_y_axis", "move_series_before", "move_series_after"]
@@ -57,22 +58,31 @@ def _builder(method):
 _SchemaT = TypeVar("_SchemaT", bound=Schema)
 
 
+def _checked_title(value):
+    title = str(value)
+    if len(title) > 1000:
+        raise ValueError("Chart titles are limited to 1000 characters")
+    return title
+
+
+def _checked_height(value):
+    height = _spec.integer(value)
+    if height is None or not 200 <= height <= 2000:
+        raise ValueError("height must be an integer between 200 and 2000")
+    return height
+
+
 class Chart(Generic[_SchemaT]):
     def __init__(self, *, data: Any, definition: ChartDefinitionInput | None = None,
                  layout=None, column_names=None, schema=None, theme=None,
                  initial_state=None, interaction=None, title: str = "", height: int = 440) -> None:
-        height = _spec.integer(height)
-        if height is None or not 200 <= height <= 2000:
-            raise ValueError("height must be an integer between 200 and 2000")
+        self._height = _checked_height(height)
         self._source = data if isinstance(data, Source) else Source(data, schema, column_names=column_names)
         if schema is not None and isinstance(data, Source):
             raise TypeError("A typed Source already declares its schema")
         self._columns = self._source._store
         self._figure_id = str(uuid4())
-        self._title = str(title)
-        if len(self._title) > 1000:
-            raise ValueError("Chart titles are limited to 1000 characters")
-        self._height = height
+        self._title = _checked_title(title)
         self._native_presentation = {}
         for section, value in (("layout", layout), ("interaction", interaction), ("theme", theme)):
             _validate.section_options(section, value)
@@ -130,14 +140,9 @@ class Chart(Generic[_SchemaT]):
         for section, value in (("layout", layout), ("interaction", interaction), ("theme", theme)):
             _validate.section_options(section, value)
         if title is not None:
-            if len(str(title)) > 1000:
-                raise ValueError("Chart titles are limited to 1000 characters")
-            self._title = str(title)
+            self._title = _checked_title(title)
         if height is not None:
-            height = _spec.integer(height)
-            if height is None or not 200 <= height <= 2000:
-                raise ValueError("height must be between 200 and 2000")
-            self._height = height
+            self._height = _checked_height(height)
         if theme is not None:
             self._definition['theme'] = _spec.options(theme)
         for key, value in (('_layout', layout), ('_initial_state', initial_state), ('_interaction', interaction)):
@@ -348,8 +353,7 @@ class Chart(Generic[_SchemaT]):
         ipython = sys.modules.get("IPython")
         shell = ipython.get_ipython() if ipython is not None else None
         from ._frontend import supports_inline_html
-        interactive = supports_inline_html(shell) if renderer == "auto" else False
-        if renderer == "inline" or (renderer == "auto" and interactive):
+        if renderer == "inline" or (renderer == "auto" and supports_inline_html(shell)):
             from IPython.display import HTML, display
             display(HTML(self._repr_html_()))
             return None
@@ -462,12 +466,11 @@ def _column_name(value):
 
 def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", title: str = "", height: int = 440, **options) -> Chart:
     """plot(y), plot(x, y), plot(frame, x='time', y='value') or y=['a', 'b']."""
-    typed_source = data if isinstance(data, Source) else None
-    mapped = typed_source._store.raw if typed_source is not None else frame_columns(data) if data is not None else None
-    if typed_source is not None:
+    if isinstance(data, Source):
         if y is None or x is None:
             raise TypeError("Plotting a Source requires explicit x and y column references")
-        return Chart(data=typed_source, definition=define_chart(), title=title, height=height)._add_series(kind, x=x, y=y, **options)
+        return Chart(data=data, definition=define_chart(), title=title, height=height)._add_series(kind, x=x, y=y, **options)
+    mapped = frame_columns(data) if data is not None else None
     if mapped is not None:
         x, ys = _column_name(x), [_column_name(name) for name in (y if isinstance(y, (list, tuple)) and y else [y])]
         for name in ys:
@@ -512,8 +515,3 @@ def plot(data: Any = None, y: Any = None, *, x: Any = None, kind: str = "line", 
         result = Chart(data={"x": x, "y": column}, definition=define_chart(), title=title, height=height)
         result = result._add_series(kind, x="x", y="y", **options)
     return result
-
-
-
-from .native import NativeFigure, NativeRenderer, BatchRenderError
-__all__ += ["NativeFigure", "NativeRenderer", "BatchRenderError"]

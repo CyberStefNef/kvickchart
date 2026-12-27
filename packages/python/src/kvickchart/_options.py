@@ -7,7 +7,6 @@ if sys.version_info >= (3, 11):
 else:
     from typing_extensions import TypedDict
 from ._types import Color
-from ._references import XAxisId, YAxisId, PaneId
 
 F = TypeVar('F')
 X = TypeVar('X')
@@ -34,10 +33,6 @@ class MarkerOptions(TypedDict, total=False):
     radius: float
     fill: FillOptions
     stroke: StrokeOptions
-
-
-class _Transform(TypedDict):
-    type: str
 
 
 class FilterTransform(TypedDict):
@@ -408,7 +403,6 @@ class ChartOptions(TypedDict, total=False):
     initial_state: InitialState
     interaction: InteractionOptions
 
-from ._types import AxisDefinitionInput, PaneDefinitionInput, SeriesDefinitionInput
 
 class ChartCreationOptions(ChartOptions, total=False):
     column_names: Sequence[str]
