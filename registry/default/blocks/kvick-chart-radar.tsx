@@ -48,7 +48,6 @@ export function KvickChartRadar({ data = sampleData }: { data?: readonly RadarDa
       data={data}
       definition={definition}
       initialState={initialState}
-      surfaceProps={{ pixelRatio: "device" }}
       aria-label="Radar chart"
       className="rounded-lg border"
     />
