@@ -247,7 +247,6 @@ pub struct PreparedScene {
     pub solid_vertices: Vec<SolidVertex>,
     pub fills: Vec<FillInstance>,
     pub axis_ranges: Vec<AxisSceneRange>,
-    #[allow(dead_code)]
     pub layer_ranges: Vec<LayerSceneRange>,
     /// Series behind each layer range.
     pub(crate) layer_ids: Vec<String>,
@@ -460,7 +459,6 @@ impl AxisSceneRange {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 pub struct LayerSceneRange {
     pub solid: Range<usize>,
     pub fill: Range<usize>,
