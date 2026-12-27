@@ -1483,6 +1483,7 @@ export function createKvickChartCore<
     },
   });
   /** Commands start from a definitionAtom value that was set outside the chart, if it is valid. */
+  let reportedDefinition: unknown;
   const syncedContext = (): CommitContext<Row> => {
     const nextDefinition = definitionSource.atom.get();
     if (nextDefinition === currentDefinition) return currentContext();
@@ -1493,7 +1494,9 @@ export function createKvickChartCore<
       source: "api",
     });
     if (result.status !== "failed") return currentContext();
-    emitChartEvents(currentOnChartEvent, result.events);
+    // Once is enough: live data can arrive many times a second.
+    if (reportedDefinition !== nextDefinition) emitChartEvents(currentOnChartEvent, result.events);
+    reportedDefinition = nextDefinition;
     return { ...currentContext(), definitionError: result.error };
   };
   const replaceData = async (

@@ -1323,11 +1323,10 @@ describe("TanStack Store state surfaces", () => {
     expect(await chart.batch((tx) => tx.removeSeries("temperature"))).toMatchObject({ status: "failed", error });
     expect(definitionAtom.get()).toBe(chartDef);
 
-    // What does not change the definition still works.
-    events.length = 0;
+    // What does not change the definition still works, and the same definition is not reported again.
     expect(await chart.batch((tx) => tx.setAxisDomain("timeAxis", [0, 5]))).toMatchObject({ status: "applied" });
     expect(await chart.appendData({ time: [2], temperature: [3] })).toMatchObject({ status: "applied" });
-    expect(events.filter((event) => event.type === "commandFailed")).toMatchObject([rejected, rejected]);
+    expect(events.filter((event) => event.type === "commandFailed")).toMatchObject([rejected]);
     expect(chart.data.rowCount).toBe(3);
 
     events.length = 0;
