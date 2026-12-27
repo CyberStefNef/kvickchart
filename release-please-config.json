@@ -1,7 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
   "release-type": "node",
-  "bump-minor-pre-major": true,
+  "versioning": "always-bump-patch",
   "always-update": true,
   "include-component-in-tag": false,
   "bootstrap-sha": "210d86af7b4a3a3b70855f3b86cf3d6279e415cc",
