@@ -26,17 +26,21 @@ function scope(tokens: Record<string, string>) {
 afterEach(() => vi.unstubAllGlobals());
 
 test("shared CSS tokens fill missing chart paint and use shared palette defaults", () => {
-  const theme = themeFromCss(scope({ "--kvick-background": "#ffffff", "--kvick-grid-color": "#808080", "--kvick-series-0": "#ff0000" }), {}, 2);
+  const element = scope({ "--kvick-background": "#ffffff", "--kvick-grid-color": "#808080", "--kvick-series-0": "#ff0000" });
+  const theme = themeFromCss(element, {}, 2);
   expect(theme.background).toEqual(colorFromHex("#ffffff"));
   expect(theme.grid?.color).toEqual(colorFromHex("#808080"));
   expect(theme.palette).toEqual([colorFromHex("#ff0000"), DEFAULT_SERIES_PALETTE[1]]);
   expect(theme.axisLine).toBeUndefined();
+  expect(element.append).toHaveBeenCalledOnce();
 });
 
 test("explicit chart paint wins without mutating caller theme or reading missing tokens", () => {
   const explicit = { grid: { color: colorFromHex("#00ff00"), width: 3 }, palette: [colorFromHex("#0000ff")] };
-  const theme = themeFromCss(scope({ "--kvick-grid-color": "#ff0000", "--kvick-series-0": "#ff0000" }), explicit, 1);
+  const element = scope({ "--kvick-grid-color": "#ff0000", "--kvick-series-0": "#ff0000" });
+  const theme = themeFromCss(element, explicit, 1);
   expect(theme).toEqual(explicit);
   expect(theme.grid).not.toBe(explicit.grid);
+  expect(element.append).not.toHaveBeenCalled();
   expect(explicit.grid.width).toBe(3);
 });
