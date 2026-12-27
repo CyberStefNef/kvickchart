@@ -636,8 +636,8 @@ export function createWasmRendererBridge(
             showRowsThatFit(renderingChart, latestInput);
           }
         }
-        const renderResult = renderingChart.render();
-        const stats = rendererFrameStats(chart, rendererBackend, renderResult);
+        renderingChart.render();
+        const stats = rendererFrameStats(chart, rendererBackend);
         if (latestInput?.reveal && !latestInput.reveal.complete)
           scheduleReveal();
         else {
@@ -1839,9 +1839,8 @@ function renderedFrame(stats: unknown, surface: RendererSurface | undefined): Re
 function rendererFrameStats(
   chart: WasmKvickChart,
   backend: string | undefined,
-  fallback?: unknown,
 ): unknown {
-  const stats = chart.last_frame_stats?.() ?? fallback;
+  const stats = chart.last_frame_stats?.();
   if (!backend) {
     return stats;
   }

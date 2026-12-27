@@ -1065,12 +1065,12 @@ describe("WASM renderer bridge", () => {
     const firstChart = nativeChart({
       free: () => frees.push("first"),
       resize_with_device_pixel_ratio: () => resizes.push("first"),
-      render: () => ({ chart: "first" }),
+      last_frame_stats: () => ({ chart: "first" }),
     });
     const secondChart = nativeChart({
       free: () => frees.push("second"),
       resize_with_device_pixel_ratio: () => resizes.push("second"),
-      render: () => ({ chart: "second" }),
+      last_frame_stats: () => ({ chart: "second" }),
     });
     const bridge = createWasmRendererBridge({
       loadWasm: async () => ({
@@ -2515,7 +2515,7 @@ describe("WASM renderer bridge", () => {
   test("reports native render frame stats", async () => {
     const chart = nativeChart({
       backend: () => "webgl",
-      render: () => ({ path: "native-scene", lineSegments: 2 }),
+      last_frame_stats: () => ({ renderer: { path: "native-scene", lineSegments: 2 } }),
     });
 
     const bridge = await initializedBridge(chart);
@@ -2524,7 +2524,7 @@ describe("WASM renderer bridge", () => {
       status: "ok",
       value: {
         rendered: true,
-        stats: { backend: "webgl", path: "native-scene", lineSegments: 2 },
+        stats: { backend: "webgl", renderer: { path: "native-scene", lineSegments: 2 } },
       },
     });
   });
