@@ -20,6 +20,8 @@ print(c._repr_html_())
 print('<script>window.previewPayload='+json.dumps(c._payload())+'</script>')
 c=c.with_options(theme={'background':'#ffffff'})
 print(c._repr_html_())
+c=c.with_options(theme={'background':'#00000000'})
+print('<script>window.clearPayload='+json.dumps(c._payload())+'</script>')
 `],{cwd:root,maxBuffer:30_000_000,encoding:'utf8'});
 if(fixture.status!==0)throw new Error(fixture.stderr);
 const html=fixture.stdout;
@@ -166,6 +168,15 @@ try{
  assert.match(await page.locator('#failed-start [role="alert"]').innerText(),/GPU initialization unavailable/);
  await page.evaluate(()=>{window.failedStart.dispose();document.querySelector('#failed-start').remove();});
  await page.waitForFunction(()=>window.liveWorkers===2);
+ const clear=await page.evaluate(()=>{
+  const scope=document.createElement('div');document.body.append(scope);
+  const mounted=window.KvickChartViewer.mount(scope,window.clearPayload);
+  const chart=scope.querySelector('[data-kvickchart-chart]'),style=getComputedStyle(chart);
+  const colors=[style.color,style.backgroundColor,getComputedStyle(chart.querySelector('[role=tooltip]')).backgroundColor];
+  mounted.dispose();scope.remove();
+  return colors;
+ });
+ assert.deepEqual(clear,['rgb(212, 212, 212)','rgba(0, 0, 0, 0)','rgb(30, 31, 34)'],'A see-through background uses the colors of the page');
  await writeFile(resolve(output,'copied.png'),Buffer.from(image.png,'base64'));delete image.png;
  assert.deepEqual(errors,[]);
  console.log('PASS: Python viewer input, themes, PNG copy, failures and disposal',image);

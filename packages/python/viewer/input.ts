@@ -150,7 +150,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
         const item=current.active?current.items[0]:undefined;
         const result=await renderer.navigatePick({paneId:rect.paneId,current:item?{seriesId:item.seriesId,index:item.index}:undefined,direction,step:key.startsWith('Page')?10:1});
         if (result.status==='error') throw new Error(result.error.message);
-        if (isReady()&&started===cancels) {current=result.value;showHover(current,true);}
+        if (isReady()&&started===cancels) {current=result.value;pinned&&=current.active;showHover(current,true);}
       });
     }
   },{signal});

@@ -21,10 +21,15 @@ export function lookFor(background: Color): ChartThemeInput {
   return kvickTheme[background[0]*.2126+background[1]*.7152+background[2]*.0722<.2 ? 'dark' : 'light'];
 }
 
+/** The color behind the chart: a see-through background shows the page. */
+export function backdrop(own: Color | undefined, page: Color): Color {
+  return own && own[3] >= .5 ? own : page;
+}
+
 /** The background, the text, the grid, the axis lines and then the series. */
 function resolveColors(element: HTMLElement, paletteSize: number, own?: Color): readonly Color[] {
   const colors = colorsFromCss(values,element);
-  const palette = lookFor(own ?? colors[0]).palette!;
+  const palette = lookFor(backdrop(own,colors[0])).palette!;
   return [...colors, ...colorsFromCss(Array.from({length:Math.max(paletteSize,palette.length)},(_,i)=>
     `var(--kvick-series-${i},${cssColor(palette[i % palette.length])})`),element)];
 }

@@ -4,7 +4,7 @@ import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue,
 import {createWorkerWasmRendererBridge} from '@kvickchart/wasm-renderer';
 import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
-import {observePreviewColors, lookFor, cssColor, copyChartPng} from './preview';
+import {observePreviewColors, backdrop, lookFor, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
 
 type Style = Partial<CSSStyleDeclaration>;
@@ -223,12 +223,11 @@ export function mount(element: HTMLElement, payload: Payload) {
     const resize=new ResizeObserver(()=>enqueue('surface',measure));resize.observe(figure);cleanups.push(()=>resize.disconnect());
     cleanups.push(observePreviewColors(element,colors=>{
       const original=model.definition.theme;
-      const background=original?.background ?? colors[0], look=lookFor(background), border=original?.grid?.color ?? colors[2];
-      const bg=original?.background;
-      const foreground=bg ? (bg[0]*.2126+bg[1]*.7152+bg[2]*.0722>.4?'#222':'#eee') : cssColor(colors[1]);
+      const background=original?.background ?? colors[0], behind=backdrop(original?.background,colors[0]), look=lookFor(behind), border=original?.grid?.color ?? colors[2];
+      const foreground=behind===colors[0] ? cssColor(colors[1]) : behind[0]*.2126+behind[1]*.7152+behind[2]*.0722>.4?'#222':'#eee';
       preview.style.background=cssColor(background);preview.style.color=foreground;
       preview.style.setProperty('--kc-border',cssColor(border));
-      tooltip.style.background=cssColor(background);
+      tooltip.style.background=cssColor(behind);
       colors.slice(4).forEach((color,i)=>preview.style.setProperty(`--kc-series-${i}`,cssColor(color)));
       // The theme of the chart itself wins.
       chart.setBaseTheme({...look,background,grid:{...look.grid,color:colors[2]},axisLine:{color:colors[3]},palette:colors.slice(4)});
