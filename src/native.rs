@@ -4,7 +4,7 @@ use super::*;
 use resvg::{tiny_skia, usvg};
 use serde_json::{Value, json};
 use std::fmt::Write as _;
-use std::sync::OnceLock;
+use std::sync::LazyLock;
 mod annotations;
 mod format;
 mod presentation;
@@ -20,6 +20,7 @@ pub use window::run_window;
 
 pub type Result<T> = std::result::Result<T, String>;
 const MAX_PIXELS: u64 = 64_000_000;
+pub const MAX_SOURCE_BYTES: usize = 160_000_000;
 
 /// Rust-owned chart. All data, layout, interaction and rendering stay in this process.
 pub struct NativeChart {
@@ -44,8 +45,19 @@ pub struct Frame {
 
 impl Frame {
     pub fn rasterize(&self, scale: f32) -> Result<tiny_skia::Pixmap> {
-        dimensions(self.width, self.height, scale)?;
-        let tree = usvg::Tree::from_str(&self.svg, font_options()).map_err(|e| e.to_string())?;
+        check_size(self.width, self.height, scale.into())?;
+        let tree = usvg::Tree::from_str(
+            &self.svg,
+            &usvg::Options {
+                font_family: "Atkinson Hyperlegible".into(),
+                ..Default::default()
+            },
+            &usvg::Resolvers {
+                font: fonts(),
+                ..Default::default()
+            },
+        )
+        .map_err(|e| e.to_string())?;
         let width = (self.width as f32 * scale).round() as u32;
         let height = (self.height as f32 * scale).round() as u32;
         let mut pixels =
@@ -64,7 +76,8 @@ impl Frame {
     }
 }
 
-fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
+/// The limits of every native export, in logical pixels.
+pub fn check_size(width: u32, height: u32, scale: f64) -> Result<()> {
     if width < 200
         || height < 80
         || width > 8192
@@ -72,23 +85,56 @@ fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
         || !scale.is_finite()
         || scale <= 0.0
         || scale > 8.0
-        || f64::from(width) * f64::from(height) * f64::from(scale).powi(2) > MAX_PIXELS as f64
+        || f64::from(width) * f64::from(height) * scale.powi(2) > MAX_PIXELS as f64
     {
         return Err("Export requires width 200..8192, height 80..8192, scale (0,8], and at most 64 million pixels".into());
     }
     Ok(())
 }
-fn font_options() -> &'static usvg::Options<'static> {
-    static OPTIONS: OnceLock<usvg::Options<'static>> = OnceLock::new();
-    OPTIONS.get_or_init(|| {
-        let mut options = usvg::Options::default();
-        let mut fonts = usvg::fontdb::Database::new();
-        fonts.load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
-        fonts.set_sans_serif_family("Atkinson Hyperlegible");
-        options.font_family = "Atkinson Hyperlegible".into();
-        options.fontdb = Arc::new(fonts);
-        options
-    })
+/// The limits of a chart, before any of its data is read.
+pub fn check_snapshot(metadata: &Value, data_length: usize) -> Result<()> {
+    if data_length > MAX_SOURCE_BYTES {
+        return Err("Source exceeds 160 MB".into());
+    }
+    if metadata["version"] != 2 {
+        return Err("Unsupported native snapshot version".into());
+    }
+    let definition = &metadata["definition"];
+    if array(definition, "axes")?.len() > 64
+        || array(definition, "panes")?.len() > 16
+        || array(definition, "series")?.len() > 256
+    {
+        return Err("Chart definition exceeds native limits".into());
+    }
+    for series in array(definition, "series")? {
+        string(series, "id")?;
+    }
+    Ok(())
+}
+/// A linear color as the sRGB bytes that every export writes.
+pub fn srgb8([red, green, blue, alpha]: Color) -> [u8; 4] {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let encoded = |v: f32| {
+        byte(if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        })
+    };
+    [encoded(red), encoded(green), encoded(blue), byte(alpha)]
+}
+/// Only the font that comes along, so that a chart looks the same on every computer.
+fn fonts() -> &'static usvg::FontdbResolver {
+    static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
+        usvg::FontdbResolver::new(|| {
+            let mut fonts = usvg::fontdb::Database::new();
+            fonts
+                .load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
+            fonts.set_sans_serif_family("Atkinson Hyperlegible");
+            fonts
+        })
+    });
+    &FONTS
 }
 fn array<'a>(v: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
     v.get(key)
@@ -113,33 +159,16 @@ impl NativeChart {
     /// Accept the versioned Python snapshot directly: metadata JSON and packed LE column bytes.
     /// No JS, JSON numeric arrays, base64, subprocess or browser is involved.
     pub fn from_snapshot(metadata: &str, bytes: &[u8], width: u32, height: u32) -> Result<Self> {
-        dimensions(width, height, 1.0)?;
-        if bytes.len() > 160_000_000 {
-            return Err("Source exceeds 160 MB".into());
-        }
+        check_size(width, height, 1.0)?;
         let mut metadata: Value = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
-        if metadata["version"] != 2 {
-            return Err("Unsupported native snapshot version".into());
-        }
+        check_snapshot(&metadata, bytes.len())?;
         let definition = &metadata["definition"];
-        if array(definition, "axes")?.len() > 64
-            || array(definition, "panes")?.len() > 16
-            || array(definition, "series")?.len() > 256
-        {
-            return Err("Chart definition exceeds native limits".into());
-        }
         for axis in array(definition, "axes")? {
             if ["tickSize", "titleSize", "tickAngle"]
                 .iter()
                 .any(|key| axis.get(*key).is_some())
             {
                 return Err("Axis text styling belongs in CSS; tickSize/titleSize/tickAngle are unsupported chart fields".into());
-            }
-        }
-        // Do not silently drop web-only transforms or style effects.
-        for series in array(definition, "series")? {
-            if series.pointer("/fill/gradient").is_some() {
-                return Err("Native presentation does not yet support gradient fills".into());
             }
         }
         let mut store = DataStore::default();
@@ -194,8 +223,10 @@ impl NativeChart {
                         return Err("Invalid numeric byte length".into());
                     }
                     let values: Vec<f64> = data
-                        .chunks_exact(8)
-                        .map(|b| f64::from_le_bytes(b.try_into().unwrap()))
+                        .as_chunks()
+                        .0
+                        .iter()
+                        .map(|bytes| f64::from_le_bytes(*bytes))
                         .collect();
                     if values.iter().any(|v| v.is_infinite()) {
                         return Err("Infinite source values are not supported".into());
@@ -247,7 +278,9 @@ impl NativeChart {
                 };
                 (
                     StoredColumn::Numeric {
-                        values: Arc::new(values),
+                        values: Arc::new(
+                            NumericValues::try_from(values.as_slice()).map_err(|_| MEMORY_FULL)?,
+                        ),
                         revision: 1,
                     },
                     "numeric",
@@ -309,7 +342,9 @@ impl NativeChart {
                 store.columns.insert(
                     name.clone(),
                     StoredColumn::Numeric {
-                        values: Arc::new(values),
+                        values: Arc::new(
+                            NumericValues::try_from(values.as_slice()).map_err(|_| MEMORY_FULL)?,
+                        ),
                         revision: 1,
                     },
                 );
@@ -369,7 +404,7 @@ impl NativeChart {
             let offset = bytes.len();
             let length = values.len();
             if length > 20_000_000
-                || bytes.len().saturating_add(length.saturating_mul(8)) > 160_000_000
+                || bytes.len().saturating_add(length.saturating_mul(8)) > MAX_SOURCE_BYTES
             {
                 return Err("Native source exceeds size limits".into());
             }
@@ -457,20 +492,16 @@ impl NativeChart {
         let definition = &self.metadata["definition"];
         let mut axes = Vec::new();
         let mut domains = HashMap::new();
-        let mut known = HashSet::new();
         for raw in array(definition, "axes")? {
             let id = string(raw, "id")?;
-            if !known.insert(id.clone()) {
-                return Err("Duplicate axis ID".into());
-            }
             let dimension = string(raw, "dimension")?;
             let kind = raw["type"].as_str().unwrap_or("number");
             let category_count = raw["categories"].as_array().map(Vec::len);
             let zone = raw.pointer("/format/timeZone").and_then(Value::as_str);
-            if let Some(zone) = zone {
-                if zone.parse::<chrono_tz::Tz>().is_err() {
-                    return Err(format!("Unknown IANA time zone {zone}"));
-                }
+            if let Some(zone) = zone
+                && zone.parse::<chrono_tz::Tz>().is_err()
+            {
+                return Err(format!("Unknown IANA time zone {zone}"));
             }
             let scale = raw
                 .get("scale")
@@ -606,12 +637,8 @@ impl NativeChart {
             rects.push(rect);
         }
         let mut series = Vec::new();
-        let mut ids = HashSet::new();
         for s in array(definition, "series")? {
             let id = string(s, "id")?;
-            if !ids.insert(id.clone()) {
-                return Err("Duplicate series ID".into());
-            }
             let x = string(s, "x")?;
             let y = string(s, "y")?;
             let length = self
@@ -631,14 +658,6 @@ impl NativeChart {
                 return Err("Series columns have different lengths".into());
             }
             let mut value = json!({"id":id,"type":s["type"],"pane":s["pane"],"x":x,"y":y,"xAxis":s["xAxis"],"yAxis":s["yAxis"],"length":length,"visible":!self.hidden.contains(&id),"color":s["color"],"opacity":s["opacity"],"stroke":s.get("stroke").cloned().unwrap_or(json!({})),"fill":s.get("fill").cloned().unwrap_or(json!({})),"marker":if s["type"]=="line" {s.get("markers").filter(|m|m.is_object()).cloned().unwrap_or(json!({}))}else{s.get("marker").cloned().unwrap_or(json!({}))},"showMarkers":s["type"]=="line" && s["markers"].is_object(),"width":s["width"],"baseline":s["baseline"],"baselineField":s["baselineField"],"curve":s["curve"].as_str().unwrap_or("linear"),"options":if ["line","scatter","area"].contains(&s["type"].as_str().unwrap_or("")){Value::Null}else{s.clone()}});
-            if s["type"] == "radar" {
-                if value["fill"]["opacity"].is_null() {
-                    value["fill"]["opacity"] = json!(0.2);
-                }
-                if value["stroke"]["width"].is_null() {
-                    value["stroke"]["width"] = json!(1.5);
-                }
-            }
             value["pointStyles"] = s.get("pointStyles").cloned().unwrap_or(json!([]));
             let mut decoded: NativeRenderSeries = decode(value)?;
             if let Some(field) = s["pointStyleField"].as_str() {
@@ -679,22 +698,18 @@ impl NativeChart {
             }),
             data: NativeRenderData {
                 row_count: self.fields.iter().map(|f| f.length).max().unwrap_or(0),
+                arriving: false,
                 fields: self.fields.clone(),
             },
             axes,
             panes,
+            series_visibility: series.iter().map(|s| (s.id.clone(), s.visible)).collect(),
             series,
             plot_rects: rects,
             axis_domains: domains,
-            series_visibility: ids
-                .into_iter()
-                .map(|id| {
-                    let visible = !self.hidden.contains(&id);
-                    (id, visible)
-                })
-                .collect(),
             theme: decode(definition.get("theme").cloned().unwrap_or(json!({})))?,
-        })
+        }
+        .with_theme())
     }
     fn legend_entries(&self) -> Vec<(String, String, bool, f64, f64, f64)> {
         if !self.legend() {
@@ -764,7 +779,7 @@ impl NativeChart {
     fn prepare_scene(
         &mut self,
     ) -> Result<(NativeRenderInput, NativePreparedLayout, PreparedScene)> {
-        dimensions(self.width, self.height, 1.0)?;
+        check_size(self.width, self.height, 1.0)?;
         let input = self.input()?;
         let (_, layout) = native_layout::validate_and_prepare_native_render_input(
             &input,
@@ -772,13 +787,6 @@ impl NativeChart {
             self.layout.as_ref(),
         )
         .map_err(|e| e.to_string())?;
-        if layout
-            .series
-            .iter()
-            .any(|series| series.area_gradient.is_some())
-        {
-            return Err("Native presentation does not yet support gradient fills".into());
-        }
         let metrics = RenderMetrics::new(self.width, self.height, 1.0);
         let mut builder = NativeSceneBuilder::for_viewport(&layout, metrics);
         while !builder
@@ -799,17 +807,11 @@ impl NativeChart {
         }) {
             return Err("Axis text requires invalid or excessive margins".into());
         }
-        let next: HashMap<_, _> = margins.iter().cloned().collect();
-        if self.text_margins != next {
-            self.text_margins = next;
-            self.layout = None;
-        }
+        self.text_margins = margins.iter().cloned().collect();
         Ok(())
     }
 
-    /// Update presentation-owned layout after CSS reflow, preserving the data,
-    /// visibility and navigation state (e.g. when a bottom legend wraps).
-    /// Use the renderer's fallback palette for presentation UI as well as marks.
+    /// The color of a series that neither it nor the theme gives one.
     pub fn default_series_color(index: usize) -> [f32; 4] {
         crate::chart::ThemeSpec::default().palette_color(index)
     }
@@ -819,11 +821,10 @@ impl NativeChart {
         self.metadata["definition"]["theme"] = definition["theme"].clone();
     }
 
+    /// Update presentation-owned layout after CSS reflow, preserving the data,
+    /// visibility and navigation state (e.g. when a bottom legend wraps).
     pub fn set_presentation_layout(&mut self, layout: &Value) {
-        if self.metadata["layout"] != *layout {
-            self.metadata["layout"] = layout.clone();
-            self.layout = None;
-        }
+        self.metadata["layout"] = layout.clone();
     }
 
     /// Typed geometry and axis labels for native presentation backends, without SVG.

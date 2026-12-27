@@ -1,25 +1,15 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2020",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
     "rewriteRelativeImportExtensions": true,
     "lib": [
-      "ES2020",
+      "ES2022",
       "DOM"
     ],
-    "strict": true,
     "declaration": true,
     "composite": true,
     "rootDir": "src",
-    "outDir": "dist",
-    "isolatedModules": true,
-    "moduleDetection": "force",
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true,
-    "noUncheckedSideEffectImports": true,
-    "skipLibCheck": true
+    "outDir": "dist"
   },
   "include": [
     "src"

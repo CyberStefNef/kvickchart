@@ -14,10 +14,6 @@ void main() {
         signed_distance = max(abs(v_local.x), abs(v_local.y)) - v_radius;
     }
     float antialias = clamp(fwidth(signed_distance) * 0.75, 0.55, 1.0);
-    if (v_shape > 2.5) {
-        result = vec4(v_color.rgb * v_color.a, v_color.a);
-        return;
-    }
     float outer_coverage = clamp(0.5 - signed_distance / antialias, 0.0, 1.0);
     if (v_stroke_width <= 0.0 || v_stroke_color.a <= 0.0) {
         float alpha = v_color.a * outer_coverage;

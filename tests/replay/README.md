@@ -5,17 +5,17 @@ recorder are published through `@kvickchart/react/replay`; `support/` reexports
 that same implementation for the test fixture.
 
 ```sh
-npm run test:replay:unit
-npm run test:replay
-npm run test:replay:performance
-npm run test:replay -- --case /path/to/recording.replay.json
-npm run test:replay -- --grep raw-sensor --repeat 3
-npm run replay:import -- /path/to/recording.replay.json
+pnpm vp run test:replay
+pnpm test:replay:speed
+node --test tests/replay/case.test.mjs
+node scripts/replay.mjs test --case /path/to/recording.replay.json
+node scripts/replay.mjs test --grep raw-sensor --repeat 3
+pnpm replay:import /path/to/recording.replay.json
 ```
 
 Correctness runs check behavior and report input cadence. Performance runs enforce
 input cadence, worker, request, browser-frame, and chart-frame budgets; they require a real GPU
-and reject software fallback. Runs use one worker and no automatic retries.
+and reject software fallback. They use one worker. No run is retried automatically.
 The three dense scatter navigation cases belong to the hardware-GPU performance
 suite, retaining their complete source populations and input-window rendering
 requirements. `scatter-navigation-smoke` checks XY wheel navigation, a held pan
@@ -46,7 +46,7 @@ state can contain the original bug and is not an expected result.
 | `hoverSeries`, `selectedCount` | Inspection and selection |
 | `minColoredPixels` | Visible chart ink |
 | `minLiveRenders` | Presented render requests or acknowledged native previews completed during input |
-| `pixelsChanged` | Movement changed the previous checkpoint image |
+| `pixelsChanged` | Movement changed the marks, not only the labels, since the previous checkpoint |
 | `pixelsUnchanged` | Release preserved the previous checkpoint image |
 | `pixelsStableAfterMs` | Early output matches the settled image |
 
@@ -77,7 +77,7 @@ A DevTools trace can supply reconstructed gestures:
 ```sh
 python3 tests/replay/extract_trace.py /path/to/Trace.json.gz \
   --id captured-zoom --out /tmp/captured-zoom.replay.json --wheel-deltas=-80,80
-npm run replay:import -- /tmp/captured-zoom.replay.json
+pnpm replay:import /tmp/captured-zoom.replay.json
 python3 tests/replay/extract_trace_test.py
 ```
 

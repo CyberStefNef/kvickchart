@@ -5,12 +5,12 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const version = "0.2.122";
+const version = "0.2.131";
 const builds = {
-  "linux-x64": ["x86_64-unknown-linux-musl", "122a3fe2ea9c6e3e89b50e42dd1a346e499f3f65a54aae0b4eaeb658139d1e0e"],
-  "linux-arm64": ["aarch64-unknown-linux-musl", "b1dfe472af0ee12cda087a0b28985df3b517415d9ae467cbcf851231bce856db"],
-  "darwin-x64": ["x86_64-apple-darwin", "cb500a6b249c20474bbdd86d4d8d593fa65c9e5dbd56abb1ae7ee48c08390a11"],
-  "darwin-arm64": ["aarch64-apple-darwin", "36beadc86c5c02c511a152e8fc2c63850646887e97dc94ae04553640f839e808"],
+  "linux-x64": ["x86_64-unknown-linux-musl", "98086fb6ceb07d67906c476c7d1ea86fa1a0c6b8ccf5d1023acdaf7088fec862"],
+  "linux-arm64": ["aarch64-unknown-linux-musl", "7fee020e871fe4dc66dbda572e7a12f3d7d8178e026f7f287802d0c44daf5b42"],
+  "darwin-x64": ["x86_64-apple-darwin", "562673e35c0bb5932bcf1ee24596156ad6a4e061f6e8661aea9ad93751626dcf"],
+  "darwin-arm64": ["aarch64-apple-darwin", "b3aa94863df5fda275ba85dd57b3efbe594adf3112d2c21b869d6621da964c0a"],
 };
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 

@@ -53,8 +53,7 @@ export function resolveChartViewStatus(options: {
   if (
     options.rowCount === undefined ||
     options.seriesCount === undefined ||
-    runtime.surfaceStatus !== "ready" ||
-    runtime.renderStatus !== "rendered"
+    (!runtime.replacing && (runtime.surfaceStatus !== "ready" || runtime.renderStatus !== "rendered"))
   ) {
     return {
       state: "loading",
@@ -65,5 +64,6 @@ export function resolveChartViewStatus(options: {
   return {
     state: "ready",
     runtime,
+    error: runtime.error,
   };
 }

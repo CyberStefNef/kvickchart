@@ -1,44 +1,14 @@
 import { expect, test, type Page } from "@playwright/test";
 
-type CanvasSample =
-  | {
-      readonly readable: true;
-      readonly width: number;
-      readonly height: number;
-      readonly nonWhite: number;
-    }
-  | {
-      readonly readable: false;
-      readonly reason: string;
-      readonly width?: number;
-      readonly height?: number;
-    };
-
-type CanvasColorFilter = {
-  readonly blueMax?: number;
-  readonly blueMin?: number;
-  readonly greenMax?: number;
-  readonly greenMin?: number;
-  readonly redMax?: number;
-  readonly redMin?: number;
-};
+import { collectErrors, expectRendererReady } from "./charts";
+import { canvasPixels, expectPainted } from "./pictures";
 
 test("renders the worker chart and handles demo interactions", async ({ page }) => {
-  const consoleErrors: string[] = [];
-  const pageErrors: string[] = [];
-  page.on("console", (message) => {
-    if (message.type() === "error") {
-      consoleErrors.push(message.text());
-    }
-  });
-  page.on("pageerror", (error) => {
-    pageErrors.push(error.message);
-  });
-
+  const errors = collectErrors(page, { logged: true });
   await page.goto("/");
   await expectRendererReady(page);
 
-  await expectCanvasPainted(page);
+  await expectPainted(page);
   await expectAxisLabelsClearTicks(page, "main");
   await expectRenderedPointIndicator(page);
 
@@ -114,7 +84,7 @@ test("renders the worker chart and handles demo interactions", async ({ page }) 
     )
     .toEqual(["main", "pane-2", "pane-1"]);
   await expectRendererReady(page);
-  await expectCanvasRegionPainted(page, '[data-demo-pane-id="pane-2"] .plot-area');
+  await expectPainted(page, '[data-demo-pane-id="pane-2"] .plot-area');
   await dragPaneToDropIndex(page, "pane-1", 0);
   await expect
     .poll(() =>
@@ -124,12 +94,8 @@ test("renders the worker chart and handles demo interactions", async ({ page }) 
     )
     .toEqual(["pane-1", "main", "pane-2"]);
   await expectRendererReady(page);
-  await expectCanvasRegionPainted(page, '[data-demo-pane-id="pane-1"] .plot-area');
-  await expectCanvasRegionColorPixels(page, '[data-demo-pane-id="pane-1"] .plot-area', {
-    blueMax: 120,
-    greenMin: 140,
-    redMin: 180,
-  });
+  await expectPainted(page, '[data-demo-pane-id="pane-1"] .plot-area');
+  await expectPowerLine(page, '[data-demo-pane-id="pane-1"] .plot-area');
   const mainPanePlot = page.locator('[data-demo-pane-id="main"] .plot-area');
   await mainPanePlot.scrollIntoViewIfNeeded();
   const updatedMainPlot = await mainPanePlot.boundingBox();
@@ -155,9 +121,8 @@ test("renders the worker chart and handles demo interactions", async ({ page }) 
   await expect(page.locator('[data-selection-id="demo-time-window"]')).toHaveCount(0);
   await expect(page.locator("[data-axis-id]")).not.toHaveCount(0);
 
-  await expectCanvasPainted(page);
-  expect(pageErrors).toEqual([]);
-  expect(consoleErrors).toEqual([]);
+  await expectPainted(page);
+  expect(errors).toEqual([]);
 });
 
 test("renders a pane moved above the main workspace before resize", async ({ page }) => {
@@ -178,11 +143,104 @@ test("renders a pane moved above the main workspace before resize", async ({ pag
     )
     .toEqual(["pane-1", "main"]);
   await expectRendererReady(page);
-  await expectCanvasRegionColorPixels(page, '[data-demo-pane-id="pane-1"] .plot-area', {
-    blueMax: 120,
-    greenMin: 140,
-    redMin: 180,
-  });
+  await expectPowerLine(page, '[data-demo-pane-id="pane-1"] .plot-area');
+});
+
+test("moves a pane down to the gap where it is dropped", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  for (const pane of ["pane-1", "pane-2"]) {
+    await page.getByRole("button", { name: "Add pane" }).click();
+    await expect(page.locator(`[data-demo-pane-id="${pane}"]`)).toBeVisible();
+    await expectRendererReady(page);
+  }
+  const paneIds = () =>
+    page
+      .locator("[data-demo-pane-id]")
+      .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-demo-pane-id")));
+
+  await dragPaneToDropIndex(page, "main", 2);
+  await expect.poll(paneIds).toEqual(["pane-1", "main", "pane-2"]);
+  // The gap right below a pane is where it already is.
+  await dragPaneToDropIndex(page, "pane-1", 1);
+  await expect(page.locator("[data-pane-drag-preview]")).toHaveCount(0);
+  expect(await paneIds()).toEqual(["pane-1", "main", "pane-2"]);
+});
+
+test("changes the data of one series without touching the others", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  const surface = page.locator("canvas").first();
+  /** The first temperature and the first pressure, as the keyboard reads them. */
+  const firstReadings = async () => {
+    await surface.focus();
+    for (const key of ["Enter", "Home"]) await page.keyboard.press(key);
+    const row = page.locator(".hover-row");
+    await expect(row).toContainText("temperature1");
+    const temperature = await row.innerText();
+    for (const series of ["temperature2", "pressure"]) {
+      await page.keyboard.press("ArrowDown");
+      await expect(row.locator("span")).toHaveText(series);
+    }
+    const pressure = await row.innerText();
+    await page.keyboard.press("Escape");
+    return { temperature, pressure };
+  };
+  const before = await firstReadings();
+  await expect(page.locator(".rendered-points-meter")).toHaveAttribute("data-rendered-points", "960");
+
+  await page.getByRole("tab", { name: "Data" }).click();
+  await page.getByRole("button", { name: "Append temp 1 data" }).click();
+  await expect(page.getByText("Append temp 1 data: applied")).toBeVisible();
+  await expect(page.locator(".rendered-points-meter")).toHaveAttribute("data-rendered-points", "984");
+  await expectRendererReady(page);
+  expect(await firstReadings()).toEqual(before);
+
+  await page.getByRole("button", { name: "Replace temp 1 data" }).click();
+  await expect(page.getByText("Replace temp 1 data: applied")).toBeVisible();
+  await expectRendererReady(page);
+  const after = await firstReadings();
+  expect(after.temperature).not.toBe(before.temperature);
+  expect(after.pressure).toBe(before.pressure);
+});
+
+test("moves the pressure bars together with the pressure line", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  const click = async (button: string, command: string) => {
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(page.getByText(`${command}: applied`)).toBeVisible();
+  };
+  await click("Pressure bars", "Add pressure bars");
+  await click("Split pressure", "Split pressure pane");
+  await click("Merge pressure", "Merge pressure pane");
+  await click("Pressure bars", "Remove pressure bars");
+  await click("Split pressure", "Split pressure pane");
+  await click("Pressure bars", "Add pressure bars");
+  await click("Merge pressure", "Merge pressure pane");
+  await expect(page.locator("[data-demo-pane-id]")).toHaveCount(1);
+  await expectRendererReady(page);
+});
+
+test("commands go to an axis that exists after the selected one is removed", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  await page.getByRole("button", { name: "Diagnostics preset" }).click();
+  await expect(page.getByText("Add diagnostics pane: applied")).toBeVisible();
+  await page.getByRole("tab", { name: "State" }).click();
+  const axis = page.getByLabel("Axis", { exact: true });
+  await axis.click();
+  await page.getByRole("option", { name: "Diagnostic Power" }).click();
+  await page.getByRole("tab", { name: "Layout" }).click();
+  await page.getByRole("button", { name: "Remove diagnostics", exact: true }).click();
+  await expect(page.getByText("Remove Diagnostics: applied")).toBeVisible();
+  await page.getByRole("tab", { name: "State" }).click();
+  await expect(axis).toHaveText("Time");
+  await page.getByRole("button", { name: "Zoom selected" }).click();
+  await expect(page.getByText("Zoom selected axis: applied")).toBeVisible();
 });
 
 test("can hide axes that have no visible series contributors", async ({ page }) => {
@@ -299,7 +357,7 @@ test("pins inspection and highlights a series", async ({ page }) => {
 
   await page.mouse.move(2, 2);
   await expect(page.locator('.hover-overlay[data-pinned="true"]')).toHaveCount(1);
-  const highlight = page.getByRole("button", { name: /Highlight / }).first();
+  const highlight = page.getByRole("button", { name: /^Highlight .+: .*\d/ }).first();
   await highlight.hover();
   await expect(highlight).toHaveAttribute("data-emphasized", "true");
   await expectRendererReady(page);
@@ -355,7 +413,6 @@ test("supports explicit box zoom and pointer interval selection tools", async ({
     "select",
   );
   await page.mouse.up();
-  await page.waitForTimeout(250);
   await expectRendererReady(page);
   await expect(
     page.locator(".kvick-selection-overlay [data-selection-id]"),
@@ -452,7 +509,7 @@ test("restores the renderer when the page returns from the back/forward cache", 
     window.dispatchEvent(new PageTransitionEvent("pageshow", { persisted: true })),
   );
   await expectRendererReady(page);
-  await expectCanvasPainted(page);
+  await expectPainted(page);
 
   const plot = await page.locator(".plot-area").first().boundingBox();
   expect(plot).not.toBeNull();
@@ -500,6 +557,9 @@ test("regenerates axis ticks and publishes the live domain while dragging", asyn
 
   await page.mouse.up();
   await expectRendererReady(page);
+  // The view stays where it was released.
+  await page.waitForTimeout(300);
+  expect(await axisTickTexts(page, "main", "timeAxis")).not.toEqual(initialTicks);
 });
 
 test("keeps default wheel axis ticks live across short scroll pauses", async ({ page }) => {
@@ -546,29 +606,6 @@ test("keeps default wheel axis ticks live across short scroll pauses", async ({ 
   await changedAxisTicks(page, pausedTicks.map(tick => tick.position));
 });
 
-async function expectRendererReady(page: Page) {
-  await expect
-    .poll(
-      () =>
-        page.evaluate(() => {
-          const root = document.querySelector(".chart-root");
-          return {
-            core: root?.getAttribute("data-core-status"),
-            surface: root?.getAttribute("data-surface-status"),
-            render: root?.getAttribute("data-render-status"),
-            error: root?.getAttribute("data-status-error"),
-          };
-      }),
-      { timeout: 15_000 },
-    )
-    .toEqual({
-      core: "ready",
-      surface: "ready",
-      render: "rendered",
-      error: null,
-    });
-}
-
 async function axisTickTexts(
   page: Page,
   paneId: string,
@@ -601,76 +638,6 @@ async function changedAxisTicks(page: Page, previous: readonly number[]) {
   return ticks;
 }
 
-async function sampleCanvas(page: Page): Promise<CanvasSample> {
-  return page.evaluate(() => {
-    const canvas = document.querySelector("canvas");
-    if (!(canvas instanceof HTMLCanvasElement)) {
-      return {
-        readable: false,
-        reason: "missing-canvas",
-      };
-    }
-
-    try {
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width;
-      copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      if (!context) {
-        return {
-          readable: false,
-          reason: "missing-2d-context",
-          width: canvas.width,
-          height: canvas.height,
-        };
-      }
-
-      context.drawImage(canvas, 0, 0);
-      const image = context.getImageData(0, 0, copy.width, copy.height).data;
-      let nonWhite = 0;
-      for (let index = 0; index < image.length; index += 4 * 97) {
-        const red = image[index];
-        const green = image[index + 1];
-        const blue = image[index + 2];
-        const alpha = image[index + 3];
-        if (alpha !== 0 && (red < 248 || green < 248 || blue < 248)) {
-          nonWhite += 1;
-        }
-      }
-
-      return {
-        readable: true,
-        width: canvas.width,
-        height: canvas.height,
-        nonWhite,
-      };
-    } catch (error) {
-      return {
-        readable: false,
-        reason: error instanceof Error ? error.message : String(error),
-        width: canvas.width,
-        height: canvas.height,
-      };
-    }
-  });
-}
-
-async function expectCanvasPainted(page: Page) {
-  await expect
-    .poll(
-      async () => {
-        const sample = await sampleCanvas(page);
-        return sample.readable ? sample.nonWhite : -1;
-      },
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(0);
-
-  const sample = await sampleCanvas(page);
-  assertReadableCanvas(sample);
-  expect(sample.nonWhite).toBeGreaterThan(0);
-}
-
 async function expectRenderedPointIndicator(page: Page) {
   const meter = page.locator(".rendered-points-meter");
   await expect(meter).toBeVisible();
@@ -686,30 +653,20 @@ async function expectRenderedPointIndicator(page: Page) {
   await expect(meter).toContainText("points");
 }
 
-async function expectCanvasRegionPainted(page: Page, selector: string) {
+/** Waits until the yellow line of the power series is drawn in the part of the canvas behind `selector`. */
+async function expectPowerLine(page: Page, selector: string) {
   await expect
     .poll(
-      async () => {
-        const sample = await sampleCanvasRegion(page, selector);
-        return sample.readable ? sample.nonWhite : -1;
-      },
-      { timeout: 15_000 },
-    )
-    .toBeGreaterThan(5);
-
-  const sample = await sampleCanvasRegion(page, selector);
-  assertReadableCanvas(sample);
-  expect(sample.nonWhite).toBeGreaterThan(5);
-}
-
-async function expectCanvasRegionColorPixels(
-  page: Page,
-  selector: string,
-  filter: CanvasColorFilter,
-) {
-  await expect
-    .poll(
-      () => sampleCanvasRegionColorCount(page, selector, filter),
+      async () =>
+        (await canvasPixels(page, selector)).evaluate((image) => {
+          if (!image) return -1;
+          let count = 0;
+          for (let i = 0; i < image.data.length; i += 4) {
+            const [red, green, blue, alpha] = image.data.subarray(i, i + 4);
+            if (alpha !== 0 && red! >= 180 && green! >= 140 && blue! <= 120) count += 1;
+          }
+          return count;
+        }),
       { timeout: 15_000 },
     )
     .toBeGreaterThan(50);
@@ -760,6 +717,8 @@ async function expectAxisLabelsClearTicks(page: Page, paneId: string) {
         .filter((rect) => rect.height > 0);
 
     return {
+      labeledAxes: labelRects.map((rect) => rect.axisId),
+      axesWithTicks: [...new Set(tickRects.map((rect) => rect.axisId))],
       labelLaneMismatches: labelRects.filter((labelRect) => {
         const tickContainerRect = tickContainerRects.find(
           (candidate) => candidate.axisId === labelRect.axisId,
@@ -799,6 +758,9 @@ async function expectAxisLabelsClearTicks(page: Page, paneId: string) {
     }
   }, paneId);
 
+  const axes = ["temperatureAxis", "pressureAxis", "powerAxis"];
+  expect(result.labeledAxes).toEqual(axes);
+  expect(result.axesWithTicks).toEqual(axes);
   expect(result.overlaps).toEqual([]);
   expect(result.labelLaneMismatches).toEqual([]);
 }
@@ -825,154 +787,11 @@ async function dragPaneToDropIndex(page: Page, paneId: string, dropIndex: number
   const targetDropZone = page.locator(`.chart-root [data-pane-drop-index="${dropIndex}"]`);
   await targetDropZone.scrollIntoViewIfNeeded();
   await expect(targetDropZone.getByText("Drop pane here")).toBeVisible();
-  const targetDropZoneBox = await targetDropZone.boundingBox();
-  expect(targetDropZoneBox).not.toBeNull();
-  await page.mouse.move(
-    targetDropZoneBox!.x + targetDropZoneBox!.width / 2,
-    targetDropZoneBox!.y + targetDropZoneBox!.height / 2,
-    { steps: 12 },
-  );
+  // The zones grow while the drag starts, so the target can still move away.
+  await expect(async () => {
+    const box = (await targetDropZone.boundingBox())!;
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 4 });
+    await expect(targetDropZone).toHaveClass(/bg-teal-50/, { timeout: 500 });
+  }).toPass({ timeout: 10_000 });
   await page.mouse.up();
-}
-
-async function sampleCanvasRegionColorCount(
-  page: Page,
-  selector: string,
-  filter: CanvasColorFilter,
-): Promise<number> {
-  const target = page.locator(selector);
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) {
-    return -1;
-  }
-
-  return page.evaluate(({ box, filter }) => {
-    const canvas = document.querySelector("canvas");
-    if (!(canvas instanceof HTMLCanvasElement)) {
-      return -1;
-    }
-    const matchesChannelFilter = (value: number, min?: number, max?: number) =>
-      (min === undefined || value >= min) && (max === undefined || value <= max);
-
-    try {
-      const canvasBox = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / canvasBox.width;
-      const scaleY = canvas.height / canvasBox.height;
-      const sx = Math.max(0, Math.floor((box.x - canvasBox.left) * scaleX));
-      const sy = Math.max(0, Math.floor((box.y - canvasBox.top) * scaleY));
-      const sw = Math.max(1, Math.min(canvas.width - sx, Math.ceil(box.width * scaleX)));
-      const sh = Math.max(1, Math.min(canvas.height - sy, Math.ceil(box.height * scaleY)));
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width;
-      copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      if (!context) {
-        return -1;
-      }
-
-      context.drawImage(canvas, 0, 0);
-      const image = context.getImageData(sx, sy, sw, sh).data;
-      let count = 0;
-      for (let index = 0; index < image.length; index += 4) {
-        const red = image[index];
-        const green = image[index + 1];
-        const blue = image[index + 2];
-        const alpha = image[index + 3];
-        if (alpha === 0) {
-          continue;
-        }
-        if (
-          matchesChannelFilter(red, filter.redMin, filter.redMax) &&
-          matchesChannelFilter(green, filter.greenMin, filter.greenMax) &&
-          matchesChannelFilter(blue, filter.blueMin, filter.blueMax)
-        ) {
-          count += 1;
-        }
-      }
-      return count;
-    } catch {
-      return -1;
-    }
-  }, { box, filter });
-}
-
-async function sampleCanvasRegion(page: Page, selector: string): Promise<CanvasSample> {
-  const target = page.locator(selector);
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  if (!box) {
-    return {
-      readable: false,
-      reason: "missing-target",
-    };
-  }
-
-  return page.evaluate(({ height, width, x, y }) => {
-    const canvas = document.querySelector("canvas");
-    if (!(canvas instanceof HTMLCanvasElement)) {
-      return {
-        readable: false,
-        reason: "missing-canvas",
-      };
-    }
-
-    try {
-      const canvasBox = canvas.getBoundingClientRect();
-      const scaleX = canvas.width / canvasBox.width;
-      const scaleY = canvas.height / canvasBox.height;
-      const sx = Math.max(0, Math.floor((x - canvasBox.left) * scaleX));
-      const sy = Math.max(0, Math.floor((y - canvasBox.top) * scaleY));
-      const sw = Math.max(1, Math.min(canvas.width - sx, Math.ceil(width * scaleX)));
-      const sh = Math.max(1, Math.min(canvas.height - sy, Math.ceil(height * scaleY)));
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width;
-      copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      if (!context) {
-        return {
-          readable: false,
-          reason: "missing-2d-context",
-          width: canvas.width,
-          height: canvas.height,
-        };
-      }
-
-      context.drawImage(canvas, 0, 0);
-      const image = context.getImageData(sx, sy, sw, sh).data;
-      let nonWhite = 0;
-      for (let index = 0; index < image.length; index += 4 * 53) {
-        const red = image[index];
-        const green = image[index + 1];
-        const blue = image[index + 2];
-        const alpha = image[index + 3];
-        if (alpha !== 0 && (red < 248 || green < 248 || blue < 248)) {
-          nonWhite += 1;
-        }
-      }
-
-      return {
-        readable: true,
-        width: sw,
-        height: sh,
-        nonWhite,
-      };
-    } catch (error) {
-      return {
-        readable: false,
-        reason: error instanceof Error ? error.message : String(error),
-        width: canvas.width,
-        height: canvas.height,
-      };
-    }
-  }, box);
-}
-
-function assertReadableCanvas(sample: CanvasSample): asserts sample is Extract<
-  CanvasSample,
-  { readonly readable: true }
-> {
-  if (!sample.readable) {
-    throw new Error(`Canvas was not readable: ${sample.reason}`);
-  }
 }

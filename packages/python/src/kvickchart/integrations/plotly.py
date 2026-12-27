@@ -10,7 +10,7 @@ import math
 import re
 from datetime import date, datetime
 
-from .._spec import color as linear_color
+from .._colors import parse_color, srgb_to_linear
 
 
 class UnsupportedFigure(ValueError):
@@ -29,44 +29,15 @@ DEFAULT_COLORS = [
     "#ff97ff",
     "#fecb52",
 ]
-NAMED_COLORS = {
-    "black": "#000000",
-    "white": "#ffffff",
-    "red": "#ff0000",
-    "green": "#008000",
-    "blue": "#0000ff",
-    "yellow": "#ffff00",
-    "gray": "#808080",
-    "grey": "#808080",
-    "orange": "#ffa500",
-    "transparent": "#00000000",
-}
 
 
-def _color(value, opacity=1.0):
+def _color(value):
     if not isinstance(value, str):
         raise UnsupportedFigure("Color must be a CSS color string")
-    value = NAMED_COLORS.get(value.lower(), value)
-    if value.startswith(("rgb(", "rgba(")):
-        channels = [
-            float(v.strip()) for v in value[value.index("(") + 1 : -1].split(",")
-        ]
-        if len(channels) not in (3, 4) or any(not 0 <= v <= 255 for v in channels[:3]):
-            raise UnsupportedFigure("Invalid CSS RGB color")
-        rgb = [v / 255 for v in channels[:3]]
-        result = [
-            v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4 for v in rgb
-        ]
-        result.append(channels[3] if len(channels) == 4 else 1.0)
-    else:
-        try:
-            result = list(linear_color(value))
-        except (ValueError, TypeError) as error:
-            raise UnsupportedFigure(f"Unsupported CSS color: {value}") from error
-    result[3] *= float(opacity)
-    if any(not math.isfinite(v) or not 0 <= v <= 1 for v in result):
-        raise UnsupportedFigure("Invalid RGBA color/opacity")
-    return result
+    try:
+        return parse_color(value)
+    except ValueError as error:
+        raise UnsupportedFigure(f"Unsupported CSS color: {value}") from error
 
 
 def _plain(value):
@@ -120,7 +91,7 @@ def _convert(figure, *, width, height, scale, css):
     )
     columns, blobs, column_cache, numeric_cache = [], [], {}, {}
     axis_types, categories, pairs, series, initial = {}, {}, [], [], {}
-    labels, lines, hidden_legends = [], [], []
+    labels, lines, hidden_legends = [], [], set()
     counts = {
         "source_traces": len(traces),
         "source_finite_points": 0,
@@ -249,8 +220,8 @@ def _convert(figure, *, width, height, scale, css):
                 raise UnsupportedFigure(
                     "Per-point marker styles must match X/Y lengths"
                 )
-            return raw, True
-        return [raw] * length, False
+            return raw
+        return [raw] * length
 
     # Bars share a category side by side unless the layout overlays them.
     grouped = {}
@@ -321,7 +292,7 @@ def _convert(figure, *, width, height, scale, css):
                 minWidth=0,
             )
             if paint not in legend:
-                hidden_legends.append(s["id"])
+                hidden_legends.add(s["id"])
             series.append(s)
         counts["source_finite_points"] = counts["native_finite_points"] = counts[
             "timeline_intervals"
@@ -378,10 +349,7 @@ def _convert(figure, *, width, height, scale, css):
                             float(np.interp(t, stop_x, stop_rgb[:, c]))
                             for c in range(4)
                         ]
-                        paint = [
-                            v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
-                            for v in rgba[:3]
-                        ] + [rgba[3]]
+                        paint = [srgb_to_linear(v) for v in rgba[:3]] + [rgba[3]]
                         lookup[float(value)] = len(colors)
                         colors.append(paint)
                     codes.append(lookup[float(value)])
@@ -423,7 +391,7 @@ def _convert(figure, *, width, height, scale, css):
                                 counts["cell_labels"] += 1
                 counts["source_finite_points"] += int(np.isfinite(z).sum())
                 counts["native_finite_points"] += int(np.isfinite(z).sum())
-                hidden_legends.append(s["id"])
+                hidden_legends.add(s["id"])
                 continue
             x, y = numeric(trace.get("x"), xr), numeric(trace.get("y"), yr)
             points = int(np.count_nonzero(np.isfinite(x) & np.isfinite(y)))
@@ -438,10 +406,8 @@ def _convert(figure, *, width, height, scale, css):
                     raise UnsupportedFigure(
                         "Only floating vertical bars and timeline stacks are supported"
                     )
-                base, _ = vector(trace.get("base"), len(x), 0)
-                paints, _ = vector(
-                    marker.get("color"), len(x), palette[i % len(palette)]
-                )
+                base = vector(trace.get("base"), len(x), 0)
+                paints = vector(marker.get("color"), len(x), palette[i % len(palette)])
                 colors, codes = [], []
                 for paint in paints:
                     rgba = color(paint)
@@ -500,7 +466,7 @@ def _convert(figure, *, width, height, scale, css):
                             size=float(font.get("size", 12)),
                             color=color(font.get("color", "black")),
                         )
-                hidden_legends.append(s["id"])
+                hidden_legends.add(s["id"])
                 continue
             if kind not in ("scatter", "scattergl"):
                 raise UnsupportedFigure(f"Unsupported trace type: {kind}")
@@ -537,11 +503,11 @@ def _convert(figure, *, width, height, scale, css):
                 if symbol not in ("circle", "square", "diamond"):
                     raise UnsupportedFigure("Unsupported marker symbol")
                 # Styles are indexed against original rows even when observations are NaN.
-                paints, pc = vector(
+                paints = vector(
                     marker.get("color"), len(mask), palette[i % len(palette)]
                 )
-                sizes, ps = vector(marker.get("size"), len(mask), 6)
-                opacity, po = vector(marker.get("opacity"), len(mask), 1)
+                sizes = vector(marker.get("size"), len(mask), 6)
+                opacity = vector(marker.get("opacity"), len(mask), 1)
                 s["color"] = [
                     *color(paints[0] if len(paints) else palette[i % len(palette)])[:3],
                     1.0,
@@ -565,7 +531,7 @@ def _convert(figure, *, width, height, scale, css):
                 s["pointStyles"] = styles
             series.append(s)
             if trace.get("showlegend") is False:
-                hidden_legends.append(s["id"])
+                hidden_legends.add(s["id"])
 
     order = sorted(
         pairs,
@@ -729,12 +695,9 @@ def _convert(figure, *, width, height, scale, css):
         presentation_css += f'.kvick-axis-tick-label[data-axis-id="{ref}"]{{font-size:{size}px;--kvick-tick-angle:{angle}deg}}'
     if layout.get("legend", {}).get("orientation", "v") != "h" and not timeline:
         presentation_css += '.chart{display:grid;grid-template-columns:minmax(0,1fr) max-content;grid-template-rows:auto 1fr;grid-template-areas:"header header" "plot legend"}.header{grid-area:header}.plot{grid-area:plot}.legend{grid-area:legend;flex-direction:column;gap:6px;align-items:flex-start}'
-    hidden_set = set(hidden_legends)
     for s in series:
-        if s["id"] in hidden_set:
+        if s["id"] in hidden_legends:
             s["showLegend"] = False
-    for sid in hidden_legends:
-        presentation_css += '[data-series="' + sid + '"]{display:none}'
     counts.update(
         native_series=len(series),
         panes=len(panes),

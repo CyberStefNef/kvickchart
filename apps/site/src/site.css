@@ -1,0 +1,233 @@
+@import "tailwindcss" source(none);
+@import "@fontsource-variable/familjen-grotesk";
+@import "@fontsource-variable/spline-sans-mono";
+
+@source "../build";
+@source "../src";
+@source "../../../registry";
+@source "../.generated/examples";
+@custom-variant dark (&:is(.dark *));
+
+/* Buff and navy from sea charts, falu red from painted wooden houses. */
+:root,
+.light {
+  color-scheme: light;
+  --background: #fdfaf2;
+  --foreground: #17283a;
+  --surface: #ffffff;
+  --muted: #f7f1e0;
+  --muted-foreground: #55606b;
+  --border: #e6dfcd;
+  --hero: #f6e6b9;
+  --hero-line: #17324d;
+  --panel: #17324d;
+  --panel-foreground: #f6e6b9;
+  --brand: #a5301f;
+  --brand-foreground: #ffffff;
+  --ring: #0a5f77;
+  --link: #0a5f77;
+  --radius: 0.375rem;
+  --chart-grid: #ddd5c0;
+  --c-1: #0a5c78;
+  --c-2: #c8452f;
+  --c-3: #dda53f;
+  --c-4: #6d4a86;
+  --c-5: #6f9a4c;
+}
+
+.dark {
+  color-scheme: dark;
+  --background: #0d1b26;
+  --foreground: #f6ecd2;
+  --surface: #132534;
+  --muted: #182d3e;
+  --muted-foreground: #b3b7ae;
+  --border: #263a49;
+  --hero: #0d1b26;
+  --hero-line: #f6e6b9;
+  --panel: #f6e6b9;
+  --panel-foreground: #17324d;
+  --brand: #f0806d;
+  --brand-foreground: #0d1b26;
+  --ring: #6fc6de;
+  --link: #6fc6de;
+  --chart-grid: #33495a;
+  --c-1: #3b93b4;
+  --c-2: #dd604a;
+  --c-3: #dba94c;
+  --c-4: #9477ba;
+  --c-5: #84ab5e;
+}
+
+@theme inline {
+  --font-display: "Familjen Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "Familjen Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono Variable", ui-monospace, monospace;
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-surface: var(--surface);
+  --color-hero: var(--hero);
+  --color-panel: var(--panel);
+  --color-panel-foreground: var(--panel-foreground);
+  --color-brand: var(--brand);
+  --color-brand-foreground: var(--brand-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-link: var(--link);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-2xl: calc(var(--radius) + 2px);
+}
+
+@layer base {
+  * {
+    border-color: var(--border);
+  }
+  html {
+    scroll-padding-top: 5rem;
+    -webkit-text-size-adjust: 100%;
+  }
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+}
+
+.shiki {
+  color: var(--foreground);
+  background: transparent !important;
+}
+.shiki span {
+  color: var(--shiki-light);
+}
+.dark .shiki span {
+  color: var(--shiki-dark);
+}
+
+dialog.search::backdrop {
+  background: rgb(13 27 38 / 55%);
+  backdrop-filter: blur(4px);
+}
+
+.code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 2.25rem;
+  padding: 0 0.5rem 0 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.8125rem;
+  color: var(--muted-foreground);
+}
+
+/* Plain buttons in the examples, so that the code stays short. */
+.live[data-example] button:not([class]) {
+  @apply mt-3 mr-2 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-foreground transition-colors hover:border-foreground/40;
+}
+.live[data-example] > button {
+  @apply mb-3 ml-3;
+}
+
+/* Install commands differ only at the end, so that has to stay visible. */
+.cards .shiki,
+.install .shiki {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cards .example .shiki {
+  white-space: pre;
+}
+
+/* A changed chart sits next to the lines that changed it. */
+@media (min-width: 72rem) {
+  .example {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    align-items: start;
+  }
+  /* Imports are longer than the lines of a definition. */
+  .example.whole {
+    grid-template-columns: minmax(0, 1.18fr) minmax(0, 0.82fr);
+  }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 2.5rem;
+  }
+  .cards .example {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.cards .example .live {
+  order: -1;
+}
+.cards section {
+  min-width: 0;
+  margin-bottom: 4rem;
+}
+
+/* The homepage chart has no frame: it runs off the right edge, like the logo. */
+.hero {
+  overflow: hidden;
+}
+.hero-text {
+  padding: 3rem 1rem 0;
+}
+.hero-figure {
+  position: relative;
+  height: 28rem;
+}
+.hero-pane {
+  position: absolute;
+  inset: 1rem 0 7.25rem 1.75rem;
+  width: calc(100% - 1.75rem);
+  height: calc(100% - 8.25rem);
+}
+.hero-poster {
+  position: absolute;
+  inset: 0;
+  z-index: 41; /* above the chart's own loading message */
+  background: var(--hero);
+  pointer-events: none;
+  transition: opacity 200ms, visibility 200ms;
+}
+.hero-poster[data-hidden] {
+  opacity: 0;
+  visibility: hidden;
+}
+/* Labels are wider than the plot, so they would show beside the picture. */
+.hero-figure:has(.hero-poster:not([data-hidden])) .kvick-axis-tick-label {
+  visibility: hidden;
+}
+@media (min-width: 40rem) {
+  .hero-text {
+    padding-inline: 1.5rem;
+  }
+}
+@media (min-width: 64rem) {
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 40fr) minmax(0, 60fr);
+    padding-left: max(2rem, calc((100vw - 80rem) / 2 + 2rem));
+  }
+  .hero-text {
+    padding: 0 0 5rem;
+    align-self: center;
+    position: relative;
+    z-index: 1;
+  }
+  .hero-pane {
+    left: 0;
+    width: 100%;
+  }
+  .hero-figure {
+    height: clamp(30rem, 78vh, 44rem);
+  }
+}

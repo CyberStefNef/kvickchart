@@ -24,7 +24,7 @@ def extension():
             "In a source checkout, run scripts/build-python-native.py. "
             "For explicit browser compatibility, use save(..., backend='browser')."
         ) from error
-    if getattr(_kvickchart_native, "API_VERSION", None) != 3:
+    if getattr(_kvickchart_native, "API_VERSION", None) != 4:
         raise RuntimeError(
             "Native rendering API mismatch. Reinstall the matching kvickchart platform wheel."
         )
@@ -57,21 +57,7 @@ def render(chart, *, format, width, height, scale, css=None):
     if format == "svg" and scale != 1:
         raise ValueError("SVG uses logical dimensions; scale only applies to PNG")
     metadata, blob = chart._snapshot()
-    engine = extension()
-    if format == "png":
-        return engine.render_css(
-            json.dumps(metadata, allow_nan=False),
-            blob,
-            css or "",
-            width,
-            height,
-            float(scale),
-        )
-    if getattr(engine, "SVG_API_VERSION", None) != 1:
-        raise RuntimeError(
-            "Styled SVG export needs the updated matching kvickchart platform wheel"
-        )
-    return engine.render_css(
+    return extension().render_css(
         json.dumps(metadata, allow_nan=False),
         blob,
         css or "",
@@ -95,7 +81,11 @@ class NativeDisplay:
 def _window_command():
     """The window's Python command, and the import path it reads from stdin first."""
     if getattr(sys, "frozen", False):
-        return [sys.executable, "-m", "kvickchart._native_window"], b""
+        # sys.executable is the app itself: it would start again, not open a window.
+        raise RuntimeError(
+            "A chart window needs a Python interpreter, which a frozen app does not have. "
+            "Use chart.save('chart.png')."
+        )
     # Python puts the current directory first on sys.path for -c and -m, so a
     # json.py there would run. Replace the path before importing anything.
     package = str(Path(__file__).resolve().parents[1])

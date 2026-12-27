@@ -11,14 +11,14 @@ pub(crate) struct PaneAxisPreview {
 #[derive(PartialEq)]
 pub(super) struct PaneAxisFrame {
     epoch: u64,
-    dimensions: [u32; 3],
+    metrics: RenderMetrics,
     translations: Vec<[f32; 2]>,
     scales: Vec<[f32; 2]>,
     overlays: Vec<u8>,
     palette: Vec<u8>,
     styles: Vec<u8>,
     groups: Vec<crate::geometry::SceneDrawGroup>,
-    heatmap_views: Vec<[u64; 8]>,
+    heatmap_views: Vec<crate::geometry::HeatmapView>,
     marker_styles: Vec<u8>,
     navigation: Option<crate::geometry::AxisNavigation>,
 }
@@ -89,7 +89,7 @@ impl ChartRenderer {
         &mut self,
         cache_key: Option<u64>,
         previews: &[PaneAxisPreview],
-        refresh_overlays: impl FnOnce(RenderMetrics, &mut PreparedScene),
+        refresh_overlays: impl FnOnce(RenderMetrics, &mut PreparedScene) -> Result<(), JsValue>,
     ) -> Result<RendererFrameStats, JsValue> {
         let started = now_ms();
         let metrics = self.scene_metrics();
@@ -115,10 +115,8 @@ impl ChartRenderer {
             .take()
             .ok_or_else(|| JsValue::from_str("Pane pan requires prepared geometry"))?;
         let result = (|| {
-            if cache.metrics != metrics || !cache.scene.resident_full_coverage {
-                return Err(JsValue::from_str(
-                    "Pane pan requires matching full-extent geometry",
-                ));
+            if cache.metrics != metrics {
+                return Err(JsValue::from_str("Pane pan requires matching geometry"));
             }
             if !cache.buffers_current {
                 self.upload_scene(&cache.scene);
@@ -130,7 +128,8 @@ impl ChartRenderer {
             let mut overlays = crate::native_empty_prepared_scene(metrics);
             overlays.draw_groups = cache.scene.draw_groups.clone();
             overlays.palette = cache.scene.palette;
-            refresh_overlays(metrics, &mut overlays);
+            refresh_overlays(metrics, &mut overlays)?;
+            let dynamic = overlays.draw_groups.iter().any(|group| group.dynamic_data);
             for (group, shown) in cache
                 .scene
                 .draw_groups
@@ -147,45 +146,35 @@ impl ChartRenderer {
             }
             let snapshot = PaneAxisFrame {
                 epoch: self.geometry_epoch,
-                dimensions: [
-                    metrics.width,
-                    metrics.height,
-                    metrics.device_pixel_ratio.to_bits(),
-                ],
+                metrics,
                 translations: previews
                     .iter()
                     .map(|preview| preview.translate_pixels)
                     .collect(),
                 scales: previews.iter().map(|preview| preview.scale).collect(),
-                overlays: bytemuck::cast_slice(&overlays.solid_vertices).to_vec(),
+                overlays: [
+                    bytemuck::cast_slice::<_, u8>(&overlays.solid_vertices),
+                    bytemuck::cast_slice(&overlays.fills),
+                    bytemuck::cast_slice(&overlays.line_segments),
+                    bytemuck::cast_slice(&overlays.resident_points),
+                    bytemuck::cast_slice(&overlays.marker_instances),
+                ]
+                .concat(),
                 palette: bytemuck::bytes_of(&cache.scene.palette).to_vec(),
-                styles: bytemuck::cast_slice(&cache.scene.resident_styles).to_vec(),
+                styles: [&cache.scene, &overlays]
+                    .map(|scene| bytemuck::cast_slice::<_, u8>(&scene.resident_styles))
+                    .concat(),
                 groups: overlays.draw_groups.clone(),
-                heatmap_views: overlays
-                    .heatmaps
+                heatmap_views: overlays.heatmaps.iter().map(|strip| strip.view).collect(),
+                marker_styles: cache
+                    .scene
+                    .point_layers
                     .iter()
-                    .map(|strip| {
-                        [
-                            strip.view.rect[0],
-                            strip.view.rect[1],
-                            strip.view.rect[2],
-                            strip.view.rect[3],
-                            strip.view.index_at_left,
-                            strip.view.index_per_pixel,
-                            strip.view.y[0],
-                            strip.view.y[1],
-                        ]
-                        .map(f64::to_bits)
-                    })
+                    .flat_map(|layer| bytemuck::bytes_of(&layer.style).to_vec())
                     .collect(),
-                marker_styles: self
-                    .compact_markers
-                    .as_ref()
-                    .map(|markers| bytemuck::cast_slice(&markers.vertices).to_vec())
-                    .unwrap_or_default(),
                 navigation: self.axis_navigation.clone(),
             };
-            stats.set_scene_counts(&cache.scene);
+            self.count_scene(&cache.scene, &mut stats);
             stats.heatmap_tiles = self.heatmap_tiles.len();
             stats.heatmap_texture_bytes = self.heatmap_texture_bytes();
             if self.pane_axes_frame.as_ref() == Some(&snapshot) {
@@ -213,7 +202,12 @@ impl ChartRenderer {
                     ))
                 })
                 .collect::<Result<Vec<_>, JsValue>>()?;
-            self.pane_axes_overlays.replace(&overlays.solid_vertices);
+            if dynamic {
+                self.ensure_scene_programs(&overlays);
+                self.live_buffers.replace(&self.gpu.gl, &overlays);
+            } else {
+                self.pane_axes_overlays.replace(&overlays.solid_vertices);
+            }
             stats.surface_status = "success";
             self.update_heatmap_views(&overlays.heatmaps, metrics);
             let encode_started = now_ms();
@@ -222,29 +216,32 @@ impl ChartRenderer {
                     .gpu
                     .gl
                     .pass(Target::Canvas(self.gpu.size), Some(cache.scene.clear_color));
-                let buffer = &self.pane_axes_overlays;
-                for ((group, overlay), transform) in cache
+                let buffer = if dynamic {
+                    &self.live_buffers.solids
+                } else {
+                    &self.pane_axes_overlays
+                };
+                for (index, ((group, overlay), transform)) in cache
                     .scene
                     .draw_groups
                     .iter()
                     .zip(&overlays.draw_groups)
                     .zip(&transforms)
+                    .enumerate()
                 {
                     pass.scissor(group.scissor);
                     self.draw_solids_from(&mut pass, buffer, overlay.grid_solid.clone(), None);
-                    if group.dynamic_data {
-                        // Exact indexed intervals use the current view, so their
-                        // minimum pixel width does not grow with the line transform.
-                        self.draw_solids_from(&mut pass, buffer, overlay.data_solid.clone(), None);
-                    } else {
-                        self.draw_group_data(
-                            &mut pass,
-                            group,
-                            &cache.scene,
-                            false,
-                            Some(transform),
-                        );
-                    }
+                    // Shapes that change with the view belong to the current one, such as the
+                    // minimum width of an interval.
+                    let live = group.dynamic_data.then_some(&overlays);
+                    self.draw_group_data(
+                        &mut pass,
+                        index,
+                        &cache.scene,
+                        false,
+                        Some(transform),
+                        live,
+                    );
                     for range in self.axis_draw_ranges(&overlays, overlay.overlay_solid.clone()) {
                         self.draw_solids_from(&mut pass, buffer, range, None);
                     }

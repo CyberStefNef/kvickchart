@@ -1,10 +1,11 @@
 //! Texture-backed regular heatmaps. Interaction work scales with lanes and
 //! displayed pixels, not the number of retained source observations.
 use super::*;
-use crate::geometry::{HeatmapScene, HeatmapView};
+use crate::geometry::{GRID_COLORS, HeatmapScene, HeatmapView};
 use crate::native_heatmap::HeatmapGrid;
 
-const TILE_SAMPLES: usize = 1024 * 1024;
+const TILE_WIDTH: usize = 1024;
+const TILE_SAMPLES: usize = TILE_WIDTH * TILE_WIDTH;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -23,7 +24,7 @@ pub(super) struct CellView {
 #[repr(C)]
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct StyleUniform {
-    colors: [[f32; 4]; 64],
+    colors: [[f32; 4]; GRID_COLORS],
     count: u32,
     padding: [u32; 3],
 }
@@ -35,6 +36,38 @@ struct Lane {
     first: usize,
     count: usize,
     offset: usize,
+    /// Texture offset and cell count of each coarser level, whose cells stand for 2, 4, 8, … samples.
+    levels: Vec<(usize, usize)>,
+}
+
+/// Halves a lane until one cell is left. Each cell keeps the sample that differs most from `typical`,
+/// so that a single unusual one stays visible in any view.
+fn coarser_levels(samples: &[f32], typical: f32, output: &mut Vec<f32>) -> Vec<(usize, usize)> {
+    let mut levels = Vec::new();
+    let mut previous = samples.to_vec();
+    while previous.len() > 1 {
+        let next: Vec<f32> = previous
+            .chunks(2)
+            .map(|pair| {
+                let distance = |value: f32| {
+                    if value < 0.0 {
+                        -1.0
+                    } else {
+                        (value - typical).abs()
+                    }
+                };
+                match *pair {
+                    [a, b] if distance(b) > distance(a) => b,
+                    [a, ..] => a,
+                    [] => -1.0,
+                }
+            })
+            .collect();
+        levels.push((output.len(), next.len()));
+        output.extend_from_slice(&next);
+        previous = next;
+    }
+    levels
 }
 
 #[derive(Clone)]
@@ -56,10 +89,8 @@ impl Tile {
         source_offset: &mut usize,
     ) -> Self {
         let gl = &renderer.gpu.gl;
-        let width_limit = gl.max_texture_size().min(1024) as usize;
-        let capacity = TILE_SAMPLES.min(width_limit * width_limit);
         let colors = &scenes[*series].grid.colors;
-        let mut fractions = vec![-1.0_f32; capacity];
+        let mut fractions = vec![-1.0_f32; TILE_SAMPLES];
         let mut used = 0;
         let mut lanes = Vec::new();
         while let Some(scene) = scenes
@@ -67,7 +98,7 @@ impl Tile {
             .filter(|scene| &scene.grid.colors == colors)
         {
             let first = *source_offset;
-            let count = (scene.grid.length - first).min(capacity - used);
+            let count = (scene.grid.length - first).min(TILE_SAMPLES - used);
             let span = scene.grid.domain[1] - scene.grid.domain[0];
             scene
                 .grid
@@ -87,6 +118,7 @@ impl Tile {
                 first,
                 count,
                 offset: used,
+                levels: Vec::new(),
             });
             used += count;
             *source_offset += count;
@@ -94,15 +126,27 @@ impl Tile {
                 *series += 1;
                 *source_offset = 0;
             }
-            if used >= capacity {
+            if used >= TILE_SAMPLES {
                 break;
             }
         }
-        let width = used.min(width_limit).next_power_of_two() as u32;
-        let height = used.div_ceil(width as usize) as u32;
-        fractions.truncate(width as usize * height as usize);
+        // Each lane's coarser levels have fewer cells than the lane plus one per level.
+        fractions.truncate(used);
+        for lane in &mut lanes {
+            let samples = fractions[lane.offset..lane.offset + lane.count].to_vec();
+            let span = lane.grid.domain[1] - lane.grid.domain[0];
+            let typical = if span > 0.0 {
+                ((lane.grid.typical - lane.grid.domain[0]) / span).clamp(0.0, 1.0) as f32
+            } else {
+                0.5
+            };
+            lane.levels = coarser_levels(&samples, typical, &mut fractions);
+        }
+        let width = fractions.len().min(TILE_WIDTH).next_power_of_two() as u32;
+        let height = fractions.len().div_ceil(width as usize) as u32;
+        fractions.resize(width as usize * height as usize, -1.0);
         let mut style = StyleUniform {
-            colors: [[0.0; 4]; 64],
+            colors: [[0.0; 4]; GRID_COLORS],
             count: colors.len() as u32,
             padding: [0; 3],
         };
@@ -122,13 +166,10 @@ impl Tile {
         let mut instances = Vec::with_capacity(self.lanes.len());
         for lane in &self.lanes {
             let view = scenes.get(lane.scene_index).and_then(|scene| {
-                let view = tile_view(
-                    scene.view, &lane.grid, lane.first, lane.count, self.width, metrics,
-                )?;
+                let view = tile_view(scene.view, lane, self.width, metrics)?;
                 Some((view, scene.opacity * scene.dim))
             });
             if let Some((mut view, opacity)) = view {
-                view.texture_offset = lane.offset as u32;
                 view.opacity = opacity;
                 instances.push(view);
             } else {
@@ -156,12 +197,16 @@ impl Tile {
 
 fn tile_view(
     view: HeatmapView,
-    grid: &HeatmapGrid,
-    first: usize,
-    count: usize,
+    lane: &Lane,
     width: u32,
     metrics: RenderMetrics,
 ) -> Option<CellView> {
+    let Lane {
+        ref grid,
+        first,
+        count,
+        ..
+    } = *lane;
     let half = grid.width / grid.step.abs() * 0.5;
     let ends = [first as f64 - half, (first + count - 1) as f64 + half]
         .map(|index| view.rect[0] + (index - view.index_at_left) / view.index_per_pixel);
@@ -178,18 +223,27 @@ fn tile_view(
         return None;
     }
     let at = view.index_at_left + (left - view.rect[0]) * view.index_per_pixel - first as f64;
-    let base = at.floor();
     let density = f64::from(metrics.device_pixel_ratio);
+    // The first level that has no more cells than pixels, so that every cell covers a pixel center.
+    let per_pixel = view.index_per_pixel / density;
+    let level = (per_pixel.abs().log2().ceil().max(0.0) as usize).min(lane.levels.len());
+    let cells = (1_u64 << level) as f64;
+    let at = (at + 0.5) / cells - 0.5;
+    let base = at.floor();
+    let (texture_offset, count, half) = match level {
+        0 => (lane.offset, count, half),
+        _ => (lane.levels[level - 1].0, lane.levels[level - 1].1, 0.5),
+    };
     Some(CellView {
         rect: [left, top, right, bottom].map(|v| (v * density) as f32),
         opacity: 1.0,
         fraction: (at - base) as f32,
-        per_pixel: (view.index_per_pixel / density) as f32,
+        per_pixel: (per_pixel / cells) as f32,
         base: base as i32,
         count: count as u32,
         texture_width: width,
         half_width: half as f32,
-        texture_offset: 0,
+        texture_offset: texture_offset as u32,
     })
 }
 
@@ -220,8 +274,6 @@ impl ChartRenderer {
                 upload.tiles = self.heatmap_tiles.clone();
                 return true;
             }
-        } else if upload.series >= scenes.len() {
-            return true;
         }
         if upload.series >= scenes.len() {
             return true;
@@ -255,9 +307,11 @@ impl ChartRenderer {
             return;
         }
         let size = pass.size().map(|size| size as f32);
+        // From the theme, so all of them have the same.
+        let gap = scene.heatmaps.first().map_or(0.0, |strip| strip.gap);
         pass.program(
             self.programs.heatmap(),
-            [size[0], size[1], 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [size[0], size[1], gap, 0.0, 0.0, 0.0, 0.0, 0.0],
             true,
         );
         for tile in &self.heatmap_tiles {
@@ -293,8 +347,68 @@ mod tests {
     use super::*;
 
     #[test]
+    fn one_unusual_sample_reaches_a_pixel_in_every_view() {
+        for (usual, unusual) in [(0.0_f32, 1.0_f32), (1.0, 0.0)] {
+            let mut texture = vec![usual; 100_003];
+            texture[54_321] = unusual;
+            texture[7] = -1.0;
+            let samples = texture.clone();
+            let levels = coarser_levels(&samples, usual, &mut texture);
+            assert!(texture.len() < samples.len() * 2 + levels.len());
+            let lane = Lane {
+                grid: Arc::new(HeatmapGrid {
+                    values: crate::StoredColumn::Range {
+                        start: 0.0,
+                        step: 0.0,
+                        length: samples.len(),
+                        revision: 1,
+                    },
+                    length: samples.len(),
+                    start: 0.0,
+                    step: 1.0,
+                    y: 0.0,
+                    width: 1.0,
+                    height: 1.0,
+                    domain: [0.0, 1.0],
+                    colors: vec![[1.0; 4]],
+                    valid_count: samples.len(),
+                    typical: f64::from(usual),
+                }),
+                scene_index: 0,
+                first: 0,
+                count: samples.len(),
+                offset: 0,
+                levels,
+            };
+            for per_pixel in [0.5, 1.0, 1.5, 7.0, 199.9, -199.9, 5000.0] {
+                let view = HeatmapView {
+                    rect: [0.0, 0.0, 500.0, 20.0],
+                    index_at_left: 54_321.0 - 250.0 * per_pixel,
+                    index_per_pixel: per_pixel,
+                    y: [0.0, 20.0],
+                };
+                let view = tile_view(view, &lane, 1024, RenderMetrics::new(500, 20, 1.0)).unwrap();
+                // What the fragment shader does.
+                let shown = (view.rect[0].ceil() as usize..view.rect[2].floor() as usize)
+                    .filter(|pixel| {
+                        let coordinate =
+                            view.fraction + (*pixel as f32 + 0.5 - view.rect[0]) * view.per_pixel;
+                        let nearest = (coordinate + 0.5).floor();
+                        let index = view.base + nearest as i32;
+                        index >= 0
+                            && (index as u32) < view.count
+                            && (coordinate - nearest).abs() <= view.half_width
+                            && texture[view.texture_offset as usize + index as usize] == unusual
+                    })
+                    .count();
+                assert!(shown >= 1, "{per_pixel}");
+            }
+        }
+    }
+
+    #[test]
     fn local_index_origin_remains_exact_near_three_hundred_million_samples() {
-        let grid = HeatmapGrid {
+        let grid = Arc::new(HeatmapGrid {
             values: crate::StoredColumn::Range {
                 start: 20.0,
                 step: 0.0,
@@ -310,6 +424,15 @@ mod tests {
             domain: [10.0, 30.0],
             colors: vec![[1.0; 4]],
             valid_count: 300_000_000,
+            typical: 20.0,
+        });
+        let lane = Lane {
+            grid,
+            scene_index: 0,
+            first: 299_000_000,
+            count: 1_000_000,
+            offset: 0,
+            levels: Vec::new(),
         };
         for density in [1.0, 2.0, 3.0] {
             for per_pixel in [0.001, -0.001] {
@@ -324,8 +447,7 @@ mod tests {
                     (400.0 * density) as u32,
                     density as f32,
                 );
-                let uniform =
-                    tile_view(view, &grid, 299_000_000, 1_000_000, 1024, metrics).unwrap();
+                let uniform = tile_view(view, &lane, 1024, metrics).unwrap();
                 for x in [0.5, 20.5, 100.5, 300.5, 599.5] {
                     let pixel = ((view.rect[0] + x) * density) as f32;
                     let coordinate =

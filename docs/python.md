@@ -1,5 +1,8 @@
 # Python integration (alpha)
 
+Start with the [Python guide](guide/python.md). This page adds the details: typed schemas,
+editor extensions, coding agents, figure lifetime, and how to build the package.
+
 KvickChart uses the same web renderer in Python scripts, notebook output and
 embedded editor previews. The Python package needs Python 3.10 or newer; its
 prebuilt wheel needs neither Rust nor Node. The preview uses standard browser
@@ -65,7 +68,7 @@ python -m pip install "kvickchart[notebook]"
 | Free-threaded Python, PyPy | Not supported |
 
 A source build needs a C compiler and takes several minutes. It uses an installed
-[Rust](https://rustup.rs) toolchain, which must be 1.95 or newer, or downloads one. Pass
+[Rust](https://rustup.rs) toolchain, which must be 1.96 or newer, or downloads one. Pass
 `--only-binary kvickchart` to make pip stop with an error instead of building.
 
 The Python API is an alpha and may change between releases. The VS Code and
@@ -172,12 +175,13 @@ Serialization, worker and GPU copies require additional memory.
 ## Development
 
 ```sh
-npm ci
-npm run setup:python
-npm run build:vscode
-npm run test:python
+pnpm install
+pnpm setup:python
+pnpm vp run test:python
 node packages/python/tests/check_preview.mjs
-npm run pack:python
+# Runs charts in the real JupyterLab and Notebook. Needs the frontend-test extra.
+examples/python/.venv/bin/python packages/python/tests/check_frontends.py
+pnpm pack:python
 # Optional PyCharm companion build, using an existing installation:
 python extensions/jetbrains/build.py --ide /path/to/pycharm
 ```
@@ -187,7 +191,7 @@ it over the PyPI version. Replace
 `WHEEL_NAME` with the filename the build prints; it depends on your platform:
 
 ```sh
-npm run build:python
+pnpm build:python
 python scripts/build-python-native.py
 python -m pip install --force-reinstall ./dist/python/WHEEL_NAME
 ```

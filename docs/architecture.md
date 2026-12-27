@@ -29,10 +29,10 @@ responsible for DOM measurement, input forwarding, and presentation.
 | Path | Responsibility |
 | --- | --- |
 | `packages/core` | Framework-independent definitions, data normalization, state, commands, events, and renderer input |
-| `packages/react` | React lifecycle integration and headless `Chart.*` primitives |
+| `packages/react` | React lifecycle, headless `Chart.*` parts, and the finished `KvickChart` with its stylesheet |
 | `packages/wasm-renderer` | Worker bridge, WASM bindings, column synchronization, and renderer requests |
 | `src` | Rust data preparation, layout, picking, scene construction, and WebGL2 rendering |
-| `registry` | Copy-owned, shadcn-compatible React presentation components |
+| `registry` | Charts to copy with shadcn, each one `KvickChart` with a definition |
 | `apps/demo` | Interactive development workspace and browser performance cases |
 | `apps/site` | Documentation and focused examples |
 | `packages/python` | Optional Python API, packaged notebook/browser viewer and Python tests |
@@ -69,9 +69,15 @@ The React package owns integration rather than chart semantics:
   interaction overlays;
 - localized subscriptions to core state.
 
-It intentionally has no Tailwind, shadcn, or application design-system
-dependency. Styled examples live in the source registry so applications can
-copy and adapt them.
+`KvickChart` (`src/kvick-chart`) puts these together with a legend, tooltip,
+messages, keyboard help, and a data table. It uses only the public parts. Its look
+is plain CSS in `styles.css`, inside the cascade layer `components.kvickchart`, so
+Tailwind utilities and unlayered CSS win over it. It has no Tailwind or shadcn
+dependency.
+
+The canvas cannot inherit CSS colors. `page-theme.ts` reads the background and
+text colors behind the chart and passes them to the core as a base theme, which a
+definition's own theme overrides.
 
 ### Renderer bridge
 
@@ -116,6 +122,15 @@ fetches a `KVICK001` or `KVICK002` response there, and feeds incoming bytes to t
 decoder. The page receives metadata and column handles, not observation arrays.
 Bind those handles using the returned dataset's renderer. A source can survive
 chart unmount; its owner must call `dispose()` when it is no longer needed.
+
+The engine checks that room for drawing is left before it takes more values
+(`src/drawing_memory.rs`). Without it, the column keeps what it has, and each frame reports
+`rowsInMemory`, which becomes the `memory_full` status. A failed allocation would stop the engine.
+What a series needs later, such as the pointer index of unsorted points, counts from the start.
+If new rows do not fit, the chart goes on with those that it shows (`native_prepared_rows`), because
+fewer would mean to prepare all of them again. A long history leaves no large pieces of memory, so
+nothing that grows with the rows may ask for one.
+
 Resident streamed sources are immutable. JavaScript append commands do not extend
 them; replacement loads a new source. See [streaming sources](streaming-sources.md)
 for the format and lifecycle.
@@ -137,11 +152,15 @@ Zoom and pan update axis-domain state; they do not apply CSS transforms to the
 canvas. Immediate previews can be rendered in Rust while the accepted proposal
 travels through the core command path.
 
-Solid linear lines with monotonic x are simplified within 0.125 device pixels; gaps
-split them into runs. Very dense views keep the first, lowest, highest and last sample
-per pixel column, so narrow excursions remain visible. Non-monotonic, dashed and
-stepped lines use an exact path. See
-[interaction and refinement](interaction-refinement.md) for how geometry is reused.
+Solid linear lines are simplified within 0.125 device pixels; gaps split them into runs
+(`src/finite_runs.rs`), and more than 16 gaps in one pixel column count as none.
+Very dense views keep the first, lowest, highest and last sample per pixel column, so
+narrow excursions remain visible. The same rule holds for the other marks: the worker
+prepares as much as the pixels can show, not as many shapes as there are rows. Scatter
+points and heatmap cells go to the GPU once and stay there, in an order or a texture from
+which a frame takes only what it shows. See
+[interaction and refinement](interaction-refinement.md) for how geometry is reused and
+how new rows are added to it.
 
 A lost WebGL context is reported as a failed frame. The browser restores the context
 when it can, and the bridge then rebuilds the GPU resources and draws again.

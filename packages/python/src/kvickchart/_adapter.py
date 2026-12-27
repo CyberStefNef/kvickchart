@@ -16,7 +16,7 @@ from ._display import _LOCAL_HTTP
 
 
 _EXTENSION_ID = 'kvickchart.kvickchart-viewer'
-_GUIDE = 'https://cyberstefnef.github.io/kvickchart/docs/meta/python'
+_GUIDE = 'https://github.com/CyberStefNef/kvickchart/blob/main/docs/ide-extensions.md'
 _setup_suggested = False
 _host_health = {}
 
@@ -64,7 +64,7 @@ def setup_message(*, upgrade=False):
     if vsix is None:
         # A source-checkout convenience, never a requirement of the installed wheel.
         # IDE extensions are versioned independently; compatibility is the protocol.
-        vsix = next((max(parent.glob('dist/extensions/kvickchart-viewer-*.vsix'), default=None)
+        vsix = next((max(parent.glob('dist/extensions/kvickchart-viewer-*.vsix'), key=lambda path: path.stat().st_mtime, default=None)
                      for parent in Path(__file__).resolve().parents
                      if (parent / 'packages/python/pyproject.toml').is_file()), None)
     if vsix is not None and not vsix.is_file():
@@ -74,7 +74,7 @@ def setup_message(*, upgrade=False):
               if installed is False else
               f"KvickChart's {host} display adapter is unavailable; installation could not be checked.")
     if vsix is not None and commands:
-        args = [cli or (commands[0] if commands else ''), '--install-extension', str(vsix)]
+        args = [cli or commands[0], '--install-extension', str(vsix)]
         command = subprocess.list2cmdline(args) if os.name == 'nt' else shlex.join(args)
         setup = (f"Install the companion extension once by running:\n  {command}\n"
                  f"Or use Extensions: Install from VSIX... and select:\n  {vsix}")

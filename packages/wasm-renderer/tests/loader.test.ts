@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { loadWasmStream } from "../src/index.ts";
+import { afterEach, beforeEach, expect, test, vi } from "vite-plus/test";
+import { loadWasmStream, rendererForStreamedData } from "../src/index.ts";
 
 beforeEach(() => vi.resetModules());
 afterEach(() => {
@@ -61,4 +61,27 @@ test("the worker does not import the module that starts it", async () => {
   await visit("worker.ts");
   expect(seen).toContain("native.ts");
   expect(seen).not.toContain("index.ts");
+});
+
+test("a loaded stream names its columns, keeps their lengths, and leads a chart to its renderer", async () => {
+  vi.stubGlobal("location", { href: "http://fixture.test/" });
+  const terminate = vi.fn();
+  vi.stubGlobal("Worker", class {
+    onmessage?: (event: { data: unknown }) => void;
+    onerror = null;
+    terminate = terminate;
+    postMessage(message: { id: number }) {
+      const value = { names: ["time", "value"], ranges: [{ name: "even", start: 5, step: 2, length: 3 }], columns: [{ length: 3 }, { length: 2 }], metadata: null, pointCount: 5, maxPendingBytes: 0 };
+      queueMicrotask(() => this.onmessage?.({ data: { id: message.id, result: { status: "ok", value } } }));
+    }
+  });
+  const source = await loadWasmStream({ url: "/data" });
+  expect(Object.keys(source.data)).toEqual(["even", "time", "value"]);
+  expect(source.data.even).toMatchObject({ kind: "range", start: 5, step: 2, length: 3 });
+  // A chart can only report different lengths if they are still there.
+  expect(source.columns.map((column) => column.length)).toEqual([3, 2]);
+  expect(rendererForStreamedData({ x: source.data.time })).toBe(source.renderer);
+  source.dispose();
+  expect(terminate).toHaveBeenCalledOnce();
+  expect(rendererForStreamedData(source.data)).toBeUndefined();
 });

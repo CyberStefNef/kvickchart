@@ -10,7 +10,7 @@ from typing import Literal, get_args, get_origin, get_type_hints
 
 from . import _options as o
 
-_SERIES = {
+SERIES = {
     'line': o.LineOptions, 'scatter': o.ScatterOptions, 'bar': o.BarOptions,
     'area': o.AreaOptions, 'interval': o.IntervalOptions, 'heatmap': o.HeatmapOptions,
     'pie': o.PieOptions, 'radar': o.RadarOptions, 'radial': o.RadialOptions,
@@ -33,7 +33,7 @@ _NESTED = {
 }
 
 
-def _camel(name):
+def camel(name):
     first, *rest = name.split('_')
     return first + ''.join(part[:1].upper() + part[1:] for part in rest)
 
@@ -48,9 +48,9 @@ def suggest(value, choices):
 
 
 def _check(values, accepted, subject, prefix=''):
-    known = {_camel(name): name for name in accepted}
+    known = {camel(name): name for name in accepted}
     for key, value in values.items():
-        name = known.get(_camel(key)) if isinstance(key, str) else None
+        name = known.get(camel(key)) if isinstance(key, str) else None
         if name is None:
             raise TypeError(f'Unknown {subject} option {prefix + str(key)!r}{suggest(key, accepted)}')
         if name in _NESTED and isinstance(value, Mapping):
@@ -58,13 +58,13 @@ def _check(values, accepted, subject, prefix=''):
 
 
 def series_type(kind):
-    if not isinstance(kind, str) or kind not in _SERIES:
-        raise ValueError(f'Unsupported series type: {kind!r}{suggest(kind, _SERIES)}')
+    if not isinstance(kind, str) or kind not in SERIES:
+        raise ValueError(f'Unsupported series type: {kind!r}{suggest(kind, SERIES)}')
 
 
 def series_options(kind, values):
     series_type(kind)
-    _check(values, {*_names(_SERIES[kind]), *_EXTRA.get(kind, ())}, f'{kind} series')
+    _check(values, {*_names(SERIES[kind]), *_EXTRA.get(kind, ())}, f'{kind} series')
 
 
 def section_options(section, values):
@@ -75,13 +75,14 @@ def section_options(section, values):
 
 
 # Every option name below has one meaning wherever it occurs in a definition.
-_CHOICES = {_camel(name): get_args(hint)
+_CHOICES = {camel(name): get_args(hint)
             for options in (o.StrokeOptions, o.MarkerOptions, o.LineOptions, o.BarOptions, o.AreaOptions,
                             o.RadarOptions, o.PolarBarOptions, o.AxisFormatOptions)
             for name, hint in get_type_hints(options).items() if get_origin(hint) is Literal}
 _POSITIVE = {'width', 'radius', 'cellWidth', 'cellHeight', 'angularWidth', 'bandWidth'}
-_NONNEGATIVE = {'cornerRadius', 'barGap', 'minWidth', 'markerRadius', 'tickLength', 'inset'}
-_COLORS = {'color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor'}
+_NONNEGATIVE = {'cornerRadius', 'barGap', 'minWidth', 'markerRadius', 'tickLength', 'inset',
+                'outline', 'stackGap', 'gap'}
+COLORS = {'color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor'}
 
 
 def _number(value):
@@ -112,7 +113,7 @@ def _values(values, subject):
             raise ValueError(f'{path} must be finite and positive')
         elif name in _NONNEGATIVE and not (_number(value) and value >= 0):
             raise ValueError(f'{path} must be finite and nonnegative')
-        elif name in _COLORS and value is not None and not _color(value):
+        elif name in COLORS and value is not None and not _color(value):
             raise ValueError(f'{path} must contain four components from 0 to 1')
         elif name in ('colors', 'palette') and not all(map(_color, value or ())):
             raise ValueError(f'{path} must each contain four components from 0 to 1')
@@ -169,7 +170,7 @@ def initial_state(values):
     if not isinstance(values, Mapping):
         raise TypeError('initial_state must be a mapping')
     _check(values, _names(o.InitialState), 'initial_state')
-    result = {_camel(name): value for name, value in values.items() if value is not None}
+    result = {camel(name): value for name, value in values.items() if value is not None}
     for name, value in result.items():
         if not isinstance(value, Mapping):
             raise TypeError(f'initial_state {name} must be a mapping')
@@ -180,7 +181,7 @@ def initial_state(values):
     if 'selection' in result:
         selection = result['selection'] = dict(result['selection'])
         _check(selection, _names(o.SelectionState), 'selection')
-        selection['intervals'] = [{_camel(key): item for key, item in interval.items()} for interval in selection.get('intervals', ())]
+        selection['intervals'] = [{camel(key): item for key, item in interval.items()} for interval in selection.get('intervals', ())]
     return result
 
 

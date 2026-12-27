@@ -22,7 +22,7 @@ Shared renderer source may still be reused by build scripts in this monorepo.
 
 ## VS Code release
 
-Run `npm run pack:vscode` to produce `dist/extensions/kvickchart-viewer-VERSION.vsix`.
+Run `pnpm pack:vscode` to produce `dist/extensions/kvickchart-viewer-VERSION.vsix`.
 The default manifest publisher is `kvickchart`; register/verify that publisher
 before the first marketplace upload. Run protocol and editor smoke checks against
 the exact VSIX. Publish the verified VSIX with the official `vsce` CLI using the
@@ -39,8 +39,8 @@ qualification.
 
 ## MCP server release
 
-Run `npm run pack:mcp` to produce `dist/extensions/kvickchart-VERSION.mcpb`, which the
-Claude desktop app installs. Run `npm run test:mcp`, then install the exact
+Run `pnpm pack:mcp` to produce `dist/extensions/kvickchart-VERSION.mcpb`, which the
+Claude desktop app installs. Run `pnpm vp run test:mcp`, then install the exact
 file in the Claude desktop app on macOS and Windows and check that a chart is live.
 The server is unpublished: no npm package or download exists yet.
 

@@ -1,6 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import {
-  appendNormalizedChartData,
+  appendNormalizedChartFields,
   normalizeChartData,
   rangeField,
   residentNumericField,
@@ -34,7 +34,7 @@ test("appending cannot discard an immutable native source", () => {
     },
   });
   expect(() =>
-    appendNormalizedChartData({ data, definition, field: "y", values: [5] }),
+    appendNormalizedChartFields({ data, definition, fields: { y: [5] } }),
   ).toThrow(/immutable/);
   expect(data.fields.get("y")?.length).toBe(4);
 });

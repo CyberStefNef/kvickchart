@@ -16,68 +16,18 @@
         },
         {
           "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/core'].version"
-        },
-        {
-          "type": "json",
           "path": "packages/wasm-renderer/package.json",
           "jsonpath": "$.version"
         },
         {
           "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/wasm-renderer'].version"
-        },
-        {
-          "type": "json",
           "path": "packages/react/package.json",
           "jsonpath": "$.version"
-        },
-        {
-          "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/react'].version"
         },
         {
           "type": "json",
           "path": "packages/python/package.json",
           "jsonpath": "$.version"
-        },
-        {
-          "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/python'].version"
-        },
-        {
-          "type": "json",
-          "path": "packages/wasm-renderer/package.json",
-          "jsonpath": "$.dependencies['@kvickchart/core']"
-        },
-        {
-          "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/wasm-renderer'].dependencies['@kvickchart/core']"
-        },
-        {
-          "type": "json",
-          "path": "packages/react/package.json",
-          "jsonpath": "$.dependencies['@kvickchart/core']"
-        },
-        {
-          "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/react'].dependencies['@kvickchart/core']"
-        },
-        {
-          "type": "json",
-          "path": "packages/react/package.json",
-          "jsonpath": "$.dependencies['@kvickchart/wasm-renderer']"
-        },
-        {
-          "type": "json",
-          "path": "package-lock.json",
-          "jsonpath": "$.packages['packages/react'].dependencies['@kvickchart/wasm-renderer']"
         },
         {
           "type": "toml",
@@ -101,7 +51,7 @@
         },
         {
           "type": "toml",
-          "path": "packages/python-native/Cargo.lock",
+          "path": "Cargo.lock",
           "jsonpath": "$.package[?(@.name.value=='kvickchart-python-native')].version"
         },
         {

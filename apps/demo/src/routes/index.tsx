@@ -93,14 +93,6 @@ type DemoRow = {
   power: number;
 };
 
-type DemoDataShape = {
-  readonly temperature1Length: number;
-  readonly temperature2Length: number;
-  readonly pressureLength: number;
-  readonly powerLength: number;
-  readonly revision: number;
-};
-
 type DemoPanel = "state" | "layout" | "data";
 type HoverGuide = "cross" | "vertical" | "horizontal" | "point" | "none";
 type HoverMode = "x" | "nearest";
@@ -110,8 +102,6 @@ type DemoField = Extract<keyof DemoRow, string>;
 
 type DemoPaneStyle = {
   readonly title?: string;
-  readonly leftLabel?: string;
-  readonly rightLabel?: string;
   readonly xLabel?: string;
   readonly height?: number;
 };
@@ -122,8 +112,6 @@ type DemoPaneView = {
   readonly yAxisIds: readonly string[];
   readonly yAxisLabels: readonly DemoAxisLabelView[];
   readonly title: string;
-  readonly leftLabel: string;
-  readonly rightLabel: string;
   readonly xLabel: string;
   readonly height: number;
   readonly removable: boolean;
@@ -169,7 +157,6 @@ const DEMO_PANE_SOURCES: Record<
     readonly unit: string;
     readonly side: "left" | "right";
     readonly color: readonly [number, number, number, number];
-    readonly cssColor: string;
   }
 > = {
   temperature1: {
@@ -180,7 +167,6 @@ const DEMO_PANE_SOURCES: Record<
     unit: "deg C",
     side: "left",
     color: [0.23, 0.51, 0.96, 1],
-    cssColor: "#3b82f6",
   },
   temperature2: {
     label: "temperature2",
@@ -190,7 +176,6 @@ const DEMO_PANE_SOURCES: Record<
     unit: "deg C",
     side: "left",
     color: [0.98, 0.44, 0.52, 1],
-    cssColor: "#fb7185",
   },
   pressure: {
     label: "pressure",
@@ -200,7 +185,6 @@ const DEMO_PANE_SOURCES: Record<
     unit: "bar",
     side: "right",
     color: [0.2, 0.83, 0.6, 1],
-    cssColor: "#34d399",
   },
   power: {
     label: "power",
@@ -210,7 +194,6 @@ const DEMO_PANE_SOURCES: Record<
     unit: "kW",
     side: "right",
     color: [0.98, 0.75, 0.14, 1],
-    cssColor: "#fbbf24",
   },
 };
 
@@ -304,7 +287,7 @@ export const Route = createFileRoute("/")({
 function Demo() {
   const { tool } = Route.useSearch();
   const [activePanel, setActivePanel] = useState<DemoPanel>("state");
-  const [selectedAxis, setSelectedAxis] = useState("timeAxis");
+  const [chosenAxis, setSelectedAxis] = useState("timeAxis");
   const [zoomScale, setZoomScale] = useState(0.65);
   const [panPercent, setPanPercent] = useState(10);
   const [targetSampleCount, setTargetSampleCount] = useState(INITIAL_SAMPLE_COUNT);
@@ -318,8 +301,6 @@ function Demo() {
   const [paneStyles, setPaneStyles] = useState<Record<string, DemoPaneStyle>>({
     main: {
       title: "Main workspace",
-      leftLabel: "Temperature",
-      rightLabel: "Pressure / Power",
       xLabel: "Time",
       height: 420,
     },
@@ -338,39 +319,23 @@ function Demo() {
     }),
   );
 
-  const definitionAtomRef =
-    useRef<ReturnType<typeof createAtom<ChartDefinitionInput<DemoRow>>> | undefined>(undefined);
-  if (!definitionAtomRef.current) {
-    definitionAtomRef.current = createAtom<ChartDefinitionInput<DemoRow>>(chartDef);
-  }
-  const dataShapeRef = useRef(defaultDataShape());
-  const dataRef = useRef<ColumnData<DemoRow> | undefined>(undefined);
-  if (!dataRef.current) {
-    dataRef.current = buildDemoData(dataShapeRef.current);
-  }
-  const axisDomainsAtomRef =
-    useRef<ReturnType<typeof createAtom<Record<string, AxisDomainState>>> | undefined>(undefined);
-  if (!axisDomainsAtomRef.current) {
-    axisDomainsAtomRef.current = createAtom<Record<string, AxisDomainState>>({
+  const [definitionAtom] = useState(() => createAtom<ChartDefinitionInput<DemoRow>>(chartDef));
+  // The commands change the data later on, so the chart gets it as an option only once.
+  const [initialData] = useState(() => buildDemoData(INITIAL_SAMPLE_COUNT, 0));
+  const temperature1Ref = useRef({ length: INITIAL_SAMPLE_COUNT, revision: 0 });
+  const [atoms] = useState(() => ({
+    axisDomains: createAtom<Record<string, AxisDomainState>>({
       timeAxis: { source: "data" },
       temperatureAxis: { source: "data" },
       pressureAxis: { source: "data" },
       powerAxis: { source: "data" },
-    });
-  }
-  const axisDomainsAtom = axisDomainsAtomRef.current;
-  const atomsRef =
-    useRef<{ readonly axisDomains: typeof axisDomainsAtom } | undefined>(undefined);
-  if (!atomsRef.current) {
-    atomsRef.current = {
-      axisDomains: axisDomainsAtom,
-    };
-  }
+    }),
+  }));
 
   const chart = useKvickChart({
-    data: dataRef.current,
-    definitionAtom: definitionAtomRef.current,
-    atoms: atomsRef.current,
+    data: initialData,
+    definitionAtom,
+    atoms,
   });
 
   const hasDiagnostics = chart.model.panesById.has("diagnostics");
@@ -381,6 +346,8 @@ function Demo() {
   const pressureBarsActive = chart.model.seriesById.has("pressureBars");
   const powerAreaActive = chart.model.seriesById.has("powerArea");
   const axisIds = chart.model.axisOrder;
+  // The chosen axis is gone after its pane is removed.
+  const selectedAxis = axisIds.includes(chosenAxis) ? chosenAxis : "timeAxis";
   const paneViews = buildPaneViews(chart, paneOrder, paneStyles);
 
   const runCommand = async (label: string, command: () => Promise<CommandResult>) => {
@@ -407,13 +374,7 @@ function Demo() {
 
   const registerPaneView = (paneId: string, style: DemoPaneStyle) => {
     setPaneOrder((current) => addPaneToOrder(current, paneId));
-    setPaneStyles((current) => ({
-      ...current,
-      [paneId]: {
-        ...current[paneId],
-        ...style,
-      },
-    }));
+    updatePaneStyle(paneId, style);
   };
 
   const unregisterPaneView = (paneId: string) => {
@@ -461,8 +422,6 @@ function Demo() {
       if (result.status === "applied") {
         registerPaneView(paneId, {
           title: `${source.label} pane ${paneNumber}`,
-          leftLabel: source.side === "left" ? source.axisLabel : "",
-          rightLabel: source.side === "right" ? source.unit : "",
           xLabel: "Time",
           height: 300,
         });
@@ -586,30 +545,9 @@ function Demo() {
       if (result.status === "applied") {
         registerPaneView("diagnostics", {
           title: "Diagnostics",
-          leftLabel: "Power",
-          rightLabel: "kW",
           xLabel: "Time",
           height: 300,
         });
-      }
-      return result;
-    });
-
-  const removeDiagnostics = () =>
-    runCommand("Remove diagnostics pane", async () => {
-      const result = await chart.batch((tx) => {
-        if (chart.model.seriesById.has("diagnosticPower")) {
-          tx.removeSeries("diagnosticPower");
-        }
-        if (chart.model.panesById.has("diagnostics")) {
-          tx.removePane("diagnostics");
-        }
-        if (chart.model.axesById.has("diagnosticPowerAxis")) {
-          tx.removeAxis("diagnosticPowerAxis");
-        }
-      }, "api");
-      if (result.status === "applied") {
-        unregisterPaneView("diagnostics");
       }
       return result;
     });
@@ -619,6 +557,7 @@ function Demo() {
       const result = await chart.batch((tx) => {
         if (pressurePaneActive) {
           tx.setSeriesPane("pressure", "main");
+          if (pressureBarsActive) tx.setSeriesPane("pressureBars", "main");
           tx.setPaneYAxes("main", ["temperatureAxis", "pressureAxis", "powerAxis"]);
           tx.removePane("pressurePane");
           return;
@@ -631,6 +570,7 @@ function Demo() {
           yAxes: ["pressureAxis"],
         });
         tx.setSeriesPane("pressure", "pressurePane");
+        if (pressureBarsActive) tx.setSeriesPane("pressureBars", "pressurePane");
         tx.setPaneYAxes("main", ["temperatureAxis", "powerAxis"]);
       }, "api");
       if (result.status === "applied") {
@@ -639,8 +579,6 @@ function Demo() {
         } else {
           registerPaneView("pressurePane", {
             title: "Pressure",
-            leftLabel: "Pressure",
-            rightLabel: "bar",
             xLabel: "Time",
             height: 300,
           });
@@ -711,72 +649,44 @@ function Demo() {
 
   const replaceTemperature1 = () =>
     runCommand("Replace temp 1 data", async () => {
-      const nextShape = {
-        ...dataShapeRef.current,
-        revision: dataShapeRef.current.revision + 1,
-      };
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.replaceFieldData("temperature1", nextData.temperature1!, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-      }
+      const { length, revision } = temperature1Ref.current;
+      const next = { length, revision: revision + 1 };
+      const result = await chart.replaceFieldData(
+        "temperature1",
+        buildTemperature1Column(0, length, next.revision),
+        "api",
+      );
+      if (result.status === "applied") temperature1Ref.current = next;
       return result;
     });
 
   const appendTemperature1 = () =>
     runCommand("Append temp 1 data", async () => {
-      const current = dataShapeRef.current;
-      const nextShape = {
-        ...current,
-        temperature1Length: current.temperature1Length + APPEND_SAMPLE_COUNT,
-        revision: current.revision + 1,
-      };
-      const appended = buildTemperature1Column(
-        current.temperature1Length,
-        APPEND_SAMPLE_COUNT,
-        nextShape.revision,
-      );
+      const { length, revision } = temperature1Ref.current;
+      const appended = buildTemperature1Column(length, APPEND_SAMPLE_COUNT, revision);
       const result = await chart.appendFieldData("temperature1", appended, "api");
       if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = buildDemoData(nextShape);
+        temperature1Ref.current = { length: length + APPEND_SAMPLE_COUNT, revision };
       }
       return result;
     });
 
-  const resetDataset = () =>
-    runCommand("Reset dataset", async () => {
-      const nextShape = defaultDataShape(dataShapeRef.current.revision + 1);
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.setData(nextData, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-        setTargetSampleCount(INITIAL_SAMPLE_COUNT);
-      }
-      return result;
-    });
+  const loadDataset = async (length: number) => {
+    const revision = temperature1Ref.current.revision + 1;
+    const result = await chart.setData(buildDemoData(length, revision), "api");
+    if (result.status === "applied") {
+      temperature1Ref.current = { length, revision };
+      setTargetSampleCount(length);
+    }
+    return result;
+  };
+
+  const resetDataset = () => runCommand("Reset dataset", () => loadDataset(INITIAL_SAMPLE_COUNT));
 
   const applySampleCount = () =>
-    runCommand("Set sample count", async () => {
-      const length = Math.max(1, Math.round(targetSampleCount));
-      const nextShape = {
-        temperature1Length: length,
-        temperature2Length: length,
-        pressureLength: length,
-        powerLength: length,
-        revision: dataShapeRef.current.revision + 1,
-      };
-      const nextData = buildDemoData(nextShape);
-      const result = await chart.setData(nextData, "api");
-      if (result.status === "applied") {
-        dataShapeRef.current = nextShape;
-        dataRef.current = nextData;
-        setTargetSampleCount(length);
-      }
-      return result;
-    });
+    runCommand("Set sample count", () =>
+      loadDataset(Math.max(1, Math.round(targetSampleCount))),
+    );
 
   const selectTimeWindow = () =>
     runCommand("Select window", () =>
@@ -821,7 +731,7 @@ function Demo() {
 
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <StatusBadges chart={chart} renderedPointCount={renderedPointCount} />
-            <Chart.Subscribe source={axisDomainsAtom}>
+            <Chart.Subscribe source={atoms.axisDomains}>
               {(axisDomains) => {
                 const timeDomain = axisDomains.timeAxis;
                 const label = formatAxisDomainLabel(timeDomain);
@@ -1014,7 +924,6 @@ function Demo() {
             chart={chart}
             runCommand={runCommand}
             paneViews={paneViews}
-            paneStyles={paneStyles}
             newPaneSource={newPaneSource}
             setNewPaneSource={setNewPaneSource}
             addCustomPane={addCustomPane}
@@ -1027,7 +936,6 @@ function Demo() {
             pressureBarsActive={pressureBarsActive}
             powerAreaActive={powerAreaActive}
             addDiagnostics={addDiagnostics}
-            removeDiagnostics={removeDiagnostics}
             togglePressurePane={togglePressurePane}
             toggleTempScatter={toggleTempScatter}
             togglePressureBars={togglePressureBars}
@@ -1090,7 +998,7 @@ function ChartPaneView({
         id={paneId}
         data-demo-pane-id={pane.id}
         className={cn(
-          "pane-grid pointer-events-none relative z-[1] grid grid-rows-[minmax(0,1fr)_40px] gap-0 p-5 max-[720px]:p-3",
+          "pane-grid pointer-events-none relative z-[3] grid grid-rows-[minmax(0,1fr)_40px] gap-0 p-5 max-[720px]:p-3",
           isDragged && "bg-teal-50/30 opacity-80 ring-2 ring-inset ring-teal-400",
           pane.id !== "main" && "border-t border-slate-200",
         )}
@@ -1255,7 +1163,6 @@ function ControlPanel(props: {
   readonly panPercent: number;
   readonly setPanPercent: (value: number) => void;
   readonly paneViews: readonly DemoPaneView[];
-  readonly paneStyles: Record<string, DemoPaneStyle>;
   readonly newPaneSource: DemoPaneSourceId;
   readonly setNewPaneSource: (sourceId: DemoPaneSourceId) => void;
   readonly addCustomPane: () => void;
@@ -1280,7 +1187,6 @@ function ControlPanel(props: {
   readonly pressureBarsActive: boolean;
   readonly powerAreaActive: boolean;
   readonly addDiagnostics: () => void;
-  readonly removeDiagnostics: () => void;
   readonly togglePressurePane: () => void;
   readonly toggleTempScatter: () => void;
   readonly togglePressureBars: () => void;
@@ -1339,7 +1245,7 @@ function ControlPanel(props: {
               <Button
                 disabled={!props.hasDiagnostics}
                 variant="outline"
-                onClick={props.removeDiagnostics}
+                onClick={() => props.removePaneView("diagnostics")}
               >
                 <Trash2 className="h-4 w-4" aria-hidden="true" />
                 Remove diagnostics
@@ -1406,9 +1312,8 @@ function ControlPanel(props: {
           </div>
           {props.paneViews.map((pane) => (
             <PaneLayoutCard
-            key={pane.id}
+              key={pane.id}
               pane={pane}
-              paneStyle={props.paneStyles[pane.id]}
               removePaneView={props.removePaneView}
               updatePaneStyle={props.updatePaneStyle}
             />
@@ -1724,20 +1629,14 @@ function ToggleButton({
 
 function PaneLayoutCard({
   pane,
-  paneStyle,
   removePaneView,
   updatePaneStyle,
 }: {
   readonly pane: DemoPaneView;
-  readonly paneStyle: DemoPaneStyle | undefined;
   readonly removePaneView: (paneId: string) => void;
   readonly updatePaneStyle: (paneId: string, update: DemoPaneStyle) => void;
 }) {
-  const title = paneStyle?.title ?? pane.title;
-  const leftLabel = paneStyle?.leftLabel ?? pane.leftLabel;
-  const rightLabel = paneStyle?.rightLabel ?? pane.rightLabel;
-  const xLabel = paneStyle?.xLabel ?? pane.xLabel;
-  const height = paneStyle?.height ?? pane.height;
+  const { title, xLabel, height } = pane;
 
   return (
     <Card size="sm" data-demo-pane-card={pane.id}>
@@ -1785,24 +1684,6 @@ function PaneLayoutCard({
                 height: Number.isFinite(next) ? Math.max(1, next) : height,
               });
             }}
-          />
-        </Field>
-        <Field label="Left label">
-          <Input
-            aria-label={`${pane.id} pane left label`}
-            value={leftLabel}
-            onChange={(event) =>
-              updatePaneStyle(pane.id, { leftLabel: event.currentTarget.value })
-            }
-          />
-        </Field>
-        <Field label="Right label">
-          <Input
-            aria-label={`${pane.id} pane right label`}
-            value={rightLabel}
-            onChange={(event) =>
-              updatePaneStyle(pane.id, { rightLabel: event.currentTarget.value })
-            }
           />
         </Field>
         <Field className="sm:col-span-2" label="X label">
@@ -1907,7 +1788,7 @@ function capturePaneDragSnapshot(
   paneId: string,
   paneStyles: Record<string, DemoPaneStyle>,
 ): DemoPaneDragSnapshot {
-  const pane = root?.querySelector<HTMLElement>(`[data-demo-pane-id="${cssEscape(paneId)}"]`);
+  const pane = root?.querySelector<HTMLElement>(`[data-demo-pane-id="${CSS.escape(paneId)}"]`);
   const rect = pane?.getBoundingClientRect();
   return {
     id: paneId,
@@ -1970,10 +1851,6 @@ function capturePaneCanvasImage(
   }
 }
 
-function cssEscape(value: string): string {
-  return typeof CSS !== "undefined" && "escape" in CSS ? CSS.escape(value) : value;
-}
-
 function buildPaneViews(
   chart: KvickChartReactInstance<DemoRow>,
   paneOrder: readonly string[],
@@ -2005,13 +1882,11 @@ function buildPaneViews(
         yAxisIds: yAxes.map((axis) => axis.id),
         yAxisLabels: yAxes.map((axis) => ({
           axisId: axis.id,
-          color: axisTextColor(chart, paneId, axis.id),
+          color: AXIS_TEXT_COLORS[axis.id] ?? inferredAxisTextColor(axis.id),
           side: axis.side === "right" ? "right" : "left",
           text: axisTitleText(axis),
         })),
         title: style?.title ?? defaultTitle,
-        leftLabel: style?.leftLabel ?? paneSideLabel(yAxes, "left"),
-        rightLabel: style?.rightLabel ?? paneSideLabel(yAxes, "right"),
         xLabel: style?.xLabel ?? paneXAxisLabel(xAxes),
         height: style?.height ?? (paneId === "main" ? 420 : 300),
         removable: paneId !== "main",
@@ -2058,49 +1933,15 @@ function reorderPaneIdsToIndex(
     return currentPaneOrder;
   }
   const nextVisibleOrder = visiblePaneOrder.filter((paneId) => paneId !== sourcePaneId);
-  const boundedDropIndex = clamp(dropIndex, 0, nextVisibleOrder.length);
-  nextVisibleOrder.splice(boundedDropIndex, 0, sourcePaneId);
+  // The gaps are numbered with the moved pane still in its old place.
+  const isMovedDown = visiblePaneOrder.indexOf(sourcePaneId) < dropIndex;
+  nextVisibleOrder.splice(isMovedDown ? dropIndex - 1 : dropIndex, 0, sourcePaneId);
   const hiddenPaneIds = currentPaneOrder.filter((paneId) => !nextVisibleOrder.includes(paneId));
   return [...nextVisibleOrder, ...hiddenPaneIds];
 }
 
-function paneSideLabel(
-  axes: readonly DemoAxisView[],
-  side: "left" | "right",
-): string {
-  const sideAxes = axes.filter((axis) => axis.side === side);
-  if (sideAxes.length === 1 && side === "right" && sideAxes[0].unit) {
-    return sideAxes[0].unit;
-  }
-  return sideAxes.map((axis) => axis.label ?? axisLabel(axis.id)).join(" / ");
-}
-
 function axisTitleText(axis: DemoAxisView): string {
   return axis.label ?? axisLabel(axis.id);
-}
-
-function axisTextColor(
-  chart: KvickChartReactInstance<DemoRow>,
-  paneId: string,
-  axisId: string,
-): string | undefined {
-  const knownColor = AXIS_TEXT_COLORS[axisId] ?? inferredAxisTextColor(axisId);
-  if (knownColor) {
-    return knownColor;
-  }
-  const seriesIds = chart.model.seriesOrder.filter((seriesId) => {
-    const series = chart.model.seriesById.get(seriesId) as
-      | { readonly pane?: string; readonly yAxis?: string }
-      | undefined;
-    return series?.pane === paneId && series.yAxis === axisId;
-  });
-  const preferredSeriesId = seriesIds.find((seriesId) => BASE_SERIES_IDS.has(seriesId)) ?? seriesIds[0];
-  if (!preferredSeriesId) {
-    return undefined;
-  }
-  return rendererColorToCss(
-    chart.resolvedAtoms.seriesStyles.get()[preferredSeriesId]?.color,
-  );
 }
 
 function inferredAxisTextColor(axisId: string): string | undefined {
@@ -2115,21 +1956,6 @@ function inferredAxisTextColor(axisId: string): string | undefined {
     return "#2563eb";
   }
   return undefined;
-}
-
-function rendererColorToCss(value: unknown): string | undefined {
-  if (!Array.isArray(value) || value.length < 3) {
-    return undefined;
-  }
-  const [red, green, blue] = value;
-  if (typeof red !== "number" || typeof green !== "number" || typeof blue !== "number") {
-    return undefined;
-  }
-  return `rgb(${rendererColorChannel(red)}, ${rendererColorChannel(green)}, ${rendererColorChannel(blue)})`;
-}
-
-function rendererColorChannel(value: number): number {
-  return Math.round(clamp(value, 0, 1) * 255);
 }
 
 function paneXAxisLabel(axes: readonly DemoAxisView[]): string {
@@ -2242,31 +2068,24 @@ function axisLabel(axisId: string): string {
     .replace(/^./, (char) => char.toUpperCase());
 }
 
-function defaultDataShape(revision = 0): DemoDataShape {
+function buildDemoData(length: number, revision: number): ColumnData<DemoRow> {
   return {
-    temperature1Length: INITIAL_SAMPLE_COUNT,
-    temperature2Length: INITIAL_SAMPLE_COUNT,
-    pressureLength: INITIAL_SAMPLE_COUNT,
-    powerLength: INITIAL_SAMPLE_COUNT,
-    revision,
-  };
-}
-
-function buildDemoData(shape: DemoDataShape): ColumnData<DemoRow> {
-  return {
-    timeTemperature1: timeRange(shape.temperature1Length),
-    timeTemperature2: timeRange(shape.temperature2Length),
-    timePressure: timeRange(shape.pressureLength),
-    timePower: timeRange(shape.powerLength),
-    temperature1: buildTemperature1Column(0, shape.temperature1Length, shape.revision),
-    temperature2: buildTemperature2Column(0, shape.temperature2Length, shape.revision),
-    pressure: numericColumn(shape.pressureLength, (index) => {
+    timeTemperature1: timeRange(length),
+    timeTemperature2: timeRange(length),
+    timePressure: timeRange(length),
+    timePower: timeRange(length),
+    temperature1: buildTemperature1Column(0, length, revision),
+    temperature2: numericColumn(length, (index) => {
       const t = index / 12;
-      return 7 + Math.sin(t * 0.35 + shape.revision * 0.08) * 0.6;
+      return 20 + Math.cos(t * 0.7 + revision * 0.16) * 3;
     }),
-    power: numericColumn(shape.powerLength, (index) => {
+    pressure: numericColumn(length, (index) => {
       const t = index / 12;
-      return 42 + Math.cos(t * 0.5 + shape.revision * 0.1) * 8;
+      return 7 + Math.sin(t * 0.35 + revision * 0.08) * 0.6;
+    }),
+    power: numericColumn(length, (index) => {
+      const t = index / 12;
+      return 42 + Math.cos(t * 0.5 + revision * 0.1) * 8;
     }),
   };
 }
@@ -2283,17 +2102,6 @@ function buildTemperature1Column(
   return numericColumn(length, (offset) => {
     const t = (startIndex + offset) / 12;
     return 22 + Math.sin(t + revision * 0.22) * 4 + Math.cos(t * 0.2) * 0.8;
-  });
-}
-
-function buildTemperature2Column(
-  startIndex: number,
-  length: number,
-  revision: number,
-): Float64Array {
-  return numericColumn(length, (offset) => {
-    const t = (startIndex + offset) / 12;
-    return 20 + Math.cos(t * 0.7 + revision * 0.16) * 3;
   });
 }
 
@@ -2318,7 +2126,8 @@ function HoverOverlay({
   const renderInput = useChartRendererInput();
   const hover = inspection.result;
   const rect = renderInput?.plotRects.find((plotRect) => plotRect.paneId === paneId);
-  if (!hover.active || !renderInput || !rect || rect.width <= 0 || rect.height <= 0) {
+  const items = hover.active ? hover.items.filter((item) => item.paneId === paneId) : [];
+  if (!hover.active || !renderInput || !rect || rect.width <= 0 || rect.height <= 0 || items.length === 0) {
     return (
       <div
         className="hover-overlay pointer-events-none absolute inset-0 z-[2]"
@@ -2328,15 +2137,6 @@ function HoverOverlay({
   }
 
   const x = clamp(hover.canvasX - rect.x, 0, rect.width);
-  const items = hover.items.filter((item) => item.paneId === paneId);
-  if (items.length === 0) {
-    return (
-      <div
-        className="hover-overlay pointer-events-none absolute inset-0 z-[2]"
-        aria-hidden="true"
-      />
-    );
-  }
   const y = clamp(
     hoverItemCanvasY(items[0], rect, renderInput) ?? hover.canvasY - rect.y,
     0,
@@ -2408,20 +2208,17 @@ function HoverOverlay({
             const axis = renderInput.definition.axes.find(
               (candidate) => candidate.id === item.yAxisId,
             );
+            const label = seriesLabel(chart, item.seriesId);
+            const value = formatHoverValue(item.y) + (axis?.unit ? ` ${axis.unit}` : "");
             const content = (
               <>
-                <span className="min-w-0 truncate text-slate-500">
-                  {seriesLabel(chart, item.seriesId)}
-                </span>
-                <strong className="font-bold text-slate-950">
-                  {formatHoverValue(item.y)}
-                  {axis?.unit ? ` ${axis.unit}` : ""}
-                </strong>
+                <span className="min-w-0 truncate text-slate-500">{label}</span>
+                <strong className="font-bold text-slate-950">{value}</strong>
               </>
             );
             return inspection.pinned ? (
               <button
-                aria-label={`Highlight ${seriesLabel(chart, item.seriesId)}`}
+                aria-label={`Highlight ${label}: ${value}`}
                 className={cn(
                   "hover-row grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-sm text-left text-xs leading-tight outline-none focus-visible:ring-2 focus-visible:ring-teal-600",
                   inspection.emphasizedSeriesId &&
@@ -2466,11 +2263,7 @@ function hoverItemCanvasY(
   if (!axis || axis.dimension !== "y" || !domain || !isFiniteDomain(domain)) {
     return undefined;
   }
-  const span = domain[1] - domain[0];
-  if (span <= 0) {
-    return undefined;
-  }
-  return rect.height - ((item.y - domain[0]) / span) * rect.height;
+  return rect.height - ((item.y - domain[0]) / (domain[1] - domain[0])) * rect.height;
 }
 
 function isFiniteDomain(domain: readonly [number, number]): boolean {

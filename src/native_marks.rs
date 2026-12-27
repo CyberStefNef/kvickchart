@@ -1,4 +1,8 @@
 //! Additional native marks share resident columns, cached preparation, and the GPU scene.
+use super::native_mark_rows::{
+    BarBase, BarStack, MarkColumns, MarkExtremes, MarkReader, MarkSource, StackSource,
+    prepare_stack,
+};
 use super::native_polar::*;
 use super::*;
 
@@ -67,6 +71,9 @@ pub(super) struct NativeMarkOptions {
     pub cell_width: Option<f64>,
     #[serde(default)]
     pub cell_height: Option<f64>,
+    /// From the theme.
+    #[serde(skip)]
+    pub cell_gap: Option<f32>,
     #[serde(default)]
     pub width: Option<f64>,
     #[serde(default)]
@@ -134,7 +141,7 @@ pub(super) struct NativeMarkValues {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack_end: Option<f64>,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub(super) struct NativeMarkRow {
     pub index: usize,
     pub x: f64,
@@ -146,18 +153,52 @@ pub(super) struct NativeMarkRow {
 #[derive(Clone, Debug)]
 pub(super) struct NativeMarkSeriesData {
     pub grid: Option<Arc<super::native_heatmap::HeatmapGrid>>,
+    /// Bars, candles, intervals and the like stay in their columns.
+    pub columns: Option<MarkColumns>,
     bar_slot: Option<(usize, Arc<NativeBarGroup>)>,
+    /// The rows of round marks, and their order by category.
     pub rows: Vec<NativeMarkRow>,
     pub order: Vec<usize>,
-    pub bands: Vec<(f64, Range<usize>)>,
-    pub interval_ends: Vec<f64>,
     pub horizontal: bool,
     pub category_count: usize,
     pub bounds: Option<DataBounds>,
     pub color_domain: [f64; 2],
     pub options: NativeMarkOptions,
 }
-#[derive(Clone, Debug)]
+impl NativeMarkSeriesData {
+    pub(super) fn row(&self, index: usize) -> Option<NativeMarkRow> {
+        if let Some(grid) = &self.grid {
+            return grid.row(index);
+        }
+        if let Some(columns) = &self.columns {
+            return columns.row(index);
+        }
+        let row = self.rows.binary_search_by_key(&index, |row| row.index);
+        row.ok().map(|position| self.rows[position])
+    }
+
+    #[cfg(test)]
+    pub(super) fn all_rows(&self) -> Vec<NativeMarkRow> {
+        let length = self.columns.as_ref().map(|columns| columns.length);
+        let stored = self.rows.last().map(|row| row.index + 1);
+        let length = length.or(stored).unwrap_or(0);
+        (0..length).filter_map(|index| self.row(index)).collect()
+    }
+
+    /// The lowest edge above zero, across (0) or upright (1).
+    pub(super) fn lowest_edge(&self, dimension: usize) -> Option<f64> {
+        if let Some(columns) = &self.columns {
+            return columns.lowest_edge(dimension);
+        }
+        let edges = self
+            .rows
+            .iter()
+            .flat_map(|row| [row.rect[dimension], row.rect[dimension + 2]]);
+        edges.filter(|value| *value > 0.0).reduce(f64::min)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
 struct NativeBarGroup {
     widths: Vec<f64>,
     gap: f64,
@@ -188,12 +229,26 @@ fn bar_bands(group: &NativeBarGroup, step: f64) -> Vec<[f64; 2]> {
         .collect()
 }
 
+/// Of candles and boxes without a width of their own, in pixels.
+const MARK_WIDTH: f64 = 8.0;
+
+/// How wide a candle or a box is, in pixels.
+pub(super) fn mark_width(series: &NativePreparedSeries, data: &NativeMarkSeriesData) -> f64 {
+    let own = data.options.width;
+    own.unwrap_or_else(|| series.bar_band.map_or(MARK_WIDTH, |[_, width]| width))
+}
+
 /// Resolve once per category group and scale change, never per observation.
 pub(super) fn resolve_native_bar_bands(layout: &mut NativePreparedLayout) {
     let Some(marks) = &layout.mark_data else {
         return;
     };
-    if !marks.series.values().any(|data| data.bar_slot.is_some()) {
+    let candles = |series: &NativePreparedSeries| {
+        matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc) && series.x_step.is_some()
+    };
+    if !marks.series.values().any(|data| data.bar_slot.is_some())
+        && !layout.series.iter().any(candles)
+    {
         return;
     }
     let mut groups = HashMap::new();
@@ -201,6 +256,15 @@ pub(super) fn resolve_native_bar_bands(layout: &mut NativePreparedLayout) {
         let Some(data) = marks.series.get(&series.series_id) else {
             continue;
         };
+        if candles(series) {
+            // Neighbors stay apart, and each has at least a pixel.
+            let positions = scale::ScalePositions::new(&layout.scales[series.x_scale_index]);
+            let step = series
+                .x_step
+                .map_or(f64::MAX, |step| positions.distance(step));
+            series.bar_band = Some([0.0, (step * 0.7).clamp(1.0, MARK_WIDTH)]);
+            continue;
+        }
         let Some((slot, group)) = &data.bar_slot else {
             continue;
         };
@@ -222,6 +286,10 @@ pub(super) fn resolve_native_bar_bands(layout: &mut NativePreparedLayout) {
 #[derive(Clone, Debug)]
 pub(super) struct NativeMarkData {
     signature: String,
+    /// Stays the same while rows are only added.
+    pub(super) lineage: u64,
+    /// A dictionary that grows changes no row that is there already.
+    category_counts: Vec<Option<usize>>,
     columns: Vec<(String, StoredColumn)>,
     pub series: HashMap<String, NativeMarkSeriesData>,
 }
@@ -271,11 +339,12 @@ pub(super) fn prepare_native_marks(
     if sources.is_empty() {
         return Ok(None);
     }
+    let default = NativeMarkOptions::default();
     for s in sources
         .iter()
         .filter(|s| matches!(s.mark, MarkKind::Radar | MarkKind::Radial))
     {
-        let o = s.options.clone().unwrap_or_default();
+        let o = s.options.as_ref().unwrap_or(&default);
         let x = input.axes.iter().find(|a| a.id == s.x_axis);
         let y = input.axes.iter().find(|a| a.id == s.y_axis);
         if x.is_none_or(|a| a.kind != crate::axis_ticks::AxisKind::Category)
@@ -288,13 +357,13 @@ pub(super) fn prepare_native_marks(
                 "Polar charts require category x and linear numeric y axes",
             ));
         }
-        validate_polar_options(s.mark, &o, x.and_then(|a| a.category_count))?;
+        validate_polar_options(s.mark, o, x.and_then(|a| a.category_count))?;
         for other in input
             .series
             .iter()
             .filter(|other| other.pane == s.pane && other.id != s.id)
         {
-            let b = other.options.clone().unwrap_or_default();
+            let b = other.options.as_ref().unwrap_or(&default);
             if s.mark == MarkKind::Radial
                 || other.mark != MarkKind::Radar
                 || other.x_axis != s.x_axis
@@ -313,8 +382,8 @@ pub(super) fn prepare_native_marks(
         }
     }
     for s in sources.iter().filter(|s| s.mark == MarkKind::PolarBar) {
-        let o = s.options.clone().unwrap_or_default();
-        validate_polar_bar_options(&o)?;
+        let o = s.options.as_ref().unwrap_or(&default);
+        validate_polar_bar_options(o)?;
         if input
             .axes
             .iter()
@@ -333,15 +402,17 @@ pub(super) fn prepare_native_marks(
             .iter()
             .filter(|other| other.pane == s.pane && other.id != s.id)
         {
-            let b = other.options.clone().unwrap_or_default();
+            let b = other.options.as_ref().unwrap_or(&default);
             if other.mark != MarkKind::PolarBar
                 || other.x_axis != s.x_axis
                 || other.y_axis != s.y_axis
-                || o.angle_unit != b.angle_unit
-                || o.zero_angle != b.zero_angle
-                || o.clockwise != b.clockwise
-                || o.outer_radius != b.outer_radius
-                || o.grid_levels != b.grid_levels
+                || o.angle_unit.as_deref().unwrap_or("degrees")
+                    != b.angle_unit.as_deref().unwrap_or("degrees")
+                || o.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                    != b.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                || o.clockwise.unwrap_or(true) != b.clockwise.unwrap_or(true)
+                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
+                || o.grid_levels.unwrap_or(5) != b.grid_levels.unwrap_or(5)
                 || o.angular_ticks != b.angular_ticks
             {
                 return Err(KvickError::message(
@@ -352,25 +423,30 @@ pub(super) fn prepare_native_marks(
     }
     let mut signature = String::new();
     for s in &sources {
-        let options = s.options.clone().unwrap_or_default();
+        let options = s.options.as_ref().unwrap_or(&default);
         signature.push_str(&format!(
             "{:?}",
             (
-                s.mark, &s.id, &s.pane, &s.x_axis, &s.y_axis, s.visible, &options
+                s.mark, &s.id, &s.pane, &s.x_axis, &s.y_axis, s.visible, options
             )
         ));
+        if let Some(shape) = polar_shape(input, s) {
+            signature.push_str(&format!("/{}", shape.layers));
+        }
         for name in [&s.x, &s.y]
             .into_iter()
-            .chain(channel_names(&options))
+            .chain(channel_names(options))
             .chain(s.baseline_field.iter())
         {
-            signature.push_str(&format!(
-                "/{name}:{}",
-                store
-                    .column_revision(name)
-                    .ok_or_else(|| KvickError::message(format!("Missing mark column {name}")))?
-            ));
-            if store.column_length(name) != Some(s.length) {
+            if !store.columns.contains_key(name) {
+                return Err(KvickError::message(format!("Missing mark column {name}")));
+            }
+            signature.push_str(&format!("/{name}"));
+            // A column has more values than rows if another one did not fit into the memory.
+            if store
+                .column_length(name)
+                .is_none_or(|length| length < s.length)
+            {
                 return Err(KvickError::message(format!(
                     "Mark {} has mismatched column {name}",
                     s.id
@@ -380,119 +456,106 @@ pub(super) fn prepare_native_marks(
     }
     // Category identity stays in TypeScript; only its ordered numeric extent affects native preparation.
     for axis in &input.axes {
-        signature.push_str(&format!(
-            "/{}:{:?}:{:?}",
-            axis.id, axis.kind, axis.category_count
-        ));
+        signature.push_str(&format!("/{}:{:?}", axis.id, axis.kind));
     }
-    if let Some(data) = previous
+    let category_counts: Vec<_> = input.axes.iter().map(|axis| axis.category_count).collect();
+    let previous = previous
         .and_then(|layout| layout.mark_data.as_ref())
-        .filter(|data| {
-            data.signature == signature
-                && data.columns.iter().all(|(name, old)| {
-                    store
-                        .columns
-                        .get(name)
-                        .is_some_and(|next| native_scene_column_unchanged(old, next))
-                })
-        })
-    {
+        .filter(|data| data.signature == signature);
+    let has_order =
+        |series: &NativeMarkSeriesData| series.columns.as_ref().is_none_or(MarkColumns::has_order);
+    if let Some(data) = previous.filter(|data| {
+        data.category_counts == category_counts
+            && (input.data.arriving || data.series.values().all(has_order))
+            && data.columns.iter().all(|(name, old)| {
+                store
+                    .columns
+                    .get(name)
+                    .is_some_and(|next| native_scene_column_unchanged(old, next))
+            })
+    }) {
         return Ok(Some(data.clone()));
     }
-    let mut groups: HashMap<String, Vec<String>> = HashMap::new();
-    let mut stack_groups: HashMap<String, usize> = HashMap::new();
-    let mut totals: HashMap<(usize, u64), [f64; 2]> = HashMap::new();
-    let mut ends: HashMap<(usize, u64, bool), String> = HashMap::new();
+    // With new rows at the end and nothing else changed, only these are read.
+    let previous = previous.filter(|data| {
+        let mut counts = data.category_counts.iter().zip(&category_counts);
+        counts.all(|(old, new)| old.is_some() == new.is_some() && old <= new)
+            && data
+                .columns
+                .iter()
+                .all(|(name, old)| store.keeps_values_of(name, old.revision(), old.length()))
+    });
+    let previous_columns = |id: &str| previous?.series.get(id)?.columns.as_ref();
+    let mut bar_groups: HashMap<String, (Vec<String>, NativeBarGroup)> = HashMap::new();
+    let mut bar_slots: HashMap<&str, (String, usize)> = HashMap::new();
+    let mut stacks: HashMap<String, Vec<StackSource>> = HashMap::new();
     for s in sources
         .iter()
         .filter(|s| s.visible && s.mark == MarkKind::Bar)
     {
-        let o = s.options.clone().unwrap_or_default();
+        let o = s.options.as_ref().unwrap_or(&default);
         let horizontal = o.orientation.as_deref() == Some("horizontal");
-        let members = groups.entry(group_key(s, horizontal)).or_default();
+        let key = group_key(s, horizontal);
         let slot = o
             .stack
             .as_ref()
             .map(|name| format!("stack:{name}"))
             .unwrap_or_else(|| format!("series:{}", s.id));
-        let next_group = stack_groups.len();
-        let stack_group = *stack_groups
-            .entry(format!("{}/{slot}", group_key(s, horizontal)))
-            .or_insert(next_group);
-        if !members.contains(&slot) {
-            members.push(slot);
-        }
-        if o.stack.is_none() {
-            continue;
-        }
-        let x = &store.columns[&s.x];
-        let y = &store.columns[&s.y];
-        for i in 0..s.length {
-            let (category, value) = if horizontal {
-                (y.value_at(i), x.value_at(i))
-            } else {
-                (x.value_at(i), y.value_at(i))
-            };
-            if !category.is_finite() || !value.is_finite() {
-                continue;
-            }
-            if value != 0.0 {
-                ends.insert((stack_group, category.to_bits(), value < 0.0), s.id.clone());
-            }
-            totals.entry((stack_group, category.to_bits())).or_default()
-                [usize::from(value < 0.0)] += value.abs();
-        }
-    }
-    if totals.values().flatten().any(|value| !value.is_finite()) {
-        return Err(KvickError::message("Bar stack total overflowed"));
-    }
-    let mut bar_groups: HashMap<String, NativeBarGroup> = groups
-        .iter()
-        .map(|(key, slots)| {
-            (
-                key.clone(),
-                NativeBarGroup {
-                    widths: vec![f64::INFINITY; slots.len()],
-                    gap: 0.0,
-                },
-            )
-        })
-        .collect();
-    for series in sources
-        .iter()
-        .filter(|s| s.visible && s.mark == MarkKind::Bar)
-    {
-        let options = series.options.clone().unwrap_or_default();
-        let gap = options.bar_gap.unwrap_or(4.0);
+        let gap = o.bar_gap.unwrap_or(4.0);
         if !gap.is_finite() || gap < 0.0 {
             return Err(KvickError::message(
                 "Bar gap must be finite and nonnegative",
             ));
         }
-        let key = group_key(series, options.orientation.as_deref() == Some("horizontal"));
-        let name = options
-            .stack
-            .as_ref()
-            .map(|s| format!("stack:{s}"))
-            .unwrap_or_else(|| format!("series:{}", series.id));
-        let slot = groups[&key].iter().position(|s| s == &name).unwrap();
-        let group = bar_groups.get_mut(&key).unwrap();
+        let (slots, group) = bar_groups.entry(key.clone()).or_default();
+        let index = slots.iter().position(|other| *other == slot);
+        let index = index.unwrap_or_else(|| {
+            slots.push(slot.clone());
+            group.widths.push(f64::INFINITY);
+            slots.len() - 1
+        });
         group.gap = group.gap.max(gap);
-        group.widths[slot] = group.widths[slot].min(options.width.unwrap_or(f64::INFINITY));
+        group.widths[index] = group.widths[index].min(o.width.unwrap_or(f64::INFINITY));
+        bar_slots.insert(&s.id, (key.clone(), index));
+        if o.stack.is_none() {
+            continue;
+        }
+        if s.baseline_field.is_some() {
+            return Err(KvickError::message(
+                "Cannot combine baselineField and stacking",
+            ));
+        }
+        stacks
+            .entry(format!("{key}/{slot}"))
+            .or_default()
+            .push(StackSource {
+                series: s,
+                horizontal,
+                percent: o.stack_mode.as_deref() == Some("percent"),
+            });
+    }
+    let mut stacked: HashMap<&str, BarStack> = HashMap::new();
+    for members in stacks.values() {
+        let values = prepare_stack(members, store, previous_columns)?;
+        stacked.extend(
+            members
+                .iter()
+                .map(|member| member.series.id.as_str())
+                .zip(values),
+        );
     }
     let bar_groups: HashMap<_, _> = bar_groups
         .into_iter()
-        .map(|(key, group)| (key, Arc::new(group)))
+        .map(|(key, (_, group))| (key, Arc::new(group)))
         .collect();
-    let mut accumulated: HashMap<(usize, u64), [f64; 2]> = HashMap::new();
     let mut result = HashMap::new();
     let mut columns = Vec::new();
     let mut retained = HashSet::new();
     for s in &sources {
-        let options = s.options.clone().unwrap_or_default();
+        let options = s.options.as_ref().unwrap_or(&default);
         for name in [&s.x, &s.y]
             .into_iter()
-            .chain(channel_names(&options))
+            .chain(channel_names(options))
             .chain(s.baseline_field.iter())
         {
             if retained.insert(name.clone()) {
@@ -522,19 +585,10 @@ pub(super) fn prepare_native_marks(
                 s.id
             )));
         }
-        let read = |name: &Option<String>, i: usize| {
-            name.as_ref()
-                .map(|n| store.columns[n].value_at(i))
-                .unwrap_or(f64::NAN)
-        };
-        let category_x = input
-            .axes
-            .iter()
-            .any(|a| a.id == s.x_axis && a.kind == crate::axis_ticks::AxisKind::Category);
-        let category_y = input
-            .axes
-            .iter()
-            .any(|a| a.id == s.y_axis && a.kind == crate::axis_ticks::AxisKind::Category);
+        let axes = [&s.x_axis, &s.y_axis].map(|id| input.axes.iter().find(|a| a.id == *id));
+        let [category_x, category_y] =
+            axes.map(|a| a.is_some_and(|a| a.kind == crate::axis_ticks::AxisKind::Category));
+        let [x_count, y_count] = axes.map(|a| a.and_then(|a| a.category_count));
         if s.mark == MarkKind::Interval {
             if category_x {
                 return Err(KvickError::message("Interval x axis must be continuous"));
@@ -566,35 +620,9 @@ pub(super) fn prepare_native_marks(
                 "Heatmap cell dimensions must be positive",
             ));
         }
-        let slots = if s.mark == MarkKind::Bar {
-            let key = group_key(s, horizontal);
-            let name = o
-                .stack
-                .as_ref()
-                .map(|name| format!("stack:{name}"))
-                .unwrap_or_else(|| format!("series:{}", s.id));
-            let members = &groups[&key];
-            Some((
-                members.iter().position(|member| member == &name).unwrap(),
-                members.len(),
-                stack_groups[&format!("{key}/{name}")],
-            ))
-        } else {
-            None
-        };
-        let x_count = input
-            .axes
-            .iter()
-            .find(|a| a.id == s.x_axis)
-            .and_then(|a| a.category_count);
-        let y_count = input
-            .axes
-            .iter()
-            .find(|a| a.id == s.y_axis)
-            .and_then(|a| a.category_count);
-        if matches!(s.mark, MarkKind::Radar | MarkKind::Radial) {
-            validate_polar_options(s.mark, &o, x_count)?;
-        }
+        let bar_slot = bar_slots
+            .get(s.id.as_str())
+            .map(|(key, slot)| (*slot, bar_groups[key].clone()));
         if let Some((grid, bounds)) =
             super::native_heatmap::HeatmapGrid::prepare(s, &o, input, store)?
         {
@@ -604,11 +632,10 @@ pub(super) fn prepare_native_marks(
                     color_domain: grid.domain,
                     grid: Some(grid),
                     bounds,
+                    columns: None,
                     bar_slot: None,
                     rows: Vec::new(),
                     order: Vec::new(),
-                    bands: Vec::new(),
-                    interval_ends: Vec::new(),
                     horizontal,
                     category_count: x_count.unwrap_or(0),
                     options: o,
@@ -616,9 +643,67 @@ pub(super) fn prepare_native_marks(
             );
             continue;
         }
+        if !s.mark.is_polar() || s.mark == MarkKind::PolarBar {
+            let mut size = [o.cell_width.unwrap_or(1.0), o.cell_height.unwrap_or(1.0)];
+            let mut shift = [0.0; 2];
+            let mut base = BarBase::Value(o.baseline.or(s.baseline).unwrap_or(0.0));
+            if s.mark == MarkKind::Interval {
+                size[1] = o.cell_height.unwrap_or(0.8);
+            }
+            if let Some((slot, group)) = &bar_slot {
+                let width = o.band_width.unwrap_or(0.8 / group.widths.len() as f64);
+                if !width.is_finite() || width <= 0.0 {
+                    return Err(KvickError::message(
+                        "Bar bandWidth must be finite and positive",
+                    ));
+                }
+                size[0] = width;
+                shift = if o.band_width.is_some() {
+                    [width * 0.5, 0.0]
+                } else {
+                    [0.4, *slot as f64 * width]
+                };
+                if let Some(stack) = stacked.remove(s.id.as_str()) {
+                    base = BarBase::Stack(stack);
+                } else if let Some(field) = &s.baseline_field {
+                    base = BarBase::Field(store.columns[field].clone());
+                }
+            }
+            let columns = MarkColumns::prepare(
+                MarkSource {
+                    series: s,
+                    options: &o,
+                    store,
+                    arriving: input.data.arriving,
+                    horizontal,
+                    category_counts: [x_count, y_count],
+                    size,
+                    shift,
+                    base,
+                    shape: polar_shape(input, s),
+                },
+                previous_columns(&s.id),
+            )?;
+            let fixed = o.color_scale.as_ref().and_then(|scale| scale.domain);
+            result.insert(
+                s.id.clone(),
+                NativeMarkSeriesData {
+                    grid: None,
+                    bar_slot,
+                    rows: Vec::new(),
+                    order: Vec::new(),
+                    horizontal,
+                    category_count: x_count.unwrap_or(0),
+                    bounds: columns.bounds(),
+                    color_domain: fixed.unwrap_or(columns.value_domain()),
+                    columns: Some(columns),
+                    options: o,
+                },
+            );
+            continue;
+        }
         let mut rows = Vec::with_capacity(s.length);
         let mut bounds = DataBounds::empty();
-        let mut color_domain = [f64::INFINITY, f64::NEG_INFINITY];
         let mut pie_total = 0.0;
         if s.mark == MarkKind::Pie {
             for i in 0..s.length {
@@ -635,8 +720,19 @@ pub(super) fn prepare_native_marks(
             }
         }
         let mut angle = -std::f64::consts::FRAC_PI_2;
-        let mut seen_categories = HashSet::new();
-        let mut seen_cells = HashSet::new();
+        // One bit for each category.
+        let mut seen_categories = vec![0_u64; x_count.unwrap_or(0).div_ceil(64)];
+        let mut seen_numbers = HashSet::new();
+        let mut is_new = |category: f64| {
+            if x_count.is_none() {
+                return seen_numbers.insert(category.to_bits());
+            }
+            let category = category as usize;
+            let seen = &mut seen_categories[category / 64];
+            let new = *seen & (1 << (category % 64)) == 0;
+            *seen |= 1 << (category % 64);
+            new
+        };
         for i in 0..s.length {
             let px = x.value_at(i);
             let py = y.value_at(i);
@@ -660,168 +756,12 @@ pub(super) fn prepare_native_marks(
                 rect: [px, py, px, py],
                 values: [0.0; 5],
             };
-            if o.color_field.is_some() {
-                let color = read(&o.color_field, i);
-                if !color.is_finite()
-                    || color < 0.0
-                    || color.fract() != 0.0
-                    || color >= o.colors.len() as f64
-                {
-                    return Err(KvickError::message(format!(
-                        "Invalid palette index in {} row {i}",
-                        s.id
-                    )));
-                }
-                row.values[4] = color;
-            }
             match s.mark {
-                MarkKind::Bar => {
-                    let (category, mut value) = if horizontal { (py, px) } else { (px, py) };
-                    if !seen_categories.insert(category.to_bits()) {
-                        return Err(KvickError::message(format!(
-                            "Bar series {} has duplicate categories; aggregate explicitly",
-                            s.id
-                        )));
-                    }
-                    let (slot, count, group) = slots.unwrap();
-                    let width = o.band_width.unwrap_or(0.8 / count as f64);
-                    if !width.is_finite() || width <= 0.0 {
-                        return Err(KvickError::message(
-                            "Bar bandWidth must be finite and positive",
-                        ));
-                    }
-                    let left = if o.band_width.is_some() {
-                        category - width * 0.5
-                    } else {
-                        category - 0.4 + slot as f64 * width
-                    };
-                    let mut baseline = s
-                        .baseline_field
-                        .as_ref()
-                        .map(|field| store.columns[field].value_at(i))
-                        .unwrap_or(o.baseline.or(s.baseline).unwrap_or(0.0));
-                    if !baseline.is_finite() {
-                        continue;
-                    }
-                    if s.baseline_field.is_some() && o.stack.is_some() {
-                        return Err(KvickError::message(
-                            "Cannot combine baselineField and stacking",
-                        ));
-                    }
-                    if o.stack.is_some() {
-                        let key = (group, category.to_bits());
-                        let sign = usize::from(value < 0.0);
-                        if let Some(total) = totals
-                            .get(&key)
-                            .filter(|_| o.stack_mode.as_deref() == Some("percent"))
-                        {
-                            value = if total[sign] == 0.0 {
-                                0.0
-                            } else {
-                                value / total[sign]
-                            };
-                        }
-                        let sums = accumulated.entry(key).or_default();
-                        baseline = sums[sign];
-                        sums[sign] += value;
-                    }
-                    if !(baseline + value).is_finite() {
-                        return Err(KvickError::message("Bar stack overflowed"));
-                    }
-                    row.rect = if horizontal {
-                        [
-                            baseline.min(baseline + value),
-                            left,
-                            baseline.max(baseline + value),
-                            left + width,
-                        ]
-                    } else {
-                        [
-                            left,
-                            baseline.min(baseline + value),
-                            left + width,
-                            baseline.max(baseline + value),
-                        ]
-                    };
-                    row.values = [
-                        value,
-                        baseline,
-                        baseline + value,
-                        if o.stack.is_none()
-                            || ends.get(&(group, category.to_bits(), value < 0.0)) == Some(&s.id)
-                        {
-                            1.0
-                        } else {
-                            0.0
-                        },
-                        row.values[4],
-                    ];
-                }
-                MarkKind::Interval => {
-                    let end = read(&o.x2, i);
-                    if !end.is_finite() {
-                        continue;
-                    }
-                    if end < px {
-                        return Err(KvickError::message(format!(
-                            "Reversed interval in series {} row {i}",
-                            s.id
-                        )));
-                    }
-                    if end == px {
-                        continue;
-                    }
-                    let height = o.cell_height.unwrap_or(0.8);
-                    row.rect = [px, py - height * 0.5, end, py + height * 0.5];
-                    if o.color_field.is_some() {
-                        let color = read(&o.color_field, i);
-                        if !color.is_finite()
-                            || color < 0.0
-                            || color.fract() != 0.0
-                            || color >= o.colors.len() as f64
-                        {
-                            return Err(KvickError::message(format!(
-                                "Invalid interval palette index in {} row {i}",
-                                s.id
-                            )));
-                        }
-                        row.values[0] = color;
-                    }
-                }
-                MarkKind::Heatmap => {
-                    let value = read(&o.value, i);
-                    if !value.is_finite() {
-                        continue;
-                    }
-                    if !seen_cells.insert((px.to_bits(), py.to_bits())) {
-                        return Err(KvickError::message(
-                            "Duplicate heatmap cell; aggregate explicitly",
-                        ));
-                    }
-                    let width = o.cell_width.unwrap_or(1.0);
-                    let height = o.cell_height.unwrap_or(1.0);
-                    row.rect = [
-                        px - width * 0.5,
-                        py - height * 0.5,
-                        px + width * 0.5,
-                        py + height * 0.5,
-                    ];
-                    row.values[0] = value;
-                    color_domain[0] = color_domain[0].min(value);
-                    color_domain[1] = color_domain[1].max(value);
-                }
-                MarkKind::PolarBar => {
-                    let baseline = o.baseline.unwrap_or(0.0);
-                    row.rect = [px, baseline.min(py), px, baseline.max(py)];
-                    row.values[0] = py;
-                    color_domain[0] = color_domain[0].min(py);
-                    color_domain[1] = color_domain[1].max(py);
-                }
                 MarkKind::Radar | MarkKind::Radial => {
                     if py < 0.0 {
                         return Err(KvickError::message("Polar values must be nonnegative"));
                     }
-                    if !seen_categories.insert(px.to_bits()) {
+                    if !is_new(px) {
                         return Err(KvickError::message(
                             "Duplicate polar category; aggregate explicitly",
                         ));
@@ -829,7 +769,7 @@ pub(super) fn prepare_native_marks(
                     row.rect = [px, 0.0, px, py];
                 }
                 MarkKind::Pie => {
-                    if !seen_categories.insert(px.to_bits()) {
+                    if !is_new(px) {
                         return Err(KvickError::message(
                             "Duplicate pie category; aggregate explicitly",
                         ));
@@ -841,40 +781,7 @@ pub(super) fn prepare_native_marks(
                     row.values = [py / pie_total, 0.0, 0.0, angle, end];
                     angle = end;
                 }
-                _ => {
-                    let low = read(&o.low, i);
-                    let high = read(&o.high, i);
-                    let open = if matches!(s.mark, MarkKind::Candlestick | MarkKind::Ohlc) {
-                        read(&o.open, i)
-                    } else {
-                        py
-                    };
-                    let q1 = if s.mark == MarkKind::Boxplot {
-                        read(&o.q1, i)
-                    } else {
-                        py
-                    };
-                    let q3 = if s.mark == MarkKind::Boxplot {
-                        read(&o.q3, i)
-                    } else {
-                        py
-                    };
-                    if ![low, high, open, q1, q3].iter().all(|v| v.is_finite()) {
-                        continue;
-                    }
-                    if low > open.min(py).min(q1)
-                        || high < open.max(py).max(q3)
-                        || q1 > py
-                        || py > q3
-                    {
-                        return Err(KvickError::message(format!(
-                            "Invalid interval ordering in series {} row {i}",
-                            s.id
-                        )));
-                    }
-                    row.values = [open, low, high, q1, q3];
-                    row.rect = [px, low, px, high];
-                }
+                _ => unreachable!("the other marks stay in their columns"),
             }
             bounds.x_min = bounds.x_min.min(row.rect[0]);
             bounds.y_min = bounds.y_min.min(row.rect[1]);
@@ -884,80 +791,66 @@ pub(super) fn prepare_native_marks(
         }
         let mut order: Vec<_> = (0..rows.len()).collect();
         order.sort_unstable_by(|a, b| {
-            let primary_a = if horizontal || s.mark == MarkKind::Interval {
-                rows[*a].y
-            } else {
-                rows[*a].x
-            };
-            let primary_b = if horizontal || s.mark == MarkKind::Interval {
-                rows[*b].y
-            } else {
-                rows[*b].x
-            };
-            primary_a.total_cmp(&primary_b).then_with(|| {
-                if s.mark == MarkKind::Interval {
-                    rows[*a]
-                        .x
-                        .total_cmp(&rows[*b].x)
-                        .then_with(|| rows[*a].index.cmp(&rows[*b].index))
-                } else {
-                    rows[*a].y.total_cmp(&rows[*b].y)
-                }
-            })
+            let (a, b) = (&rows[*a], &rows[*b]);
+            a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y))
         });
-        let mut bands: Vec<(f64, Range<usize>)> = Vec::new();
-        if matches!(s.mark, MarkKind::Heatmap | MarkKind::Interval) {
-            for (position, index) in order.iter().enumerate() {
-                let x = if s.mark == MarkKind::Interval {
-                    rows[*index].y
-                } else {
-                    rows[*index].x
-                };
-                if let Some((last, range)) = bands.last_mut().filter(|(last, _)| *last == x) {
-                    let _ = last;
-                    range.end = position + 1;
-                } else {
-                    bands.push((x, position..position + 1));
-                }
-            }
-        }
-        let mut interval_ends = vec![0.0_f64; order.len()];
-        if s.mark == MarkKind::Interval {
-            for (_, range) in &bands {
-                let mut maximum = f64::NEG_INFINITY;
-                for position in range.clone() {
-                    maximum = maximum.max(rows[order[position]].rect[2]);
-                    interval_ends[position] = maximum;
-                }
-            }
-        }
         result.insert(
             s.id.clone(),
             NativeMarkSeriesData {
                 grid: None,
-                bar_slot: slots
-                    .map(|(slot, _, _)| (slot, bar_groups[&group_key(s, horizontal)].clone())),
+                columns: None,
+                bar_slot: None,
                 rows,
                 order,
-                bands,
-                interval_ends,
                 horizontal,
                 category_count: x_count.unwrap_or(0),
                 bounds: bounds.is_valid().then_some(bounds),
-                color_domain: o
-                    .color_scale
-                    .as_ref()
-                    .and_then(|c| c.domain)
-                    .unwrap_or(color_domain),
+                color_domain: [f64::INFINITY, f64::NEG_INFINITY],
                 options: o,
             },
         );
     }
+    static LINEAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let new_lineage = || LINEAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     Ok(Some(Arc::new(NativeMarkData {
         signature,
+        lineage: previous.map_or_else(new_lineage, |data| data.lineage),
+        category_counts,
         columns,
         series: result,
     })))
+}
+
+/// What bars around a circle look like, for finding those that later ones cover.
+fn polar_shape(
+    input: &NativeRenderInput,
+    series: &NativeRenderSeries,
+) -> Option<super::shown_bars::BarShape> {
+    if series.mark != MarkKind::PolarBar {
+        return None;
+    }
+    let default = NativeMarkOptions::default();
+    let options = series.options.as_ref().unwrap_or(&default);
+    let color = match &options.color_scale {
+        Some(scale) => scale
+            .colors
+            .iter()
+            .map(|color| color[3])
+            .fold(1.0, f32::min),
+        None => {
+            let index = input.series.iter().position(|other| other.id == series.id);
+            let style = native_resolve_series_style(&input.theme, series);
+            let fill = style.fill_color.or(series.color);
+            let fill = fill.unwrap_or_else(|| input.theme.palette_color(index.unwrap_or(0)));
+            fill[3].min(series.color_override.map_or(1.0, |color| color[3]))
+        }
+    };
+    let fill = options.fill.and_then(|fill| fill.opacity).unwrap_or(1.0);
+    Some(super::shown_bars::BarShape {
+        width: polar_bar_turns(options),
+        base: options.baseline.unwrap_or(0.0),
+        layers: super::shown_bars::covering_layers(color * fill * series.opacity.unwrap_or(1.0)),
+    })
 }
 
 pub(super) fn native_mark_series<'a>(
@@ -975,19 +868,18 @@ fn mark_rect(
 ) -> [f64; 4] {
     let xs = &layout.scales[series.x_scale_index];
     let ys = &layout.scales[series.y_scale_index];
-    let mut a = [
-        interpolate_scale_position(row.rect[0], xs),
-        interpolate_scale_position(row.rect[1], ys),
-    ];
-    let mut b = [
-        interpolate_scale_position(row.rect[2], xs),
-        interpolate_scale_position(row.rect[3], ys),
-    ];
+    let position = if series.mark == MarkKind::Bar {
+        native_edge_position
+    } else {
+        interpolate_scale_position
+    };
+    let mut a = [position(row.rect[0], xs), position(row.rect[1], ys)];
+    let mut b = [position(row.rect[2], xs), position(row.rect[3], ys)];
     if matches!(
         series.mark,
         MarkKind::Candlestick | MarkKind::Ohlc | MarkKind::Boxplot | MarkKind::Errorbar
     ) {
-        let width = data.options.width.unwrap_or(8.0) * 0.5;
+        let width = mark_width(series, data) * 0.5;
         a[0] -= width;
         b[0] += width;
     }
@@ -1021,6 +913,35 @@ fn pie_frame(pane: &NativePreparedPane, options: &NativeMarkOptions) -> (f64, f6
         radius * options.inner_radius.unwrap_or(0.0),
     )
 }
+/// The color of a value on the scale of a mark, before the opacity of the series.
+pub(super) fn scale_color(data: &NativeMarkSeriesData, value: f64) -> Color {
+    let [low, high] = data.color_domain;
+    let fraction = if high > low {
+        (value - low) / (high - low)
+    } else {
+        0.5
+    };
+    let scale = data.options.color_scale.as_ref();
+    color_at(super::native_heatmap::scale_colors(scale), fraction)
+}
+/// The color of a rising or falling candle, before the opacity of the series.
+fn candle_color(options: &NativeMarkOptions, row: &NativeMarkRow) -> Color {
+    if row.y >= row.values[0] {
+        options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
+    } else {
+        options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
+    }
+}
+impl NativeMarkOptions {
+    /// The color of a slice or a ring.
+    pub(super) fn slice_color(&self, theme: &ThemeSpec, index: usize) -> Color {
+        match self.colors.len() {
+            0 => theme.palette_color(index),
+            count => self.colors[index % count],
+        }
+    }
+}
+
 pub(super) fn color_at(colors: &[Color], fraction: f64) -> Color {
     if colors.is_empty() {
         return [0.1, 0.5, 0.8, 1.0];
@@ -1031,6 +952,7 @@ pub(super) fn color_at(colors: &[Color], fraction: f64) -> Color {
     let f = (t - lo as f64) as f32;
     std::array::from_fn(|i| colors[lo][i] + (colors[hi][i] - colors[lo][i]) * f)
 }
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn render_native_mark(
     layout: &NativePreparedLayout,
@@ -1039,8 +961,8 @@ pub(super) fn render_native_mark(
     pane: &NativePreparedPane,
     metrics: RenderMetrics,
     solids: &mut Vec<SolidVertex>,
+    fills: &mut Vec<FillInstance>,
     lines: &mut Vec<LineSegmentInstance>,
-    cells: &mut Vec<MarkerInstance>,
     series_index: usize,
 ) {
     if matches!(
@@ -1063,67 +985,41 @@ pub(super) fn render_native_mark(
     let clip = native_device_rect(pane.rect, dpr);
     let base = native_series_fill_color(&layout.theme, series, series_index, 1.0);
     let point = |x: f64, y: f64| [(x * dpr as f64) as f32, (y * dpr as f64) as f32];
-    for index in visible_mark_indices(layout, series, data, pane) {
-        let row = &data.rows[index];
-        if series.mark == MarkKind::Pie {
-            let (cx, cy, outer, inner) = pie_frame(pane, &data.options);
-            let gap = data
-                .options
-                .pad_angle
-                .unwrap_or(0.0)
-                .min(row.values[4] - row.values[3]);
-            if gap >= row.values[4] - row.values[3] {
-                continue;
+    if series.mark == MarkKind::Pie {
+        render_pie(layout, series, data, pane, metrics, solids);
+        return;
+    }
+    let draw = |row: &NativeMarkRow, mut rect: [f64; 4]| {
+        if matches!(series.mark, MarkKind::Bar | MarkKind::Interval) {
+            // Edges are not antialiased. A bar that is thinner than a device pixel would disappear
+            // wherever it lies between two pixel centers.
+            let across = usize::from(series.mark == MarkKind::Bar && data.horizontal);
+            let missing =
+                1.0 / f64::from(metrics.device_pixel_ratio) - (rect[across + 2] - rect[across]);
+            if missing > 0.0 {
+                rect[across] -= missing * 0.5;
+                rect[across + 2] += missing * 0.5;
             }
-            let start = row.values[3] + gap * 0.5;
-            let end = row.values[4] - gap * 0.5;
-            if end <= start {
-                continue;
-            }
-            let segments = ((end - start) * (outer * dpr as f64 / 0.2).sqrt())
-                .ceil()
-                .clamp(1.0, 4096.0) as usize;
-            let palette = &data.options.colors;
-            let mut color = if palette.is_empty() {
-                layout.theme.palette_color(row.x as usize)
-            } else {
-                palette[row.x as usize % palette.len()]
-            };
-            color[3] *= series.opacity.unwrap_or(1.0);
-            for i in 0..segments {
-                let a = start + (end - start) * i as f64 / segments as f64;
-                let b = start + (end - start) * (i + 1) as f64 / segments as f64;
-                let p = point(cx + outer * a.cos(), cy + outer * a.sin());
-                let q = point(cx + outer * b.cos(), cy + outer * b.sin());
-                let r = point(cx + inner * a.cos(), cy + inner * a.sin());
-                let t = point(cx + inner * b.cos(), cy + inner * b.sin());
-                native_add_solid_triangle_pixels(solids, metrics, r, p, q, color);
-                if inner > 0.0 {
-                    native_add_solid_triangle_pixels(solids, metrics, r, q, t, color);
-                }
-            }
-            continue;
         }
-        let rect = mark_rect(layout, series, data, row);
         if !rect.iter().all(|v| v.is_finite())
             || rect[2] < pane.rect[0]
             || rect[0] > pane.rect[0] + pane.rect[2]
             || rect[3] < pane.rect[1]
             || rect[1] > pane.rect[1] + pane.rect[3]
         {
-            continue;
+            return;
         }
         let left = rect[0];
         let top = rect[1];
         let right = if series.mark == MarkKind::Interval {
-            rect[2].max(rect[0] + data.options.min_width.unwrap_or(1.0))
+            rect[2].max(rect[0] + interval_pixels(data, f64::from(dpr)))
         } else {
             rect[2]
         };
         let bottom = rect[3];
         // Grouped, stacked, and horizontal bars must also omit empty outlines.
         if series.mark == MarkKind::Bar && (left == right || top == bottom) {
-            continue;
+            return;
         }
         if matches!(
             series.mark,
@@ -1134,50 +1030,22 @@ pub(super) fn render_native_mark(
                 color[3] *= series.opacity.unwrap_or(1.0);
                 color
             } else if series.mark == MarkKind::Heatmap {
-                let scale = data.options.color_scale.as_ref();
-                let colors = scale
-                    .map(|s| s.colors.as_slice())
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or(&[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]]);
-                let span = data.color_domain[1] - data.color_domain[0];
-                let mut color = color_at(
-                    colors,
-                    if span > 0.0 {
-                        (row.values[0] - data.color_domain[0]) / span
-                    } else {
-                        0.5
-                    },
-                );
-                color[3] *= series.opacity.unwrap_or(1.0);
-                color
-            } else if series.mark == MarkKind::Interval && data.options.color_field.is_some() {
-                let mut color = data.options.colors[row.values[0] as usize];
+                let mut color = scale_color(data, row.values[0]);
                 color[3] *= series.opacity.unwrap_or(1.0);
                 color
             } else {
                 base
             };
             if series.mark == MarkKind::Heatmap {
-                // Retain one exact rectangular instance per source observation.
-                // Six rounded-solid vertices repeated 456 bytes for every cell.
-                let a = point(left, top);
-                let b = point(right, bottom);
-                let left = a[0].max(clip[0]);
-                let top = a[1].max(clip[1]);
-                let right = b[0].min(clip[0] + clip[2]);
-                let bottom = b[1].min(clip[1] + clip[3]);
-                if right > left && bottom > top {
-                    let half = [(right - left) * 0.5, (bottom - top) * 0.5];
-                    cells.push(MarkerInstance {
-                        center: native_pixel_to_clip([left + half[0], top + half[1]], metrics),
-                        radius: half[0].max(half[1]),
-                        shape: 3.0,
-                        color,
-                        stroke_color: [0.0; 4],
-                        stroke_width: 0.0,
-                        rectangle_half_size: half,
-                    });
-                }
+                native_add_shaped_rect(
+                    fills,
+                    metrics,
+                    point(left, top),
+                    point(right, bottom),
+                    clip,
+                    color,
+                    FillInstance::cell(data.options.cell_gap.unwrap_or(0.0) * dpr),
+                );
             } else if series.mark == MarkKind::Bar {
                 let radius = series.corner_radius * dpr * row.values[3] as f32;
                 let scale = &layout.scales[if data.horizontal {
@@ -1187,6 +1055,24 @@ pub(super) fn render_native_mark(
                 }];
                 let end = interpolate_scale_position(row.values[2], scale);
                 let start = interpolate_scale_position(row.values[1], scale);
+                // The parts of a stack stay apart as far as the theme asks, if they are large enough.
+                let gap = layout.theme.marks.bar.stack_gap.unwrap_or(0.0).max(0.0);
+                let gap = f64::from((gap * dpr).round() / dpr);
+                let [mut left, mut top, mut right, mut bottom] = [left, top, right, bottom];
+                let across = if data.horizontal {
+                    bottom - top
+                } else {
+                    right - left
+                };
+                let upon_another = data.options.stack.is_some() && row.values[1] != 0.0;
+                if upon_another && across >= gap * 3.0 && (end - start).abs() >= gap * 3.0 {
+                    match (data.horizontal, end > start) {
+                        (true, true) => left += gap,
+                        (true, false) => right -= gap,
+                        (false, true) => top += gap,
+                        (false, false) => bottom -= gap,
+                    }
+                }
                 let radii = if data.horizontal {
                     if end > start {
                         [0.0, radius, radius, 0.0]
@@ -1204,8 +1090,9 @@ pub(super) fn render_native_mark(
                         native_series_stroke_color(&layout.theme, series, series_index, 1.0),
                     )
                 });
-                native_add_rounded_bar(
+                native_add_bar(
                     solids,
+                    fills,
                     metrics,
                     [
                         (left * dpr as f64) as f32,
@@ -1219,8 +1106,9 @@ pub(super) fn render_native_mark(
                     stroke,
                 );
             } else if series.mark == MarkKind::Interval && series.stroke_color.is_some() {
-                native_add_rounded_bar(
+                native_add_bar(
                     solids,
+                    fills,
                     metrics,
                     [
                         (left * dpr as f64) as f32,
@@ -1228,7 +1116,7 @@ pub(super) fn render_native_mark(
                         (right * dpr as f64) as f32,
                         (bottom * dpr as f64) as f32,
                     ],
-                    [0.0; 4],
+                    [series.corner_radius * dpr; 4],
                     clip,
                     color,
                     Some((
@@ -1237,32 +1125,36 @@ pub(super) fn render_native_mark(
                     )),
                 );
             } else {
-                native_add_clipped_solid_rect_pixels(
-                    solids,
+                native_add_shaped_rect(
+                    fills,
                     metrics,
                     point(left, top),
                     point(right, bottom),
                     clip,
                     color,
+                    series.corner_radius * dpr,
                 );
             }
-            continue;
+            return;
         }
         let ys = &layout.scales[series.y_scale_index];
         let y = |v| interpolate_scale_position(v, ys);
         let center = (left + right) * 0.5;
         let mut color = base;
         if matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc) {
-            color = if row.y >= row.values[0] {
-                data.options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
-            } else {
-                data.options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
-            };
+            color = candle_color(&data.options, row);
             color[3] *= series.opacity.unwrap_or(1.0);
         }
-        let mut line = |a: [f64; 2], b: [f64; 2]| {
-            let a = point(a[0], a[1]);
-            let b = point(b[0], b[1]);
+        let mut wide_line = |a: [f64; 2], b: [f64; 2], width: f32| {
+            let mut a = point(a[0], a[1]);
+            let mut b = point(b[0], b[1]);
+            // Upright and level lines cover whole pixels, so that all of them look equally strong.
+            for axis in 0..2 {
+                if a[axis] == b[axis] {
+                    a[axis] = native_snap_stroke_center(a[axis], width * dpr);
+                    b[axis] = a[axis];
+                }
+            }
             if let Some(segment) = native_clip_line_segment_to_rect(a, b, clip) {
                 native_add_line_segment_pixels(
                     lines,
@@ -1270,25 +1162,29 @@ pub(super) fn render_native_mark(
                     segment.start,
                     segment.end,
                     segment.end,
-                    dpr,
+                    width * dpr,
                     color,
                     [1.0, 1.0],
                     LineJoin::Miter,
                 );
             }
         };
-        line([center, top], [center, bottom]);
+        let mut line = |a: [f64; 2], b: [f64; 2]| wide_line(a, b, 1.0);
+        if series.mark != MarkKind::Boxplot {
+            line([center, top], [center, bottom]);
+        }
         match series.mark {
             MarkKind::Candlestick => {
                 let a = y(row.values[0]);
                 let b = y(row.y);
-                native_add_clipped_solid_rect_pixels(
-                    solids,
+                native_add_shaped_rect(
+                    fills,
                     metrics,
                     point(left, a.min(b)),
                     point(right, a.max(b).max(a.min(b) + 1.0)),
                     clip,
                     color,
+                    series.corner_radius * dpr,
                 );
             }
             MarkKind::Ohlc => {
@@ -1300,25 +1196,25 @@ pub(super) fn render_native_mark(
                 let b = y(row.values[4]);
                 let mut fill = color;
                 fill[3] *= 0.35;
-                native_add_clipped_solid_rect_pixels(
+                let [x0, y0] = point(left, a.min(b));
+                let [x1, y1] = point(right, a.max(b));
+                native_add_bar(
                     solids,
+                    fills,
                     metrics,
-                    point(left, a),
-                    point(right, b),
+                    [x0, y0, x1, y1],
+                    [series.corner_radius * dpr; 4],
                     clip,
                     fill,
+                    Some((dpr, color)),
                 );
-                for v in [
-                    row.values[1],
-                    row.values[2],
-                    row.values[3],
-                    row.y,
-                    row.values[4],
-                ] {
-                    line([left, y(v)], [right, y(v)]);
+                let end = (right - left) * 0.25;
+                for (whisker, edge) in [(row.values[1], a), (row.values[2], b)] {
+                    line([center, edge], [center, y(whisker)]);
+                    line([center - end, y(whisker)], [center + end, y(whisker)]);
                 }
-                line([left, a], [left, b]);
-                line([right, a], [right, b]);
+                // Its ends reach half of its width further.
+                wide_line([left + 1.0, y(row.y)], [right - 1.0, y(row.y)], 2.0);
             }
             _ => {
                 line([left, top], [right, top]);
@@ -1329,6 +1225,36 @@ pub(super) fn render_native_mark(
                 );
             }
         }
+    };
+    visit_shapes(layout, series, data, pane, f64::from(dpr), draw);
+}
+
+fn render_pie(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    data: &NativeMarkSeriesData,
+    pane: &NativePreparedPane,
+    metrics: RenderMetrics,
+    solids: &mut Vec<SolidVertex>,
+) {
+    let dpr = metrics.device_pixel_ratio;
+    let (cx, cy, outer, inner) = pie_frame(pane, &data.options);
+    let pad = data.options.pad_angle;
+    let pixel = round_detail::pixel_angle(outer, f64::from(dpr));
+    for (row, [start, end]) in round_detail::pie_slices(&data.rows, pad, pixel) {
+        let mut color = data.options.slice_color(&layout.theme, row.x as usize);
+        color[3] *= series.opacity.unwrap_or(1.0);
+        super::native_polar::arc(
+            solids,
+            metrics,
+            [cx, cy],
+            inner,
+            outer,
+            start,
+            end - start,
+            f64::from(series.corner_radius),
+            color,
+        );
     }
 }
 
@@ -1339,6 +1265,10 @@ pub(super) fn native_extended_point(
     row: &NativeMarkRow,
     distance: f64,
 ) -> NativePickCandidate {
+    let pane = || {
+        let mut panes = layout.panes.iter();
+        panes.find(|pane| pane.pane_id == series.pane_id).unwrap()
+    };
     let mut values = NativeMarkValues::default();
     let geometry = match series.mark {
         MarkKind::Bar => {
@@ -1380,12 +1310,7 @@ pub(super) fn native_extended_point(
                 end_angle: start
                     + polar_sweep(&data.options) * polar_fraction(layout, series, row.y),
                 inner_radius: {
-                    let pane = layout
-                        .panes
-                        .iter()
-                        .find(|p| p.pane_id == series.pane_id)
-                        .unwrap();
-                    let radius = (pane.rect[2].min(pane.rect[3]) * 0.5 - 2.0).max(0.0);
+                    let radius = pie_frame(pane(), &data.options).2;
                     if radius > 0.0 {
                         radial_band(data, row.x, radius).0 / radius
                     } else {
@@ -1450,37 +1375,12 @@ pub(super) fn native_extended_point(
         {
             Some(data.options.colors[row.values[4] as usize])
         }
-        MarkKind::Pie | MarkKind::Radial => Some(if data.options.colors.is_empty() {
-            layout.theme.palette_color(row.x as usize)
-        } else {
-            data.options.colors[row.x as usize % data.options.colors.len()]
-        }),
-        MarkKind::PolarBar if data.options.color_scale.is_none() => {
-            Some(native_series_fill_color(&layout.theme, series, 0, 1.0))
+        MarkKind::Pie | MarkKind::Radial => {
+            Some(data.options.slice_color(&layout.theme, row.x as usize))
         }
-        MarkKind::Heatmap | MarkKind::PolarBar => {
-            let colors = data
-                .options
-                .color_scale
-                .as_ref()
-                .map(|s| s.colors.as_slice())
-                .filter(|c| !c.is_empty())
-                .unwrap_or(&[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]]);
-            let span = data.color_domain[1] - data.color_domain[0];
-            Some(color_at(
-                colors,
-                if span > 0.0 {
-                    (row.values[0] - data.color_domain[0]) / span
-                } else {
-                    0.5
-                },
-            ))
-        }
-        MarkKind::Candlestick | MarkKind::Ohlc => Some(if row.y >= row.values[0] {
-            data.options.rising_color.unwrap_or([0.05, 0.6, 0.35, 1.0])
-        } else {
-            data.options.falling_color.unwrap_or([0.85, 0.15, 0.2, 1.0])
-        }),
+        MarkKind::PolarBar if data.options.color_scale.is_none() => series.fill_color,
+        MarkKind::Heatmap | MarkKind::PolarBar => Some(scale_color(data, row.values[0])),
+        MarkKind::Candlestick | MarkKind::Ohlc => Some(candle_color(&data.options, row)),
         _ => None,
     };
     item.values = Some(Box::new(values));
@@ -1488,31 +1388,17 @@ pub(super) fn native_extended_point(
         series.mark,
         MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
     ) {
-        let pane = layout
-            .panes
-            .iter()
-            .find(|p| p.pane_id == series.pane_id)
-            .unwrap();
-        let p = polar_anchor(layout, series, data, pane, row);
+        let p = polar_anchor(layout, series, data, pane(), row);
         (p[0], p[1])
     } else if series.mark == MarkKind::Pie {
-        let pane = layout
-            .panes
-            .iter()
-            .find(|p| p.pane_id == series.pane_id)
-            .unwrap();
-        let (x, y, r, inner) = pie_frame(pane, &data.options);
+        let (x, y, r, inner) = pie_frame(pane(), &data.options);
         let a = (row.values[3] + row.values[4]) * 0.5;
         let radius = (r + inner) * 0.5;
         (x + radius * a.cos(), y + radius * a.sin())
     } else {
         let rect = mark_rect(layout, series, data, row);
         if series.mark == MarkKind::Interval {
-            let pane = layout
-                .panes
-                .iter()
-                .find(|p| p.pane_id == series.pane_id)
-                .unwrap();
+            let pane = pane();
             // Place the keyboard cursor inside the visible portion, retaining source geometry.
             (
                 (rect[0].max(pane.rect[0]) + rect[2].min(pane.rect[0] + pane.rect[2])) * 0.5,
@@ -1567,12 +1453,8 @@ pub(super) fn native_extended_pick(
                 - std::f64::consts::FRAC_PI_2;
             let i = data.rows.partition_point(|row| row.values[4] <= angle);
             if let Some(row) = data.rows.get(i) {
-                let gap = data
-                    .options
-                    .pad_angle
-                    .unwrap_or(0.0)
-                    .min(row.values[4] - row.values[3])
-                    * 0.5;
+                let size = row.values[4] - row.values[3];
+                let gap = round_detail::slice_gap(data.options.pad_angle, size) * 0.5;
                 if angle >= row.values[3] + gap && angle <= row.values[4] - gap {
                     return Some(native_extended_point(layout, series, data, row, 0.0));
                 }
@@ -1587,24 +1469,39 @@ pub(super) fn native_extended_pick(
             } else {
                 12.0
             };
-            let xa = inverse_interpolate_scale_position(x - radius, xs);
-            let xb = inverse_interpolate_scale_position(x + radius, xs);
-            let ya = inverse_interpolate_scale_position(y - radius, ys);
-            let yb = inverse_interpolate_scale_position(y + radius, ys);
-            for i in interval_indices(data, xa.min(xb), xa.max(xb), ya.min(yb), ya.max(yb)) {
-                let row = &data.rows[i];
-                let at = inverse_interpolate_scale_position(x, xs);
-                if radius == 0.0 && (at < row.rect[0] || at >= row.rect[2]) {
-                    continue;
-                }
-                let rect = mark_rect(layout, series, data, row);
-                let distance = native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
-                if distance <= radius
-                    && best
+            let Some(reader) = data.columns.as_ref().map(MarkReader::new) else {
+                continue;
+            };
+            let at = inverse_interpolate_scale_position(x, xs);
+            // First the interval below the pointer, as there can be many beside it.
+            let radii = native_search_steps(series.length, radius);
+            for radius in std::iter::once(0.0).chain(radii) {
+                let [xa, xb] =
+                    [-radius, radius].map(|by| inverse_interpolate_scale_position(x + by, xs));
+                let [ya, yb] =
+                    [-radius, radius].map(|by| inverse_interpolate_scale_position(y + by, ys));
+                let mut found = false;
+                let domains = [[xa.min(xb), xa.max(xb)], [ya.min(yb), ya.max(yb)]];
+                for row in interval_rows(&reader, domains[0], domains[1]) {
+                    if radius == 0.0 && (at < row.rect[0] || at >= row.rect[2]) {
+                        continue;
+                    }
+                    let rect = mark_rect(layout, series, data, &row);
+                    let distance =
+                        native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
+                    if distance > radius {
+                        continue;
+                    }
+                    found = true;
+                    if best
                         .as_ref()
                         .is_none_or(|old| distance <= old.item.distance_px)
-                {
-                    best = Some(native_extended_point(layout, series, data, row, distance));
+                    {
+                        best = Some(native_extended_point(layout, series, data, &row, distance));
+                    }
+                }
+                if found {
+                    break;
                 }
             }
             continue;
@@ -1644,41 +1541,25 @@ pub(super) fn native_extended_pick(
             64.0
         };
         let a = inverse_interpolate_scale_position(
-            pointer - tolerance - data.options.width.unwrap_or(8.0),
+            pointer - tolerance - mark_width(series, data),
             scale,
         );
         let b = inverse_interpolate_scale_position(
-            pointer + tolerance + data.options.width.unwrap_or(8.0),
+            pointer + tolerance + mark_width(series, data),
             scale,
         );
-        let padding = if series.mark == MarkKind::Heatmap {
-            data.options.cell_width.unwrap_or(1.0) * 0.5
-        } else {
-            0.5
+        let Some(reader) = data.columns.as_ref().map(MarkReader::new) else {
+            continue;
         };
-        let coordinate = |row: &NativeMarkRow| if data.horizontal { row.y } else { row.x };
-        let start = data
-            .order
-            .partition_point(|i| coordinate(&data.rows[*i]) < a.min(b) - padding);
-        let end = data
-            .order
-            .partition_point(|i| coordinate(&data.rows[*i]) <= a.max(b) + padding);
-        let mut winner: Option<(&NativeMarkRow, f64)> = None;
-        for i in &data.order[start..end] {
-            let row = &data.rows[*i];
-            let rect = mark_rect(layout, series, data, row);
-            let distance = native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
-            if distance <= tolerance && winner.is_none_or(|(_, d)| distance < d) {
-                winner = Some((row, distance));
-                if distance == 0.0 {
-                    break;
-                }
-            }
-        }
+        // The width of a bar can be one on the axis.
+        let columns = data.columns.as_ref();
+        let reach = (columns.map_or(0.0, MarkColumns::width) * 0.5).max(0.5);
+        let places = reader.places(a.min(b) - reach, a.max(b) + reach);
+        let winner = nearest_shape(layout, series, data, &reader, places, [x, y], tolerance);
         if let Some((row, distance)) = winner
             && best.as_ref().is_none_or(|b| distance < b.item.distance_px)
         {
-            best = Some(native_extended_point(layout, series, data, row, distance));
+            best = Some(native_extended_point(layout, series, data, &row, distance));
         }
     }
     best
@@ -1697,133 +1578,314 @@ fn native_heatmap_pick(
     }
     let xs = &layout.scales[series.x_scale_index];
     let ys = &layout.scales[series.y_scale_index];
-    let half_width = data.options.cell_width.unwrap_or(1.0) * 0.5;
-    let half_height = data.options.cell_height.unwrap_or(1.0) * 0.5;
-    for radius in [0.0, tolerance] {
+    let reader = MarkReader::new(data.columns.as_ref()?);
+    // First the cell below the pointer.
+    let radii = native_search_steps(series.length, tolerance);
+    for radius in std::iter::once(0.0).chain(radii) {
         let a = inverse_interpolate_scale_position(x - radius, xs);
         let b = inverse_interpolate_scale_position(x + radius, xs);
         let c = inverse_interpolate_scale_position(y - radius, ys);
         let d = inverse_interpolate_scale_position(y + radius, ys);
-        let start = data
-            .bands
-            .partition_point(|(x, _)| *x < a.min(b) - half_width);
-        let end = data
-            .bands
-            .partition_point(|(x, _)| *x <= a.max(b) + half_width);
-        let mut best: Option<(&NativeMarkRow, f64)> = None;
-        for (_, range) in &data.bands[start..end] {
-            let column = &data.order[range.clone()];
-            let lo = column.partition_point(|i| data.rows[*i].y < c.min(d) - half_height);
-            let hi = column.partition_point(|i| data.rows[*i].y <= c.max(d) + half_height);
-            for i in &column[lo..hi] {
-                let row = &data.rows[*i];
-                let rect = mark_rect(layout, series, data, row);
-                let distance = native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
-                if distance <= radius && best.is_none_or(|(_, old)| distance < old) {
-                    best = Some((row, distance));
-                }
+        let mut best: Option<(NativeMarkRow, f64)> = None;
+        for index in reader.cells([a.min(b), a.max(b)], [c.min(d), c.max(d)]) {
+            let Some(row) = reader.row(index) else {
+                continue;
+            };
+            let rect = mark_rect(layout, series, data, &row);
+            let distance = native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
+            // Of cells that cover each other, the last one shows.
+            let nearer = |(old_row, old): (NativeMarkRow, f64)| {
+                distance < old || (distance == old && row.index > old_row.index)
+            };
+            if distance <= radius && best.is_none_or(nearer) {
+                best = Some((row, distance));
             }
         }
         if let Some((row, distance)) = best {
-            return Some(native_extended_point(layout, series, data, row, distance));
+            return Some(native_extended_point(layout, series, data, &row, distance));
         }
     }
     None
 }
 
-pub(super) fn interval_indices(
-    data: &NativeMarkSeriesData,
-    xmin: f64,
-    xmax: f64,
-    ymin: f64,
-    ymax: f64,
-) -> impl Iterator<Item = usize> + '_ {
-    let half = data.options.cell_height.unwrap_or(0.8) * 0.5;
-    let first = data.bands.partition_point(|(y, _)| *y < ymin - half);
-    let last = data.bands.partition_point(|(y, _)| *y <= ymax + half);
-    data.bands[first..last].iter().flat_map(move |(_, range)| {
-        let order = &data.order[range.clone()];
-        let ends = &data.interval_ends[range.clone()];
-        let lo = ends.partition_point(|end| *end < xmin);
-        let hi = order.partition_point(|i| data.rows[*i].x <= xmax);
-        order[lo.min(hi)..hi]
-            .iter()
-            .copied()
-            .filter(move |i| data.rows[*i].rect[2] >= xmin)
-    })
+/// The intervals that reach into a part of the axes.
+pub(super) fn interval_rows<'b>(
+    reader: &'b MarkReader<'_>,
+    [x_from, x_to]: [f64; 2],
+    [y_from, y_to]: [f64; 2],
+) -> impl Iterator<Item = NativeMarkRow> + 'b {
+    let lanes = reader.lanes(y_from, y_to).iter();
+    lanes
+        .flat_map(move |lane| reader.lane_rows(lane, x_from, x_to))
+        .filter_map(|index| reader.row(index))
 }
 
-fn visible_mark_indices<'a>(
+/// How wide an interval is at least.
+fn interval_pixels(data: &NativeMarkSeriesData, device_pixel_ratio: f64) -> f64 {
+    let requested = data.options.min_width.unwrap_or(1.0);
+    requested.max(1.0 / device_pixel_ratio)
+}
+
+/// Calls `draw` with the shapes of a view and where they lie on the canvas. Where many rows share
+/// a pixel, a few shapes stand for all of them.
+fn visit_shapes(
     layout: &NativePreparedLayout,
     series: &NativePreparedSeries,
-    data: &'a NativeMarkSeriesData,
+    data: &NativeMarkSeriesData,
     pane: &NativePreparedPane,
-) -> Box<dyn Iterator<Item = usize> + 'a> {
-    let xs = &layout.scales[series.x_scale_index];
-    let ys = &layout.scales[series.y_scale_index];
-    let margin = data.options.width.unwrap_or(8.0);
-    let xa = inverse_interpolate_scale_position(pane.rect[0] - margin, xs);
-    let xb = inverse_interpolate_scale_position(pane.rect[0] + pane.rect[2] + margin, xs);
-    let ya = inverse_interpolate_scale_position(pane.rect[1] - margin, ys);
-    let yb = inverse_interpolate_scale_position(pane.rect[1] + pane.rect[3] + margin, ys);
-    if series.mark == MarkKind::Interval {
-        return Box::new(interval_indices(
-            data,
-            xa.min(xb),
-            xa.max(xb),
-            ya.min(yb),
-            ya.max(yb),
-        ));
-    }
-    let heatmap = series.mark == MarkKind::Heatmap;
-    // Only heatmaps validate and use a cell size.
-    let [half_width, half_height] = if heatmap {
-        [data.options.cell_width, data.options.cell_height].map(|size| size.unwrap_or(1.0) * 0.5)
-    } else {
-        [0.5; 2]
+    device_pixel_ratio: f64,
+    mut draw: impl FnMut(&NativeMarkRow, [f64; 4]),
+) {
+    let Some(columns) = &data.columns else {
+        return;
     };
-    let pie = series.mark == MarkKind::Pie;
-    let bands = if heatmap {
-        data.bands
-            .partition_point(|(x, _)| *x < xa.min(xb) - half_width)
-            ..data
-                .bands
-                .partition_point(|(x, _)| *x <= xa.max(xb) + half_width)
-    } else {
-        0..0
-    };
-    let ymin = ya.min(yb) - half_height;
-    let ymax = ya.max(yb) + half_height;
-    let sorted = if !heatmap && !pie {
-        let (min, max) = if data.horizontal {
-            (ymin, ymax)
-        } else {
-            (xa.min(xb) - 0.5, xa.max(xb) + 0.5)
-        };
-        let coordinate = |i: &usize| {
-            if data.horizontal {
-                data.rows[*i].y
-            } else {
-                data.rows[*i].x
+    let reader = MarkReader::new(columns);
+    let width = mark_width(series, data);
+    let scales = [series.x_scale_index, series.y_scale_index].map(|index| &layout.scales[index]);
+    let [x_domain, y_domain] = [0, 1].map(|dimension| {
+        let start = pane.rect[dimension];
+        let ends = [start - width, start + pane.rect[dimension + 2] + width];
+        let [a, b] = ends.map(|end| inverse_interpolate_scale_position(end, scales[dimension]));
+        [a.min(b), a.max(b)]
+    });
+    let place = |row: &NativeMarkRow| mark_rect(layout, series, data, row);
+    match series.mark {
+        MarkKind::Interval => {
+            for lane in reader.lanes(y_domain[0], y_domain[1]) {
+                match reader.dense_lane_rows(lane, scales[0], x_domain, device_pixel_ratio) {
+                    Some((rows, newest)) => {
+                        let positions = scale::ScalePositions::new(scales[0]);
+                        let width = interval_pixels(data, device_pixel_ratio);
+                        let mut rows = rows.iter().chain(&newest).copied().peekable();
+                        let Some((any, _)) = rows.peek() else {
+                            continue;
+                        };
+                        let [_, top, _, bottom] = place(any);
+                        // Neighbors that touch and look the same become one.
+                        let mut last: Option<(NativeMarkRow, [f64; 4])> = None;
+                        for (row, first) in rows {
+                            let [start, end] = [row.rect[0], row.rect[2]].map(|x| positions.at(x));
+                            let first = positions.at(first);
+                            let left = start.min(end);
+                            let right = start.max(end).max(left + width).max(first);
+                            let left = left.min(first);
+                            if let Some((old, rect)) = &mut last
+                                && series.stroke_color.is_none()
+                                && old.values[4] == row.values[4]
+                                && left <= rect[2]
+                                && right >= rect[0]
+                            {
+                                rect[0] = rect[0].min(left);
+                                rect[2] = rect[2].max(right);
+                                continue;
+                            }
+                            if let Some((row, rect)) =
+                                last.replace((row, [left, top, right, bottom]))
+                            {
+                                draw(&row, rect);
+                            }
+                        }
+                        if let Some((row, rect)) = last {
+                            draw(&row, rect);
+                        }
+                    }
+                    None => reader
+                        .lane_rows(lane, x_domain[0], x_domain[1])
+                        .filter_map(|index| reader.row(index))
+                        .for_each(|row| draw(&row, place(&row))),
+                }
             }
-        };
-        data.order.partition_point(|i| coordinate(i) < min)
-            ..data.order.partition_point(|i| coordinate(i) <= max)
-    } else {
-        0..0
+            return;
+        }
+        MarkKind::Heatmap => {
+            // A later cell covers an earlier one.
+            let mut cells: Vec<_> = reader.cells(x_domain, y_domain).collect();
+            cells.sort_unstable();
+            cells
+                .into_iter()
+                .filter_map(|index| reader.row(index))
+                .for_each(|row| draw(&row, place(&row)));
+            return;
+        }
+        _ => {}
+    }
+
+    let along = usize::from(data.horizontal);
+    let scale = scales[along];
+    let [from, to] = [x_domain, y_domain][along];
+    let reach = (columns.width() * 0.5).max(0.5);
+    let places = reader.places(from - reach, to + reach);
+    let pixels = pane.rect[along + 2] * device_pixel_ratio;
+    let grouped = matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc);
+    if grouped && places.len() as f64 > pixels {
+        // With less than a pixel for each, candles only show anything together. A power of two
+        // keeps the groups while the view zooms a little.
+        let unit = scale::ScalePositions::new(scale).distance(1.0);
+        let grouped = data.options.width.unwrap_or(MARK_WIDTH);
+        let step = ((grouped * 1.25).max(1.0) / unit).log2().ceil().exp2();
+        if step.is_finite() && step > 0.0 {
+            // A candle of many has room for its full width.
+            let more = (grouped - width) * 0.5;
+            for part in reader.steps(scale, step, places) {
+                if let Some(row) = reader.candle(part) {
+                    let [left, top, right, bottom] = place(&row);
+                    draw(&row, [left - more, top, right + more, bottom]);
+                }
+            }
+            return;
+        }
+    } else if places.len() as f64 > pixels * 2.0
+        && let Some(columns) = reader.pixel_columns(
+            scale,
+            bar_offset(series, data),
+            device_pixel_ratio,
+            places.clone(),
+        )
+    {
+        for (column, places) in columns {
+            if series.mark != MarkKind::Bar {
+                let Some(MarkExtremes { rows, .. }) = reader.extremes(&places, false) else {
+                    continue;
+                };
+                let one = usize::from(rows[0] == rows[1]);
+                for row in rows[one..].iter().filter_map(|row| reader.row(*row)) {
+                    draw(&row, place(&row));
+                }
+                continue;
+            }
+            for below in [false, true] {
+                let Some(found) = reader.extremes(&places, below) else {
+                    continue;
+                };
+                let Some((row, mut rect)) =
+                    widest_bar(layout, series, data, &reader, &found, below)
+                else {
+                    continue;
+                };
+                // Next to each other without a gap and without covering each other.
+                if (rect[along + 2] - rect[along]) * device_pixel_ratio < 1.0 {
+                    rect[along] = column as f64 / device_pixel_ratio;
+                    rect[along + 2] = (column + 1) as f64 / device_pixel_ratio;
+                }
+                draw(&row, rect);
+            }
+        }
+        return;
+    }
+    for row in places.filter_map(|place| reader.row_at(place)) {
+        draw(&row, place(&row));
+    }
+}
+
+/// How far the bars of a series lie from their category, in pixels.
+fn bar_offset(series: &NativePreparedSeries, data: &NativeMarkSeriesData) -> f64 {
+    match series.bar_band {
+        Some([offset, _]) if data.options.band_width.is_none() => offset,
+        _ => 0.0,
+    }
+}
+
+/// One bar from the lowest to the highest edge of many that share a place on the screen. It has
+/// the color of the one that reaches farthest, and no round corners.
+fn widest_bar(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    data: &NativeMarkSeriesData,
+    reader: &MarkReader<'_>,
+    found: &MarkExtremes,
+    below: bool,
+) -> Option<(NativeMarkRow, [f64; 4])> {
+    let mut row = reader.row(found.rows[usize::from(!below)])?;
+    let value = usize::from(!data.horizontal);
+    row.rect[value] = found.low;
+    row.rect[value + 2] = found.high;
+    row.values[3] = 0.0;
+    Some((row, mark_rect(layout, series, data, &row)))
+}
+
+/// The row whose shape is nearest to a point, and its distance.
+fn nearest_shape(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    data: &NativeMarkSeriesData,
+    reader: &MarkReader<'_>,
+    places: Range<usize>,
+    [x, y]: [f64; 2],
+    tolerance: f64,
+) -> Option<(NativeMarkRow, f64)> {
+    /// Reading more rows than that takes longer than a pointer move should.
+    const ROWS: usize = 2048;
+    let distance_to =
+        |rect: [f64; 4]| native_distance_to_rect(x, y, rect[0], rect[2], rect[1], rect[3]);
+    let mut nearest: Option<(NativeMarkRow, f64)> = None;
+    // Whether the pointer is on the shape of one of these rows.
+    let consider = |nearest: &mut Option<(NativeMarkRow, f64)>, places: Range<usize>| {
+        for row in places.filter_map(|place| reader.row_at(place)) {
+            let distance = distance_to(mark_rect(layout, series, data, &row));
+            if distance <= tolerance && nearest.is_none_or(|(_, least)| distance < least) {
+                *nearest = Some((row, distance));
+                if distance == 0.0 {
+                    return true;
+                }
+            }
+        }
+        false
     };
-    Box::new(
-        data.bands[bands]
-            .iter()
-            .flat_map(move |(_, range)| {
-                let indices = &data.order[range.clone()];
-                let start = indices.partition_point(|i| data.rows[*i].y < ymin);
-                let end = indices.partition_point(|i| data.rows[*i].y <= ymax);
-                indices[start..end].iter().copied()
-            })
-            .chain(data.order[sorted].iter().copied())
-            .chain(0..if pie { data.rows.len() } else { 0 }),
-    )
+    if places.len() <= ROWS {
+        consider(&mut nearest, places);
+        return nearest;
+    }
+
+    let along = usize::from(data.horizontal);
+    let index = [series.x_scale_index, series.y_scale_index][along];
+    let offset = bar_offset(series, data);
+    // Of the many rows of a pixel, the first beside the pointer that reaches it is the nearest.
+    let pointer = inverse_interpolate_scale_position([x, y][along] - offset, &layout.scales[index]);
+    let middle = reader.places(pointer, pointer).start;
+    let beside = middle.saturating_sub(ROWS / 2)..middle.saturating_add(ROWS / 2);
+    let mut columns = reader.pixel_columns(&layout.scales[index], offset, 1.0, places)?;
+    let away = |column: i64| (column as f64 + 0.5 - [x, y][along]).abs();
+    columns.sort_by(|a, b| away(a.0).total_cmp(&away(b.0)));
+    for (column, places) in columns {
+        let mut half_width = 0.0_f64;
+        for below in [false, true] {
+            let Some(found) = reader.extremes(&places, below) else {
+                continue;
+            };
+            let Some((_, rect)) = widest_bar(layout, series, data, reader, &found, below) else {
+                continue;
+            };
+            half_width = half_width.max((rect[along + 2] - rect[along]) * 0.5);
+            let across = 1 - along;
+            let pointer = [x, y][across];
+            if rect[across] <= pointer && pointer <= rect[across + 2] {
+                let few = places.len() <= ROWS;
+                let start = beside.start.clamp(places.start, places.end);
+                let end = beside.end.clamp(start, places.end);
+                if consider(&mut nearest, if few { places.clone() } else { start..end }) {
+                    return nearest;
+                }
+                if few {
+                    continue;
+                }
+            }
+            // Only the ends of the stretch can be nearest from outside of it.
+            for index in found.rows {
+                let Some(row) = reader.row(index) else {
+                    continue;
+                };
+                let distance = distance_to(mark_rect(layout, series, data, &row));
+                if distance <= tolerance && nearest.is_none_or(|(_, least)| distance < least) {
+                    nearest = Some((row, distance));
+                }
+            }
+        }
+        // No shape farther away along the axis is nearer.
+        if nearest.is_some_and(|(_, least)| least <= away(column) - 0.5 - half_width) {
+            break;
+        }
+    }
+    nearest
 }
 
 // Reserve pixel-sized glyphs in automatic continuous domains.
@@ -1992,32 +2054,45 @@ pub(super) fn native_mark_axis_domain(
         if scale.kind == crate::axis_ticks::AxisKind::Category {
             continue;
         }
+        let available = (scale.range[1] - scale.range[0]).abs();
+        // Half of an automatic bar, in units of the transformed axis.
+        let mut half_bar = 0.0;
         let width = match series.mark {
             MarkKind::Scatter => {
                 f64::from(series.marker_radius + series.marker_stroke_width * 0.5) + 1.0
             }
             MarkKind::Bar => {
-                let Some(width) = series.bar_width else {
-                    continue;
-                };
-                f64::from(width + series.line_width) * 0.5 + 1.0
+                // With more bars than pixels, the half of one is not missed.
+                if series.bar_width.is_none() {
+                    if horizontal || series.length as f64 > available {
+                        continue;
+                    }
+                    let drawn = (0..series.length)
+                        .filter(|index| series.y_column.value_at(*index).is_finite())
+                        .map(|index| scale::transform(scale.scale, series.x_column.value_at(index)))
+                        .filter(|x| x.is_finite());
+                    let Some(step) = native_smallest_step(drawn) else {
+                        continue;
+                    };
+                    half_bar = step * NATIVE_BAR_SHARE * 0.5;
+                }
+                f64::from(series.bar_width.unwrap_or(0.0) + series.line_width) * 0.5 + 1.0
             }
             MarkKind::Candlestick | MarkKind::Ohlc | MarkKind::Boxplot | MarkKind::Errorbar => {
                 let Some(mark) = data.and_then(|data| data.series.get(&series.series_id)) else {
                     continue;
                 };
-                mark.options.width.unwrap_or(8.0) * 0.5 + 1.0
+                mark_width(series, mark) * 0.5 + 1.0
             }
             _ => continue,
         };
-        let available = (scale.range[1] - scale.range[0]).abs();
         if available > width * 2.0 {
             let transformed = [
                 scale::transform(scale.scale, domain[0]),
                 scale::transform(scale.scale, domain[1]),
             ];
-            let padding =
-                (transformed[1] - transformed[0]).abs() * width / (available - width * 2.0);
+            let span = (transformed[1] - transformed[0]).abs() + half_bar * 2.0;
+            let padding = half_bar + span * width / (available - width * 2.0);
             let lower = scale::untransform(scale.scale, transformed[0] - padding);
             let upper = scale::untransform(scale.scale, transformed[1] + padding);
             if lower.is_finite() && upper.is_finite() {
@@ -2069,27 +2144,15 @@ pub(super) fn native_category_bar_pick(
         let Some(data) = native_mark_series(layout, series) else {
             continue;
         };
-        let coordinate = |i: &usize| {
-            if horizontal {
-                data.rows[*i].y
-            } else {
-                data.rows[*i].x
-            }
-        };
-        let index = data.order.partition_point(|i| coordinate(i) < category);
-        let Some(&index) = data.order.get(index) else {
+        let Some(reader) = data.columns.as_ref().map(MarkReader::new) else {
             continue;
         };
-        if coordinate(&index) != category {
+        let mut places = reader.places(category, category);
+        let Some(row) = places.find_map(|place| reader.row_at(place)) else {
             continue;
-        }
-        let candidate = native_extended_point(
-            layout,
-            series,
-            data,
-            &data.rows[index],
-            (pointer - center).abs(),
-        );
+        };
+        let distance = (pointer - center).abs();
+        let candidate = native_extended_point(layout, series, data, &row, distance);
         if !result.active {
             result = native_navigate_pick_result(&pane.pane_id, candidate);
         } else {

@@ -54,11 +54,11 @@ pub fn run_window(mut chart: NativeChart, smoke_frames: Option<usize>) -> Result
         .iter()
         .enumerate()
         {
-            if window.is_key_pressed(*key, KeyRepeat::No) {
-                if let Some((id, _, _)) = chart.series().get(i) {
-                    chart.toggle(id);
-                    dirty = true;
-                }
+            if window.is_key_pressed(*key, KeyRepeat::No)
+                && let Some((id, _, _)) = chart.series().get(i)
+            {
+                chart.toggle(id);
+                dirty = true;
             }
         }
         if let Some((x, y)) = window.get_mouse_pos(MouseMode::Clamp) {
@@ -91,29 +91,15 @@ pub fn run_window(mut chart: NativeChart, smoke_frames: Option<usize>) -> Result
                 previous = None;
             }
             if !dirty {
-                if let Some(layout) = &chart.layout {
-                    let pick = crate::native_picking::native_pick(
-                        layout,
-                        &chart.store,
-                        x as f64,
-                        y as f64,
-                        NativePickOptions {
-                            mode: "auto".into(),
-                            scope: crate::native_picking::default_native_pick_scope(),
-                            tolerance_px: Some(12.0),
-                        },
-                    );
-                    if pick.active {
-                        let labels: Vec<_> = pick
-                            .items
-                            .iter()
-                            .take(6)
-                            .map(|p| format!("{}: x={:.3}, y={:.3}", p.series_id, p.x, p.y))
-                            .collect();
-                        window.set_title(&format!("{base} — {}", labels.join(" | ")));
-                    } else {
-                        window.set_title(&format!("{base} — {help}"));
-                    }
+                let labels: Vec<_> = chart
+                    .hover(x as f64, y as f64)
+                    .iter()
+                    .map(|(id, x, y)| format!("{id}: x={x:.3}, y={y:.3}"))
+                    .collect();
+                if labels.is_empty() {
+                    window.set_title(&format!("{base} — {help}"));
+                } else {
+                    window.set_title(&format!("{base} — {}", labels.join(" | ")));
                 }
             }
         }

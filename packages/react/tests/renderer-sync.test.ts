@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vite-plus/test";
 import {
   normalizeChartData,
   normalizeChartDefinition,
@@ -12,6 +12,8 @@ import {
   type RendererSurfaceConfig,
 } from "../src/internal/renderer-sync.ts";
 import { createLatestTaskController } from "../src/controllers/latest-task-controller.ts";
+
+afterEach(() => vi.unstubAllGlobals());
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -248,25 +250,10 @@ describe("renderer surface resolution", () => {
   });
 
   test("supports explicit and native display pixel ratios", () => {
-    const descriptor = Object.getOwnPropertyDescriptor(
-      globalThis,
-      "devicePixelRatio",
-    );
-    Object.defineProperty(globalThis, "devicePixelRatio", {
-      configurable: true,
-      value: 2,
-    });
-    try {
-      expect(resolvedRendererPixelRatio(1.5)).toBe(1.5);
-      expect(resolvedRendererPixelRatio("device")).toBe(2);
-      expect(resolvedRendererPixelRatio(Number.NaN)).toBe(1);
-    } finally {
-      if (descriptor) {
-        Object.defineProperty(globalThis, "devicePixelRatio", descriptor);
-      } else {
-        Reflect.deleteProperty(globalThis, "devicePixelRatio");
-      }
-    }
+    vi.stubGlobal("devicePixelRatio", 2);
+    expect(resolvedRendererPixelRatio(1.5)).toBe(1.5);
+    expect(resolvedRendererPixelRatio("device")).toBe(2);
+    expect(resolvedRendererPixelRatio(Number.NaN)).toBe(1);
   });
 });
 
@@ -290,4 +277,55 @@ test("append streams paint an active prefix before the latest queued input compl
   await idle();
   expect(renderer.render).toHaveBeenCalledTimes(2);
   expect(onFrame).toHaveBeenCalledTimes(2);
+});
+
+test("a frame that is shown late does not bring its old axes back", async () => {
+  const { input, surface, renderer, chart, onFrame } = rendererSyncFixture();
+  const update = (hasLatestAxes: boolean) => applyRendererSurfaceUpdate(
+    chart as unknown as Parameters<typeof applyRendererSurfaceUpdate>[0],
+    {} as OffscreenCanvas, surface, input,
+    { current: surface }, { current: undefined }, () => true, onFrame, () => hasLatestAxes,
+  );
+  await update(false);
+  expect(renderer.render).toHaveBeenCalledOnce();
+  expect(onFrame).toHaveBeenCalledOnce();
+  expect(chart.setRendererAxisDomains).not.toHaveBeenCalled();
+  await update(true);
+  expect(chart.setRendererAxisDomains).toHaveBeenCalledOnce();
+});
+
+test("a frame that the renderer asks for is drawn, although the input is the same", async () => {
+  const { renderer, chart, inputRef, schedule, idle } = rendererSyncFixture();
+  const states: unknown[] = [];
+  let status: Record<string, unknown> = {};
+  chart.setStatus.mockImplementation((next) => {
+    status = typeof next === "function" ? next(status) : { ...status, ...next };
+    states.push(status.renderStatus);
+  });
+  schedule();
+  await idle();
+  schedule();
+  await idle();
+  expect(renderer.render).toHaveBeenCalledOnce();
+  // What the chart does in `onFrameNeeded`.
+  inputRef.current = undefined;
+  schedule();
+  await idle();
+  expect(renderer.render).toHaveBeenCalledTimes(2);
+  expect(states).toEqual(["rendered", "rendered"]);
+});
+
+test("a chart whose memory is full stays rendered and says how much it shows", async () => {
+  const { renderer, chart, schedule, idle } = rendererSyncFixture();
+  let status: Record<string, unknown> = {};
+  chart.setStatus.mockImplementation((next) => {
+    status = typeof next === "function" ? next(status) : { ...status, ...next };
+  });
+  renderer.render.mockResolvedValue({ status: "ok", value: { rendered: true, rowsInMemory: 401_000 } });
+  schedule();
+  await idle();
+  expect(status).toMatchObject({
+    renderStatus: "rendered",
+    error: { code: "memory_full", message: "Memory is full. The chart shows the first 401,000 rows." },
+  });
 });

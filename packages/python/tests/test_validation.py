@@ -122,6 +122,11 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(kc.plot(frame, y=0).definition['series'][0]['y'], '0')
         self.assertEqual([s['y'] for s in kc.plot(frame, x=0, y=[1, 2]).definition['series']], ['1', '2'])
 
+    def test_unfinished_color_functions_are_rejected(self):
+        for color in ('rgb(1,2,33', 'rgba(1,2,3,0.55'):
+            with self.subTest(color=color), self.assertRaises(ValueError):
+                kc.color(color)
+
     def test_companion_reason_reaches_the_caller(self):
         error = HTTPError('http://127.0.0.1:1', 413, 'Too large', {}, io.BytesIO(json.dumps({'error': 'Figure exceeds protocol limit'}).encode()))
         with patch.object(_adapter._LOCAL_HTTP, 'open', side_effect=error), self.assertRaisesRegex(RuntimeError, 'Figure exceeds protocol limit'):
@@ -138,8 +143,8 @@ class ValidationTests(unittest.TestCase):
             result = subprocess.run([*command, '400', '300'], input=path + b'short', cwd=directory, env=environment, capture_output=True, timeout=60)
             self.assertIn(b'Truncated native window snapshot', result.stderr)
             self.assertIn(package, ast.literal_eval(path.decode()))
-        with patch.object(sys, 'frozen', True, create=True):
-            self.assertEqual(_native._window_command(), ([sys.executable, '-m', 'kvickchart._native_window'], b''))
+        with patch.object(sys, 'frozen', True, create=True), self.assertRaisesRegex(RuntimeError, 'chart.save'):
+            _native._window_command()
 
     def test_stub_names_exist_at_runtime(self):
         for module, name in ((kc, '__init__'), (kc._fields, '_fields'), (kc.native, 'native')):

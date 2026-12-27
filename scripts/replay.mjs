@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { createServer } from "node:net";
 import { createHash } from "node:crypto";
 import { readFile, writeFile, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
@@ -63,13 +62,6 @@ if (command === "import") {
   const hash = createHash("sha256");
   for (const name of (await readdir(resolve(root, "tests/replay/dist/assets"))).sort())
     hash.update(await readFile(resolve(root, "tests/replay/dist/assets", name)));
-  const server = createServer();
-  await new Promise((ok, fail) => {
-    server.once("error", fail);
-    server.listen(0, "127.0.0.1", ok);
-  });
-  const port = server.address().port;
-  await new Promise((ok) => server.close(ok));
   run(
     process.execPath,
     [
@@ -77,6 +69,8 @@ if (command === "import") {
       "test",
       "--config",
       "tests/replay/playwright.config.ts",
+      // Frame times need the computer for themselves.
+      ...(values.project === "performance" ? ["--workers=1"] : []),
       "--project",
       values.project,
       "--repeat-each",
@@ -85,7 +79,6 @@ if (command === "import") {
     ],
     {
       REPLAY_BUILD_HASH: hash.digest("hex"),
-      REPLAY_PORT: String(port),
       REPLAY_STREAM_FILE: values["stream-file"] ? resolve(values["stream-file"]) : "",
       REPLAY_CASE: values.case ? resolve(values.case) : "",
       REPLAY_OUTPUT: values.output ? resolve(values.output) : resolve(root, "tests/replay/results"),

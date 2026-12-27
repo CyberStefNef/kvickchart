@@ -1,4 +1,4 @@
-import type { KvickChartInteractionMode } from "./interaction-controller.ts";
+import { interactionModeForEvent, type KvickChartInteractionMode } from "./interaction-controller.ts";
 
 export type KeyboardInteractionEvent = {
   readonly key: string;
@@ -140,19 +140,19 @@ export function keyboardAction(
       return {
         type: "zoom",
         deltaY: -Math.abs(options.zoomDelta),
-        mode: keyboardAxisMode(event, "x"),
+        mode: interactionModeForEvent(event, "x"),
       };
     case "-":
     case "_":
       return {
         type: "zoom",
         deltaY: Math.abs(options.zoomDelta),
-        mode: keyboardAxisMode(event, "x"),
+        mode: interactionModeForEvent(event, "x"),
       };
     case "0":
       return {
         type: "reset",
-        mode: keyboardAxisMode(event, "xy"),
+        mode: interactionModeForEvent(event, "xy"),
       };
     case "Enter":
     case " ":
@@ -161,17 +161,4 @@ export function keyboardAction(
     default:
       return undefined;
   }
-}
-
-function keyboardAxisMode(
-  event: Pick<KeyboardInteractionEvent, "altKey" | "shiftKey">,
-  fallback: KvickChartInteractionMode,
-): KvickChartInteractionMode {
-  if (event.shiftKey) {
-    return "xy";
-  }
-  if (event.altKey) {
-    return "y";
-  }
-  return fallback;
 }

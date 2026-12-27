@@ -10,25 +10,19 @@ export const compatibility=json('packages/python/src/kvickchart/_compatibility.j
 /** Returns the shared version, or throws with every place that differs. */
 export function checkVersions(){
  const {version}=json('package.json');
- const lock=json('package-lock.json');
  const found={
-  'package-lock.json':lock.version,
   'pyproject.toml':read('packages/python/pyproject.toml').match(/^version = "([^"]+)"/m)?.[1],
   '_compatibility.json pythonVersion':compatibility.pythonVersion,
   '_compatibility.json adapterVersion':compatibility.adapterVersion,
   'python-native/Cargo.toml':read('packages/python-native/Cargo.toml').match(/^version = "([^"]+)"/m)?.[1],
-  'python-native/Cargo.lock':read('packages/python-native/Cargo.lock').match(/^name = "kvickchart-python-native"\nversion = "([^"]+)"/m)?.[1],
+  'Cargo.lock':read('Cargo.lock').match(/^name = "kvickchart-python-native"\nversion = "([^"]+)"/m)?.[1],
   'mcp/package.json':json('extensions/mcp/package.json').version,
   'mcp/manifest.json':json('extensions/mcp/manifest.json').version,
   'vscode/package.json':json('extensions/vscode/package.json').version,
   'jetbrains/plugin.xml':read('extensions/jetbrains/plugin.xml').match(/<version>([^<]+)<\/version>/)?.[1],
  };
  for(const name of ['core','wasm-renderer','react','python']){
-  for(const [file,pkg] of [[`${name}/package.json`,json(`packages/${name}/package.json`)],[`package-lock.json ${name}`,lock.packages[`packages/${name}`]]]){
-   found[file]=pkg.version;
-   if(name!=='python')for(const [dependency,required] of Object.entries(pkg.dependencies??{}))
-    if(dependency.startsWith('@kvickchart/'))found[`${file} ${dependency}`]=required;
-  }
+  found[`${name}/package.json`]=json(`packages/${name}/package.json`).version;
  }
  const different=Object.entries(found).filter(([,actual])=>actual!==version).map(([place,actual])=>`${place}: ${actual}`);
  if(different.length)throw new Error(`Every version must be ${version}, as in package.json. Different:\n${different.join('\n')}`);

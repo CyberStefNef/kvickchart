@@ -31,7 +31,7 @@ fn numeric_columns_register_append_and_replace_with_revisions() {
     assert_eq!(appended.revision, 2);
 
     let replaced = store
-        .replace_numeric("temperature".to_string(), vec![20.0])
+        .register_numeric("temperature".to_string(), vec![20.0])
         .unwrap();
     assert_eq!(replaced.length, 1);
     assert_eq!(replaced.revision, 3);
@@ -241,6 +241,26 @@ fn dropped_rows_do_not_return_through_a_window() {
 }
 
 #[test]
+fn a_filter_needs_a_known_operator_and_both_ends_of_a_range() {
+    let mut store = DataStore::default();
+    store.register_range("x".to_string(), 0.0, 1.0, 6).unwrap();
+    let filter = |operator: &str, max| {
+        let filter = NativeDataTransform::Filter {
+            field: "x".to_string(),
+            operator: operator.to_string(),
+            value: 4.0,
+            max,
+        };
+        let pair = store.transform_pair("x", "x", &[filter]);
+        pair.map(|pair| pair.x)
+    };
+    assert_eq!(filter("between", Some(2.0)).unwrap(), [2.0, 3.0, 4.0]);
+    assert!(filter("between", None).is_err());
+    assert!(filter("between", Some(f64::NAN)).is_err());
+    assert!(filter("like", None).is_err());
+}
+
+#[test]
 fn filtering_every_row_before_bin_or_histogram_yields_an_empty_series() {
     let mut store = DataStore::default();
     store
@@ -293,9 +313,43 @@ fn filtering_every_row_before_bin_or_histogram_yields_an_empty_series() {
 }
 
 #[test]
+fn sorted_bounds_find_the_place_of_a_value() {
+    let bound = |values: &[f64], target, increasing, lower| {
+        let column = StoredColumn::Numeric {
+            values: Arc::new(NumericValues::try_from(values).unwrap()),
+            revision: 1,
+        };
+        column.sorted_bound(values.len(), target, increasing, lower)
+    };
+    assert_eq!(bound(&[], 5.0, true, true), 0);
+    let ascending = [1.0, 3.0, 5.0, 7.0, 9.0];
+    for (target, lower, upper) in [
+        (4.0, 2, 2),
+        (1.0, 0, 1),
+        (10.0, 5, 5),
+        (5.0, 2, 3),
+        (0.0, 0, 0),
+    ] {
+        assert_eq!(bound(&ascending, target, true, true), lower);
+        assert_eq!(bound(&ascending, target, true, false), upper);
+    }
+    let descending = [9.0, 7.0, 5.0, 3.0, 1.0];
+    for (target, lower, upper) in [
+        (4.0, 3, 3),
+        (9.0, 0, 1),
+        (0.0, 5, 5),
+        (5.0, 2, 3),
+        (10.0, 0, 0),
+    ] {
+        assert_eq!(bound(&descending, target, false, true), lower);
+        assert_eq!(bound(&descending, target, false, false), upper);
+    }
+}
+
+#[test]
 fn native_x_pick_index_acceleration_uses_monotonic_column_bounds() {
     let ascending = StoredColumn::Numeric {
-        values: Arc::new(vec![0.0, 2.0, 4.0, 6.0, 8.0]),
+        values: Arc::new(NumericValues::try_from([0.0, 2.0, 4.0, 6.0, 8.0].as_slice()).unwrap()),
         revision: 1,
     };
     assert_eq!(
@@ -304,7 +358,7 @@ fn native_x_pick_index_acceleration_uses_monotonic_column_bounds() {
     );
 
     let descending = StoredColumn::Numeric {
-        values: Arc::new(vec![8.0, 6.0, 4.0, 2.0, 0.0]),
+        values: Arc::new(NumericValues::try_from([8.0, 6.0, 4.0, 2.0, 0.0].as_slice()).unwrap()),
         revision: 1,
     };
     assert_eq!(
@@ -403,14 +457,12 @@ fn native_prepared_layout_derives_pane_scales_and_visible_series() {
     assert_eq!(layout.series[0].opacity, None);
     assert_eq!(layout.axis_extents.len(), 2);
     assert_eq!(layout.axis_extents[0].axis_id, "timeAxis");
-    assert_eq!(layout.axis_extents[0].dimension, "x");
     assert_eq!(layout.axis_extents[0].domain, [0.0, 2.0]);
     assert_eq!(
         layout.axis_extents[0].contributors,
         vec!["temperature".to_string()]
     );
     assert_eq!(layout.axis_extents[1].axis_id, "temperatureAxis");
-    assert_eq!(layout.axis_extents[1].dimension, "y");
     assert_eq!(layout.axis_extents[1].domain, [10.0, 20.0]);
     assert_eq!(
         layout.axis_extents[1].contributors,
@@ -479,7 +531,7 @@ fn native_prepared_layout_rebuilds_series_metadata_after_data_revision_changes()
     let mut store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
     store
-        .replace_numeric("temperature".to_string(), vec![30.0, 40.0, 50.0])
+        .register_numeric("temperature".to_string(), vec![30.0, 40.0, 50.0])
         .unwrap();
 
     let next_layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
@@ -506,10 +558,7 @@ fn native_prepared_layout_extends_series_metadata_after_append() {
     store
         .append_numeric("temperature".to_string(), vec![25.0, 5.0])
         .unwrap();
-    input.data.row_count = 5;
-    input.data.fields[0].length = 5;
-    input.data.fields[1].length = 5;
-    input.series[0].length = 5;
+    set_length(&mut input, 5);
 
     let next_layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
     let series = &next_layout.series[0];
@@ -549,8 +598,11 @@ fn native_packed_layout_keeps_gaps_bounds_and_envelope_without_dense_storage() {
     assert!(layout.series[0].x_pick_index.is_none());
     assert!(layout.series[0].line_envelope.is_some());
     assert_eq!(
-        layout.series[0].finite_runs.as_deref(),
-        Some(&vec![0..1, 2..3])
+        layout.series[0]
+            .finite_runs
+            .as_ref()
+            .map(|runs| runs.from(0).collect()),
+        Some(vec![0..1, 2..3])
     );
     assert!(store.numeric_values("temperature").is_none());
     let y = &store.columns["temperature"];
@@ -586,8 +638,11 @@ fn native_prepared_layout_keeps_monotonic_x_acceleration_for_gap_series() {
     assert!(layout.series[0].x_pick_index.is_none());
     assert!(layout.series[0].line_envelope.is_some());
     assert_eq!(
-        layout.series[0].finite_runs.as_deref(),
-        Some(&vec![0..1, 2..3])
+        layout.series[0]
+            .finite_runs
+            .as_ref()
+            .map(|runs| runs.from(0).collect()),
+        Some(vec![0..1, 2..3])
     );
     let y = store.numeric_values("temperature").unwrap();
     let envelope = layout.series[0]
@@ -611,7 +666,6 @@ fn native_prepared_layout_builds_x_pick_index_for_non_monotonic_series() {
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     assert_eq!(layout.series[0].x_direction, None);
-    assert!(layout.series[0].line_envelope.is_none());
     let x_pick_index = layout.series[0]
         .x_pick_index
         .as_ref()
@@ -619,11 +673,7 @@ fn native_prepared_layout_builds_x_pick_index_for_non_monotonic_series() {
     assert_eq!(x_pick_index.blocks.len(), 4);
 
     let mut ranges = Vec::new();
-    assert!(
-        x_pick_index.visit_overlapping_blocks([42.0, 42.0], 256, |range| {
-            ranges.push(range);
-        })
-    );
+    x_pick_index.visit_overlapping_blocks([42.0, 42.0], 256, |range| ranges.push(range));
     assert_eq!(ranges, vec![64..128]);
 }
 
@@ -806,7 +856,6 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
 
-    assert_eq!(scene.plot_area, [80, 40, 500, 260]);
     assert_eq!(scene.draw_groups.len(), 1);
     let group = &scene.draw_groups[0];
     assert_eq!(group.scissor, [80, 40, 500, 260]);
@@ -819,18 +868,15 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
         group.overlay_solid.end..group.overlay_solid.end
     );
     assert_eq!(scene.solid_vertices.len(), group.overlay_solid.end);
-    assert_eq!(scene.marker_instances.len(), 0);
+    assert_eq!(all_markers(&scene).len(), 0);
     assert_eq!(scene.layer_ranges.len(), 1);
     assert_eq!(scene.layer_ranges[0].line, 0..0);
-    assert_eq!(scene.layer_ranges[0].compact_line, 0..0);
     assert_eq!(scene.layer_ranges[0].line, group.line);
-    assert_eq!(group.compact_line, 0..0);
     assert_eq!(group.line_draws, 0..1);
     assert_eq!(scene.line_draws.len(), 1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert_eq!(scene.line_draws[0].range, 0..5);
     assert_eq!(segments.len(), 2);
-    assert_eq!(scene.compact_line_segments.len(), 0);
     assert_eq!(segments[0].previous, [80.0, 300.0]);
     assert_eq!(segments[0].start, [80.0, 300.0]);
     assert_eq!(segments[0].end, [330.0, 40.0]);
@@ -845,26 +891,21 @@ fn native_prepared_scene_uses_registered_columns_for_line_segments() {
     assert_eq!(segments[1].caps, [0.0, 1.0]);
 }
 
-#[test]
-fn native_prepared_scene_preserves_adjacent_resident_series_draw_order() {
+fn temperature_and_pressure() -> (NativeRenderInput, DataStore) {
     let mut input = native_render_input();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "pressure".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "pressure", vec![11.0, 18.0, 16.0]);
     let mut pressure = input.series[0].clone();
     pressure.id = "pressure".to_string();
     pressure.y = "pressure".to_string();
     input.series.push(pressure);
     input.series_visibility.insert("pressure".to_string(), true);
+    (input, store)
+}
 
-    let mut store = native_render_data_store();
-    store
-        .register_numeric("pressure".to_string(), vec![11.0, 18.0, 16.0])
-        .unwrap();
+#[test]
+fn native_prepared_scene_preserves_adjacent_resident_series_draw_order() {
+    let (input, store) = temperature_and_pressure();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -885,28 +926,14 @@ fn native_line_width_uses_thin_antialias_fringe() {
 
 #[test]
 fn native_prepared_scene_reduces_dense_monotonic_line_segments() {
-    let length = 2_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-1.0, 1.0]);
+    let length = 2_000;
+    let (mut input, store) = plain_line(
+        (0..length)
+            .map(|index| (index as f64 / 20.0).sin())
+            .collect(),
+        [-1.0, 1.0],
+    );
     input.plot_rects[0].width = 100.0;
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length)
-                .map(|index| ((index as f64) / 20.0).sin())
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -915,37 +942,31 @@ fn native_prepared_scene_reduces_dense_monotonic_line_segments() {
     assert!(layout.series[0].line_envelope.is_some());
     assert_eq!(layout.series[0].x_direction, Some(1));
     assert!(!segments.is_empty());
-    assert_eq!(scene.compact_line_segments.len(), 0);
     assert_eq!(scene.layer_ranges[0].line, 0..0);
-    assert_eq!(scene.layer_ranges[0].compact_line, 0..0);
     assert_eq!(scene.draw_groups[0].line, 0..0);
-    assert_eq!(scene.draw_groups[0].compact_line, 0..0);
     assert_eq!(scene.draw_groups[0].line_draws, 0..1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert_eq!(scene.line_draws[0].range.len(), segments.len() + 3);
     assert!(
-        segments.len() < length,
+        segments.len() < length * 3 / 4,
         "expected dense native line to be reduced below raw segment count, got {}",
         segments.len()
     );
+    let heights = || segments.iter().map(|segment| segment.start[1]);
+    assert!((heights().fold(f32::INFINITY, f32::min) - 40.0).abs() < 0.01);
+    assert!((heights().fold(f32::NEG_INFINITY, f32::max) - 300.0).abs() < 0.01);
     assert!(segments.iter().all(|segment| segment.join == [0.0, 2.0]));
 }
 
 #[test]
 fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
     let length = 2_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "lower".to_string(),
-        kind: "numeric".to_string(),
-        length,
-        start: None,
-        step: None,
-    });
-    input.series[0].length = length;
+    let mut upper = vec![20.0; length];
+    upper[777] = 110.0;
+    let mut lower = vec![-20.0; length];
+    lower[778] = -110.0;
+    let (mut input, mut store) = plain_line(upper, [-120.0, 120.0]);
+    add_column(&mut input, &mut store, "lower", lower);
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline_field = Some("lower".to_string());
     input.series[0].stroke = StrokeStyle {
@@ -956,56 +977,25 @@ fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
         join: None,
     };
     input.plot_rects[0].width = 100.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-120.0, 120.0]);
-
-    let mut upper = vec![20.0; length];
-    upper[777] = 110.0;
-    let mut lower = vec![-20.0; length];
-    lower[778] = -110.0;
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), upper)
-        .unwrap();
-    store.register_numeric("lower".to_string(), lower).unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let path = native_series_area_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
     let finite: Vec<_> = path.iter().copied().flatten().collect();
     assert!(finite.len() < length / 2);
-    assert!(finite.iter().any(|point| point.top.pixel[1] < 55.0));
+    assert!(finite.iter().any(|point| point.top[1] < 55.0));
     assert!(finite.iter().any(|point| point.bottom[1] > 285.0));
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    assert!(scene.solid_vertices.len() < length * 3);
+    assert!(!scene.fills.is_empty());
+    assert!(scene.fills.len() < length / 2);
     assert!(scene.line_segments.len() < length / 2);
-    assert_eq!(scene.compact_line_segments.len(), 0);
 }
 
 #[test]
 fn native_exact_monotonic_line_path_uses_visible_index_window() {
-    let length = 100_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) =
+        plain_line((0..100_000).map(f64::from).collect(), [49_990.0, 50_040.0]);
     set_fixed_axis_domain(&mut input, "timeAxis", [50_000.25, 50_030.75]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [49_990.0, 50_040.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let path = native_series_line_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
@@ -1021,37 +1011,16 @@ fn native_exact_monotonic_line_path_uses_visible_index_window() {
         2,
         "collinear visible window needs only its endpoints"
     );
-    let expected =
-        native_series_visible_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
-    assert_eq!(
-        *points.first().unwrap(),
-        expected.first().unwrap().unwrap().pixel
-    );
-    assert_eq!(
-        *points.last().unwrap(),
-        expected.last().unwrap().unwrap().pixel
-    );
+    // The samples on both sides of the view. Each value is its index.
+    let expected = [50_000.0, 50_031.0].map(|value| {
+        [0, 1].map(|axis| interpolate_scale_position(value, &layout.scales[axis]) as f32)
+    });
+    assert_eq!(points.as_slice(), expected);
 }
 
 #[test]
 fn native_prepared_scene_preserves_line_gaps_without_reduction() {
-    let mut input = native_render_input();
-    input.data.row_count = 5;
-    input.data.fields[0].length = 5;
-    input.data.fields[1].length = 5;
-    input.series[0].length = 5;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 4.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 2.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, 5)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            vec![0.0, 1.0, f64::NAN, 1.0, 2.0],
-        )
-        .unwrap();
+    let (input, store) = plain_line(vec![0.0, 1.0, f64::NAN, 1.0, 2.0], [0.0, 2.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -1068,25 +1037,9 @@ fn native_prepared_scene_preserves_line_gaps_without_reduction() {
 
 #[test]
 fn native_prepared_scene_reduces_dense_gap_series_without_joining_across_nulls() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    input.plot_rects[0].width = 500.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 2.0]);
-
-    let mut values = vec![1.0; length];
+    let mut values = vec![1.0; 10_000];
     values[4_000..6_000].fill(f64::NAN);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), values)
-        .unwrap();
+    let (input, store) = plain_line(values, [0.0, 2.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -1094,7 +1047,7 @@ fn native_prepared_scene_reduces_dense_gap_series_without_joining_across_nulls()
 
     assert_eq!(layout.series[0].x_direction, Some(1));
     assert!(layout.series[0].line_envelope.is_some());
-    assert!(segments.len() < 1_100);
+    assert_eq!(segments.len(), 2);
     assert!(segments.iter().all(|segment| {
         let min_x = segment.start[0].min(segment.end[0]);
         let max_x = segment.start[0].max(segment.end[0]);
@@ -1113,7 +1066,7 @@ fn native_prepared_scene_scales_css_layout_to_device_pixels() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(1600, 800, 2.0)).unwrap();
     let segments = resident_test_segments(&scene);
 
-    assert_eq!(scene.plot_area, [160, 80, 1000, 520]);
+    assert_eq!(scene.draw_groups[0].scissor, [160, 80, 1000, 520]);
     assert_eq!(segments.len(), 2);
     assert_eq!(segments[0].start, [160.0, 600.0]);
     assert_eq!(segments[0].end, [660.0, 80.0]);
@@ -1202,28 +1155,9 @@ fn native_prepared_scene_groups_geometry_by_measured_pane_scissor() {
         height: 100.0,
     });
     input.series.push(NativeRenderSeries {
-        point_styles: Vec::new(),
-        options: None,
         id: "diagnosticTemperature".to_string(),
-        mark: MarkKind::Line,
         pane: "diagnostics".to_string(),
-        x: "time".to_string(),
-        x_axis: "timeAxis".to_string(),
-        y: "temperature".to_string(),
-        y_axis: "temperatureAxis".to_string(),
-        visible: true,
-        length: 3,
-        color: None,
-        color_override: None,
-        opacity: None,
-        stroke: StrokeStyle::default(),
-        fill: FillStyle::default(),
-        marker: MarkerStyle::default(),
-        show_markers: false,
-        width: None,
-        baseline: None,
-        baseline_field: None,
-        curve: LineCurve::Linear,
+        ..input.series[0].clone()
     });
     input
         .series_visibility
@@ -1257,9 +1191,10 @@ fn native_prepared_scene_groups_geometry_by_measured_pane_scissor() {
 }
 
 #[test]
-fn native_prepared_scene_clips_boundary_crossing_area_solids_to_pane() {
+fn native_prepared_scene_keeps_boundary_crossing_areas_for_the_scissor_of_the_pane() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Area;
+    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10.0]);
     let mut store = DataStore::default();
     store
         .register_range("time".to_string(), 0.0, 1.0, 3)
@@ -1272,25 +1207,22 @@ fn native_prepared_scene_clips_boundary_crossing_area_solids_to_pane() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), 0);
-    assert!(scene.layer_ranges[0].solid.start < scene.layer_ranges[0].solid.end);
-    assert_eq!(scene.layer_ranges[0].solid, scene.draw_groups[0].data_solid);
-    for vertex in &scene.solid_vertices[scene.layer_ranges[0].solid.clone()] {
-        let pixel = native_clip_to_pixel(vertex.position, RenderMetrics::new(800, 400, 1.0));
-        assert!(
-            pixel[0] >= 80.0 - 1e-4
-                && pixel[0] <= 580.0 + 1e-4
-                && pixel[1] >= 40.0 - 1e-4
-                && pixel[1] <= 300.0 + 1e-4,
-            "area vertex should be clipped inside pane, got {pixel:?}"
-        );
-    }
+    assert_eq!(all_markers(&scene).len(), 0);
+    assert_eq!(scene.layer_ranges[0].fill, 0..2);
+    assert_eq!(scene.layer_ranges[0].fill, scene.draw_groups[0].fill);
+    assert_eq!(scene.draw_groups[0].scissor, [80, 40, 500, 260]);
+    // The peak keeps its place above the pane, so the edges that leave the pane keep their slope.
+    let corners = fill_corners(&scene.fills, RenderMetrics::new(800, 400, 1.0));
+    assert!((corners[2][0] - 330.0).abs() < 1e-3);
+    assert!((corners[2][1] + 90.0).abs() < 1e-3, "{corners:?}");
 }
 
 #[test]
 fn native_prepared_scene_clips_boundary_crossing_bar_solids_to_pane() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Bar;
+    input.theme.marks.bar.corner_radius = Some(6.0);
+    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10.0]);
     let mut store = DataStore::default();
     store
         .register_range("time".to_string(), 0.0, 1.0, 3)
@@ -1303,11 +1235,15 @@ fn native_prepared_scene_clips_boundary_crossing_bar_solids_to_pane() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), 0);
+    assert_eq!(all_markers(&scene).len(), 0);
     assert!(scene.layer_ranges[0].solid.start < scene.layer_ranges[0].solid.end);
     assert_eq!(scene.layer_ranges[0].solid, scene.draw_groups[0].data_solid);
-    for vertex in &scene.solid_vertices[scene.layer_ranges[0].solid.clone()] {
-        let pixel = native_clip_to_pixel(vertex.position, RenderMetrics::new(800, 400, 1.0));
+    let pixels: Vec<_> = scene.solid_vertices[scene.layer_ranges[0].solid.clone()]
+        .iter()
+        .map(|vertex| native_clip_to_pixel(vertex.position, RenderMetrics::new(800, 400, 1.0)))
+        .collect();
+    assert!(pixels.iter().any(|pixel| (pixel[1] - 40.0).abs() < 1e-4));
+    for pixel in pixels {
         assert!(
             pixel[0] >= 80.0 - 1e-4
                 && pixel[0] <= 580.0 + 1e-4
@@ -1344,48 +1280,30 @@ fn native_prepared_scene_renders_scatter_markers_from_registered_columns() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), 3);
-    assert_eq!(scene.layer_ranges[0].marker, 0..3);
-    assert_eq!(scene.marker_instances[0].radius, 6.0);
-    assert_eq!(scene.marker_instances[0].shape, 2.0);
-    assert_eq!(scene.marker_instances[0].color, [0.2, 0.4, 0.8, 0.9]);
+    assert_eq!(all_markers(&scene).len(), 3);
+    assert_eq!(all_markers(&scene)[0].radius, 6.0);
+    assert_eq!(all_markers(&scene)[0].shape, 2.0);
+    assert_eq!(all_markers(&scene)[0].color, [0.2, 0.4, 0.8, 0.9]);
     // Automatic domains keep the whole marker and its stroke inside the plot.
-    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0).unwrap();
+    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     assert_eq!(
-        scene.marker_instances[0].center,
-        native_pixel_to_clip(points[0].pixel, RenderMetrics::new(800, 400, 1.0))
+        all_markers(&scene)[0].center,
+        native_pixel_to_clip(points[0].1, RenderMetrics::new(800, 400, 1.0))
     );
-    assert_eq!(scene.marker_instances[0].stroke_width, 1.5);
-    assert_eq!(scene.marker_instances[0].stroke_color, [0.9, 0.8, 0.1, 0.5]);
+    assert_eq!(all_markers(&scene)[0].stroke_width, 1.5);
+    assert_eq!(all_markers(&scene)[0].stroke_color, [0.9, 0.8, 0.1, 0.5]);
 }
 
 #[test]
 fn native_marker_centers_keep_subpixel_positions_for_zoom() {
-    let mut markers = Vec::new();
     let metrics = RenderMetrics::new(800, 400, 1.0);
-    let points = [100.1, 100.2].map(|x| NativeSeriesPixelPoint {
-        source_index: 0,
-        pixel: [x, 120.25],
-    });
-    native_add_scatter_markers(
-        &mut markers,
-        metrics,
-        &points,
-        &[],
-        2.0,
-        0.0,
-        [1.0; 4],
-        [0.0; 4],
-        0.0,
-    );
-    assert_ne!(markers[0].center, markers[1].center);
-    for (marker, point) in markers.iter().zip(points) {
-        let projected = [
-            (marker.center[0] + 1.0) * 400.0,
-            (1.0 - marker.center[1]) * 200.0,
-        ];
-        assert!((projected[0] - point.pixel[0]).abs() < 0.0001);
-        assert!((projected[1] - point.pixel[1]).abs() < 0.0001);
+    let points = [100.1, 100.2].map(|x| [x, 120.25]);
+    let centers = points.map(|point| native_pixel_to_clip(point, metrics));
+    assert_ne!(centers[0], centers[1]);
+    for (center, point) in centers.iter().zip(points) {
+        let projected = [(center[0] + 1.0) * 400.0, (1.0 - center[1]) * 200.0];
+        assert!((projected[0] - point[0]).abs() < 0.0001);
+        assert!((projected[1] - point[1]).abs() < 0.0001);
     }
 }
 
@@ -1410,10 +1328,9 @@ fn native_prepared_scene_renders_line_markers_from_theme() {
 
     assert!(layout.series[0].show_markers);
     assert_eq!(segments.len(), 2);
-    assert_eq!(scene.marker_instances.len(), 3);
+    assert_eq!(all_markers(&scene).len(), 3);
     assert!(
-        scene
-            .marker_instances
+        all_markers(&scene)
             .iter()
             .all(|marker| marker.radius == 5.0 && marker.shape == 1.0)
     );
@@ -1421,30 +1338,15 @@ fn native_prepared_scene_renders_line_markers_from_theme() {
 
 #[test]
 fn native_prepared_scene_renders_every_dense_scatter_marker() {
-    let point_count = 6_001usize;
-    let mut input = native_render_input();
-    input.data.row_count = point_count;
-    input.data.fields[0].length = point_count;
-    input.data.fields[1].length = point_count;
+    let point_count = 6_001;
+    let (mut input, store) = plain_line(vec![0.5; point_count], [0.0, 1.0]);
     input.series[0].mark = MarkKind::Scatter;
-    input.series[0].length = point_count;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (point_count - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, point_count)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), vec![0.5; point_count])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), point_count);
-    assert_eq!(scene.layer_ranges[0].marker, 0..point_count);
+    assert_eq!(all_markers(&scene).len(), point_count);
 }
 
 #[test]
@@ -1517,13 +1419,10 @@ fn native_prepared_scene_renders_area_solids_from_registered_columns() {
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), 0);
+    assert_eq!(all_markers(&scene).len(), 0);
     assert_eq!(scene.draw_groups.len(), 1);
-    assert_eq!(scene.layer_ranges[0].solid, scene.draw_groups[0].data_solid);
-    assert_eq!(
-        scene.layer_ranges[0].solid.end - scene.layer_ranges[0].solid.start,
-        12
-    );
+    assert_eq!(scene.layer_ranges[0].fill, scene.draw_groups[0].fill);
+    assert_eq!(scene.layer_ranges[0].fill, 0..2);
 }
 
 #[test]
@@ -1537,7 +1436,6 @@ fn native_prepared_scene_renders_step_after_paths_and_picks_the_held_value() {
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
-    assert!(layout.series[0].line_envelope.is_none());
     assert_eq!(scene.line_segments.len(), 4);
     assert_eq!(scene.line_segments[0].start, [80.0, 300.0]);
     assert_eq!(scene.line_segments[0].end, [330.0, 300.0]);
@@ -1558,7 +1456,6 @@ fn native_prepared_scene_step_before_draws_and_picks_preceding_interval() {
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    assert!(layout.series[0].line_envelope.is_none());
     assert_eq!(scene.line_segments.len(), 4);
     assert_eq!(scene.line_segments[0].start, [80.0, 300.0]);
     assert_eq!(scene.line_segments[0].end, [80.0, 40.0]);
@@ -1599,10 +1496,9 @@ fn native_prepared_scene_step_before_area_fills_preceding_interval() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let metrics = RenderMetrics::new(800, 400, 1.0);
     let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
-    let vertices = &scene.solid_vertices[scene.layer_ranges[0].solid.clone()];
-    assert!(vertices.len() >= 6);
-    for vertex in &vertices[..6] {
-        let pixel = native_clip_to_pixel(vertex.position, metrics);
+    let fills = &scene.fills[scene.layer_ranges[0].fill.clone()];
+    assert!(!fills.is_empty());
+    for pixel in fill_corners(&fills[..1], metrics) {
         assert!((pixel[1] - 40.0).abs() < 1e-3 || (pixel[1] - 300.0).abs() < 1e-3);
     }
 }
@@ -1630,26 +1526,17 @@ fn native_prepared_scene_renders_variable_baseline_area_bands() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline_field = Some("lower".to_string());
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "lower".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 20.0]);
     let mut store = native_render_data_store();
-    store
-        .register_numeric("lower".to_string(), vec![5.0, 8.0, 12.0])
-        .unwrap();
+    add_column(&mut input, &mut store, "lower", vec![5.0, 8.0, 12.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     assert_eq!(layout.axis_extents[1].domain, [5.0, 20.0]);
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    let band_pixels: Vec<[f32; 2]> = scene.solid_vertices[scene.layer_ranges[0].solid.clone()]
-        .iter()
-        .map(|vertex| native_clip_to_pixel(vertex.position, RenderMetrics::new(800, 400, 1.0)))
-        .collect();
+    let band_pixels = fill_corners(
+        &scene.fills[scene.layer_ranges[0].fill.clone()],
+        RenderMetrics::new(800, 400, 1.0),
+    );
     assert!(
         band_pixels
             .iter()
@@ -1696,13 +1583,14 @@ fn native_prepared_scene_draws_a_styled_zero_line_inside_the_domain() {
 fn native_prepared_scene_renders_bar_solids_from_registered_columns() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Bar;
+    input.theme.marks.bar.corner_radius = Some(6.0);
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
     assert_eq!(scene.line_segments.len(), 0);
-    assert_eq!(scene.marker_instances.len(), 0);
+    assert_eq!(all_markers(&scene).len(), 0);
     assert_eq!(scene.draw_groups.len(), 1);
     assert_eq!(scene.layer_ranges[0].solid, scene.draw_groups[0].data_solid);
     assert_eq!(
@@ -1729,8 +1617,9 @@ fn native_prepared_scene_renders_area_and_bar_strokes() {
         let scene =
             native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
 
+        let outline = resident_test_segments(&scene);
         assert!(
-            !scene.line_segments.is_empty()
+            !outline.is_empty()
                 || scene
                     .solid_vertices
                     .iter()
@@ -1739,8 +1628,7 @@ fn native_prepared_scene_renders_area_and_bar_strokes() {
         );
         assert_eq!(scene.layer_ranges[0].line, 0..scene.line_segments.len());
         assert!(
-            scene
-                .line_segments
+            outline
                 .iter()
                 .all(|segment| { segment.color == [0.8, 0.2, 0.1, 1.0] && segment.width == 3.0 })
         );
@@ -2009,8 +1897,7 @@ fn native_pick_x_mode_snaps_to_the_nearest_supplied_x_value() {
     let input = native_render_input();
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let pointer_canvas_x =
-        interpolate_axis_position(1.24, layout.scales[0].domain, layout.scales[0].range);
+    let pointer_canvas_x = interpolate_scale_position(1.24, &layout.scales[0]);
     assert!(
         (pointer_canvas_x - 330.0).abs() > default_native_pick_tolerance_px(),
         "fixture must place the pointer beyond the ordinary hover tolerance"
@@ -2103,43 +1990,14 @@ fn native_keyboard_navigation_moves_between_visible_samples_and_reports_boundari
 #[test]
 fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
     let mut input = native_render_input();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "offsetTime".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "pressure".to_string(),
-        kind: "numeric".to_string(),
-        length: 3,
-        start: None,
-        step: None,
-    });
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "offsetTime", vec![0.2, 1.4, 1.8]);
+    add_column(&mut input, &mut store, "pressure", vec![12.0, 18.0, 14.0]);
     input.series.push(NativeRenderSeries {
-        point_styles: Vec::new(),
-        options: None,
         id: "pressure".to_string(),
-        mark: MarkKind::Line,
-        pane: "main".to_string(),
         x: "offsetTime".to_string(),
-        x_axis: "timeAxis".to_string(),
         y: "pressure".to_string(),
-        y_axis: "temperatureAxis".to_string(),
-        visible: true,
-        length: 3,
-        color: None,
-        color_override: None,
-        opacity: None,
-        stroke: StrokeStyle::default(),
-        fill: FillStyle::default(),
-        marker: MarkerStyle::default(),
-        show_markers: false,
-        width: None,
-        baseline: None,
-        baseline_field: None,
-        curve: LineCurve::Linear,
+        ..input.series[0].clone()
     });
     input
         .axis_domains
@@ -2154,16 +2012,8 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
         .contributors
         .push("pressure".to_string());
     input.series_visibility.insert("pressure".to_string(), true);
-
-    let mut store = native_render_data_store();
-    store
-        .register_numeric("offsetTime".to_string(), vec![0.2, 1.4, 1.8])
-        .unwrap();
-    store
-        .register_numeric("pressure".to_string(), vec![12.0, 18.0, 14.0])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let canvas_x = interpolate_axis_position(1.24, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(1.24, &layout.scales[0]);
 
     let snapped = native_pick(
         &layout,
@@ -2216,34 +2066,83 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
 }
 
 #[test]
-fn native_pick_x_mode_uses_monotonic_x_acceleration() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
+fn stacked_areas_report_what_they_add_wherever_they_are_picked() {
+    // On its own the area is 14.6, 0.2 and then -5.
+    let (mut input, mut store) = plain_line(vec![24.6, 0.1 + 0.2, 35.0], [0.0, 60.0]);
+    add_column(&mut input, &mut store, "below", vec![10.0, 0.1, 40.0]);
+    input.series[0].mark = MarkKind::Area;
+    input.series[0].baseline_field = Some("below".into());
+    let mut values = |curve: LineCurve, stacked: bool, mode: &str, x: f64, y: f64| {
+        input.series[0].curve = curve;
+        input.series[0].stacked = stacked;
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let [x, y] = [x, y]
+            .into_iter()
+            .zip(&layout.scales)
+            .map(|(value, scale)| interpolate_scale_position(value, scale))
+            .collect::<Vec<_>>()[..]
+        else {
+            unreachable!()
+        };
+        let options = NativePickOptions {
+            mode: mode.to_string(),
+            tolerance_px: Some(1.0),
+            ..NativePickOptions::default()
+        };
+        let picked = native_pick(&layout, &store, x, y, options).items.remove(0);
+        let values = picked.values?;
+        assert_eq!(values.stack_end, Some(picked.y));
+        Some([values.value.unwrap(), values.stack_start.unwrap()])
+    };
+    // Without a stack, an area between two fields only has the edges that it had before.
+    assert_eq!(values(LineCurve::Linear, false, "x", 0.0, 24.6), None);
+    // The digits that rounding left behind are gone.
+    assert_eq!(
+        values(LineCurve::Linear, true, "x", 0.0, 24.6),
+        Some([14.6, 10.0])
+    );
+    assert_eq!(
+        values(LineCurve::Linear, true, "x", 1.0, 0.3),
+        Some([0.2, 0.1])
+    );
+    assert_eq!(
+        values(LineCurve::Linear, true, "x", 2.0, 35.0),
+        Some([-5.0, 40.0])
+    );
+    let near = |found: Option<[f64; 2]>, expected: [f64; 2]| {
+        for (found, expected) in found.unwrap().into_iter().zip(expected) {
+            assert!((found - expected).abs() < 1e-6, "{found} {expected}");
+        }
+    };
+    // Halfway between two rows, both edges lie halfway, too.
+    near(
+        values(LineCurve::Linear, true, "x-interpolate", 0.5, 12.45),
+        [7.4, 5.05],
+    );
+    // A step keeps the values of one row.
+    near(
+        values(LineCurve::StepAfter, true, "x-interpolate", 0.7, 24.6),
+        [14.6, 10.0],
+    );
+    near(
+        values(LineCurve::StepBefore, true, "x-interpolate", 1.3, 35.0),
+        [-5.0, 40.0],
+    );
+    near(
+        values(LineCurve::Linear, true, "nearest", 0.0, 24.6),
+        [14.6, 10.0],
+    );
+}
 
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+#[test]
+fn native_pick_x_mode_uses_monotonic_x_acceleration() {
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(7_777.25, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(7_777.25, &layout.scales[0]);
 
-    let candidate =
-        native_pick_series_x_candidate_accelerated(&layout, &store, series, canvas_x, 1.0)
-            .expect("monotonic range x should use accelerated x pick");
+    let candidate = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 1.0)
+        .expect("monotonic range x should use accelerated x pick");
 
     assert_eq!(candidate.item.index, 7_777);
     assert_close(candidate.item.x, 7_777.25);
@@ -2253,34 +2152,14 @@ fn native_pick_x_mode_uses_monotonic_x_acceleration() {
 
 #[test]
 fn native_pick_x_mode_treats_monotonic_acceleration_miss_as_final() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(-100.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(-100.0, &layout.scales[0]);
 
-    let search =
-        native_pick_series_x_candidate_accelerated_search(&layout, &store, series, canvas_x, 1.0);
+    let search = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 1.0);
 
-    assert!(matches!(search, NativeXCandidateSearch::Miss));
+    assert!(search.is_none());
 }
 
 #[test]
@@ -2288,11 +2167,10 @@ fn native_pick_x_mode_uses_non_monotonic_x_index_acceleration() {
     let (input, store, target_index) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x = interpolate_axis_position(42.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(42.0, &layout.scales[0]);
 
-    let candidate =
-        native_pick_series_x_candidate_accelerated(&layout, &store, series, canvas_x, 0.1)
-            .expect("finite non-monotonic x should use x pick index acceleration");
+    let candidate = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 0.1)
+        .expect("finite non-monotonic x should use x pick index acceleration");
 
     assert_eq!(candidate.item.index, target_index);
     assert_eq!(candidate.item.x, 42.0);
@@ -2305,13 +2183,11 @@ fn native_pick_x_mode_treats_non_monotonic_index_miss_as_final() {
     let (input, store, _) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(1_500.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(1_500.0, &layout.scales[0]);
 
-    let search =
-        native_pick_series_x_candidate_accelerated_search(&layout, &store, series, canvas_x, 0.1);
+    let search = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 0.1);
 
-    assert!(matches!(search, NativeXCandidateSearch::Miss));
+    assert!(search.is_none());
 }
 
 #[test]
@@ -2347,40 +2223,12 @@ fn native_pick_nearest_mode_anchors_to_closest_point() {
 
 #[test]
 fn native_pick_nearest_mode_projects_to_line_segments() {
-    let length = 100usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 99.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 99.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..100).map(f64::from).collect(), [0.0, 99.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let canvas_x = interpolate_axis_position(10.5, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(10.5, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(10.5, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(10.5, &layout.scales[1]);
 
-    let pick = native_pick(
-        &layout,
-        &store,
-        canvas_x,
-        canvas_y,
-        NativePickOptions {
-            mode: "nearest".to_string(),
-            tolerance_px: Some(1.0),
-            ..NativePickOptions::default()
-        },
-    );
+    let pick = native_pick(&layout, &store, canvas_x, canvas_y, nearest(1.0));
 
     assert!(pick.active);
     assert_close(pick.x.unwrap(), 10.5);
@@ -2412,17 +2260,7 @@ fn native_pick_nearest_mode_uses_bar_geometry() {
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
 
-    let pick = native_pick(
-        &layout,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".to_string(),
-            tolerance_px: Some(1.0),
-            ..NativePickOptions::default()
-        },
-    );
+    let pick = native_pick(&layout, &store, 330.0, 170.0, nearest(1.0));
 
     assert!(pick.active);
     assert_eq!(pick.items.len(), 1);
@@ -2440,41 +2278,19 @@ fn native_pick_nearest_mode_uses_bar_geometry() {
 
 #[test]
 fn native_pick_nearest_mode_uses_monotonic_x_window_acceleration() {
-    let length = 10_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 9_999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".to_string(),
-            (0..length).map(|index| index as f64).collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(7_777.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y =
-        interpolate_axis_position(7_777.0, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(7_777.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(7_777.0, &layout.scales[1]);
 
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 1.0,
-    )
-    .expect("monotonic range x should window nearest-mode candidates");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 1.0)
+        .expect("monotonic range x should window nearest-mode candidates");
 
-    assert_eq!(candidate.item.index, 7_777);
-    assert_eq!(candidate.item.x, 7_777.0);
-    assert_eq!(candidate.item.y, 7_777.0);
-    assert_close(candidate.item.distance_px, 0.0);
+    assert_eq!(candidate.index, 7_777);
+    assert_eq!(candidate.x, 7_777.0);
+    assert_eq!(candidate.y, 7_777.0);
+    assert_close(candidate.distance_px, 0.0);
 }
 
 #[test]
@@ -2515,158 +2331,119 @@ fn native_pick_nearest_mode_uses_line_envelope_for_dense_windows() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     assert!(series.line_envelope.is_some());
-    let canvas_x = interpolate_axis_position(
-        1_767_225_600_000.0 + 60_000.0 * 50_000.0,
-        layout.scales[0].domain,
-        layout.scales[0].range,
-    );
+    let canvas_x =
+        interpolate_scale_position(1_767_225_600_000.0 + 60_000.0 * 50_000.0, &layout.scales[0]);
 
-    let candidate =
-        native_pick_nearest_line_candidate(&layout, &store, series, canvas_x, 170.0, 32.0)
-            .expect("dense monotonic line nearest picks should use the line envelope")
-            .expect("pointer should be within the dense line tolerance");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, 170.0, 32.0)
+        .expect("pointer should be within the dense line tolerance");
 
-    assert_eq!(candidate.item.series_id, "temperature");
-    assert!(candidate.item.distance_px <= 32.0);
+    assert!(candidate.distance_px < 6.0, "{}", candidate.distance_px);
+}
+
+#[test]
+fn nearest_mode_finds_a_steep_line_below_the_pointer_at_any_density() {
+    // Between two samples the line crosses the whole plot.
+    for count in [200, 5_000, 100_000] {
+        let values = (0..count).map(|row| f64::from(row % 2) * 100.0).collect();
+        let (input, store) = plain_line(values, [0.0, 100.0]);
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        for (x, y) in [(330.0, 170.0), (211.3, 97.0)] {
+            let picked = native_pick(&layout, &store, x, y, nearest(3.0));
+            assert!(picked.active, "{count}");
+            assert!(picked.items[0].distance_px <= 1.5, "{count}");
+            assert!((picked.canvas_y.unwrap() - y).abs() <= 1.5, "{count}");
+        }
+    }
+}
+
+#[test]
+fn nearest_mode_finds_a_sample_between_gaps() {
+    let gap = f64::NAN;
+    let (input, store) = plain_line(vec![1.0, gap, 3.0, gap, 5.0, 6.0], [0.0, 10.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let at = |x: f64, y: f64| {
+        let [x, y] =
+            [(x, 0), (y, 1)].map(|(v, i)| interpolate_scale_position(v, &layout.scales[i]));
+        native_pick(&layout, &store, x + 1.0, y, nearest(4.0))
+    };
+    for (index, value) in [(0, 1.0), (2, 3.0)] {
+        let picked = at(index as f64, value);
+        assert!(picked.active, "{index}");
+        assert_eq!(picked.items[0].index, index);
+        assert!(matches!(
+            picked.items[0].geometry,
+            NativePickGeometry::Point
+        ));
+    }
+    // Nothing is drawn in the gap.
+    assert!(!at(1.0, 2.0).active);
+}
+
+#[test]
+fn nearest_mode_finds_a_bar_where_it_is_drawn() {
+    let (mut input, mut store) = plain_line(vec![5.0; 3], [0.0, 10.0]);
+    input.series[0].mark = MarkKind::Bar;
+    add_column(&mut input, &mut store, "time", vec![0.0, 1.0, 10.0]);
+    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 12.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let hits = |x: f64| {
+        let x = interpolate_scale_position(x, &layout.scales[0]);
+        native_pick(&layout, &store, x, 280.0, nearest(1.0)).active
+    };
+    // The smallest step decides on the width of all bars.
+    assert!(hits(10.0) && hits(10.3) && hits(0.7));
+    assert!(!hits(9.0) && !hits(8.0) && !hits(11.0));
+}
+
+#[test]
+fn nearest_mode_finds_wide_bars_in_any_order() {
+    // Many points out of order have an index, few of them do not.
+    for rows in [3, 1 << 15] {
+        let (mut input, mut store) = plain_line(vec![5.0; rows], [0.0, 10.0]);
+        input.series[0].mark = MarkKind::Bar;
+        input.series[0].width = Some(100.0);
+        let x = (0..rows).map(|row| if row == 1 { 10.0 } else { 100.0 + row as f64 });
+        add_column(&mut input, &mut store, "time", x.collect());
+        set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 20.0]);
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        while store.index_points_step(&layout) {}
+        let middle = interpolate_scale_position(10.0, &layout.scales[0]);
+        let hits =
+            |x: f64, y: f64| native_pick(&layout, &store, middle + x, y, nearest(1.0)).active;
+        let bottom = interpolate_scale_position(0.2, &layout.scales[1]);
+        assert!(hits(45.0, bottom) && hits(-45.0, bottom), "{rows}");
+        assert!(!hits(55.0, bottom) && !hits(-55.0, bottom), "{rows}");
+    }
+}
+
+#[test]
+fn nearest_mode_finds_the_body_of_a_bar_or_an_area_on_a_log_axis() {
+    for mark in [MarkKind::Area, MarkKind::Bar] {
+        let (mut input, store) = plain_line(vec![10.0; 20], [1.0, 100.0]);
+        input.series[0].mark = mark;
+        input.axes[1].scale.kind = NativeScaleType::Log;
+        input.axes[1].scale.base = 10.0;
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let x = interpolate_scale_position(10.0, &layout.scales[0]);
+        let picked = native_pick(&layout, &store, x, 270.0, nearest(2.0));
+        assert!(picked.active, "{mark:?}");
+        assert_eq!(picked.items[0].distance_px, 0.0);
+        assert!(!native_pick(&layout, &store, x, 100.0, nearest(2.0)).active);
+    }
 }
 
 #[test]
 fn native_pick_nearest_mode_does_not_fall_back_after_line_envelope_miss() {
-    let length = 100_000usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 100.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".to_string(), vec![10.0; length])
-        .unwrap();
+    let (input, store) = plain_line(vec![10.0; 100_000], [0.0, 100.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     assert!(series.line_envelope.is_some());
-    let canvas_x =
-        interpolate_axis_position(50_000.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(90.0, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(50_000.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(90.0, &layout.scales[1]);
 
-    let line_candidate =
-        native_pick_nearest_line_candidate(&layout, &store, series, canvas_x, canvas_y, 8.0)
-            .expect("dense monotonic line miss should still be handled by the line envelope");
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 8.0,
-    );
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 8.0);
 
-    assert!(line_candidate.is_none());
     assert!(candidate.is_none());
-}
-
-#[test]
-#[ignore = "manual large-series picking benchmark"]
-fn benchmark_native_pick_nearest_many_series() {
-    let length = 43_200usize;
-    let series_count = 629usize;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields.clear();
-    input.data.fields.push(NativeRenderDataField {
-        field_id: "time".to_string(),
-        kind: "range".to_string(),
-        length,
-        start: Some(0.0),
-        step: Some(60_000.0),
-    });
-    input.series.clear();
-    for series_index in 0..series_count {
-        let field_id = format!("value-{series_index}");
-        input.data.fields.push(NativeRenderDataField {
-            field_id: field_id.clone(),
-            kind: "numeric".to_string(),
-            length,
-            start: None,
-            step: None,
-        });
-        input.series.push(NativeRenderSeries {
-            point_styles: Vec::new(),
-            options: None,
-            id: format!("series-{series_index}"),
-            mark: MarkKind::Line,
-            pane: "main".to_string(),
-            x: "time".to_string(),
-            x_axis: "timeAxis".to_string(),
-            y: field_id,
-            y_axis: "temperatureAxis".to_string(),
-            visible: true,
-            length,
-            color: None,
-            color_override: None,
-            opacity: None,
-            stroke: StrokeStyle::default(),
-            fill: FillStyle::default(),
-            marker: MarkerStyle::default(),
-            show_markers: false,
-            width: None,
-            baseline: None,
-            baseline_field: None,
-            curve: LineCurve::Linear,
-        });
-    }
-    set_fixed_axis_domain(
-        &mut input,
-        "timeAxis",
-        [0.0, 60_000.0 * (length - 1) as f64],
-    );
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 200_000.0]);
-
-    let mut store = DataStore::default();
-    store
-        .register_range("time".to_string(), 0.0, 60_000.0, length)
-        .unwrap();
-    for series_index in 0..series_count {
-        store
-            .register_numeric(
-                format!("value-{series_index}"),
-                (0..length)
-                    .map(|index| {
-                        if index % 3 == 0 {
-                            f64::NAN
-                        } else {
-                            80_000.0
-                                + series_index as f64 * 20.0
-                                + ((index as f64 / 12.0).sin() * 40_000.0)
-                        }
-                    })
-                    .collect(),
-            )
-            .unwrap();
-    }
-    let layout_start = std::time::Instant::now();
-    let layout = prepare_native_layout(&input, &store).unwrap();
-    eprintln!("layout {:?}", layout_start.elapsed());
-
-    for index in 0..5 {
-        let pick_start = std::time::Instant::now();
-        let result = native_pick(
-            &layout,
-            &store,
-            300.0 + index as f64 * 20.0,
-            170.0,
-            NativePickOptions {
-                mode: "nearest".to_string(),
-                ..NativePickOptions::default()
-            },
-        );
-        eprintln!(
-            "pick {index}: {:?}, active={}",
-            pick_start.elapsed(),
-            result.active
-        );
-    }
 }
 
 #[test]
@@ -2674,22 +2451,16 @@ fn native_pick_nearest_mode_uses_non_monotonic_x_index_acceleration() {
     let (input, store, target_index) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x = interpolate_axis_position(42.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(
-        target_index as f64,
-        layout.scales[1].domain,
-        layout.scales[1].range,
-    );
+    let canvas_x = interpolate_scale_position(42.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(target_index as f64, &layout.scales[1]);
 
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 0.1,
-    )
-    .expect("finite non-monotonic x should window nearest candidates through x pick index");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 0.1)
+        .expect("finite non-monotonic x should window nearest candidates through x pick index");
 
-    assert_eq!(candidate.item.index, target_index);
-    assert_eq!(candidate.item.x, 42.0);
-    assert_eq!(candidate.item.y, target_index as f64);
-    assert_close(candidate.item.distance_px, 0.0);
+    assert_eq!(candidate.index, target_index);
+    assert_eq!(candidate.x, 42.0);
+    assert_eq!(candidate.y, target_index as f64);
+    assert_close(candidate.distance_px, 0.0);
 }
 
 #[test]
@@ -2730,6 +2501,7 @@ pub(super) fn native_render_input() -> NativeRenderInput {
         }),
         data: NativeRenderData {
             row_count: 3,
+            arriving: false,
             fields: vec![
                 NativeRenderDataField {
                     field_id: "time".to_string(),
@@ -2811,6 +2583,7 @@ pub(super) fn native_render_input() -> NativeRenderInput {
             width: None,
             baseline: None,
             baseline_field: None,
+            stacked: false,
             curve: LineCurve::Linear,
         }],
         plot_rects: vec![NativeRenderPlotRect {
@@ -2858,7 +2631,11 @@ fn native_render_data_store() -> DataStore {
     store
 }
 
-fn set_fixed_axis_domain(input: &mut NativeRenderInput, axis_id: &str, domain: [f64; 2]) {
+pub(super) fn set_fixed_axis_domain(
+    input: &mut NativeRenderInput,
+    axis_id: &str,
+    domain: [f64; 2],
+) {
     let axis = input
         .axis_domains
         .get_mut(axis_id)
@@ -2868,17 +2645,65 @@ fn set_fixed_axis_domain(input: &mut NativeRenderInput, axis_id: &str, domain: [
     axis.domain = domain;
 }
 
+fn set_length(input: &mut NativeRenderInput, length: usize) {
+    input.data.row_count = length;
+    for field in &mut input.data.fields {
+        field.length = length;
+    }
+    input.series[0].length = length;
+}
+
+/// One line in a plot from x 80 to 580 and y 40 to 300, with fixed axes.
+fn plain_line(values: Vec<f64>, domain: [f64; 2]) -> (NativeRenderInput, DataStore) {
+    let length = values.len();
+    let mut input = native_render_input();
+    set_length(&mut input, length);
+    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
+    set_fixed_axis_domain(&mut input, "temperatureAxis", domain);
+    let mut store = DataStore::default();
+    store
+        .register_range("time".into(), 0.0, 1.0, length)
+        .unwrap();
+    store
+        .register_numeric("temperature".into(), values)
+        .unwrap();
+    (input, store)
+}
+
+pub(super) fn add_column(
+    input: &mut NativeRenderInput,
+    store: &mut DataStore,
+    id: &str,
+    values: Vec<f64>,
+) {
+    let length = values.len();
+    store.register_numeric(id.into(), values).unwrap();
+    input.data.fields.retain(|field| field.field_id != id);
+    input.data.fields.push(NativeRenderDataField {
+        field_id: id.into(),
+        kind: "numeric".into(),
+        length,
+        start: None,
+        step: None,
+    });
+}
+
+pub(super) fn nearest(tolerance_px: f64) -> NativePickOptions {
+    NativePickOptions {
+        mode: "nearest".into(),
+        tolerance_px: Some(tolerance_px),
+        ..Default::default()
+    }
+}
+
 fn native_non_monotonic_pick_fixture() -> (NativeRenderInput, DataStore, usize) {
     let length = NATIVE_X_PICK_INDEX_BLOCK * 4;
     let target_index = NATIVE_X_PICK_INDEX_BLOCK + 42;
     let mut input = native_render_input();
-    input.data.row_count = length;
+    set_length(&mut input, length);
     input.data.fields[0].kind = "numeric".to_string();
-    input.data.fields[0].length = length;
     input.data.fields[0].start = None;
     input.data.fields[0].step = None;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
     set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 3_063.0]);
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, length as f64]);
 
@@ -2938,17 +2763,17 @@ fn native_clip_to_pixel(position: [f32; 2], metrics: RenderMetrics) -> [f32; 2] 
 
 #[test]
 fn native_scene_refinement_advances_one_series_and_preserves_draw_order() {
-    let input = native_render_input();
-    let store = native_render_data_store();
+    let (input, store) = temperature_and_pressure();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let mut builder = NativeSceneBuilder::new(&layout, RenderMetrics::new(800, 400, 1.0));
-    for _ in 0..layout.series.len() {
+    for series in 0..2 {
         assert!(!builder.step(&layout, &store).unwrap());
+        let draws: Vec<_> = builder.scene.line_draws.iter().map(|d| d.kind).collect();
+        assert_eq!(draws.len(), series + 1);
+        assert_eq!(draws[series], LineSceneKind::Resident(series));
     }
     assert!(builder.step(&layout, &store).unwrap());
-    assert_eq!(builder.scene.layer_ranges.len(), layout.series.len());
-    assert!(!builder.scene.resident_points.is_empty());
-    assert_eq!(builder.scene.draw_groups.len(), layout.panes.len());
+    assert_eq!(builder.scene.draw_groups[0].line_draws, 0..2);
 }
 
 #[test]
@@ -2973,7 +2798,9 @@ fn native_preview_refreshes_grid_without_touching_data_geometry() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let metrics = RenderMetrics::new(800, 400, 1.0);
     let mut scene = native_prepared_scene(&layout, &store, metrics).unwrap();
-    let original_lines = bytemuck::cast_slice::<_, u8>(&scene.line_segments).to_vec();
+    let original_points = scene.resident_points.clone();
+    let original_styles = scene.resident_styles.clone();
+    assert!(!original_points.is_empty() && !original_styles.is_empty());
     let domains = HashMap::from([("timeAxis".to_string(), [0.5, 1.5])]);
     let preview = native_layout_with_preview_domains(&layout, Some(&domains));
     native_refresh_preview_overlays(&preview, metrics, None, &mut scene);
@@ -2982,9 +2809,10 @@ fn native_preview_refreshes_grid_without_touching_data_geometry() {
         bytemuck::cast_slice::<_, u8>(&scene.solid_vertices),
         bytemuck::cast_slice::<_, u8>(&reference.solid_vertices)
     );
+    assert_eq!(scene.resident_points, original_points);
     assert_eq!(
-        bytemuck::cast_slice::<_, u8>(&scene.line_segments),
-        original_lines
+        bytemuck::cast_slice::<_, u8>(&scene.resident_styles),
+        bytemuck::cast_slice::<_, u8>(&original_styles)
     );
 }
 
@@ -3026,51 +2854,28 @@ fn wheel_proposal_uses_explicit_basis_after_stale_layout_installation() {
 
 #[test]
 fn overscan_does_not_count_empty_space_as_occupied_pixel_columns() {
-    let length = 3001;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 3000.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), vec![0.5; length])
-        .unwrap();
+    let (input, store) = plain_line(
+        (0..3001).map(|index| f64::from(index % 2)).collect(),
+        [0.0, 1.0],
+    );
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    let segments = resident_test_segments(&scene);
-    assert!(segments.len() + scene.compact_line_segments.len() <= 1002);
-    assert!(!segments.is_empty() || !scene.compact_line_segments.is_empty());
+    let mut builder = NativeSceneBuilder::for_viewport(&layout, RenderMetrics::new(800, 400, 1.0));
+    while !builder.step(&layout, &store).unwrap() {}
+    let segments = resident_test_segments(&builder.scene).len();
+    // Four points for each of the 500 columns with samples, but not for the 500 beside them.
+    assert!((500..=2_001).contains(&segments), "{segments}");
 }
 
 #[test]
 fn resident_noisy_lines_preserve_spikes_at_every_time_zoom() {
     let length = 2000;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(
+        (0..length)
+            .map(|i| if i % 2 == 0 { -1.0 } else { 1.0 })
+            .collect(),
+        [-1.0, 1.0],
+    );
     input.plot_rects[0].width = 100.0;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1999.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-1.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| if i % 2 == 0 { -1.0 } else { 1.0 })
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
@@ -3090,20 +2895,8 @@ fn coalesced_wheel_zoom_preserves_all_input_under_load() {
 #[test]
 fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
     let length = 101;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(vec![0.5; length], [0.0, 1.0]);
     set_fixed_axis_domain(&mut input, "timeAxis", [25.0, 75.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), vec![0.5; length])
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     let segments = resident_test_segments(&scene);
@@ -3134,7 +2927,7 @@ fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
     if let StoredColumn::Numeric { values, .. } =
         &mut Arc::make_mut(&mut changed.series)[0].y_column
     {
-        *values = Arc::new(vec![0.75; length]);
+        *values = Arc::new(NumericValues::try_from(vec![0.75; length].as_slice()).unwrap());
     }
     assert!(!native_full_scene_reusable(&layout, &changed));
     changed = pan.clone();
@@ -3155,40 +2948,26 @@ fn nearby_full_geometry_keeps_data_for_pan_and_zoom_out() {
 
 #[test]
 fn shared_resident_points_preserve_runs_and_stroke_without_expanded_instances() {
-    let length = 10000;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(
+        (0..10_000)
+            .map(|i| {
+                if (5000..6000).contains(&i) {
+                    f64::NAN
+                } else {
+                    f64::from(i % 2)
+                }
+            })
+            .collect(),
+        [0.0, 1.0],
+    );
     set_fixed_axis_domain(&mut input, "timeAxis", [4000.0, 4100.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| {
-                    if (5000..6000).contains(&i) {
-                        f64::NAN
-                    } else {
-                        (i % 2) as f64
-                    }
-                })
-                .collect(),
-        )
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     assert!(scene.line_segments.is_empty());
-    assert!(scene.compact_line_segments.is_empty());
     assert_eq!(scene.line_draws.len(), 1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert!(scene.resident_points.len() >= 9010);
-    assert_eq!(scene.resident_styles.len(), 6);
+    assert_eq!(scene.resident_styles.len(), 4);
     assert_eq!(
         scene.resident_styles[0].join[0],
         native_line_join_code(layout.series[0].stroke_join)
@@ -3262,7 +3041,7 @@ fn resident_test_segments(scene: &PreparedScene) -> Vec<LineSegmentInstance> {
         let LineSceneKind::Resident(style) = draw.kind else {
             continue;
         };
-        let style = scene.resident_styles[style * 6];
+        let style = scene.resident_styles[style * crate::geometry::STYLE_VERTICES];
         for index in draw.range.clone() {
             let p = &scene.resident_points[index..index + 4];
             if p[1][1] == f32::MAX || p[2][1] == f32::MAX || p[1] == p[2] {
@@ -3288,32 +3067,18 @@ fn resident_test_segments(scene: &PreparedScene) -> Vec<LineSegmentInstance> {
 
 #[test]
 fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_extent_claim() {
-    let length = 8193;
-    let mut input = native_render_input();
-    input.data.row_count = length;
-    input.data.fields[0].length = length;
-    input.data.fields[1].length = length;
-    input.series[0].length = length;
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 8192.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| {
-                    if (2048..4096).contains(&i) {
-                        f64::NAN
-                    } else {
-                        (i % 2) as f64
-                    }
-                })
-                .collect(),
-        )
-        .unwrap();
+    let (input, store) = plain_line(
+        (0..8193)
+            .map(|i| {
+                if (2048..4096).contains(&i) {
+                    f64::NAN
+                } else {
+                    f64::from(i % 2)
+                }
+            })
+            .collect(),
+        [0.0, 1.0],
+    );
     let mut layout = prepare_native_layout(&input, &store).unwrap();
     // A clamped axis cannot claim reusable complete-source geometry.
     layout.scales[0].scale.clamp = true;
@@ -3321,7 +3086,6 @@ fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_e
     assert!(!scene.resident_full_coverage);
     assert!(scene.resident_lods.iter().all(Vec::is_empty));
     assert!(scene.line_segments.is_empty());
-    assert!(scene.compact_line_segments.is_empty());
     let segments = resident_test_segments(&scene);
     assert!(!segments.is_empty());
     for segment in &segments {
@@ -3343,11 +3107,7 @@ fn viewport_geometry_preserves_gaps_and_style_without_expanded_storage_or_full_e
 fn oversized_source_selects_viewport_geometry_before_allocating_full_history_lods() {
     let mut input = native_render_input();
     let length = 43_201;
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     let mut store = DataStore::default();
     store
         .register_range("time".to_string(), 0.0, 1.0, length)
@@ -3418,7 +3178,10 @@ fn native_category_bars_group_stack_and_reuse_preparation() {
     });
     let stacked = prepare_native_layout(&input, &store).unwrap();
     assert_eq!(
-        stacked.mark_data.as_ref().unwrap().series["second"].rows[1].values[1..3],
+        stacked.mark_data.as_ref().unwrap().series["second"]
+            .row(1)
+            .unwrap()
+            .values[1..3],
         [20.0, 40.0]
     );
     set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 1.0]);
@@ -3431,7 +3194,10 @@ fn native_category_bars_group_stack_and_reuse_preparation() {
     input.series_visibility.insert("temperature".into(), false);
     let hidden = prepare_native_layout_with_previous(&input, &store, Some(&zoomed)).unwrap();
     assert_eq!(
-        hidden.mark_data.as_ref().unwrap().series["second"].rows[1].values[1],
+        hidden.mark_data.as_ref().unwrap().series["second"]
+            .row(1)
+            .unwrap()
+            .values[1],
         0.0
     );
 }
@@ -3452,14 +3218,7 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
             ("high", vec![30.0, 40.0, 50.0]),
             ("open", vec![8.0, 22.0, 12.0]),
         ] {
-            store.register_numeric(name.into(), values).unwrap();
-            input.data.fields.push(NativeRenderDataField {
-                field_id: name.into(),
-                kind: "numeric".into(),
-                length: 3,
-                start: None,
-                step: None,
-            });
+            add_column(&mut input, &mut store, name, values);
         }
         input.series[0].mark = mark;
         input.series[0].options = Some(NativeMarkOptions {
@@ -3476,9 +3235,11 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
         let layout = prepare_native_layout(&input, &store).unwrap();
         let scene =
             native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-        assert!(!scene.solid_vertices.is_empty() || !scene.line_segments.is_empty());
+        assert!(draws_first_series(&scene), "{mark:?}");
         let series = &layout.series[0];
-        let row = &layout.mark_data.as_ref().unwrap().series["temperature"].rows[1];
+        let row = &layout.mark_data.as_ref().unwrap().series["temperature"]
+            .row(1)
+            .unwrap();
         let point = native_extended_point(
             &layout,
             series,
@@ -3491,11 +3252,7 @@ fn native_new_marks_render_pick_values_and_refresh_extra_columns() {
             &store,
             point.canvas_x,
             point.canvas_y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(2.0),
-            },
+            nearest(2.0),
         );
         assert!(picked.active, "{mark:?}");
         assert!(picked.items[0].values.is_some());
@@ -3518,9 +3275,11 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
             .iter()
             .flat_map(|vertex| [vertex.color, vertex.stroke]);
         let lines = scene.line_segments.iter().map(|segment| segment.color);
-        let markers = scene.marker_instances.iter().map(|marker| marker.color);
+        let markers = all_markers(scene).into_iter().map(|marker| marker.color);
         let styles = scene.resident_styles.iter().map(|style| style.color);
+        let fills = scene.fills.iter().map(|fill| fill.color);
         solids
+            .chain(fills)
             .chain(lines)
             .chain(markers)
             .chain(styles)
@@ -3552,14 +3311,7 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
             ("low", vec![1.0, 2.0, 3.0]),
             ("high", vec![30.0, 40.0, 50.0]),
         ] {
-            store.register_numeric(field.into(), values).unwrap();
-            input.data.fields.push(NativeRenderDataField {
-                field_id: field.into(),
-                kind: "numeric".into(),
-                length: 3,
-                start: None,
-                step: None,
-            });
+            add_column(&mut input, &mut store, field, values);
         }
         input.series[0].mark = mark;
         if mark == MarkKind::Candlestick {
@@ -3588,11 +3340,10 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
             scene.layer_ids.push("other".into());
             scene.layer_ranges.push(crate::geometry::LayerSceneRange {
                 solid: 0..0,
+                fill: 0..0,
                 line: 0..0,
-                compact_line: 0..0,
                 marker: 0..0,
                 marker_monotonic: false,
-                marker_uniform: false,
             });
             assert_eq!(scene.set_emphasis(emphasis("other").as_ref()), [0]);
         } else {
@@ -3600,13 +3351,18 @@ fn emphasis_dims_item_colors_and_restores_them_exactly() {
             assert!(scene.set_emphasis(emphasis("line").as_ref()).is_empty());
         }
         assert_ne!(colors(&scene), colors(&original), "{mark:?}");
-        let layer = original.layer_ranges[0].solid.clone();
-        for (dimmed, vertex) in scene.solid_vertices[layer.clone()]
-            .iter()
-            .zip(&original.solid_vertices[layer])
-        {
-            assert_eq!(dimmed.color[..3], vertex.color[..3], "{mark:?}");
-            assert_eq!(dimmed.color[3], vertex.color[3] * 0.18, "{mark:?}");
+        let layer = original.layer_ranges[0].clone();
+        let paints = |scene: &PreparedScene| -> Vec<Color> {
+            let solids = scene.solid_vertices[layer.solid.clone()].iter();
+            let fills = scene.fills[layer.fill.clone()].iter();
+            solids
+                .map(|vertex| vertex.color)
+                .chain(fills.map(|fill| fill.color))
+                .collect()
+        };
+        for (dimmed, color) in paints(&scene).into_iter().zip(paints(&original)) {
+            assert_eq!(dimmed[..3], color[..3], "{mark:?}");
+            assert_eq!(dimmed[3], color[3] * 0.18, "{mark:?}");
         }
         if mark != MarkKind::Pie {
             // The other side of the same highlight, then a series this scene lacks.
@@ -3637,11 +3393,7 @@ fn style_updates_repaint_plain_layers_and_rebuild_item_colors() {
         Arc::make_mut(&mut layout.series)[0].area_gradient = gradient;
         let mut scene = native_prepared_scene(&layout, &store, metrics).unwrap();
         let series = &layout.series[0];
-        let fill_alpha = match mark {
-            MarkKind::Bar => 0.82,
-            MarkKind::Area => 0.28,
-            _ => 1.0,
-        };
+        let fill_alpha = native_default_fill_alpha(mark);
         let fill = native_series_fill_color(&layout.theme, series, 0, fill_alpha);
         let stroke = native_series_stroke_color(&layout.theme, series, 0, 1.0);
         let new = [0.1, 0.2, 0.3, 0.5];
@@ -3669,75 +3421,47 @@ fn native_multisampling_is_scoped_to_pie_panes() {
     }
 }
 
-#[test]
-fn native_unpadded_pie_does_not_overpaint_shared_slice_boundaries() {
-    for inner_radius in [0.0, 0.6] {
-        let mut input = native_render_input();
-        let store = native_render_data_store();
-        input.series[0].mark = MarkKind::Pie;
-        input.series[0].options = Some(NativeMarkOptions {
-            inner_radius: Some(inner_radius),
-            ..Default::default()
-        });
-        let layout = prepare_native_layout(&input, &store).unwrap();
-        let series = &layout.series[0];
-        let pane = &layout.panes[0];
-        let data = native_mark_series(&layout, series).unwrap();
-        let mut solids = Vec::new();
-        let mut lines = Vec::new();
-        render_native_mark(
-            &layout,
-            series,
-            data,
-            pane,
-            RenderMetrics::new(640, 360, 1.0),
-            &mut solids,
-            &mut lines,
-            &mut Vec::new(),
-            0,
-        );
-        assert!(!solids.is_empty());
-        assert!(
-            lines.is_empty(),
-            "pie coverage must come from the mesh, not strokes"
-        );
-    }
+/// The vertices of a pie in the plot of `native_render_input`.
+fn pie_vertices(options: NativeMarkOptions, metrics: RenderMetrics) -> Vec<SolidVertex> {
+    let mut input = native_render_input();
+    input.series[0].mark = MarkKind::Pie;
+    input.series[0].options = Some(options);
+    let layout = prepare_native_layout(&input, &native_render_data_store()).unwrap();
+    let series = &layout.series[0];
+    let data = native_mark_series(&layout, series).unwrap();
+    let (mut solids, mut fills, mut lines) = (Vec::new(), Vec::new(), Vec::new());
+    render_native_mark(
+        &layout,
+        series,
+        data,
+        &layout.panes[0],
+        metrics,
+        &mut solids,
+        &mut fills,
+        &mut lines,
+        0,
+    );
+    assert!(
+        fills.is_empty() && lines.is_empty(),
+        "pie coverage must come from the mesh, not strokes"
+    );
+    solids
 }
 
 #[test]
 fn native_pie_edge_coverage_fits_inside_the_pane() {
     for inner_radius in [0.0, 0.6] {
         for dpr in [1.0, 1.5, 2.0] {
-            let mut input = native_render_input();
-            let store = native_render_data_store();
-            input.series[0].mark = MarkKind::Pie;
-            input.series[0].options = Some(NativeMarkOptions {
+            let options = NativeMarkOptions {
                 inner_radius: Some(inner_radius),
                 ..Default::default()
-            });
-            let layout = prepare_native_layout(&input, &store).unwrap();
-            let series = &layout.series[0];
-            let pane = &layout.panes[0];
-            let data = native_mark_series(&layout, series).unwrap();
-            let mut solids = Vec::new();
-            let mut lines = Vec::new();
-            render_native_mark(
-                &layout,
-                series,
-                data,
-                pane,
-                RenderMetrics::new(1280, 720, dpr),
-                &mut solids,
-                &mut lines,
-                &mut Vec::new(),
-                0,
-            );
+            };
+            let metrics = RenderMetrics::new(1280, 720, dpr);
+            let solids = pie_vertices(options, metrics);
             assert!(!solids.is_empty());
-            assert!(lines.is_empty());
-            let [x, y, w, h] = pane.rect.map(|v| v as f32 * dpr);
+            let [x, y, w, h] = [80.0, 40.0, 500.0, 260.0].map(|v| v * dpr);
             for vertex in solids {
-                let px = (vertex.position[0] + 1.0) * 640.0;
-                let py = (1.0 - vertex.position[1]) * 360.0;
+                let [px, py] = native_clip_to_pixel(vertex.position, metrics);
                 assert!(px - 1.0 >= x && px + 1.0 <= x + w);
                 assert!(py - 1.0 >= y && py + 1.0 <= y + h);
             }
@@ -3747,31 +3471,11 @@ fn native_pie_edge_coverage_fits_inside_the_pane() {
 
 #[test]
 fn native_pie_fully_padded_slices_emit_no_visible_edges() {
-    let mut input = native_render_input();
-    let store = native_render_data_store();
-    input.series[0].mark = MarkKind::Pie;
-    input.series[0].options = Some(NativeMarkOptions {
+    let options = NativeMarkOptions {
         pad_angle: Some(std::f64::consts::TAU),
         ..Default::default()
-    });
-    let layout = prepare_native_layout(&input, &store).unwrap();
-    let series = &layout.series[0];
-    let data = native_mark_series(&layout, series).unwrap();
-    let mut solids = Vec::new();
-    let mut lines = Vec::new();
-    render_native_mark(
-        &layout,
-        series,
-        data,
-        &layout.panes[0],
-        RenderMetrics::new(640, 360, 1.0),
-        &mut solids,
-        &mut lines,
-        &mut Vec::new(),
-        0,
-    );
-    assert!(solids.is_empty());
-    assert!(lines.is_empty());
+    };
+    assert!(pie_vertices(options, RenderMetrics::new(640, 360, 1.0)).is_empty());
 }
 
 #[test]
@@ -3785,42 +3489,29 @@ fn native_donut_has_a_real_hole_and_slice_provenance() {
     });
     let layout = prepare_native_layout(&input, &store).unwrap();
     let data = native_mark_series(&layout, &layout.series[0]).unwrap();
-    let point = native_extended_point(&layout, &layout.series[0], data, &data.rows[1], 0.0);
+    let point = native_extended_point(&layout, &layout.series[0], data, &data.row(1).unwrap(), 0.0);
     let picked = native_pick(
         &layout,
         &store,
         point.canvas_x,
         point.canvas_y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(2.0),
-        },
+        nearest(2.0),
     );
     assert_eq!(picked.items[0].provenance.source_indices, vec![1]);
     assert!(
         (picked.items[0].values.as_ref().unwrap().fraction.unwrap() - 20.0 / 45.0).abs() < 1e-12
     );
-    let center = native_pick(
-        &layout,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(2.0),
-        },
-    );
+    let center = native_pick(&layout, &store, 330.0, 170.0, nearest(2.0));
     assert!(!center.active);
 }
 
 #[test]
 fn native_signed_percent_bars_and_horizontal_bounds() {
     let mut input = native_render_input();
+    input.theme.marks.bar.corner_radius = Some(6.0);
     let mut store = native_render_data_store();
     store
-        .replace_numeric("temperature".into(), vec![10.0, -20.0, 15.0])
+        .register_numeric("temperature".into(), vec![10.0, -20.0, 15.0])
         .unwrap();
     input.axes[0].kind = AxisKind::Category;
     input.axes[0].category_count = Some(3);
@@ -3837,13 +3528,13 @@ fn native_signed_percent_bars_and_horizontal_bounds() {
     input.series_visibility.insert("b".into(), true);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.mark_data.as_ref().unwrap().series["b"];
-    assert_eq!(series.rows[0].values[1..3], [0.5, 1.0]);
-    assert_eq!(series.rows[1].values[1..3], [-0.5, -1.0]);
+    assert_eq!(series.row(0).unwrap().values[1..3], [0.5, 1.0]);
+    assert_eq!(series.row(1).unwrap().values[1..3], [-0.5, -1.0]);
     assert_eq!(layout.scales[1].domain, [-1.0, 1.0]);
-    assert!(series.rows.iter().all(|row| row.values[3] == 1.0));
+    assert!(series.all_rows().iter().all(|row| row.values[3] == 1.0));
     assert!(
         layout.mark_data.as_ref().unwrap().series["temperature"]
-            .rows
+            .all_rows()
             .iter()
             .all(|row| row.values[3] == 0.0)
     );
@@ -3851,7 +3542,7 @@ fn native_signed_percent_bars_and_horizontal_bounds() {
     let hidden = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
     assert!(
         hidden.mark_data.as_ref().unwrap().series["temperature"]
-            .rows
+            .all_rows()
             .iter()
             .all(|row| row.values[3] == 1.0)
     );
@@ -3874,7 +3565,10 @@ fn native_signed_percent_bars_and_horizontal_bounds() {
         .domain = [-0.5, 2.5];
     let horizontal = prepare_native_layout(&input, &store).unwrap();
     assert_eq!(
-        horizontal.mark_data.as_ref().unwrap().series["temperature"].rows[1].rect[0],
+        horizontal.mark_data.as_ref().unwrap().series["temperature"]
+            .row(1)
+            .unwrap()
+            .rect[0],
         -20.0
     );
 
@@ -3945,7 +3639,7 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let data = &layout.mark_data.as_ref().unwrap().series["temperature"];
     let grid = data.grid.as_ref().unwrap();
-    assert!(data.rows.is_empty() && data.order.is_empty() && data.bands.is_empty());
+    assert!(data.rows.is_empty() && data.order.is_empty() && data.columns.is_none());
     assert_eq!(grid.valid_count, 3);
     assert_eq!(grid.domain, [3.0, 6.0]);
     assert!(native_scene_column_unchanged(
@@ -3955,7 +3649,7 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
     assert!(grid.row(2).is_none());
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     assert!(scene.resident_full_coverage);
-    assert!(scene.marker_instances.is_empty());
+    assert!(all_markers(&scene).is_empty());
     assert_eq!(scene.heatmaps.len(), 1);
     // Texture strips dim with their layer, in new scenes and in previews.
     let highlight = SeriesEmphasis {
@@ -3984,17 +3678,7 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
     for (index, expected) in [(1, Some(4.0)), (2, None)] {
         let x = interpolate_scale_position(10.0 + index as f64, &layout.scales[0]);
         let y = interpolate_scale_position(17.0, &layout.scales[1]);
-        let picked = native_pick(
-            &layout,
-            &store,
-            x,
-            y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(0.0),
-            },
-        );
+        let picked = native_pick(&layout, &store, x, y, nearest(0.0));
         assert_eq!(picked.active, expected.is_some());
         if let Some(value) = expected {
             assert_eq!(picked.items[0].index, index);
@@ -4027,37 +3711,19 @@ fn native_regular_heatmap_retains_columns_gaps_picks_and_view_reuse() {
 }
 
 #[test]
-fn native_dense_heatmap_indexes_picks_and_only_builds_visible_cells() {
+fn a_dense_heatmap_keeps_all_cells_and_a_deep_view_builds_only_its_own() {
     let mut input = native_render_input();
     let mut store = DataStore::default();
     let side = 256usize;
     let length = side * side;
-    store
-        .register_numeric(
-            "time".into(),
-            (0..length).map(|i| (i % side) as f64).collect(),
-        )
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length).map(|i| (i / side) as f64).collect(),
-        )
-        .unwrap();
-    store
-        .register_numeric("intensity".into(), (0..length).map(|i| i as f64).collect())
-        .unwrap();
+    let mut add = |id: &str, value: fn(usize, usize) -> usize| {
+        let values = (0..length).map(|i| value(i, side) as f64).collect();
+        add_column(&mut input, &mut store, id, values);
+    };
+    add("time", |i, side| i % side);
+    add("temperature", |i, side| i / side);
+    add("intensity", |i, _| i);
     input.data.row_count = length;
-    input.data.fields = vec!["time", "temperature", "intensity"]
-        .into_iter()
-        .map(|field| NativeRenderDataField {
-            field_id: field.into(),
-            kind: "numeric".into(),
-            length,
-            start: None,
-            step: None,
-        })
-        .collect();
     input.series[0].mark = MarkKind::Heatmap;
     input.series[0].length = length;
     input.series[0].options = Some(NativeMarkOptions {
@@ -4067,12 +3733,6 @@ fn native_dense_heatmap_indexes_picks_and_only_builds_visible_cells() {
         ..Default::default()
     });
     let layout = prepare_native_layout(&input, &store).unwrap();
-    assert_eq!(
-        layout.mark_data.as_ref().unwrap().series["temperature"]
-            .bands
-            .len(),
-        side
-    );
     let full = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     set_fixed_axis_domain(&mut input, "timeAxis", [100.0, 104.0]);
     set_fixed_axis_domain(&mut input, "temperatureAxis", [120.0, 124.0]);
@@ -4081,27 +3741,22 @@ fn native_dense_heatmap_indexes_picks_and_only_builds_visible_cells() {
         layout.mark_data.as_ref().unwrap(),
         zoomed.mark_data.as_ref().unwrap()
     ));
-    let detail = native_prepared_scene(&zoomed, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    assert_eq!(full.marker_instances.len(), length);
-    assert!(detail.marker_instances.len() * 100 < full.marker_instances.len());
-    assert!(full.marker_instances.iter().all(|cell| cell.shape == 3.0));
+    let grid = full.cell_layers[0].grid.as_ref().unwrap();
+    assert_eq!((grid.size, grid.count), ([side, side], length));
+    assert_eq!((full.cells.len(), full.fills.len()), (0, 0));
+    assert!(native_full_scene_reusable(&layout, &zoomed));
+    let mut builder = NativeSceneBuilder::for_viewport(&zoomed, RenderMetrics::new(800, 400, 1.0));
+    while !builder.step(&zoomed, &store).unwrap() {}
+    let detail = builder.scene;
+    assert!(detail.cells.is_empty());
+    assert!((16..64).contains(&detail.fills.len()));
     assert!(
-        full.marker_instances
+        detail
+            .fills
             .iter()
-            .all(|cell| cell.rectangle_half_size.iter().all(|size| *size > 0.0))
+            .all(|cell| cell.sides[0] < cell.sides[1] && cell.ends[0] > cell.ends[1])
     );
-    assert!(std::mem::size_of::<MarkerInstance>() <= 64);
-    let picked = native_pick(
-        &zoomed,
-        &store,
-        330.0,
-        170.0,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
-    );
+    let picked = native_pick(&zoomed, &store, 330.0, 170.0, nearest(0.0));
     assert!(picked.active);
     assert_eq!(picked.items[0].index, 122 * side + 102);
     assert_eq!(
@@ -4176,7 +3831,7 @@ fn automatic_bars_keep_zero_baselines_and_give_positive_and_negative_values_room
         let mut input = native_render_input();
         let mut store = native_render_data_store();
         store
-            .replace_numeric("temperature".into(), values.clone())
+            .register_numeric("temperature".into(), values.clone())
             .unwrap();
         input.series[0].mark = MarkKind::Bar;
         let layout = prepare_native_layout(&input, &store).unwrap();
@@ -4196,7 +3851,7 @@ fn automatic_domains_follow_a_changed_baseline() {
     let mut input = native_render_input();
     let mut store = native_render_data_store();
     store
-        .replace_numeric("temperature".into(), vec![100.0, 200.0, 150.0])
+        .register_numeric("temperature".into(), vec![100.0, 200.0, 150.0])
         .unwrap();
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline = Some(0.0);
@@ -4212,10 +3867,7 @@ fn automatic_domains_follow_a_changed_baseline() {
     store
         .append_numeric("temperature".into(), vec![180.0])
         .unwrap();
-    input.data.row_count = 4;
-    input.data.fields[0].length = 4;
-    input.data.fields[1].length = 4;
-    input.series[0].length = 4;
+    set_length(&mut input, 4);
     let appended = prepare_native_layout_with_previous(&input, &store, Some(&zero)).unwrap();
     assert_eq!(appended.scales[1].domain, expected.scales[1].domain);
 }
@@ -4226,11 +3878,11 @@ fn equal_values_beyond_exact_integers_get_a_usable_domain() {
         let input = native_render_input();
         let mut store = native_render_data_store();
         store
-            .replace_numeric("temperature".into(), vec![value; 3])
+            .register_numeric("temperature".into(), vec![value; 3])
             .unwrap();
         let domain = prepare_native_layout(&input, &store).unwrap().axis_extents[1].domain;
         assert!(domain[0] < domain[1] && domain.iter().all(|edge| edge.is_finite()));
-        assert!(domain.contains(&value));
+        assert!((domain[0]..=domain[1]).contains(&value));
     }
 }
 
@@ -4270,7 +3922,8 @@ fn zero_height_bars_emit_neither_fill_nor_outline() {
         for values in [vec![0.0, 0.0, 0.0], vec![-0.001, 0.0, 0.001]] {
             let mut input = native_render_input();
             input.series[0].mark = MarkKind::Bar;
-            input.series[0].stroke.color = Some([0.2, 0.4, 0.8, 1.0]);
+            let outline = [0.8, 0.2, 0.1, 1.0];
+            input.series[0].stroke.color = Some(outline);
             input.series[0].stroke.width = Some(1.0);
             if categorical {
                 input.axes[0].kind = AxisKind::Category;
@@ -4280,7 +3933,7 @@ fn zero_height_bars_emit_neither_fill_nor_outline() {
             set_fixed_axis_domain(&mut input, "temperatureAxis", [-1.0, 1.0]);
             let mut store = native_render_data_store();
             store
-                .replace_numeric("temperature".into(), values.clone())
+                .register_numeric("temperature".into(), values.clone())
                 .unwrap();
             let layout = prepare_native_layout(&input, &store).unwrap();
             for dpr in [1.0, 2.0] {
@@ -4289,17 +3942,15 @@ fn zero_height_bars_emit_neither_fill_nor_outline() {
                         .unwrap();
                 let range = &scene.layer_ranges[0];
                 let nonzero = values.iter().filter(|&&v| v != 0.0).count();
-                assert_eq!(range.solid.len(), nonzero * 6);
-                if nonzero == 0 {
-                    assert!(range.line.is_empty(), "empty bars left outline geometry");
-                } else {
-                    assert!(
-                        scene.solid_vertices[range.solid.clone()]
-                            .iter()
-                            .all(|v| v.stroke_width > 0.0),
-                        "small signed bars lost their outlines"
-                    );
-                }
+                assert!(range.line.is_empty() && range.solid.is_empty());
+                assert_eq!(range.fill.len(), nonzero);
+                // The outline covers all of a bar that is thinner than it.
+                assert!(
+                    scene.fills[range.fill.clone()]
+                        .iter()
+                        .all(|bar| bar.color == outline),
+                    "small signed bars lost their outlines"
+                );
             }
         }
     }
@@ -4320,10 +3971,12 @@ fn surface_background_encodes_rgb_before_premultiplying_alpha() {
 
 #[test]
 fn rounded_bars_clamp_radius_and_keep_constant_geometry() {
-    for radius in [0.0, 4.0, 1000.0] {
+    for radius in [0.0_f32, 4.0, 1000.0] {
         let mut vertices = Vec::new();
-        native_add_rounded_bar(
+        let mut fills = Vec::new();
+        native_add_bar(
             &mut vertices,
+            &mut fills,
             RenderMetrics::new(200, 100, 1.0),
             [10.0, 10.0, 18.0, 90.0],
             [radius, radius, 0.0, 0.0],
@@ -4331,7 +3984,11 @@ fn rounded_bars_clamp_radius_and_keep_constant_geometry() {
             [1.0; 4],
             None,
         );
-        assert_eq!(vertices.len(), 6);
+        // A plain bar needs no more than its four sides.
+        assert_eq!(
+            [vertices.len(), fills.len()],
+            if radius > 0.0 { [6, 0] } else { [0, 1] }
+        );
         for vertex in vertices {
             assert_eq!(vertex.radii, [radius.min(4.0), radius.min(4.0), 0.0, 0.0]);
         }
@@ -4343,6 +4000,7 @@ fn area_gradient_changes_only_fill_alpha() {
     let mut input = native_render_input();
     input.series[0].mark = MarkKind::Area;
     input.series[0].fill.color = Some([0.1, 0.2, 0.3, 0.8]);
+    input.series[0].fill.gradient = Some([1.0; 2]);
     let store = native_render_data_store();
     let metrics = RenderMetrics::new(800, 400, 1.0);
     let solid = native_prepared_scene(
@@ -4358,17 +4016,15 @@ fn area_gradient_changes_only_fill_alpha() {
         metrics,
     )
     .unwrap();
-    assert_eq!(solid.solid_vertices.len(), faded.solid_vertices.len());
-    assert!(
-        solid
-            .solid_vertices
-            .iter()
-            .zip(&faded.solid_vertices)
-            .any(|(_, b)| b.radii[1] == 1.0 && b.radii[0] < 1.0)
-    );
-    for (a, b) in solid.solid_vertices.iter().zip(&faded.solid_vertices) {
-        assert_eq!(a.position, b.position);
-        assert_eq!(&a.color[..3], &b.color[..3]);
+    assert!(!solid.fills.is_empty());
+    assert_eq!(solid.fills.len(), faded.fills.len());
+    for (a, b) in solid.fills.iter().zip(&faded.fills) {
+        assert_eq!(
+            [a.sides, a.color[..2].try_into().unwrap()],
+            [b.sides, b.color[..2].try_into().unwrap()]
+        );
+        assert_eq!(a.ends, b.ends);
+        assert_eq!([a.fade, b.fade], [[1.0, 1.0], [1.0, 0.0]]);
     }
 }
 
@@ -4385,7 +4041,7 @@ fn unchanged_scene_reuses_areas_markers_and_baselines_but_rejects_changes() {
     let changed = prepare_native_layout_with_previous(&input, &store, Some(&same)).unwrap();
     assert!(!native_scene_layout_unchanged(&same, &changed));
     store
-        .replace_numeric("temperature".into(), vec![4.0, 5.0, 6.0])
+        .register_numeric("temperature".into(), vec![4.0, 5.0, 6.0])
         .unwrap();
     let replaced = prepare_native_layout_with_previous(&input, &store, Some(&changed)).unwrap();
     assert!(!native_scene_layout_unchanged(&changed, &replaced));
@@ -4397,6 +4053,16 @@ fn unchanged_scene_reuses_areas_markers_and_baselines_but_rejects_changes() {
     input.series[0].marker.radius = Some(9.0);
     let changed = prepare_native_layout_with_previous(&input, &store, Some(&same)).unwrap();
     assert!(!native_scene_layout_unchanged(&same, &changed));
+    let mut stacked = same.clone();
+    Arc::make_mut(&mut stacked.series)[0].stacked = true;
+    assert!(!native_scene_layout_unchanged(&same, &stacked));
+    let mut styled = same.clone();
+    Arc::make_mut(&mut styled.series)[0].point_styles = Arc::new(vec![NativePointStyle {
+        color: None,
+        radius: Some(3.0),
+        opacity: None,
+    }]);
+    assert!(!native_scene_layout_unchanged(&same, &styled));
 }
 
 #[test]
@@ -4421,8 +4087,7 @@ fn automatic_category_hover_collects_visible_members_from_cached_indexes() {
             y,
             NativePickOptions {
                 mode: "auto".into(),
-                scope: "pane".into(),
-                tolerance_px: None,
+                ..Default::default()
             },
         );
         assert!(result.active);
@@ -4444,8 +4109,7 @@ fn automatic_category_hover_collects_visible_members_from_cached_indexes() {
         50.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert_eq!(result.items.len(), 1);
@@ -4463,8 +4127,7 @@ fn automatic_hover_uses_existing_line_coordinates_and_bounded_scatter_picks() {
         280.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert!(result.active);
@@ -4480,8 +4143,7 @@ fn automatic_hover_uses_existing_line_coordinates_and_bounded_scatter_picks() {
         280.0,
         NativePickOptions {
             mode: "auto".into(),
-            scope: "pane".into(),
-            tolerance_px: None,
+            ..Default::default()
         },
     );
     assert!(!result.active);
@@ -4574,7 +4236,39 @@ fn native_radial_track_and_gap_are_not_data_hits() {
 }
 
 #[test]
-fn native_polar_auto_scale_starts_at_zero_and_zero_radial_values_only_draw_tracks() {
+fn radial_categories_that_share_a_pixel_show_the_highest_of_them() {
+    let rings = |count: usize| {
+        let mut input = polar_input(MarkKind::Radial);
+        input.theme.marks.bar.corner_radius = Some(100.0);
+        let options = input.series[0].options.as_mut().unwrap();
+        (options.inner_radius, options.colors) = (Some(0.5), Vec::new());
+        input.axes[0].category_count = Some(count);
+        set_length(&mut input, count);
+        let mut store = DataStore::default();
+        let value = |row: usize| if row % 100 == 42 { 20.0 } else { 0.0 };
+        for (id, values) in [
+            ("time", (0..count).map(|row| row as f64).collect::<Vec<_>>()),
+            ("temperature", (0..count).map(value).collect()),
+        ] {
+            store.register_numeric(id.into(), values).unwrap();
+        }
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let metrics = RenderMetrics::new(800, 400, 1.0);
+        let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
+        let track = layout.theme.grid_color();
+        let vertices = &scene.solid_vertices[scene.layer_ranges[0].solid.clone()];
+        let filled = vertices.iter().filter(|vertex| vertex.color != track);
+        [vertices.len(), filled.count()]
+    };
+    let [few, many] = [50, 100_000].map(rings);
+    assert!(few[1] > 0);
+    // The outer half of a radius of less than 200 pixels, each with a track and an arc.
+    assert!(many[0] < 200_000, "{many:?}");
+    assert!(many[1] * 2 >= many[0] * 9 / 10, "{many:?}");
+}
+
+#[test]
+fn native_polar_auto_scale_starts_at_zero() {
     for mark in [MarkKind::Radar, MarkKind::Radial] {
         let mut input = polar_input(mark);
         input
@@ -4591,11 +4285,21 @@ fn native_polar_auto_scale_starts_at_zero_and_zero_radial_values_only_draw_track
             layout.scales[layout.series[0].y_scale_index].domain,
             [0.0, 20.0]
         );
-        assert_eq!(
-            super::native_polar::polar_fraction(&layout, &layout.series[0], 0.0),
-            0.0
-        );
     }
+}
+
+#[test]
+fn zero_radial_values_only_draw_tracks() {
+    let input = polar_input(MarkKind::Radial);
+    let mut store = native_render_data_store();
+    store
+        .register_numeric("temperature".into(), vec![0.0; 3])
+        .unwrap();
+    let scene = scene_of(&input, &store);
+    let vertices = &scene.solid_vertices[scene.layer_ranges[0].solid.clone()];
+    assert!(!vertices.is_empty());
+    let track = input.theme.grid_color();
+    assert!(vertices.iter().all(|vertex| vertex.color == track));
 }
 
 #[test]
@@ -4692,15 +4396,17 @@ fn radar_outlines_use_antialiased_connected_line_segments() {
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    assert_eq!(scene.marker_instances.len(), 3);
-    for marker in &scene.marker_instances {
+    assert_eq!(all_markers(&scene).len(), 3);
+    for marker in &all_markers(&scene) {
         assert_eq!(marker.radius, 3.0);
         assert_eq!(marker.shape, 0.0);
         assert_eq!(marker.stroke_width, 0.0);
         assert_eq!(marker.color[3], 1.0);
     }
+    assert_eq!(scene.solid_vertices.last().unwrap().color[3], 0.2);
     assert_eq!(scene.line_segments.len(), 3);
     for (i, line) in scene.line_segments.iter().enumerate() {
+        assert_eq!(line.width, 1.5);
         assert_eq!(line.antialias, -1.0);
         assert_eq!(line.previous, scene.line_segments[(i + 2) % 3].start);
         assert_eq!(line.end, scene.line_segments[(i + 1) % 3].start);
@@ -4906,6 +4612,8 @@ fn native_axis_lane_targets_one_axis_outside_plot_and_preserves_pan_basis() {
 fn native_axis_feedback_owns_existing_baselines_and_tick_geometry() {
     let mut input = native_render_input();
     input.theme.axis_line.color = Some([0.2, 0.3, 0.4, 0.35]);
+    input.theme.axis_line.tick_length = Some(4.0);
+    input.theme.axis_line.vertical = Some(true);
     input.theme.axis_line.hover_color = Some([0.2, 0.3, 0.4, 0.7]);
     input.theme.axis_line.active_color = Some([0.2, 0.3, 0.4, 1.0]);
     let store = native_render_data_store();
@@ -4915,11 +4623,6 @@ fn native_axis_feedback_owns_existing_baselines_and_tick_geometry() {
         let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
         assert_eq!(scene.axis_ranges.len(), layout.scales.len());
         for axis in &scene.axis_ranges {
-            let scale = layout
-                .scales
-                .iter()
-                .find(|scale| scale.axis_id == axis.axis_id && scale.pane_id == axis.pane_id)
-                .unwrap();
             let ticks = native_axis_ticks(&layout, &axis.pane_id, &axis.axis_id, None);
             // Exactly one baseline and one line per tick; feedback adds no geometry.
             assert_eq!(axis.vertices.len(), (ticks.ticks.len() + 1) * 6);
@@ -4945,7 +4648,6 @@ fn native_axis_feedback_owns_existing_baselines_and_tick_geometry() {
                     .iter()
                     .all(|vertex| vertex.color == normal)
             );
-            assert!(scale.range[0].is_finite());
         }
     }
 }
@@ -5176,10 +4878,10 @@ fn full_extent_pan_retains_fills_markers_and_offscreen_geometry() {
             RenderMetrics::new((800.0 * density) as u32, (700.0 * density) as u32, density);
         let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
         assert!(scene.resident_full_coverage);
-        assert!(!scene.draw_groups[0].data_solid.is_empty());
-        assert_eq!(scene.marker_instances.len(), 3);
+        assert!(!scene.draw_groups[0].fill.is_empty());
+        assert_eq!(all_markers(&scene).len(), 3);
         assert_eq!(scene.draw_groups.len(), 2);
-        assert!(scene.marker_instances.iter().any(|m| m.center[0] < -0.5));
+        assert!(all_markers(&scene).iter().any(|m| m.center[0] < -0.5));
     }
     let mut changed = layout.clone();
     Arc::make_mut(&mut changed.series)[0].baseline_field = Some("other".into());
@@ -5193,12 +4895,12 @@ fn full_extent_pan_retains_fills_markers_and_offscreen_geometry() {
 }
 
 #[test]
-fn viewport_relative_area_gradient_requires_fresh_geometry() {
+fn a_fading_area_keeps_its_geometry() {
     let (mut layout, _) = mixed_pan_layout();
     Arc::make_mut(&mut layout.series)[0].area_gradient = Some([1.0, 0.0]);
     let builder = NativeSceneBuilder::new(&layout, RenderMetrics::new(800, 700, 1.0));
-    assert!(!builder.full_coverage);
-    assert!(!native_full_scene_reusable(&layout, &layout));
+    assert!(builder.full_coverage);
+    assert!(native_full_scene_reusable(&layout, &layout));
 }
 
 #[test]
@@ -5209,11 +4911,16 @@ fn full_extent_preflight_bounds_area_and_marker_allocations_before_building() {
         series[0].mark = mark;
         series[0].show_markers = mark == MarkKind::Line;
         // Metadata is enough to reject the plan; no source/geometry allocation.
-        series[0].length = 10_000_000;
+        series[0].length = if mark == MarkKind::Area {
+            10_000_000
+        } else {
+            40_000_000
+        };
         let builder = NativeSceneBuilder::new(&layout, RenderMetrics::new(800, 700, 1.0));
-        assert!(!builder.full_coverage, "{mark:?}");
+        // Of so many points only those stay that show.
+        assert_eq!(builder.full_coverage, mark != MarkKind::Area, "{mark:?}");
         assert!(builder.scene.solid_vertices.is_empty());
-        assert!(builder.scene.marker_instances.is_empty());
+        assert!(all_markers(&builder.scene).is_empty());
         assert!(builder.scene.resident_points.is_empty());
     }
     let series = Arc::make_mut(&mut layout.series);
@@ -5227,42 +4934,20 @@ fn full_extent_preflight_bounds_area_and_marker_allocations_before_building() {
 
 #[test]
 fn full_area_zoom_keeps_baseline_gaps_and_rejects_changed_baseline_source() {
-    let mut input = native_render_input();
     let length = 4097;
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    let mut field = input.data.fields[1].clone();
-    field.field_id = "baseline".into();
-    input.data.fields.push(field);
-    input.series[0].length = length;
-    input.series[0].mark = MarkKind::Area;
-    input.series[0].baseline_field = Some("baseline".into());
-    set_fixed_axis_domain(&mut input, "timeAxis", [0.0, (length - 1) as f64]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [-10.0, 20.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric(
-            "temperature".into(),
-            (0..length)
-                .map(|i| 10.0 + (i as f64 * 0.01).sin())
-                .collect(),
-        )
-        .unwrap();
-    let baseline: Vec<_> = (0..length)
-        .map(|i| {
-            if i == 2048 {
-                f64::NAN
-            } else {
-                (i as f64 * 0.013).cos()
-            }
+    let upper = (0..length)
+        .map(|i| 10.0 + (f64::from(i) * 0.01).sin())
+        .collect();
+    let baseline = (0..length)
+        .map(|i| match i {
+            2048 => f64::NAN,
+            _ => (f64::from(i) * 0.013).cos(),
         })
         .collect();
-    store.register_numeric("baseline".into(), baseline).unwrap();
+    let (mut input, mut store) = plain_line(upper, [-10.0, 20.0]);
+    add_column(&mut input, &mut store, "baseline", baseline);
+    input.series[0].mark = MarkKind::Area;
+    input.series[0].baseline_field = Some("baseline".into());
     let layout = prepare_native_layout(&input, &store).unwrap();
     for density in [1.0, 2.0, 3.0] {
         let metrics =
@@ -5271,13 +4956,14 @@ fn full_area_zoom_keeps_baseline_gaps_and_rejects_changed_baseline_source() {
         assert!(scene.resident_full_coverage);
         let group = &scene.draw_groups[0];
         let gap_x = interpolate_scale_position(2048.0, &layout.scales[0]) as f32;
-        for triangle in scene.solid_vertices[group.data_solid.clone()].chunks_exact(3) {
-            let xs: Vec<_> = triangle
-                .iter()
-                .map(|v| (v.position[0] + 1.0) * metrics.width as f32 * 0.5 / density)
-                .collect();
+        let fills = &scene.fills[group.fill.clone()];
+        assert!(!fills.is_empty());
+        for fill in fills {
+            let [left, right] = fill
+                .sides
+                .map(|x| (x + 1.0) * metrics.width as f32 * 0.5 / density);
             assert!(
-                !(xs.iter().any(|x| *x < gap_x - 0.01) && xs.iter().any(|x| *x > gap_x + 0.01)),
+                left > gap_x - 0.01 || right < gap_x + 0.01,
                 "filled a missing baseline"
             );
         }
@@ -5286,7 +4972,7 @@ fn full_area_zoom_keeps_baseline_gaps_and_rejects_changed_baseline_source() {
     zoom.scales[0].domain = [2000.0, 2100.0];
     assert!(native_full_scene_reusable(&layout, &zoom));
     store
-        .replace_numeric("baseline".into(), vec![0.0; length])
+        .register_numeric("baseline".into(), vec![0.0; length as usize])
         .unwrap();
     let changed = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
     assert!(!native_full_scene_source_unchanged(&layout, &changed));
@@ -5341,14 +5027,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
         ("finish", vec![4.0, 1.5, 2.5]),
         ("colors", vec![0.0, 1.0, 0.0]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.series[0].mark = MarkKind::Interval;
     input.series[0].options = Some(NativeMarkOptions {
@@ -5361,21 +5040,11 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 30.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
-    assert!(!scene.solid_vertices.is_empty());
+    assert!(draws_first_series(&scene));
     let series = &layout.series[0];
     let x = interpolate_scale_position(3.0, &layout.scales[series.x_scale_index]);
     let y = interpolate_scale_position(10.0, &layout.scales[series.y_scale_index]);
-    let pick = native_pick(
-        &layout,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
-    );
+    let pick = native_pick(&layout, &store, x, y, nearest(0.0));
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 0);
     assert_eq!(pick.items[0].values.as_ref().unwrap().start, Some(0.0));
@@ -5388,11 +5057,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
             &store,
             interpolate_scale_position(at, &layout.scales[series.x_scale_index]),
             y,
-            NativePickOptions {
-                mode: "nearest".into(),
-                scope: "pane".into(),
-                tolerance_px: Some(0.0),
-            },
+            nearest(0.0),
         );
         assert!(overlap.active);
         // The later painted rectangle wins, and its original end is exclusive.
@@ -5407,7 +5072,7 @@ fn native_intervals_render_pick_overlaps_and_keep_source_boundaries_through_zoom
     assert!(
         !native_prepared_scene(&zoomed, &store, RenderMetrics::new(800, 400, 1.0))
             .unwrap()
-            .solid_vertices
+            .fills
             .is_empty()
     );
     let point = native_series_point(&zoomed, &store, &zoomed.series[0], 0).unwrap();
@@ -5596,12 +5261,8 @@ fn native_navigation_data_bounds_keep_empty_categories_and_reversed_axes() {
 fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
     let length = 7;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
-    input.series[0].length = length;
     input.series[0].marker.radius = Some(1.5);
     set_fixed_axis_domain(&mut input, "timeAxis", [30.0, 60.0]);
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
@@ -5630,17 +5291,13 @@ fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
         assert!(scene.resident_full_coverage);
         assert!(!scene.layer_ranges[0].marker_monotonic);
         assert_eq!(
-            scene.marker_instances.len(),
+            all_markers(&scene).len(),
             6,
             "Keep coincident points and offscreen sources; skip only missing pairs"
         );
-        assert_eq!(
-            scene.marker_instances[2].center,
-            scene.marker_instances[3].center
-        );
+        assert_eq!(all_markers(&scene)[2].center, all_markers(&scene)[3].center);
         assert!(
-            scene
-                .marker_instances
+            all_markers(&scene)
                 .iter()
                 .all(|marker| marker.radius == 1.5 * density)
         );
@@ -5654,17 +5311,7 @@ fn unsorted_scatter_retains_every_source_marker_for_xy_pan_and_zoom() {
     }
     let x = interpolate_scale_position(100.0, &moved.scales[0]);
     let y = interpolate_scale_position(0.5, &moved.scales[1]);
-    let picked = native_pick(
-        &moved,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.01),
-        },
-    );
+    let picked = native_pick(&moved, &store, x, y, nearest(0.01));
     assert!(picked.active);
     assert_eq!(picked.items[0].index, 1);
     let mut changed = moved.into_owned();
@@ -5702,11 +5349,7 @@ fn scatter_y_zoom_reuses_geometry_without_relaxing_line_refinement_in_other_pane
 fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() {
     let length = 16_384;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
     let mut store = DataStore::default();
     store
@@ -5723,8 +5366,8 @@ fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() 
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     assert_eq!(layout.series[0].x_direction, None);
-    let ranges =
-        native_marker_index_ranges(&store, &layout.series[0], layout.scales[0].domain).unwrap();
+    let [x, y] = [0, 1].map(|axis: usize| layout.scales[axis].domain);
+    let ranges = native_marker_index_ranges(&layout, &store, &layout.series[0], x, y).unwrap();
     assert!(ranges.iter().map(|range| range.len()).sum::<usize>() <= 4 * 64);
     for density in [1.0, 2.0, 3.0] {
         let metrics =
@@ -5737,43 +5380,31 @@ fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() 
         let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
         assert!(!scene.resident_full_coverage);
         assert_eq!(scene.raw_points, length);
-        assert_eq!(scene.marker_instances.len(), 3);
-        assert_eq!(
-            scene.marker_instances[0].center,
-            scene.marker_instances[1].center
-        );
+        assert_eq!(all_markers(&scene).len(), 3);
+        assert_eq!(all_markers(&scene)[0].center, all_markers(&scene)[1].center);
         let points =
-            native_series_pixel_points(&layout, &store, &layout.series[0], f64::from(density))
+            native_series_pixel_points(&layout, &store, &layout.series[0], f64::from(density), 0)
                 .unwrap();
         for (point, index) in points.iter().zip([1000, 9192, 13288]) {
             let original = native_series_coordinate_from_access(
-                &native_series_coordinate_access(&layout, &store, &layout.series[0]).unwrap(),
+                &native_series_coordinate_access(&layout, &layout.series[0]),
                 index,
             )
             .unwrap();
             assert_eq!(
-                point.pixel,
-                [
-                    (original.canvas_x * f64::from(density)) as f32,
-                    (original.canvas_y * f64::from(density)) as f32
-                ]
+                *point,
+                (
+                    index,
+                    [original.canvas_x, original.canvas_y]
+                        .map(|value| (value * f64::from(density)) as f32)
+                )
             );
         }
     }
     assert_eq!(store.columns["time"].length(), length);
     let x = interpolate_scale_position(1000.0, &layout.scales[0]);
     let y = interpolate_scale_position(0.5, &layout.scales[1]);
-    let pick = native_pick(
-        &layout,
-        &store,
-        x,
-        y,
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.01),
-        },
-    );
+    let pick = native_pick(&layout, &store, x, y, nearest(0.01));
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 1000);
 }
@@ -5792,14 +5423,14 @@ fn indexed_scatter_keeps_offscreen_marker_footprints_and_clamped_sources() {
         .register_numeric("temperature".into(), vec![0.5, 2.0, 0.5])
         .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0).unwrap();
+    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     assert_eq!(points.len(), 2);
-    assert!(points[0].pixel[0] < layout.panes[0].rect[0] as f32);
+    assert!(points[0].1[0] < layout.panes[0].rect[0] as f32);
     for axis in &mut input.axes {
         axis.scale.clamp = true;
     }
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0).unwrap();
+    let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     assert_eq!(
         points.len(),
         3,
@@ -5811,11 +5442,7 @@ fn indexed_scatter_keeps_offscreen_marker_footprints_and_clamped_sources() {
 fn full_scatter_reset_yields_within_a_series_and_preserves_every_original_marker() {
     let length = 33_001;
     let mut input = native_render_input();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    set_length(&mut input, length);
     input.series[0].mark = MarkKind::Scatter;
     let mut store = DataStore::default();
     store
@@ -5833,14 +5460,14 @@ fn full_scatter_reset_yields_within_a_series_and_preserves_every_original_marker
     set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 1.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let metrics = RenderMetrics::new(800, 400, 1.0);
-    let expected = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0).unwrap();
+    let expected = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     let mut builder = NativeSceneBuilder::new(&layout, metrics);
     assert!(builder.full_coverage);
     let mut steps = 0;
     loop {
-        let before = builder.scene.marker_instances.len();
+        let before = all_markers(&builder.scene).len();
         let complete = builder.step(&layout, &store).unwrap();
-        assert!(builder.scene.marker_instances.len() - before <= 8192);
+        assert!(all_markers(&builder.scene).len() - before <= 8192);
         steps += 1;
         if complete {
             break;
@@ -5851,12 +5478,10 @@ fn full_scatter_reset_yields_within_a_series_and_preserves_every_original_marker
         "A single large series must yield before completion"
     );
     assert_eq!(builder.scene.raw_points, length);
-    assert_eq!(builder.scene.marker_instances.len(), length - 1);
-    assert_eq!(builder.scene.layer_ranges[0].marker, 0..length - 1);
-    for (actual, expected) in builder.scene.marker_instances.iter().zip(expected) {
-        assert_eq!(actual.center, native_pixel_to_clip(expected.pixel, metrics));
+    assert_eq!(all_markers(&builder.scene).len(), length - 1);
+    for (actual, expected) in all_markers(&builder.scene).iter().zip(expected) {
+        assert_eq!(actual.center, native_pixel_to_clip(expected.1, metrics));
     }
-    assert_eq!(builder.scene.draw_groups[0].marker, 0..length - 1);
 }
 
 #[test]
@@ -5885,7 +5510,7 @@ fn deep_scatter_pointer_candidates_preserve_marker_footprints_and_exact_distance
                     .register_numeric("temperature".into(), vec![0.0, 0.5, 1.0])
                     .unwrap();
                 let layout = prepare_native_layout(&input, &store).unwrap();
-                let indexed = native_pick_nearest_series_candidate_accelerated(
+                let indexed = native_pick_nearest_series(
                     &layout,
                     &store,
                     &layout.series[0],
@@ -5894,12 +5519,11 @@ fn deep_scatter_pointer_candidates_preserve_marker_footprints_and_exact_distance
                     1.0,
                 )
                 .unwrap();
-                let original =
-                    native_series_coordinate(&layout, &store, &layout.series[0], 1).unwrap();
-                assert_eq!(indexed.item.index, 1);
-                assert_eq!(indexed.item.x, x);
+                let original = native_series_coordinate(&layout, &layout.series[0], 1).unwrap();
+                assert_eq!(indexed.index, 1);
+                assert_eq!(indexed.x, x);
                 assert_eq!(
-                    indexed.item.distance_px,
+                    indexed.distance_px,
                     native_mark_distance_px(
                         &layout,
                         &store,
@@ -5990,13 +5614,8 @@ fn shared_symlog_sparse_bands_keep_bounded_resident_geometry() {
     );
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
     assert!(scene.resident_full_coverage);
-    assert!(!scene.solid_vertices.is_empty());
-    let area_vertices: usize = scene
-        .draw_groups
-        .iter()
-        .map(|group| group.data_solid.len())
-        .sum();
-    assert_eq!(area_vertices, 6 * 6);
+    let areas: usize = scene.draw_groups.iter().map(|group| group.fill.len()).sum();
+    assert_eq!(areas, 6);
 }
 
 #[test]
@@ -6049,33 +5668,18 @@ fn shared_time_zoom_reuses_symlog_and_stepped_area_geometry() {
 
 #[test]
 fn full_step_area_retains_collinear_intervals_and_gaps() {
-    let mut input = native_render_input();
-    let values = vec![1.0, 2.0, 3.0, f64::NAN, 4.0, 5.0, 6.0];
-    let length = values.len();
-    input.data.row_count = length;
-    for field in &mut input.data.fields {
-        field.length = length;
-    }
-    input.series[0].length = length;
+    let (mut input, store) = plain_line(vec![1.0, 2.0, 3.0, f64::NAN, 4.0, 5.0, 6.0], [0.0, 10.0]);
     input.series[0].mark = MarkKind::Area;
     input.series[0].baseline = Some(0.0);
     input.series[0].stroke.color = Some([0.2, 0.5, 0.8, 1.0]);
     input.series[0].curve = LineCurve::StepBefore;
     set_fixed_axis_domain(&mut input, "timeAxis", [1.0, 5.0]);
-    set_fixed_axis_domain(&mut input, "temperatureAxis", [0.0, 10.0]);
-    let mut store = DataStore::default();
-    store
-        .register_range("time".into(), 0.0, 1.0, length)
-        .unwrap();
-    store
-        .register_numeric("temperature".into(), values)
-        .unwrap();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let metrics = RenderMetrics::new(800, 400, 1.0);
     let scene = native_prepared_scene(&layout, &store, metrics).unwrap();
     assert!(scene.resident_full_coverage);
-    assert_eq!(scene.layer_ranges[0].solid.len(), 4 * 6);
-    assert_eq!(scene.line_segments.len(), 4 * 2);
+    assert_eq!(scene.layer_ranges[0].fill.len(), 4);
+    assert_eq!(resident_test_segments(&scene).len(), 4 * 2);
     for (x, expected) in [(0.5, 2.0), (1.5, 3.0), (4.5, 5.0), (5.5, 6.0)] {
         let pick =
             native_pick_series_interpolated_x_candidate(&layout, &store, &layout.series[0], x)
@@ -6102,14 +5706,7 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
         ("finish", vec![0.0001, 1.0001, f64::NAN]),
         ("lane", vec![0.0; 3]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.axes[1].scale.kind = NativeScaleType::Symlog;
     input.axes[1].scale.constant = 0.1;
@@ -6187,15 +5784,12 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
     }
     for dpr in [1.0, 2.0] {
         let metrics = RenderMetrics::new((800.0 * dpr) as u32, (650.0 * dpr) as u32, dpr);
-        let mut overlay = native_empty_prepared_scene(metrics);
-        overlay.draw_groups = scene.draw_groups.clone();
-        native_refresh_preview_overlays(&zoomed, metrics, None, &mut overlay);
-        let range = overlay.draw_groups[2].data_solid.clone();
-        assert_eq!(range.len(), 6);
-        let pixels: Vec<_> = overlay.solid_vertices[range]
-            .iter()
-            .map(|v| native_clip_to_pixel(v.position, metrics))
-            .collect();
+        let overlay = native_live_scene(&zoomed, &store, metrics, None).unwrap();
+        assert_eq!(overlay.draw_groups.len(), scene.draw_groups.len());
+        assert!(overlay.resident_points.is_empty(), "the lines stay");
+        let range = overlay.draw_groups[2].fill.clone();
+        assert_eq!(range.len(), 1);
+        let pixels = fill_corners(&overlay.fills[range], metrics);
         let left = pixels.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
         let right = pixels
             .iter()
@@ -6214,11 +5808,7 @@ fn mixed_line_step_area_and_category_intervals_share_exact_native_zoom_frames() 
         &store,
         interpolate_scale_position(1.00005, &zoomed.scales[state.x_scale_index]),
         interpolate_scale_position(0.0, &zoomed.scales[state.y_scale_index]),
-        NativePickOptions {
-            mode: "nearest".into(),
-            scope: "pane".into(),
-            tolerance_px: Some(0.0),
-        },
+        nearest(0.0),
     );
     assert!(pick.active);
     assert_eq!(pick.items[0].index, 1);
@@ -6249,14 +5839,7 @@ fn native_reset_domain_preserves_requested_window_with_older_shared_intervals() 
         ("ends", vec![1.0, 2.0, 20.0]),
         ("lanes", vec![0.0; 3]),
     ] {
-        store.register_numeric(name.into(), values).unwrap();
-        input.data.fields.push(NativeRenderDataField {
-            field_id: name.into(),
-            kind: "numeric".into(),
-            length: 3,
-            start: None,
-            step: None,
-        });
+        add_column(&mut input, &mut store, name, values);
     }
     input.panes.push(NativeRenderPane {
         id: "state".into(),
@@ -6324,8 +5907,8 @@ fn native_reset_domain_preserves_requested_window_with_older_shared_intervals() 
         }
     }
     let data = &layout.mark_data.as_ref().unwrap().series["state"];
-    assert_eq!(data.rows[0].rect[0], -50.0);
-    assert_eq!(data.rows[2].rect[2], 20.0);
+    assert_eq!(data.row(0).unwrap().rect[0], -50.0);
+    assert_eq!(data.row(2).unwrap().rect[2], 20.0);
     let mut axis = input.axes[0].clone();
     for invalid in [[1.0, 1.0], [2.0, 1.0], [f64::NAN, 3.0]] {
         axis.reset_domain = Some(invalid);
@@ -6380,7 +5963,7 @@ fn native_polar_bars_share_angles_picking_axes_and_cached_preparation() {
             let s = &layout.series[0];
             let pane = &layout.panes[0];
             let data = native_mark_series(&layout, s).unwrap();
-            for row in &data.rows {
+            for row in &data.all_rows() {
                 let p = super::native_polar::polar_anchor(&layout, s, data, pane, row);
                 let hit = native_extended_pick(&layout, pane, p[0], p[1], 0.0).unwrap();
                 assert_eq!(hit.item.index, row.index);
@@ -6420,7 +6003,8 @@ fn native_polar_bars_preserve_negative_radius_baselines_and_reject_invalid_frame
     let layout = prepare_native_layout(&input, &store).unwrap();
     let s = &layout.series[0];
     let data = native_mark_series(&layout, s).unwrap();
-    let (a, b, _, _) = super::native_polar::polar_bar_geometry(&layout, s, data, &data.rows[0]);
+    let (a, b, _, _) =
+        super::native_polar::polar_bar_geometry(&layout, s, data, &data.row(0).unwrap());
     assert_eq!(a, 1.0);
     assert_eq!(b, 0.75);
     for width in [0.0, -1.0, 361.0, f64::NAN] {
@@ -6431,6 +6015,54 @@ fn native_polar_bars_preserve_negative_radius_baselines_and_reject_invalid_frame
     input.axes[0].kind = AxisKind::Category;
     input.axes[0].category_count = Some(3);
     assert!(prepare_native_layout(&input, &store).is_err());
+}
+
+#[test]
+fn polar_bars_with_the_same_frame_share_a_pane_however_they_spell_it() {
+    let mut input = polar_bar_input();
+    let mut other = input.series[0].clone();
+    other.id = "other".into();
+    let options = other.options.as_mut().unwrap();
+    options.angle_unit = Some("degrees".into());
+    options.zero_angle = Some(-std::f64::consts::FRAC_PI_2);
+    options.clockwise = Some(true);
+    options.outer_radius = Some(0.8);
+    options.grid_levels = Some(5);
+    input.series.push(other);
+    let store = native_render_data_store();
+    prepare_native_layout(&input, &store).unwrap();
+    let options = input.series[1].options.as_mut().unwrap();
+    options.grid_levels = Some(4);
+    assert!(prepare_native_layout(&input, &store).is_err());
+}
+
+#[test]
+fn a_polar_bar_below_the_pointer_has_its_own_color_or_none() {
+    let mut input = polar_bar_input();
+    for (id, change) in [("plain", None), ("dynamic", Some([1.0, 0.0, 0.0, 1.0]))] {
+        let mut other = input.series[0].clone();
+        other.id = id.into();
+        other.color_override = change;
+        input.series.push(other);
+    }
+    let mut painted = input.series[0].clone();
+    painted.id = "painted".into();
+    painted.color = Some([0.0, 1.0, 0.0, 1.0]);
+    input.series.push(painted);
+    let store = native_render_data_store();
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let color = |index: usize| {
+        let series = &layout.series[index];
+        let data = native_mark_series(&layout, series).unwrap();
+        let row = data.row(0).unwrap();
+        native_extended_point(&layout, series, data, &row, 0.0)
+            .item
+            .color
+    };
+    // Without one, the tooltip takes that of the series.
+    assert_eq!([color(0), color(1)], [None; 2]);
+    assert_eq!(color(2), Some([1.0, 0.0, 0.0, 1.0]));
+    assert_eq!(color(3), Some([0.0, 1.0, 0.0, 1.0]));
 }
 
 #[test]
@@ -6556,23 +6188,22 @@ fn resized_surface_keeps_fills_and_markers_where_a_fresh_scene_puts_them() {
                 before,
                 after,
             );
-            let old: Vec<_> = resident.solid_vertices[group.data_solid.clone()]
-                .iter()
-                .map(|v| v.position)
-                .chain(
-                    resident.marker_instances[group.marker.clone()]
-                        .iter()
-                        .map(|m| m.center),
-                )
+            let corners = |fills: &[FillInstance]| -> Vec<[f32; 2]> {
+                fills
+                    .iter()
+                    .flat_map(|fill| {
+                        [(0, 0), (0, 1), (1, 2), (1, 3)]
+                            .map(|(side, end)| [fill.sides[side], fill.ends[end]])
+                    })
+                    .collect()
+            };
+            let old: Vec<_> = corners(&resident.fills[group.fill.clone()])
+                .into_iter()
+                .chain(group_markers(&resident, index).iter().map(|m| m.center))
                 .collect();
-            let new: Vec<_> = fresh.solid_vertices[expected.data_solid.clone()]
-                .iter()
-                .map(|v| v.position)
-                .chain(
-                    fresh.marker_instances[expected.marker.clone()]
-                        .iter()
-                        .map(|m| m.center),
-                )
+            let new: Vec<_> = corners(&fresh.fills[expected.fill.clone()])
+                .into_iter()
+                .chain(group_markers(&fresh, index).iter().map(|m| m.center))
                 .collect();
             assert_eq!(old.len(), new.len(), "group {index}");
             for (old, new) in old.iter().zip(&new) {
@@ -6590,9 +6221,9 @@ fn resized_surface_keeps_fills_and_markers_where_a_fresh_scene_puts_them() {
         let mut overlay = native_empty_prepared_scene(after);
         overlay.draw_groups = resident.draw_groups.clone();
         native_refresh_preview_overlays(&next, after, None, &mut overlay);
-        for (group, expected) in overlay.draw_groups.iter().zip(&fresh.draw_groups) {
-            assert_eq!(group.scissor, expected.scissor);
-            assert_ne!(group.scissor, resident.draw_groups[0].scissor);
+        for (index, group) in overlay.draw_groups.iter().enumerate() {
+            assert_eq!(group.scissor, fresh.draw_groups[index].scissor);
+            assert_ne!(group.scissor, resident.draw_groups[index].scissor);
         }
     }
 }
@@ -6636,4 +6267,646 @@ fn resubmitted_input_with_another_plot_rect_reuses_the_resident_scene() {
         next.scales
     );
     assert!(native_full_scene_reusable(&layout, &next));
+}
+
+/// The markers of all series, whether they look the same or not.
+fn all_markers(scene: &PreparedScene) -> Vec<MarkerInstance> {
+    let series = 0..scene.layer_ranges.len();
+    series.flat_map(|index| scene.markers(index)).collect()
+}
+
+fn group_markers(scene: &PreparedScene, group: usize) -> Vec<MarkerInstance> {
+    let others = scene.draw_groups[group].marker.clone();
+    let series = (0..scene.layer_ranges.len()).filter(|series| {
+        let marker = &scene.layer_ranges[*series].marker;
+        let mut points = scene.point_layers.iter();
+        !marker.is_empty() && others.contains(&marker.start)
+            || points.any(|points| points.series == *series && points.group == group)
+    });
+    series.flat_map(|index| scene.markers(index)).collect()
+}
+
+/// Whether the scene has more than the grid and the axes.
+fn draws_first_series(scene: &PreparedScene) -> bool {
+    let layer = &scene.layer_ranges[0];
+    !(layer.solid.is_empty() && layer.fill.is_empty() && layer.line.is_empty())
+        || scene.cell_layers.iter().any(|layer| layer.series == 0)
+}
+
+fn scene_of(input: &NativeRenderInput, store: &DataStore) -> PreparedScene {
+    let layout = prepare_native_layout(input, store).unwrap();
+    native_prepared_scene(&layout, store, RenderMetrics::new(800, 400, 1.0)).unwrap()
+}
+
+/// The corners of filled shapes in pixels: the left side, then the right one, from top to bottom.
+fn fill_corners(fills: &[FillInstance], metrics: RenderMetrics) -> Vec<[f32; 2]> {
+    fills
+        .iter()
+        .flat_map(|fill| {
+            [(0, 0), (0, 1), (1, 2), (1, 3)].map(|(side, end)| {
+                native_clip_to_pixel([fill.sides[side], fill.ends[end]], metrics)
+            })
+        })
+        .collect()
+}
+
+fn noise(index: usize) -> f64 {
+    ((index * 7919) % 10_007) as f64 / 10_007.0
+}
+
+/// Pixel rows from 45 to 150 whose center a filled shape covers, somewhere across the plot.
+fn high_pixels(scene: &PreparedScene) -> usize {
+    let mut rows = std::collections::HashSet::new();
+    let fills = &scene.fills[scene.layer_ranges[0].fill.clone()];
+    let corners = fill_corners(fills, RenderMetrics::new(800, 400, 1.0));
+    let triangles = corners
+        .chunks(4)
+        .flat_map(|corners| [[0, 1, 3], [0, 3, 2]].map(|at| at.map(|index| corners[index])));
+    for [a, b, c] in triangles {
+        let (left, right) = (a[0].min(b[0]).min(c[0]), a[0].max(b[0]).max(c[0]));
+        for x in (left - 0.5).ceil() as i32..=(right - 0.5).floor() as i32 {
+            for y in 45..150 {
+                let p = [x as f32 + 0.5, y as f32 + 0.5];
+                let side = |s: [f32; 2], e: [f32; 2]| {
+                    (e[0] - s[0]) * (p[1] - s[1]) - (e[1] - s[1]) * (p[0] - s[0])
+                };
+                let sides = [side(a, b), side(b, c), side(c, a)];
+                if sides.iter().all(|s| *s >= 0.0) || sides.iter().all(|s| *s <= 0.0) {
+                    rows.insert(y);
+                }
+            }
+        }
+    }
+    rows.len()
+}
+
+#[test]
+fn a_dense_line_keeps_a_small_peak_on_a_large_offset() {
+    for (offset, amplitude) in [(1.7e9, 20.0), (101_325.0, 0.001)] {
+        let mut values: Vec<f64> = (0..200_000)
+            .map(|index| offset + amplitude * noise(index))
+            .collect();
+        values[123_457] = offset + amplitude * 3.0;
+        let (mut input, store) = plain_line(values, [offset, offset + amplitude * 3.0]);
+        // A dashed line elsewhere in the chart rules out the scene of the full extent.
+        let mut dashed = input.series[0].clone();
+        dashed.id = "dashed".into();
+        dashed.stroke.dash = Some(StrokeDash::Dash);
+        dashed.length = 2;
+        input.series.push(dashed);
+        let mut scene = scene_of(&input, &store);
+        assert!(!scene.resident_full_coverage);
+        scene.line_segments.clear();
+        let top = resident_test_segments(&scene)
+            .iter()
+            .map(|segment| segment.start[1].min(segment.end[1]))
+            .fold(f32::INFINITY, f32::min);
+        assert!((top - 40.0).abs() < 0.5, "{offset}: {top}");
+    }
+}
+
+#[test]
+fn zeros_on_a_log_axis_are_gaps_and_hide_no_other_value() {
+    let mut values: Vec<f64> = (0..200_000)
+        .map(|index| {
+            if index % 97 == 0 {
+                0.0
+            } else {
+                100.0 + 900.0 * noise(index)
+            }
+        })
+        .collect();
+    values[100_050] = 1.1;
+    let (mut input, store) = plain_line(values, [1.0, 1000.0]);
+    input.axes[1].scale.kind = NativeScaleType::Log;
+    input.axes[1].scale.base = 10.0;
+    let bottom = resident_test_segments(&scene_of(&input, &store))
+        .iter()
+        .map(|segment| segment.start[1].max(segment.end[1]))
+        .fold(f32::NEG_INFINITY, f32::max);
+    assert!((bottom - 296.4).abs() < 0.5, "{bottom}");
+
+    // The same data on a linear axis has no gaps, so nothing is reused.
+    let log = prepare_native_layout(&input, &store).unwrap();
+    assert!(log.series[0].finite_runs.is_some());
+    input.axes[1].scale.kind = NativeScaleType::Linear;
+    let linear = prepare_native_layout_with_previous(&input, &store, Some(&log)).unwrap();
+    assert!(linear.series[0].finite_runs.is_none());
+}
+
+#[test]
+fn an_automatic_log_axis_follows_the_values_above_zero() {
+    let domains = |values: Vec<f64>, mark: MarkKind, start: f64| {
+        let (mut input, mut store) = plain_line(values.clone(), [0.0, 1.0]);
+        store
+            .replace_range("time".into(), start, 1.0, values.len())
+            .unwrap();
+        input.series[0].mark = mark;
+        for axis in &mut input.axes {
+            axis.scale.kind = NativeScaleType::Log;
+            axis.scale.base = 10.0;
+        }
+        for intent in input.axis_domains.values_mut() {
+            intent.source = "data".into();
+        }
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let domain = |axis: &str| {
+            let scale = layout.scales.iter().find(|scale| scale.axis_id == axis);
+            scale.unwrap().domain
+        };
+        (domain("timeAxis"), domain("temperatureAxis"))
+    };
+    for mark in [MarkKind::Line, MarkKind::Area, MarkKind::Bar] {
+        let (x, y) = domains(vec![5.0, 0.0, 2.0, 200.0], mark, 0.0);
+        assert!(x[0] > 0.4 && x[0] <= 1.0 && x[1] >= 3.0, "{mark:?} {x:?}");
+        assert!(y[0] > 1.0 && y[0] <= 2.0 && y[1] >= 200.0, "{mark:?} {y:?}");
+        // Nothing to show yet still gives an axis.
+        assert_eq!(domains(vec![0.0], mark, 1.0).1, [1.0, 10.0]);
+    }
+}
+
+#[test]
+fn a_baseline_at_zero_lies_below_a_log_axis() {
+    for mark in [MarkKind::Area, MarkKind::Bar] {
+        let (mut input, store) = plain_line(vec![10.0; 20], [1.0, 100.0]);
+        input.series[0].mark = mark;
+        input.axes[1].scale.kind = NativeScaleType::Log;
+        input.axes[1].scale.base = 10.0;
+        let scene = scene_of(&input, &store);
+        let fills = &scene.fills[scene.layer_ranges[0].fill.clone()];
+        assert!(!fills.is_empty());
+        let corners = fill_corners(fills, RenderMetrics::new(800, 400, 1.0));
+        for side in corners.as_chunks::<2>().0 {
+            assert!(side.as_flattened().iter().all(|value| value.is_finite()));
+            let [top, bottom] = side.map(|corner| corner[1]);
+            assert_close_f32(top, 170.0);
+            assert!(bottom >= 300.0 - 1e-4, "{mark:?} {bottom}");
+        }
+    }
+}
+
+#[test]
+fn bars_and_intervals_thinner_than_a_pixel_stay_visible() {
+    for count in [700, 1000, 1300, 5000] {
+        for tall in [101, 350, 555] {
+            let mut values = vec![1.0; count];
+            values[tall] = 10.0;
+            let (mut input, store) = plain_line(values, [0.0, 10.0]);
+            set_fixed_axis_domain(&mut input, "timeAxis", [-0.5, count as f64 - 0.5]);
+            input.axes[0].kind = AxisKind::Category;
+            input.axes[0].category_count = Some(count);
+            input.axes[0].scale.kind = NativeScaleType::Linear;
+            input.series[0].mark = MarkKind::Bar;
+            assert!(
+                high_pixels(&scene_of(&input, &store)) > 100,
+                "{count} {tall}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_area_shows_a_peak_that_is_thinner_than_a_pixel() {
+    let mut values = vec![1.0; 10_000];
+    let (mut input, store) = plain_line(values.clone(), [0.0, 10.0]);
+    input.series[0].mark = MarkKind::Area;
+    input.series[0].stroke.opacity = Some(0.0);
+    assert!(
+        resident_test_segments(&scene_of(&input, &store))
+            .iter()
+            .all(|segment| segment.start[1] > 300.0)
+    );
+    values[4321] = 10.0;
+    let (mut input, store) = plain_line(values, [0.0, 10.0]);
+    input.series[0].mark = MarkKind::Area;
+    let top = resident_test_segments(&scene_of(&input, &store))
+        .iter()
+        .map(|segment| segment.start[1].min(segment.end[1]))
+        .fold(f32::INFINITY, f32::min);
+    assert!((top - 40.0).abs() < 0.5, "{top}");
+}
+
+#[test]
+fn a_sample_between_gaps_shows_as_a_dot() {
+    let gap = f64::NAN;
+    let values = vec![1.0, 1.0, gap, 9.0, gap, gap, 5.0];
+    for dash in [StrokeDash::Solid, StrokeDash::Dash] {
+        let (mut input, store) = plain_line(values.clone(), [0.0, 10.0]);
+        input.series[0].stroke.dash = Some(dash);
+        let scene = scene_of(&input, &store);
+        assert_eq!(all_markers(&scene).len(), 2);
+        input.series[0].show_markers = true;
+        assert_eq!(all_markers(&scene_of(&input, &store)).len(), 4);
+    }
+}
+
+#[test]
+fn dense_step_curves_keep_flat_parts_and_stay_small() {
+    let (mut input, store) = plain_line(
+        (0..1_600_000)
+            .map(|index| if index < 800_000 { 1.0 } else { 2.0 })
+            .collect(),
+        [0.0, 3.0],
+    );
+    input.series[0].curve = LineCurve::StepAfter;
+    let scene = scene_of(&input, &store);
+    let left = scene
+        .line_segments
+        .iter()
+        .map(|segment| segment.start[0])
+        .fold(f32::INFINITY, f32::min);
+    assert!(left < 81.0, "{left}");
+    assert!(scene.line_segments.len() < 10_000);
+
+    let values = (0..600_000).map(noise).collect();
+    let (mut input, store) = plain_line(values, [0.0, 1.0]);
+    for (mark, curve) in [
+        (MarkKind::Area, LineCurve::StepAfter),
+        (MarkKind::Bar, LineCurve::Linear),
+    ] {
+        input.series[0].mark = mark;
+        input.series[0].curve = curve;
+        let scene = scene_of(&input, &store);
+        let fills = scene.layer_ranges[0].fill.len();
+        assert!((160..10_000).contains(&fills), "{mark:?} {fills}");
+        assert!(scene.layer_ranges[0].solid.is_empty(), "{mark:?}");
+    }
+}
+
+#[test]
+fn appended_series_metadata_matches_a_new_scan() {
+    let value = |index: usize| match index {
+        0..=3 => f64::NAN,
+        index if index % 41 == 0 => f64::NAN,
+        index => noise(index) - 0.2,
+    };
+    for log in [false, true] {
+        let mut length = 3;
+        let (mut input, mut store) = plain_line((0..length).map(value).collect(), [0.1, 1.0]);
+        if log {
+            input.axes[1].scale.kind = NativeScaleType::Log;
+            input.axes[1].scale.base = 10.0;
+        }
+        let mut layout = prepare_native_layout(&input, &store).unwrap();
+        store.mark_prepared();
+        for rows in [1, 1, 5, 90, 1, 200, 7] {
+            store
+                .append_numeric(
+                    "temperature".into(),
+                    (length..length + rows).map(value).collect(),
+                )
+                .unwrap();
+            store.append_range("time".into(), rows).unwrap();
+            length += rows;
+            set_length(&mut input, length);
+            layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
+            store.mark_prepared();
+            let fresh = prepare_native_layout(&input, &store).unwrap();
+            let (grown, fresh) = (&layout.series[0], &fresh.series[0]);
+            let bounds = |series: &NativePreparedSeries| {
+                series
+                    .data_bounds
+                    .map(|bounds| [bounds.x_min, bounds.x_max, bounds.y_min, bounds.y_max])
+            };
+            assert_eq!(bounds(grown), bounds(fresh));
+            assert_eq!(grown.finite_runs, fresh.finite_runs);
+            let extrema = |series: &NativePreparedSeries, start| {
+                let gaps = LineGaps::of(&layout.scales[series.y_scale_index]);
+                series
+                    .line_envelope
+                    .as_ref()
+                    .and_then(|envelope| {
+                        envelope.query(|index| gaps.apply(value(index)), start, length)
+                    })
+                    .map(|found| (found.min, found.max))
+            };
+            for start in [0, length / 2] {
+                assert_eq!(extrema(grown, start), extrema(fresh, start));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chart_can_show_fewer_rows_than_its_columns_have() {
+    let (mut input, store) = plain_line((0..100).map(f64::from).collect(), [0.0, 100.0]);
+    set_length(&mut input, 40);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    assert_eq!(layout.series[0].bounds.unwrap().y_max, 39.0);
+
+    // The columns grow, the rows do not: nothing is read again.
+    let mut store = store;
+    store.mark_prepared();
+    store
+        .append_numeric("temperature".into(), vec![500.0])
+        .unwrap();
+    let next = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
+    assert!(Arc::ptr_eq(
+        &next.series[0].line_envelope.as_ref().unwrap().chunk(0),
+        &layout.series[0].line_envelope.as_ref().unwrap().chunk(0),
+    ));
+    for field in &mut input.data.fields {
+        field.length = 102;
+    }
+    assert!(validate_and_prepare_native_render_input(&input, &store, None).is_err());
+}
+
+#[test]
+fn a_layout_keeps_its_values_while_the_column_grows() {
+    let (input, mut store) = plain_line(vec![1.0; 1000], [0.0, 2.0]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    store
+        .append_numeric("temperature".into(), vec![3.0; 10])
+        .unwrap();
+    assert_eq!(layout.series[0].y_column.length(), 1000);
+    assert_eq!(store.columns["temperature"].length(), 1010);
+    assert_eq!(store.columns["temperature"].value_at(1009), 3.0);
+    assert_eq!(store.columns["temperature"].value_at(999), 1.0);
+}
+
+#[test]
+fn unsorted_series_answer_a_hover_without_a_tolerance() {
+    let (input, store, index) = native_non_monotonic_pick_fixture();
+    for mark in [MarkKind::Line, MarkKind::Area, MarkKind::Bar] {
+        let mut input = input.clone();
+        input.series[0].mark = mark;
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        let point = native_series_point(&layout, &store, &layout.series[0], index).unwrap();
+        let picked = native_pick(
+            &layout,
+            &store,
+            point.canvas_x,
+            point.canvas_y,
+            NativePickOptions::default(),
+        );
+        assert!(picked.active, "{mark:?}");
+        assert!((picked.canvas_x.unwrap() - point.canvas_x).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn a_reading_from_a_second_x_axis_sits_on_its_own_mark() {
+    let (mut input, mut store) = plain_line(vec![10.0, 20.0, 15.0], [0.0, 30.0]);
+    let mut axis = input.axes[0].clone();
+    axis.id = "x2".into();
+    input.axes.push(axis);
+    input.panes[0].x_axes.push("x2".into());
+    let mut series = input.series[0].clone();
+    series.id = "second".into();
+    series.x = "time2".into();
+    series.x_axis = "x2".into();
+    input.series.push(series);
+    let mut field = input.data.fields[1].clone();
+    field.field_id = "time2".into();
+    input.data.fields.push(field);
+    let mut domain = input.axis_domains["timeAxis"].clone();
+    domain.domain = [100.0, 300.0];
+    input.axis_domains.insert("x2".into(), domain);
+    store
+        .register_numeric("time2".into(), vec![100.0, 150.0, 300.0])
+        .unwrap();
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    // 150 on the second axis is a quarter of the plot from the left.
+    let picked = native_pick(&layout, &store, 205.0, 170.0, NativePickOptions::default());
+    assert_eq!(picked.x_axis_id.as_deref(), Some("x2"));
+    assert_eq!(picked.canvas_x, Some(205.0));
+    let picked = native_pick(&layout, &store, 205.0, 126.0, nearest(4.0));
+    assert_eq!(picked.x_axis_id.as_deref(), Some("x2"));
+    assert_close(picked.x.unwrap(), 150.0);
+}
+
+#[test]
+fn a_calculation_without_a_result_leaves_a_gap() {
+    let mut store = DataStore::default();
+    store
+        .register_numeric("x".into(), vec![1.0, 2.0, 3.0])
+        .unwrap();
+    store
+        .register_numeric("y".into(), vec![0.0, 1.0, -1.0])
+        .unwrap();
+    let calculate = |operation: &str, value| NativeDataTransform::Calculate {
+        field: "y".into(),
+        operation: operation.into(),
+        value,
+    };
+    let log = store
+        .transform_pair("x", "y", &[calculate("log", None)])
+        .unwrap();
+    assert!(log.y[0].is_nan() && log.y[1] == 0.0 && log.y[2].is_nan());
+    let divided = store
+        .transform_pair("x", "y", &[calculate("divide", Some(0.0))])
+        .unwrap();
+    assert!(divided.y.iter().all(|value| value.is_nan()));
+}
+
+/// Both samples of the line in view are ever farther outside of it.
+#[test]
+fn a_deep_zoom_between_distant_samples_keeps_lines_and_areas_in_place() {
+    for zoom in [10.0, 1e3, 1e6, 1e9, 1e12] {
+        for (mark, dash) in [
+            (MarkKind::Line, None),
+            (MarkKind::Line, Some(StrokeDash::Dash)),
+            (MarkKind::Area, None),
+        ] {
+            let (mut input, store) = plain_line(vec![0.0, 1.0, 0.0], [0.0, 1.0]);
+            let half = 0.5 / zoom;
+            // The line goes through this point, a third of the way to the next sample.
+            let at = 1.0 / 3.0;
+            set_fixed_axis_domain(&mut input, "timeAxis", [at - half, at + half]);
+            set_fixed_axis_domain(&mut input, "temperatureAxis", [at - half, at + half]);
+            input.series[0].mark = mark;
+            input.series[0].stroke.dash = dash;
+            let layout = prepare_native_layout(&input, &store).unwrap();
+            let scene =
+                native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
+            let [x, y, width, height] = layout.panes[0].rect.map(|v| v as f32);
+            let expected = |px: f32| y + height * (1.0 - (px - x) / width);
+            let mut near = 0;
+            if mark == MarkKind::Area {
+                let fills = &scene.fills[scene.layer_ranges[0].fill.clone()];
+                let corners = fill_corners(fills, RenderMetrics::new(800, 400, 1.0));
+                let middle = x + width * 0.5;
+                for side in corners.chunks(4) {
+                    let [from, _, to, _] = side else { panic!() };
+                    if from[0] > middle || to[0] < middle {
+                        continue;
+                    }
+                    let t = (middle - from[0]) / (to[0] - from[0]);
+                    let py = from[1] + (to[1] - from[1]) * t;
+                    assert!((py - expected(middle)).abs() < 0.1, "{zoom}: {py}");
+                    near += 1;
+                }
+            } else {
+                for LineSegmentInstance { start, end, .. } in resident_test_segments(&scene) {
+                    let middle = x + width * 0.5;
+                    if start[0] > middle || end[0] < middle {
+                        continue;
+                    }
+                    let t = (middle - start[0]) / (end[0] - start[0]);
+                    let py = start[1] + (end[1] - start[1]) * t;
+                    assert!((py - expected(middle)).abs() < 0.1, "{zoom} {dash:?}: {py}");
+                    assert!(start.iter().chain(&end).all(|v| v.abs() < 1_100_000.0));
+                    near += 1;
+                }
+                // A gap of the dashes may be in the middle.
+                near += 2 * usize::from(dash.is_some());
+            }
+            assert!(near > 0, "{zoom} {mark:?} {dash:?}");
+        }
+    }
+}
+
+#[test]
+fn bars_without_a_width_have_room_at_both_ends() {
+    let (mut input, store) = plain_line(vec![3.0, 4.0, 5.0, 4.0], [0.0, 5.0]);
+    let fixed = input.clone();
+    let following = native_render_input().axis_domains["timeAxis"].clone();
+    input.axis_domains.insert("timeAxis".into(), following);
+    input.series[0].mark = MarkKind::Bar;
+    input.theme.marks.bar.corner_radius = Some(6.0);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let [left, _, width, _] = layout.panes[0].rect;
+    let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
+    let xs: Vec<f64> = scene.solid_vertices[scene.layer_ranges[0].solid.clone()]
+        .iter()
+        .map(|vertex| (f64::from(vertex.position[0]) + 1.0) * 400.0)
+        .collect();
+    let first = xs.iter().copied().fold(f64::INFINITY, f64::min);
+    let last = xs.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    assert!((left..left + 5.0).contains(&first), "{first}");
+    assert!(
+        (left + width - 5.0..=left + width).contains(&last),
+        "{last}"
+    );
+
+    let domain = fixed.axis_domains["timeAxis"].domain;
+    input.axis_domains = fixed.axis_domains;
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    assert_eq!(layout.scales[0].domain, domain);
+}
+
+#[test]
+fn an_area_sample_between_two_gaps_shows_as_an_upright_line() {
+    let gap = f64::NAN;
+    let (mut input, store) = plain_line(vec![1.0, 2.0, gap, 4.0, gap, 3.0], [0.0, 5.0]);
+    input.series[0].mark = MarkKind::Area;
+    let scene = scene_of(&input, &store);
+    let stems: Vec<_> = scene
+        .line_segments
+        .iter()
+        .filter(|segment| segment.start[0] == segment.end[0])
+        .collect();
+    assert_eq!(stems.len(), 2);
+    assert!(
+        stems
+            .iter()
+            .all(|stem| (stem.start[1] - stem.end[1]).abs() > 100.0)
+    );
+}
+
+#[test]
+fn new_values_that_leave_again_do_not_count_as_a_change() {
+    const BLOCK: usize = 1 << 17;
+    let mut store = DataStore::default();
+    let values = |blocks: usize| vec![1.0; blocks * BLOCK];
+    store.register_numeric("x".into(), values(3)).unwrap();
+    store.mark_prepared();
+    let prepared = store.column_revision("x").unwrap();
+    store.append_numeric("x".into(), values(2)).unwrap();
+    store.keep_values("x", 4 * BLOCK);
+    assert_eq!(store.column_length("x"), Some(4 * BLOCK));
+    assert!(store.keeps_values_of("x", prepared, 3 * BLOCK));
+    store.keep_values("x", 3 * BLOCK);
+    assert_eq!(store.column_length("x"), Some(3 * BLOCK));
+    assert!(store.keeps_values_of("x", prepared, 3 * BLOCK));
+    store.keep_values("x", 2 * BLOCK);
+    assert!(!store.keeps_values_of("x", prepared, 2 * BLOCK));
+}
+
+#[test]
+fn marks_are_plain_until_a_theme_styles_them() {
+    let metrics = RenderMetrics::new(800, 400, 1.0);
+    let store = native_render_data_store();
+    let scene = |mark: MarkKind, theme: ThemeSpec| {
+        let mut input = native_render_input();
+        input.series[0].mark = mark;
+        input.theme = theme;
+        native_prepared_scene(
+            &prepare_native_layout(&input, &store).unwrap(),
+            &store,
+            metrics,
+        )
+        .unwrap()
+    };
+    let bars = scene(MarkKind::Bar, ThemeSpec::default());
+    assert!(bars.layer_ranges[0].solid.is_empty());
+    assert!(bars.fills.iter().all(|bar| bar.edge == 0.0));
+    let area = scene(MarkKind::Area, ThemeSpec::default());
+    assert!(area.fills.iter().all(|part| part.fade == [1.0; 2]));
+
+    let mut theme = ThemeSpec::default();
+    theme.marks.bar.corner_radius = Some(2.0);
+    assert!(!scene(MarkKind::Bar, theme).layer_ranges[0].solid.is_empty());
+}
+
+#[test]
+fn a_theme_gives_heatmaps_and_candles_the_colors_they_leave_out() {
+    let [low, high, own] = [[0.1; 4], [0.9; 4], [0.5; 4]];
+    let mut input = native_render_input();
+    input.theme.marks.heatmap = crate::chart::HeatmapMarkStyle {
+        colors: vec![low, high],
+        gap: Some(1.0),
+    };
+    input.theme.marks.candlestick = crate::chart::CandlestickMarkStyle {
+        rising_color: Some(low),
+        falling_color: Some(high),
+    };
+    let options = |mark: MarkKind, options: NativeMarkOptions| {
+        let mut input = input.clone();
+        input.series[0].mark = mark;
+        input.series[0].options = Some(options);
+        input.with_theme().series.remove(0).options.unwrap()
+    };
+    let cells = options(MarkKind::Heatmap, NativeMarkOptions::default());
+    assert_eq!(cells.color_scale.unwrap().colors, [low, high]);
+    assert_eq!(cells.cell_gap, Some(1.0));
+    let candles = options(
+        MarkKind::Candlestick,
+        NativeMarkOptions {
+            rising_color: Some(own),
+            ..NativeMarkOptions::default()
+        },
+    );
+    assert_eq!(
+        [candles.rising_color, candles.falling_color],
+        [Some(own), Some(high)]
+    );
+}
+
+#[test]
+fn only_small_charts_outline_lines_that_cross_others() {
+    let store = native_render_data_store();
+    let outlined = |lines: usize, outline: Option<f32>, length: usize| {
+        let mut input = native_render_input();
+        input.theme.marks.line.outline = outline;
+        let line = input.series[0].clone();
+        input.series = (0..lines)
+            .map(|index| NativeRenderSeries {
+                id: format!("line{index}"),
+                ..line.clone()
+            })
+            .collect();
+        let mut layout = prepare_native_layout(&input, &store).unwrap();
+        for series in Arc::make_mut(&mut layout.series) {
+            series.length = length;
+        }
+        (0..lines)
+            .filter(|index| native_line_outline(&layout, *index).is_some())
+            .count()
+    };
+    assert_eq!(outlined(3, None, 3), 0);
+    // The lowest line covers nothing.
+    assert_eq!(outlined(3, Some(1.5), 3), 2);
+    assert_eq!(outlined(1, Some(1.5), 3), 0);
+    assert_eq!(outlined(3, Some(1.5), 2000), 0);
 }

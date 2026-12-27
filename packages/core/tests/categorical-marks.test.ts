@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import {
   createKvickChartCore,
   chunkedNumericField,
@@ -7,6 +7,7 @@ import {
   normalizeChartData,
   normalizeChartDefinition,
   residentNumericField,
+  validateChartDefinition,
 } from "../src";
 
 const definition = defineChart<{
@@ -68,6 +69,24 @@ test("unknown categories and duplicate dictionary IDs fail validation", () => {
       ],
     }),
   ).toThrow();
+});
+test("a category that was added to the same list is found", () => {
+  const categories = Array.from({ length: 5000 }, (_, index) => `c${index}`);
+  const wide = {
+    ...definition,
+    axes: [{ ...definition.axes[0], categories }, definition.axes[1]],
+  } as unknown as typeof definition;
+  const codes = (category: string) => {
+    const field = normalizeChartData({
+      definition: wide,
+      data: { category: [category, "c3"], value: [1, 2] },
+    }).fields.get("category")!;
+    return field.kind === "numeric" ? [...field.values] : [];
+  };
+  expect(codes("c4999")).toEqual([4999, 3]);
+  expect(() => codes("late")).toThrow();
+  categories.push("late");
+  expect(codes("late")).toEqual([5000, 3]);
 });
 test("native category codes retain their source handles", () => {
   const handle = residentNumericField({ id: "stream", column: 0 }, 3, [0, 2]);
@@ -179,6 +198,21 @@ test.each([
   }).fields.get("category")).toMatchObject({ values: Float64Array.from([0, NaN]) });
 });
 
+test("intervals and slices accept a corner radius", () => {
+  const timeAxes = [{ id: "category", dimension: "x" as const }, definition.axes[1]];
+  const bars = definition.series[0];
+  const charts = {
+    pie: (cornerRadius: number) => ({ ...definition, series: [{ ...bars, type: "pie" as const, cornerRadius }] }),
+    interval: (cornerRadius: number) => ({ ...definition, axes: timeAxes, series: [{ ...bars, type: "interval" as const, x2: "high" as const, cornerRadius }] }),
+  };
+  for (const chart of Object.values(charts)) {
+    expect(validateChartDefinition(chart(8))).toEqual([]);
+    expect(validateChartDefinition(chart(-1))).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("cornerRadius") }),
+    ]);
+  }
+});
+
 test("bar radii accept square ends and reject invalid sizes", () => {
   for (const cornerRadius of [0, 4, 100]) {
     expect(() => normalizeChartDefinition({ ...definition, series: [{ ...definition.series[0], cornerRadius }], theme: { marks: { bar: { cornerRadius } } } })).not.toThrow();
@@ -220,10 +254,30 @@ test("polar series preserve category encoding and validate shared radar panes", 
   expect(() => normalizeChartDefinition({ ...input, series: [radar, { ...definition.series[0], id: "bar" }] })).toThrow();
 });
 
+test("polar marks refuse a time axis for their values", () => {
+  const axes = [definition.axes[0], { ...definition.axes[1], type: "time" as const }];
+  for (const type of ["radar", "radial"] as const) {
+    expect(validateChartDefinition({ ...definition, axes, series: [{ ...definition.series[0], type }] })).toMatchObject([
+      { reason: `${type} bars requires a linear value scale` },
+    ]);
+  }
+});
+
 test("radial options reject inverted bands and invalid angular sweeps", () => {
   const radial = { ...definition.series[0], type: "radial" as const };
   expect(() => normalizeChartDefinition({ ...definition, series: [{ ...radial, startAngle: 0, endAngle: Math.PI, innerRadius: 0.2, outerRadius: 0.9, cornerRadius: 0, barGap: 0 }] })).not.toThrow();
   for (const patch of [{ innerRadius: 1 }, { outerRadius: 0.2 }, { startAngle: 0, endAngle: 0 }, { startAngle: 0, endAngle: 7 }, { barGap: -1 }, { cornerRadius: Infinity }]) {
-    expect(() => normalizeChartDefinition({ ...definition, series: [{ ...radial, ...patch }] })).toThrow();
+    expect(validateChartDefinition({ ...definition, series: [{ ...radial, ...patch }] })).toHaveLength(1);
   }
+});
+test("points keep their category when a new definition changes the order", async () => {
+  const chart = createKvickChartCore<typeof definition>({
+    definition,
+    data: { category: ["b", null, "a"], value: [2, 3, 1] },
+  });
+  await chart.appendData({ category: ["c"], value: [4] });
+  const [category, value] = definition.axes;
+  const reordered = { ...definition, axes: [{ ...category, categories: ["c", "b", "a"] }, value] };
+  expect(await chart.setOptions({ definition: reordered as unknown as typeof definition })).toMatchObject({ status: "applied" });
+  expect(chart.data.fields.get("category")).toMatchObject({ values: Float64Array.of(1, NaN, 2, 0) });
 });

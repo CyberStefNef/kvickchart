@@ -4,7 +4,7 @@ import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue,
 import {createWorkerWasmRendererBridge} from '@kvickchart/wasm-renderer';
 import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
-import {observePreviewColors, cssColor, copyChartPng} from './preview';
+import {observePreviewColors, backdrop, lookFor, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
 
 type Style = Partial<CSSStyleDeclaration>;
@@ -58,20 +58,20 @@ export function mount(element: HTMLElement, payload: Payload) {
     const controls = node('div',preview,{height:'32px',display:'flex',alignItems:'center',justifyContent:'flex-end',gap:'8px',padding:'0 8px',boxSizing:'border-box'});
     controls.dataset.kvickchartControls = '';
     const copyStatus = node('span',controls,{fontSize:'12px'});copyStatus.setAttribute('role','status');
-    const copy = node('button',controls,{font:'inherit',fontSize:'12px',padding:'3px 8px',color:'inherit',background:'inherit',border:'1px solid var(--kc-border)',borderRadius:'3px',cursor:'pointer'},'Copy PNG');
+    const copy = node('button',controls,{font:'inherit',fontSize:'12px',padding:'3px 8px',color:'inherit',background:'inherit',border:'1px solid var(--kc-border)',borderRadius:'6px',cursor:'pointer'},'Copy PNG');
     copy.type = 'button';copy.disabled = true;copy.title = 'Copy the current chart, including labels and legend, as PNG';
     const figure = node('div',preview,{position:'relative',width:'100%',height:`${payload.height}px`,background:'inherit',color:'inherit',fontFamily:'inherit'});
     figure.className='kvick-chart';figure.dataset.kvickchartChart = '';figure.dataset.status = 'loading';
     const canvas = node('canvas',figure,{position:'absolute',inset:'0',width:'100%',height:'100%',outlineOffset:'-2px',touchAction:'pan-y'});
     if (payload.interaction?.dragPanMode==='xy') canvas.style.touchAction='none';
     canvas.tabIndex = 0;canvas.setAttribute('role','application');canvas.setAttribute('aria-label',payload.title || 'KvickChart');
-    canvas.setAttribute('aria-description','Press Enter to explore. Arrow keys inspect data; plus and minus zoom; Control and arrows pan; Home resets; Escape exits. Drag to pan, Shift-drag to zoom a rectangle, double-click to reset.');
+    canvas.setAttribute('aria-description','Press Enter to explore. Arrow keys inspect data; P pins the reading; plus and minus zoom; Control and arrows pan; Home resets; Escape exits. Drag to pan, Shift-drag to zoom a rectangle, double-click to reset.');
     if (payload.title) node('div',figure,{position:'absolute',left:'16px',top:'6px',fontSize:'14px',zIndex:'3'},payload.title);
     const legend = showLegend ? node('div',figure,{position:'absolute',top:payload.title?'32px':'4px',left:'16px',right:'16px',height:'26px',overflow:'auto',display:'flex',gap:'12px',zIndex:'2'}) : undefined;
     legend?.setAttribute('aria-label','Chart legend');if(legend) legend.className='kvick-legend';
     const plots = node('div',figure,{position:'absolute',inset:'0',pointerEvents:'none'});
     const axes = node('div',figure,{position:'absolute',inset:'0',pointerEvents:'none'});
-    const tooltip = node('div',figure,{position:'absolute',padding:'6px 10px',background:'inherit',color:'inherit',border:'1px solid var(--kc-border)',fontSize:'12px',zIndex:'4',pointerEvents:'none',maxWidth:'80%',overflow:'hidden'});
+    const tooltip = node('div',figure,{position:'absolute',padding:'8px 12px',background:'inherit',color:'inherit',border:'1px solid var(--kc-border)',borderRadius:'10px',boxShadow:'0 8px 24px rgb(0 0 0 / 12%)',fontSize:'12px',zIndex:'4',pointerEvents:'none',maxWidth:'80%',overflow:'hidden'});
     tooltip.setAttribute('role','tooltip');tooltip.hidden = true;
     const announcement = node('div',figure,{position:'absolute',width:'1px',height:'1px',overflow:'hidden',clipPath:'inset(50%)'});
     announcement.setAttribute('aria-live','polite');
@@ -79,7 +79,9 @@ export function mount(element: HTMLElement, payload: Payload) {
     const selection = node('div',figure,{position:'absolute',border:'1px solid currentColor',background:'color-mix(in srgb, currentColor 12%, transparent)',pointerEvents:'none'});selection.hidden=true;
     const abort = new AbortController();
     let disposed = false, initialized = false, initializationAttempted = false, surface: OffscreenCanvas | undefined;
-    let width = 0, height = 0, scheduled = 0, running = false;
+    let width = 0, height = 0, scheduled = 0, running = false, ratio = 1;
+    // Four times the pixels cost little until a chart has many rows.
+    const dense = payload.columns.reduce((most,column)=>Math.max(most,column.length),0)*model.definition.series.length>20_000;
     let applied: RendererInput | undefined;
     const tasks = new Map<string,()=>Promise<void>>();
     const idleWaiters: (()=>void)[] = [];
@@ -191,8 +193,9 @@ export function mount(element: HTMLElement, payload: Payload) {
       const bounds=figure.getBoundingClientRect();
       const nextWidth=Math.floor(bounds.width), nextHeight=Math.floor(bounds.height);
       if (!nextWidth||!nextHeight) return;
-      if (initialized&&nextWidth===width&&nextHeight===height) return;
-      width=nextWidth;height=nextHeight;
+      const nextRatio=dense ? 1 : Math.min(Math.max(devicePixelRatio||1,1),2);
+      if (initialized&&nextWidth===width&&nextHeight===height&&nextRatio===ratio) return;
+      width=nextWidth;height=nextHeight;ratio=nextRatio;
       const rects: RendererPlotRect[]=panes.map(({pane,start,size,index,margin})=>{
         const horizontal=layout.direction==='horizontal';
         const available=(horizontal?width:height-header)-gap*(panes.length-1);
@@ -210,9 +213,9 @@ export function mount(element: HTMLElement, payload: Payload) {
         if (initializationAttempted) return;
         initializationAttempted=true;
         surface=canvas.transferControlToOffscreen();
-        checked(await renderer.initialize({canvas:surface,width,height,devicePixelRatio:1}));
+        checked(await renderer.initialize({canvas:surface,width,height,devicePixelRatio:ratio}));
         initialized=true;
-      } else checked(await renderer.resize({canvas:surface!,width,height,devicePixelRatio:1}));
+      } else checked(await renderer.resize({canvas:surface!,width,height,devicePixelRatio:ratio}));
       await paint(true);
     }
     const inputSubscription=chart.resolvedAtoms.renderInput!.subscribe(()=>enqueue('paint',()=>paint()));
@@ -220,14 +223,15 @@ export function mount(element: HTMLElement, payload: Payload) {
     const resize=new ResizeObserver(()=>enqueue('surface',measure));resize.observe(figure);cleanups.push(()=>resize.disconnect());
     cleanups.push(observePreviewColors(element,colors=>{
       const original=model.definition.theme;
-      const theme={...original,background:original?.background ?? colors[0],grid:{color:colors[2],...original?.grid},axisLine:{color:colors[3],...original?.axisLine},palette:original?.palette ?? colors.slice(4)};
-      const bg=original?.background;
-      const foreground=bg ? (bg[0]*.2126+bg[1]*.7152+bg[2]*.0722>.4?'#222':'#eee') : cssColor(colors[1]);
-      preview.style.background=cssColor(theme.background);preview.style.color=foreground;
-      preview.style.setProperty('--kc-border',cssColor(theme.grid.color));
-      tooltip.style.background=cssColor(theme.background);
-      void chart.setOptions({definition:{...model.definition,theme}}).then(result=>{if(result.status==='failed') fail(result.error);});
-    },model.definition.series.length));
+      const background=original?.background ?? colors[0], behind=backdrop(original?.background,colors[0]), look=lookFor(behind), border=original?.grid?.color ?? colors[2];
+      const foreground=behind===colors[0] ? cssColor(colors[1]) : behind[0]*.2126+behind[1]*.7152+behind[2]*.0722>.4?'#222':'#eee';
+      preview.style.background=cssColor(background);preview.style.color=foreground;
+      preview.style.setProperty('--kc-border',cssColor(border));
+      tooltip.style.background=cssColor(behind);
+      colors.slice(4).forEach((color,i)=>preview.style.setProperty(`--kc-series-${i}`,cssColor(color)));
+      // The theme of the chart itself wins.
+      chart.setBaseTheme({...look,background,grid:{...look.grid,color:colors[2]},axisLine:{color:colors[3]},palette:colors.slice(4)});
+    },model.definition.series.length,model.definition.theme?.background));
     function showHover(hover: RendererPickResult, keyboard=false) {
       if (disposed) return;
       chart.setHover(hover,keyboard?'keyboard':'renderer');
@@ -235,7 +239,7 @@ export function mount(element: HTMLElement, payload: Payload) {
       tooltip.replaceChildren();
       if (!hover.active) return;
       for (const item of hover.items) {
-        let text=`${model.seriesById.get(item.seriesId)?.label ?? item.seriesId}: ${formatAxisDetailValue(item.x,model.axesById.get(item.xAxisId))} / ${formatAxisDetailValue(item.y,model.axesById.get(item.yAxisId))}`;
+        let text=`${model.seriesById.get(item.seriesId)?.label ?? item.seriesId}: ${formatAxisDetailValue(item.x,model.axesById.get(item.xAxisId))} / ${formatAxisDetailValue(item.mark==='area' ? item.values?.value ?? item.y : item.y,model.axesById.get(item.yAxisId))}`;
         for (const [key,value] of Object.entries(item.values ?? {})) text+=` · ${key}: ${formatAxisDetailValue(value,key==='x2'?model.axesById.get(item.xAxisId):item.mark==='heatmap'?undefined:model.axesById.get(item.yAxisId))}`;
         node('div',tooltip,{},text);
       }

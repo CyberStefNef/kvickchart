@@ -1,21 +1,14 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseReplay, stringifyReplay } from "./support/case.ts";
-import { installProbe, settle, dispatchInputs, runReplay } from "./runner.mjs";
+import { parseReplay } from "./support/case.ts";
+import { dispatchInputs, openReplay, runReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
 test("[correctness] a captured session becomes a self-contained case with checkpoints", async ({
   page,
 }, info) => {
-  const source = parseReplay(
-    readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"),
-  );
+  const source = smokeCase();
   await page.setViewportSize(source.viewport);
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", (r) =>
-    r.fulfill({ contentType: "application/json", body: stringifyReplay(source) }),
-  );
-  await page.goto("/?record=1");
+  await openReplay(page, source, { path: "/?record=1" });
   await settle(page);
   const canvas = page.getByLabel("Replay chart");
   await canvas.focus();
@@ -34,7 +27,7 @@ test("[correctness] a captured session becomes a self-contained case with checkp
   );
   // CDP acknowledgement can precede compositor delivery of a wheel event.
   // Start the checkpoint only after the recorder has actually received it.
-  await page.waitForFunction(() => window.__probe.delivered.some((event) => event.type === "wheel"));
+  await page.waitForFunction(() => window.__probe.delivered.some((event: any) => event.type === "wheel"));
   await settle(page);
   await page.evaluate(() =>
     window.__recorder.checkpoint("zoom", {
@@ -52,7 +45,7 @@ test("[correctness] a captured session becomes a self-contained case with checkp
     ],
     box,
   );
-  await page.waitForFunction(() => window.__probe.delivered.some((event) => event.type === "pointerup"));
+  await page.waitForFunction(() => window.__probe.delivered.some((event: any) => event.type === "pointerup"));
   // Headed Chromium can deliver a final hover move after releasing capture.
   // Let the actual delivered sequence finish before asking for a checkpoint.
   await settle(page);

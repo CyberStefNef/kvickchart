@@ -1,5 +1,3 @@
-"use client";
-
 import * as React from "react";
 import {
   useChartInspection,
@@ -137,7 +135,7 @@ export function ChartTooltip({
     return () => media.removeEventListener("change", sync);
   }, []);
   const inspection = useChartInspection();
-  const input = useChartRendererInput();
+  const plotRects = useChartRendererInput((input) => input?.plotRects);
   const ref = React.useRef<HTMLDivElement>(null);
   const hover = inspection.result;
   const visible = open ?? hover.active;
@@ -160,7 +158,7 @@ export function ChartTooltip({
     };
   }, [visible, smooth, inspection.pinned, animationDuration, reducedMotion]);
   const plot = hover.active
-    ? input?.plotRects.find((rect) => rect.paneId === hover.paneId)
+    ? plotRects?.find((rect) => rect.paneId === hover.paneId)
     : undefined;
   const anchorX = hover.active
     ? position === "fixed" && plot

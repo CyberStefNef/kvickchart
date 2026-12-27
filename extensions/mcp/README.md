@@ -27,12 +27,12 @@ works offline.
 
 ## Build and install
 
-Needs the repository's Node.js version, Rust 1.95 and `npm ci`.
+Needs the repository's Node.js version, Rust 1.101 and `pnpm install`.
 
 ```bash
-npm run build:mcp   # extensions/mcp/dist
-npm run test:mcp    # protocol, every chart type, and sandboxed browser frames
-npm run pack:mcp    # dist/extensions/kvickchart-VERSION.mcpb
+pnpm vp run mcp       # extensions/mcp/dist
+pnpm vp run test:mcp  # protocol, every chart type, and sandboxed browser frames
+pnpm pack:mcp         # dist/extensions/kvickchart-VERSION.mcpb
 ```
 
 - **Claude desktop app:** double-click the `.mcpb` file.

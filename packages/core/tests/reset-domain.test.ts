@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { normalizeChartDefinition, validateChartDefinition, type ChartDefinitionInput } from "../src";
 const definition: ChartDefinitionInput = {
   axes: [{ id: "x", dimension: "x", type: "time", resetDomain: [100, 200] }, { id: "y", dimension: "y" }],

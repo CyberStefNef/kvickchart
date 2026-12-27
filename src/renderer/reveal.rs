@@ -28,10 +28,10 @@ impl RevealRaster {
             .gpu
             .gl
             .pass(Target::Texture(&self.image), Some(scene.clear_color));
-        for group in &scene.draw_groups {
+        for (index, group) in scene.draw_groups.iter().enumerate() {
             pass.scissor(group.scissor);
             renderer.draw_solids(&mut pass, group.grid_solid.clone(), None);
-            renderer.draw_group_data(&mut pass, group, scene, false, None);
+            renderer.draw_group_data(&mut pass, index, scene, false, None, None);
         }
         self.dirty = false;
         true

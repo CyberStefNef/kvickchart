@@ -1,42 +1,26 @@
-use kvickchart::native::{NativeChart, run_window};
+use kvickchart::native::NativeChart;
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyBytes;
 
-/// Native rendering entrypoint. Release the GIL while layout/rasterization/encoding run.
+/// SVG without any stylesheet. Release the GIL while layout and encoding run.
 #[pyfunction]
-#[pyo3(signature=(metadata, data, width=1000, height=440, scale=1.0, format="png"))]
-fn render<'py>(
+fn render_plain_svg<'py>(
     py: Python<'py>,
-    metadata: String,
-    data: Vec<u8>,
+    metadata: &str,
+    data: &[u8],
     width: u32,
     height: u32,
-    scale: f32,
-    format: &str,
 ) -> PyResult<Bound<'py, PyBytes>> {
-    let format = format.to_owned();
-    let bytes = py
-        .detach(move || {
-            let mut chart = NativeChart::from_snapshot(&metadata, &data, width, height)?;
-            let frame = chart.frame()?;
-            match format.as_str() {
-                "png" => frame.png(scale),
-                "svg" => {
-                    if scale != 1.0 {
-                        return Err("SVG uses logical dimensions; scale only applies to PNG".into());
-                    }
-                    Ok(frame.svg.into_bytes())
-                }
-                _ => Err("Native export supports png and svg".into()),
-            }
-        })
+    let frame = py
+        .detach(|| NativeChart::from_snapshot(metadata, data, width, height)?.frame())
         .map_err(PyValueError::new_err)?;
-    Ok(PyBytes::new(py, &bytes))
+    Ok(PyBytes::new(py, frame.svg.as_bytes()))
 }
 /// Direct native geometry + HTML/CSS composition, with no SVG or browser in the PNG path.
 #[pyfunction]
 #[pyo3(signature=(metadata, data, css="", width=1000, height=440, scale=1.0, format="png"))]
+#[expect(clippy::too_many_arguments, reason = "Python passes them by name")]
 fn render_css<'py>(
     py: Python<'py>,
     metadata: String,
@@ -66,24 +50,6 @@ fn render_css<'py>(
         })
         .map_err(PyValueError::new_err)?;
     Ok(PyBytes::new(py, &bytes))
-}
-#[pyfunction]
-#[pyo3(signature=(metadata, data, width=1000, height=440, smoke=false))]
-fn show(
-    py: Python<'_>,
-    metadata: String,
-    data: Vec<u8>,
-    width: u32,
-    height: u32,
-    smoke: bool,
-) -> PyResult<()> {
-    py.detach(move || {
-        run_window(
-            NativeChart::from_snapshot(&metadata, &data, width, height)?,
-            smoke.then_some(3),
-        )
-    })
-    .map_err(PyValueError::new_err)
 }
 #[pyfunction]
 #[pyo3(signature=(metadata, data, css="", width=1000, height=440, smoke=false))]
@@ -124,17 +90,21 @@ fn measure_layout(
 
 #[pymodule]
 fn _kvickchart_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
-    m.add("API_VERSION", 3)?;
+    m.add("API_VERSION", 4)?;
     m.add_function(wrap_pyfunction!(measure_layout, m)?)?;
-    m.add("BATCH_API_VERSION", 1)?;
-    m.add("SVG_API_VERSION", 1)?;
     m.add_class::<NativeRenderer>()?;
     m.add_function(wrap_pyfunction!(render_css, m)?)?;
-    m.add_function(wrap_pyfunction!(render, m)?)?;
-    m.add_function(wrap_pyfunction!(show, m)?)?;
+    m.add_function(wrap_pyfunction!(render_plain_svg, m)?)?;
     m.add_function(wrap_pyfunction!(show_css, m)?)?;
     Ok(())
 }
+
+/// The images, their errors, and measurements as JSON. Each job has an image or an error.
+type RenderedJobs<'py> = (
+    Vec<Option<Bound<'py, PyBytes>>>,
+    Vec<Option<String>>,
+    String,
+);
 
 /// A persistent native worker pool. It never owns Python objects on worker threads.
 #[pyclass(frozen)]
@@ -159,11 +129,7 @@ impl NativeRenderer {
         py: Python<'py>,
         jobs: Vec<(String, Py<PyBytes>, String, u32, u32, f64)>,
         format: &str,
-    ) -> PyResult<(
-        Vec<Option<Bound<'py, PyBytes>>>,
-        Vec<Option<String>>,
-        String,
-    )> {
+    ) -> PyResult<RenderedJobs<'py>> {
         // The owning PyBytes handles in `jobs` stay alive for this synchronous call.
         // Rayon borrows immutable byte slices; no source-buffer copy or Python API is used on workers.
         let native_jobs: Vec<_> = jobs

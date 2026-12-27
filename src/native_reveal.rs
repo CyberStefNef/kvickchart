@@ -223,44 +223,33 @@ impl RevealMotion {
             self.reset();
             return;
         };
-        let same_view = self
+        let old_ends = self
             .previous
             .as_ref()
-            .is_some_and(|old| old.panes == next.panes && old.series == next.series);
-        let initial = !same_view
+            .filter(|old| old.panes == next.panes && old.series == next.series)
+            .map(|old| &old.ends);
+        // An identical submission must not restart or consume a pending reveal.
+        let unchanged = old_ends == Some(&next.ends);
+        if unchanged && !options.complete {
+            return;
+        }
+        let initial = old_ends.is_none()
             && matches!(
                 options.mode,
                 RevealMode::Initial | RevealMode::InitialAndAppend
             );
-        let append = same_view
+        let append = !unchanged
             && !matches!(options.mode, RevealMode::Initial)
-            && self
-                .previous
-                .as_ref()
-                .unwrap()
-                .ends
-                .iter()
-                .zip(&next.ends)
-                .all(|(a, b)| b >= a)
-            && self.previous.as_ref().unwrap().ends != next.ends;
-        // An identical submission must not restart or consume a pending reveal.
-        if same_view && self.previous.as_ref().unwrap().ends == next.ends && !options.complete {
-            return;
-        }
+            && old_ends.is_some_and(|old| old.iter().zip(&next.ends).all(|(a, b)| b >= a));
         let from = if initial {
             next.panes.iter().map(|pane| pane.rect[0]).collect()
-        } else if same_view {
-            next.ends
-                .iter()
-                .enumerate()
-                .map(|(pane, _)| {
-                    self.tween
-                        .as_ref()
-                        .map_or(self.previous.as_ref().unwrap().ends[pane], |t| {
-                            t.position(pane, t.presented_at.unwrap_or(now))
-                        })
-                })
-                .collect()
+        } else if let Some(old_ends) = old_ends {
+            let position = |(pane, end): (usize, &f64)| {
+                self.tween
+                    .as_ref()
+                    .map_or(*end, |t| t.position(pane, t.presented_at.unwrap_or(now)))
+            };
+            old_ends.iter().enumerate().map(position).collect()
         } else {
             next.ends.clone()
         };
@@ -269,7 +258,7 @@ impl RevealMotion {
             .arrival_time
             .filter(|t| t.is_finite())
             .unwrap_or(now);
-        if !same_view {
+        if old_ends.is_none() {
             self.cadence = 220.0;
             self.last_arrival = None;
         }

@@ -1,29 +1,26 @@
 //! Typed native geometry -> AnyRender commands. No XML, SVG paths or SVG parser.
-use anyrender::{PaintScene, Scene};
+use anyrender::{AntiAliasing, PaintScene, Scene};
 use kurbo::{Affine, BezPath, Cap, Circle, Join, Rect, Shape, Stroke};
 use kvickchart::native::{
-    PathElement, Presentation, PresentationJoin, PresentationShape, PresentationStroke,
+    PathElement, Presentation, PresentationJoin, PresentationShape, PresentationStroke, srgb8,
 };
-use peniko::{Color, Fill};
+use peniko::{Color, ColorStop, Fill, Gradient};
 
 fn color(c: [f32; 4]) -> Color {
-    // Match SVG's sRGB8 conversion so the new path preserves existing palettes.
-    let srgb = |v: f32| {
-        ((if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        })
-        .clamp(0.0, 1.0)
-            * 255.0)
-            .round() as u8
-    };
-    Color::from_rgba8(
-        srgb(c[0]),
-        srgb(c[1]),
-        srgb(c[2]),
-        (c[3].clamp(0.0, 1.0) * 255.0).round() as u8,
-    )
+    let [r, g, b, a] = srgb8(c);
+    Color::from_rgba8(r, g, b, a)
+}
+fn outline(elements: &[PathElement]) -> BezPath {
+    let mut path = BezPath::new();
+    for element in elements {
+        match *element {
+            PathElement::MoveTo(x, y) => path.move_to((x, y)),
+            PathElement::LineTo(x, y) => path.line_to((x, y)),
+            PathElement::QuadTo(x1, y1, x2, y2) => path.quad_to((x1, y1), (x2, y2)),
+            PathElement::Close => path.close_path(),
+        }
+    }
+    path
 }
 fn paint(
     scene: &mut Scene,
@@ -32,7 +29,14 @@ fn paint(
     stroke: Option<PresentationStroke>,
 ) {
     if let Some(fill) = fill.filter(|c| c[3] > 0.0) {
-        scene.fill(Fill::NonZero, Affine::IDENTITY, color(fill), None, shape);
+        scene.fill(
+            Fill::NonZero,
+            Affine::IDENTITY,
+            color(fill),
+            None,
+            shape,
+            AntiAliasing::Enabled,
+        );
     }
     if let Some(stroke) = stroke.filter(|s| s.width > 0.0 && s.color[3] > 0.0) {
         scene.stroke(
@@ -46,6 +50,7 @@ fn paint(
             color(stroke.color),
             None,
             shape,
+            AntiAliasing::Enabled,
         );
     }
 }
@@ -88,16 +93,27 @@ pub(super) fn scene_scaled(presentation: &Presentation, scale: f64) -> Scene {
                     );
                 }
                 PresentationShape::Path(path) => {
-                    let mut p = BezPath::new();
-                    for e in &path.elements {
-                        match *e {
-                            PathElement::MoveTo(x, y) => p.move_to((x, y)),
-                            PathElement::LineTo(x, y) => p.line_to((x, y)),
-                            PathElement::QuadTo(x1, y1, x2, y2) => p.quad_to((x1, y1), (x2, y2)),
-                            PathElement::Close => p.close_path(),
-                        }
-                    }
-                    paint(&mut scene, &p, path.fill, path.stroke);
+                    paint(&mut scene, &outline(&path.elements), path.fill, path.stroke);
+                }
+                PresentationShape::Fade {
+                    elements,
+                    fill,
+                    stops: [from, to],
+                } => {
+                    let stop = |offset: f32, share: f64| {
+                        let [r, g, b, a] = *fill;
+                        ColorStop::from((offset, color([r, g, b, a * share as f32])))
+                    };
+                    let gradient = Gradient::new_linear((0.0, from[0]), (0.0, to[0]))
+                        .with_stops([stop(0.0, from[1]), stop(1.0, to[1])]);
+                    scene.fill(
+                        Fill::NonZero,
+                        Affine::IDENTITY,
+                        &gradient,
+                        None,
+                        &outline(elements),
+                        AntiAliasing::Enabled,
+                    );
                 }
                 PresentationShape::Circle {
                     center,

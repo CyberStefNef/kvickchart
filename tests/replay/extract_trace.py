@@ -27,16 +27,17 @@ def extract(events, wheel_deltas, canvas_bounds=None):
     pid, node = canvases.most_common(1)[0][0]
     hits = sorted((e for e in hits if e["pid"] == pid), key=lambda e: e["ts"])
     times = [e["ts"] for e in hits]
-    viewport = next(
+    screen = next(
         (
-            e["args"]["data"]["viewport_rect"]
+            e["args"]["data"]
             for e in events
             if e["name"] == "PaintTimingVisualizer::Viewport" and e["pid"] == pid
         ),
         None,
     )
-    if viewport is None:
+    if screen is None:
         raise ValueError("Trace lacks viewport dimensions")
+    viewport = screen["viewport_rect"]
     width, height = max(viewport[::2]), max(viewport[1::2])
     left, top, w, h = canvas_bounds or (0, 0, width, height)
     handlers = sorted(
@@ -119,7 +120,11 @@ def extract(events, wheel_deltas, canvas_bounds=None):
         output.append(
             {**output[-1], "at": output[-1]["at"] + 1, "type": "up", "buttons": 0, "button": 0}
         )
-    interaction = {
+    return {
+        "schema": "kvickchart-replay/2",
+        "id": "reconstructed-chart",
+        "title": "Reconstructed chart interaction",
+        "runs": ["performance"],
         "provenance": {
             "kind": "reconstructed",
             "timing": "delivered renderer input handlers",
@@ -136,23 +141,10 @@ def extract(events, wheel_deltas, canvas_bounds=None):
             "canvasNodeId": node,
             "omittedHandlers": dict(omitted),
         },
-        "viewport": {"width": width, "height": height},
-        "deviceScaleFactor": next(
-            e["args"]["data"].get("dpr", 1)
-            for e in events
-            if e["name"] == "PaintTimingVisualizer::Viewport" and e["pid"] == pid
-        ),
-        "events": output,
-    }
-    return {
-        "schema": "kvickchart-replay/2",
-        "id": "reconstructed-chart",
-        "title": "Reconstructed chart interaction",
-        "runs": ["performance"],
-        "provenance": interaction["provenance"],
         "viewport": {
-            **interaction["viewport"],
-            "deviceScaleFactor": interaction["deviceScaleFactor"],
+            "width": width,
+            "height": height,
+            "deviceScaleFactor": screen.get("dpr", 1),
         },
         "fixture": {
             "kind": "dense",
@@ -164,7 +156,7 @@ def extract(events, wheel_deltas, canvas_bounds=None):
         "phases": [
             {
                 "name": "recorded-interaction",
-                "events": interaction["events"],
+                "events": output,
                 "expect": {"rendered": True, "minLineSegments": 1},
             }
         ],

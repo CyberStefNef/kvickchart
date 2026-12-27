@@ -21,12 +21,7 @@ export function decode(payload: Payload): ChartData<Record<string, unknown>> {
     if (column.kind === "numeric") {
       if (part.length !== column.length * 8) throw new Error("Invalid numeric byte count");
       // A preceding UTF-8 text column need not end on an eight-byte boundary.
-      const values = new Float64Array(part.slice().buffer);
-      if (new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) {
-        const view = new DataView(part.buffer, part.byteOffset, part.byteLength);
-        for (let i = 0; i < values.length; i++) values[i] = view.getFloat64(i * 8, true);
-      }
-      data[column.name] = values;
+      data[column.name] = new Float64Array(part.slice().buffer);
     } else if (column.kind === "text") {
       const values: unknown = JSON.parse(new TextDecoder().decode(part));
       if (!Array.isArray(values) || values.length !== column.length || values.some(v => v !== null && typeof v !== "string")) throw new Error("Invalid categorical column");

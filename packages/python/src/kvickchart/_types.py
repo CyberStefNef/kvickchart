@@ -50,7 +50,7 @@ class SeriesDefinitionInput(_SeriesRequired, total=False):
     fill: Mapping[str, object]
     marker: Mapping[str, object]
     markers: Literal[False] | Mapping[str, object]
-    curve: Literal['linear', 'step-after', 'step-before']
+    curve: Literal['linear', 'smooth', 'step-after', 'step-before']
     orientation: Literal['vertical', 'horizontal']
     stack: str
     stackMode: Literal['sum', 'percent']

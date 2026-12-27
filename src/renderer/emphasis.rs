@@ -95,11 +95,6 @@ impl PreparedScene {
         let Some(layer) = self.layer_ranges.get(index).cloned() else {
             return;
         };
-        let mut marker = layer.marker;
-        if scatter::eligible(self) {
-            // The first marker holds the style that the whole layer shares.
-            marker.end = marker.end.min(marker.start + 1);
-        }
         let solids = &mut self.solid_vertices[layer.solid];
         visitor.visit(Paint::Fill, solids.iter_mut().map(|v| &mut v.color));
         visitor.visit(
@@ -110,29 +105,34 @@ impl PreparedScene {
                 .map(|v| &mut v.stroke),
         );
         visitor.visit(
+            Paint::Fill,
+            self.fills[layer.fill].iter_mut().map(|v| &mut v.color),
+        );
+        visitor.visit(
             Paint::Stroke,
             self.line_segments[layer.line]
                 .iter_mut()
                 .map(|v| &mut v.color),
         );
         visitor.visit(
-            Paint::Stroke,
-            self.compact_line_segments[layer.compact_line]
+            Paint::Fill,
+            self.marker_instances[layer.marker]
                 .iter_mut()
                 .map(|v| &mut v.color),
         );
+        let points = self.point_layers.iter_mut();
         visitor.visit(
             Paint::Fill,
-            self.marker_instances[marker]
-                .iter_mut()
-                .map(|v| &mut v.color),
+            points
+                .filter(|layer| layer.series == index)
+                .map(|layer| &mut layer.style.color),
         );
         if self
             .line_draws
             .iter()
             .any(|draw| draw.kind == crate::geometry::LineSceneKind::Resident(index))
         {
-            let styles = &mut self.resident_styles[index * 6..index * 6 + 6];
+            let styles = &mut self.resident_styles[ResidentLineStyle::range(index)];
             visitor.visit(Paint::Stroke, styles.iter_mut().map(|v| &mut v.color));
         }
     }
@@ -155,6 +155,11 @@ impl PreparedScene {
         if let Some(id) = self.layer_ids.get(index) {
             for strip in self.heatmaps.iter_mut().filter(|s| &s.series_id == id) {
                 strip.dim = factor;
+            }
+        }
+        for layer in &mut self.cell_layers {
+            if layer.series == index {
+                layer.dim = factor;
             }
         }
     }
@@ -200,7 +205,14 @@ impl PreparedScene {
         };
         self.visit_layer_colors(index, &mut recolor);
         self.set_layer_dim(index, factor);
+        // How many points may be left out depends on how much each of them covers.
+        let same_opacity = fill[0][3] == fill[1][3];
         recolor.complete
+            && (same_opacity
+                || !self
+                    .point_layers
+                    .iter()
+                    .any(|layer| layer.series == index && layer.has_detail()))
     }
 }
 
@@ -213,9 +225,14 @@ impl ChartRenderer {
         if !changed.is_empty() {
             self.invalidate_colors();
         }
+        for tail in &mut self.tails {
+            for index in tail.scene.set_emphasis(emphasis) {
+                tail.buffers.write_layer(&tail.scene, index);
+            }
+        }
         if cache.buffers_current {
             for index in changed {
-                self.write_layer_colors(&cache.scene, index);
+                self.buffers.write_layer(&cache.scene, index);
             }
         }
         self.generated_scene_cache = Some(cache);
@@ -245,7 +262,11 @@ impl ChartRenderer {
             if fill[0] != fill[1] || stroke[0] != stroke[1] {
                 complete &= cache.scene.recolor_layer(index, fill, stroke);
                 if cache.buffers_current {
-                    self.write_layer_colors(&cache.scene, index);
+                    self.buffers.write_layer(&cache.scene, index);
+                }
+                for tail in &mut self.tails {
+                    complete &= tail.scene.recolor_layer(index, fill, stroke);
+                    tail.buffers.write_layer(&tail.scene, index);
                 }
             }
         }
@@ -261,38 +282,6 @@ impl ChartRenderer {
         }
         if let Some(raster) = self.pan_raster.as_mut() {
             raster.invalidate(false);
-        }
-    }
-
-    fn write_layer_colors(&mut self, scene: &PreparedScene, index: usize) {
-        let Some(layer) = scene.layer_ranges.get(index).cloned() else {
-            return;
-        };
-        if let Some(compact) = self.compact_markers.as_mut() {
-            if let Some(marker) = scene.marker_instances[layer.marker].first() {
-                compact.set_color(index, marker.color);
-            }
-        } else {
-            write_buffer_range(
-                &self.marker_instance_buffer,
-                &scene.marker_instances,
-                layer.marker,
-            );
-        }
-        write_buffer_range(
-            &self.solid_vertex_buffer,
-            &scene.solid_vertices,
-            layer.solid,
-        );
-        write_buffer_range(&self.line_segment_buffer, &scene.line_segments, layer.line);
-        write_buffer_range(
-            &self.reduced_segment_buffer,
-            &scene.compact_line_segments,
-            layer.compact_line,
-        );
-        let styles = index * 6..(index * 6 + 6).min(scene.resident_styles.len());
-        if !styles.is_empty() {
-            write_buffer_range(&self.resident_style_buffer, &scene.resident_styles, styles);
         }
     }
 }

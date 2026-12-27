@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, test, vi } from "vitest";
+import { afterEach, beforeAll, expect, test, vi } from "vite-plus/test";
 import { readFile } from "node:fs/promises";
 // @ts-expect-error Generated bindgen internals have no public declarations.
 import * as bindings from "../src/generated/kvickchart_bg.js";
@@ -22,7 +22,7 @@ beforeAll(async () => {
 afterEach(() => vi.unstubAllGlobals());
 function fixture(metadata: unknown = { id: "fixture" }) {
   const header = new TextEncoder().encode(
-    JSON.stringify({ columns: [{ length: 4 }], metadata }),
+    JSON.stringify({ columns: [{ name: "value", length: 4 }], metadata }),
   );
   const bytes = new Uint8Array(12 + header.length + 12 + 1 + 16 + 20);
   const view = new DataView(bytes.buffer);
@@ -69,7 +69,7 @@ test("large fragmented source headers and metadata updates preserve every byte",
     loaded.source.free();
   }
 });
-test("fetch starts before WASM is ready and the first prefix renders before EOF", async () => {
+test("fetch starts before WASM is ready", async () => {
   let ready!: (factory: (lengths: Uint32Array) => any) => void;
   const factory = new Promise<(lengths: Uint32Array) => any>((resolve) => {
     ready = resolve;
@@ -171,6 +171,8 @@ test("real WASM ingests fragmented response bytes before EOF and returns only co
   try {
     expect(progress).toEqual([2]);
     expect(loaded.result).toEqual({
+      names: ["value"],
+      ranges: [],
       metadata: { id: "fixture" },
       columns: [{ length: 4, domain: [-2.25, 36_704.49] }],
       pointCount: 2,
@@ -338,4 +340,72 @@ test("progressive native prefixes are available before EOF and final metadata is
   } finally {
     loaded.source.free();
   }
+});
+
+test("a stream that fills the memory keeps what arrived and stops the request", async () => {
+  const bytes = fixture();
+  const cancelled = vi.fn();
+  let received = 0;
+  const source = {
+    write: () => ++received,
+    memory_full: () => received === 2,
+    received_length: () => received,
+    snapshot: () => [{ length: 4, receivedLength: received, domain: [0, 1] }],
+    finish: () => { throw new Error("The stream has not ended"); },
+    take_metadata: () => undefined,
+    max_pending_bytes: () => 0,
+    free: vi.fn(),
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+    start: (controller) => controller.enqueue(bytes),
+    pull: (controller) => controller.enqueue(bytes),
+    cancel: cancelled,
+  }))));
+  const { result } = await readWasmStream(
+    { id: "full", url: "https://fixture.test" },
+    () => source as any,
+    () => {},
+  );
+  expect(result).toMatchObject({
+    memoryFull: true,
+    pointCount: 2,
+    columns: [{ length: 4, receivedLength: 2 }],
+  });
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(source.free).not.toHaveBeenCalled();
+});
+
+test("a stream that arrives faster than it is stored lets the worker answer in between", async () => {
+  const bytes = fixture();
+  let writes = 0;
+  let answered = 0;
+  const source = {
+    write: () => {
+      if (writes === 0) port2.postMessage(undefined);
+      const until = performance.now() + 2;
+      while (performance.now() < until);
+      return ++writes;
+    },
+    memory_full: () => writes === 20,
+    received_length: () => writes,
+    snapshot: () => [{ length: 100, receivedLength: writes }],
+    take_metadata: () => undefined,
+    max_pending_bytes: () => 0,
+  };
+  const { port1, port2 } = new MessageChannel();
+  port1.onmessage = () => {
+    answered = writes;
+    port1.close();
+  };
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(new ReadableStream({
+    start: (controller) => { for (let i = 0; i < 30; i++) controller.enqueue(bytes); },
+  }))));
+  await readWasmStream(
+    { id: "fast", url: "https://fixture.test" },
+    () => source as any,
+    () => {},
+    () => {},
+  );
+  expect(answered).toBeGreaterThan(0);
+  expect(answered).toBeLessThan(10);
 });

@@ -1,3 +1,4 @@
+import { yieldToRendererInput } from "./yield.ts";
 import type { StreamRequest, StreamResult, WasmStreamSource } from "./index.ts";
 
 type SourceFactory = (lengths: Uint32Array) => WasmStreamSource;
@@ -77,7 +78,7 @@ export async function readWasmStream(
     const headerLength = new DataView(prefix.buffer).getUint32(8, true);
     const header = JSON.parse(
       new TextDecoder().decode(await readExactly(headerLength)),
-    ) as { columns: { length: number }[]; metadata: unknown };
+    ) as { columns: { length: number; name?: string; start?: number; step?: number }[]; metadata: unknown };
     if (
       !Array.isArray(header.columns) ||
       header.columns.some(
@@ -88,10 +89,15 @@ export async function readWasmStream(
       )
     )
       throw new Error("Invalid source column lengths");
-    source = factory(
-      Uint32Array.from(header.columns, (column) => column.length),
-    );
+    // Evenly spaced columns are complete in the header and have no frames.
+    const ranges = header.columns.flatMap(({ name = "", length, start = 0, step }) =>
+      step === undefined ? [] : [{ name, length, start, step }]);
+    const sent = header.columns.filter((column) => column.step === undefined);
+    const names = sent.map((column) => column.name);
+    source = factory(Uint32Array.from(sent, (column) => column.length));
     onUpdate?.(source, {
+      names,
+      ranges,
       metadata: header.metadata,
       columns: source.snapshot(),
       pointCount: 0,
@@ -115,6 +121,8 @@ export async function readWasmStream(
       if (onUpdate && (length !== publishedLength || metadata !== undefined)) {
         publishedLength = length;
         onUpdate(source!, {
+          names,
+          ranges,
           metadata: header.metadata,
           columns: source!.snapshot(),
           pointCount: points,
@@ -122,9 +130,16 @@ export async function readWasmStream(
         });
       }
     };
+    let busySince = performance.now();
     if (offset < chunk.length) write(chunk.subarray(offset));
     chunk = new Uint8Array();
-    while (true) {
+    // What arrived before the memory was full stays.
+    while (!source.memory_full()) {
+      // Values that arrive faster than they are stored would keep the chart from drawing.
+      if (onUpdate && performance.now() - busySince > 4) {
+        await yieldToRendererInput();
+        busySince = performance.now();
+      }
       const next = await reader.read();
       if (next.done) {
         eof = true;
@@ -133,12 +148,16 @@ export async function readWasmStream(
       // Backpressure: finish native ingestion before requesting the next chunk.
       write(next.value);
     }
-    const columns = source.finish();
+    const memoryFull = source.memory_full();
+    const columns = memoryFull ? source.snapshot() : source.finish();
     return {
       source,
       result: {
+        names,
+        ranges,
         metadata: header.metadata,
         columns,
+        ...(memoryFull ? { memoryFull } : {}),
         pointCount: points,
         maxPendingBytes: source.max_pending_bytes(),
       },

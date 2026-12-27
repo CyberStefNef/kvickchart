@@ -11,12 +11,10 @@ import json
 import math
 import sys
 import warnings
-from typing import Any
 from . import _validate
 
 MAX_VALUES = 20_000_000
 MAX_BYTES = 160_000_000
-SERIES_TYPES = frozenset(('line', 'scatter', 'bar', 'area', 'interval', 'heatmap', 'pie', 'radar', 'radial', 'polar-bar', 'candlestick', 'ohlc', 'boxplot', 'errorbar'))
 EXTRA_FIELDS = {'interval': ('x2', 'colorField'), 'heatmap': ('value', 'colorField'), 'bar': ('colorField',), 'candlestick': ('open', 'high', 'low'), 'ohlc': ('open', 'high', 'low'), 'boxplot': ('low', 'q1', 'q3', 'high'), 'errorbar': ('low', 'high')}
 
 
@@ -77,14 +75,13 @@ def options(value):
         for key, item in value.items():
             if not isinstance(key, str):
                 raise TypeError('Option keys must be strings')
-            parts = key.split('_')
-            key = parts[0] + ''.join(p[:1].upper() + p[1:] for p in parts[1:])
+            key = _validate.camel(key)
             if item is None:
                 # Core treats a missing option as its default, but rejects null.
                 continue
             if key == 'paneWeights':
                 item = dict(item)
-            elif key in ('color', 'background', 'risingColor', 'fallingColor', 'trackColor', 'hoverColor', 'activeColor'):
+            elif key in _validate.COLORS:
                 item = color(item)
             elif key in ('colors', 'palette'):
                 item = [color(c) for c in item]
@@ -279,7 +276,7 @@ def check_positions(chart):
 
 
 def snapshot(chart):
-    definition = json_copy(chart.definition)
+    definition = chart.definition
     for section in ('axes', 'panes', 'series'):
         items = definition.get(section)
         if not isinstance(items, list) or not items:
@@ -291,8 +288,6 @@ def snapshot(chart):
             raise ValueError(f'Chart {section} must have unique nonempty IDs')
     axes = {a['id']: a for a in definition['axes']}
     panes = {p['id']: p for p in definition['panes']}
-    if len(panes) > 16:
-        raise ValueError('At most 16 panes are supported by this viewer')
     for pane in panes.values():
         for dimension in ('x', 'y'):
             keys = pane.get(dimension + 'Axes')
@@ -304,7 +299,7 @@ def snapshot(chart):
     needed = set()
     for series in definition['series']:
         kind = series.get('type')
-        if kind not in SERIES_TYPES:
+        if kind not in _validate.SERIES:
             raise ValueError(f'Unsupported series type: {kind!r}')
         pane = panes.get(series.get('pane'))
         if pane is None:
@@ -332,7 +327,7 @@ def snapshot(chart):
             axis_id = series.get(dimension + 'Axis')
             if axis_id not in pane[dimension + 'Axes']:
                 raise ValueError(f'Series {series["id"]} axis {axis_id!r} is not in its pane')
-    layout, initial_state = json_copy(chart.layout), json_copy(chart.initial_state)
+    layout, initial_state = chart.layout, chart.initial_state
     _validate.definition(definition)
     _validate.layout(layout)
     _validate.state(initial_state, axes, {series['id'] for series in definition['series']})
@@ -356,7 +351,7 @@ def snapshot(chart):
             raise ValueError('Chart source data exceeds 160 MB')
     metadata = {'version': 2, 'definition': definition, 'columns': descriptors, 'title': chart.title,
                 'height': chart.height, 'layout': layout,
-                'initialState': initial_state, 'interaction': json_copy(chart.interaction)}
+                'initialState': initial_state, 'interaction': chart.interaction}
     if len(json.dumps(metadata, allow_nan=False).encode()) > 1_048_448:
         axis = max(definition['axes'], key=lambda axis: len(axis.get('categories') or ()))
         count = len(axis.get('categories') or ())

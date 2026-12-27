@@ -1,4 +1,5 @@
 import { numericMarkFields, type WithoutId } from "./mark-fields.ts";
+import { SI_PREFIX_EXPONENTS } from "./si-prefix.ts";
 import {
   type AxisDefinitionInput,
   type AxisDimension,
@@ -14,9 +15,12 @@ import {
   type XFieldKey,
   type NumericFieldKey,
   type CategoryFieldKey,
+  type Color,
+  type ColorScaleInput,
   type NormalizedAxisDefinition,
   type MarkerStyleInput,
   type PaneDefinitionInput,
+  type ScaleType,
   type SeriesDefinitionInput,
 } from "./types.ts";
 
@@ -436,42 +440,42 @@ export function validateChartDefinition<Row>(
   for (const series of definition.series) {
     const valueAxis = series.type === "bar" && series.orientation === "horizontal" ? series.xAxis : series.yAxis;
     if (["bar", "pie", "radar", "radial", "polar-bar", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type) && axesById.get(valueAxis)?.type === "category") {
-      errors.push({ code: "invalid_definition_options", reason: `series ${series.id} requires a continuous value axis` });
+      invalidOption(errors, `series ${series.id} requires a continuous value axis`);
     }
     if (series.type === "bar" && series.stack) {
       const key = JSON.stringify([series.pane, series.xAxis, series.yAxis, series.orientation ?? "vertical", series.stack]);
       const mode = series.stackMode ?? "sum";
-      if (stacks.has(key) && stacks.get(key) !== mode) errors.push({ code: "invalid_definition_options", reason: `stack ${series.stack} mixes sum and percent modes` });
+      if (stacks.has(key) && stacks.get(key) !== mode) invalidOption(errors, `stack ${series.stack} mixes sum and percent modes`);
       stacks.set(key, mode);
-      if (series.baseline !== undefined && series.baseline !== 0) errors.push({ code: "invalid_definition_options", reason: `stacked bar ${series.id} requires a zero baseline` });
+      if (series.baseline !== undefined && series.baseline !== 0) invalidOption(errors, `stacked bar ${series.id} requires a zero baseline`);
     }
     if (series.type === "polar-bar") {
       for (const axisId of [series.xAxis, series.yAxis]) {
         const axis=axesById.get(axisId);
-        if ((axis?.type ?? "number") !== "number" || (axis?.scale?.type ?? "linear") !== "linear") errors.push({code:"invalid_definition_options",reason:`${series.id} polar bars require linear numeric axes`});
+        if ((axis?.type ?? "number") !== "number" || scaleTypeOf(axis) !== "linear") invalidOption(errors, `${series.id} polar bars require linear numeric axes`);
       }
       for (const other of definition.series.filter(other=>other.pane===series.pane && other.id!==series.id)) {
-        if (other.type!=="polar-bar" || other.xAxis!==series.xAxis || other.yAxis!==series.yAxis || JSON.stringify([other.angleUnit,other.zeroAngle,other.clockwise,other.outerRadius,other.gridLevels,other.angularTicks])!==JSON.stringify([series.angleUnit,series.zeroAngle,series.clockwise,series.outerRadius,series.gridLevels,series.angularTicks])) errors.push({code:"invalid_definition_options",reason:`${series.id} polar bars must share axes and frame settings`});
+        if (other.type!=="polar-bar" || other.xAxis!==series.xAxis || other.yAxis!==series.yAxis || polarFrame(other)!==polarFrame(series)) invalidOption(errors, `${series.id} polar bars must share axes and frame settings`);
       }
     }
     if (series.type === "radar" || series.type === "radial") {
       const category = axesById.get(series.xAxis);
-      if (category?.type !== "category" || (series.type === "radar" && (category.categories?.length ?? 0) < 3)) errors.push({ code: "invalid_definition_options", reason: `${series.type} ${series.id} requires a category x axis${series.type === "radar" ? " with at least three categories" : ""}` });
-      if ((axesById.get(series.yAxis)?.scale?.type ?? "linear") !== "linear") errors.push({ code: "invalid_definition_options", reason: `${series.type} ${series.id} requires a linear value scale` });
+      if (category?.type !== "category" || (series.type === "radar" && (category.categories?.length ?? 0) < 3)) invalidOption(errors, `${series.type} ${series.id} requires a category x axis${series.type === "radar" ? " with at least three categories" : ""}`);
+      if (scaleTypeOf(axesById.get(series.yAxis)) !== "linear") invalidOption(errors, `${series.type} ${series.id} requires a linear value scale`);
       for (const other of definition.series.filter(other => other.pane === series.pane && other.id !== series.id)) {
-        if (series.type === "radial" || other.type !== "radar" || other.xAxis !== series.xAxis || other.yAxis !== series.yAxis || (other.startAngle ?? -Math.PI / 2) !== (series.startAngle ?? -Math.PI / 2) || (other.outerRadius ?? 0.8) !== (series.outerRadius ?? 0.8) || (other.gridShape ?? "polygon") !== (series.gridShape ?? "polygon") || (other.gridLevels ?? 4) !== (series.gridLevels ?? 4)) errors.push({ code: "invalid_definition_options", reason: `${series.type} ${series.id} requires a compatible polar pane (shared radar axes and grid, or one radial series)` });
+        if (series.type === "radial" || other.type !== "radar" || other.xAxis !== series.xAxis || other.yAxis !== series.yAxis || (other.startAngle ?? -Math.PI / 2) !== (series.startAngle ?? -Math.PI / 2) || (other.outerRadius ?? 0.8) !== (series.outerRadius ?? 0.8) || (other.gridShape ?? "polygon") !== (series.gridShape ?? "polygon") || (other.gridLevels ?? 4) !== (series.gridLevels ?? 4)) invalidOption(errors, `${series.type} ${series.id} requires a compatible polar pane (shared radar axes and grid, or one radial series)`);
       }
     }
     if (series.type === "pie") {
-      if (axesById.get(series.xAxis)?.type !== "category") errors.push({ code: "invalid_definition_options", reason: `pie ${series.id} requires a category x axis for stable slice IDs` });
-      if (definition.series.some((other) => other.pane === series.pane && other.id !== series.id)) errors.push({ code: "invalid_definition_options", reason: `pie ${series.id} requires its own pane` });
+      if (axesById.get(series.xAxis)?.type !== "category") invalidOption(errors, `pie ${series.id} requires a category x axis for stable slice IDs`);
+      if (definition.series.some((other) => other.pane === series.pane && other.id !== series.id)) invalidOption(errors, `pie ${series.id} requires its own pane`);
     }
     if (series.type === "interval") {
-      if (axesById.get(series.xAxis)?.type === "category") errors.push({ code: "invalid_definition_options", reason: `interval ${series.id} requires a continuous x axis` });
+      if (axesById.get(series.xAxis)?.type === "category") invalidOption(errors, `interval ${series.id} requires a continuous x axis`);
     }
     if (series.type === "heatmap") {
-      if (axesById.get(series.xAxis)?.type !== "category" && series.cellWidth === undefined) errors.push({ code: "invalid_definition_options", reason: `heatmap ${series.id} requires cellWidth on a continuous x axis` });
-      if (axesById.get(series.yAxis)?.type !== "category" && series.cellHeight === undefined) errors.push({ code: "invalid_definition_options", reason: `heatmap ${series.id} requires cellHeight on a continuous y axis` });
+      if (axesById.get(series.xAxis)?.type !== "category" && series.cellWidth === undefined) invalidOption(errors, `heatmap ${series.id} requires cellWidth on a continuous x axis`);
+      if (axesById.get(series.yAxis)?.type !== "category" && series.cellHeight === undefined) invalidOption(errors, `heatmap ${series.id} requires cellHeight on a continuous y axis`);
     }
   }
   validateTheme(errors, definition.theme);
@@ -496,29 +500,31 @@ export function normalizeChartDefinition<Row>(
   }));
   const series = definition.series.map((item) => ({ ...item }));
 
-  const axesById = new Map<string, NormalizedAxisDefinition>();
-  const panesById = new Map<string, PaneDefinitionInput>();
-  const seriesById = new Map<string, SeriesDefinitionInput>();
-
-  for (const axis of axes) {
-    axesById.set(axis.id, axis);
-  }
-  for (const pane of panes) {
-    panesById.set(pane.id, pane);
-  }
-  for (const item of series) {
-    seriesById.set(item.id, item);
-  }
-
   return {
     definition: { axes, panes, series, theme: definition.theme },
-    axesById,
+    axesById: new Map(axes.map((axis) => [axis.id, axis])),
     axisOrder: axes.map((axis) => axis.id),
-    panesById,
+    panesById: new Map(panes.map((pane) => [pane.id, pane])),
     paneOrder: panes.map((pane) => pane.id),
-    seriesById,
+    seriesById: new Map(series.map((item) => [item.id, item])),
     seriesOrder: series.map((item) => item.id),
   };
+}
+
+function invalidOption(errors: ChartValidationError[], reason: string): void {
+  errors.push({ code: "invalid_definition_options", reason });
+}
+
+function scaleTypeOf(axis: AxisDefinitionInput | undefined): ScaleType {
+  return axis?.scale?.type ?? (axis?.type === "time" ? "time" : "linear");
+}
+
+/** What polar bars in one pane have to share, with the defaults filled in. */
+function polarFrame(series: Extract<SeriesDefinitionInput, { readonly type: "polar-bar" }>): string {
+  return JSON.stringify([
+    series.angleUnit ?? "degrees", series.zeroAngle ?? -Math.PI / 2, series.clockwise ?? true,
+    series.outerRadius ?? 0.8, series.gridLevels ?? 5, series.angularTicks,
+  ]);
 }
 
 function normalizeAxis(axis: AxisDefinitionInput): NormalizedAxisDefinition {
@@ -529,22 +535,14 @@ function normalizeAxis(axis: AxisDefinitionInput): NormalizedAxisDefinition {
   return {
     ...axis,
     type,
-    side: axis.side ?? defaultAxisSide(axis.dimension),
+    side: axis.side ?? (axis.dimension === "x" ? "bottom" : "left"),
     format: {
+      ...axis.format,
       locale,
       timeZone: type === "time" ? (axis.format?.timeZone ?? "UTC") : undefined,
-      ...(axis.format?.notation === undefined
-        ? {}
-        : { notation: axis.format.notation }),
-      ...(axis.format?.siPrefix === undefined
-        ? {}
-        : { siPrefix: axis.format.siPrefix }),
-      ...(axis.format?.maximumFractionDigits === undefined
-        ? {}
-        : { maximumFractionDigits: axis.format.maximumFractionDigits }),
     },
     scale: {
-      type: axis.scale?.type ?? (type === "time" ? "time" : "linear"),
+      type: scaleTypeOf(axis),
       clamp: axis.scale?.clamp ?? false,
       reverse: axis.scale?.reverse ?? false,
       base: axis.scale?.base,
@@ -558,25 +556,28 @@ function validateAxisFormat(
   axis: AxisDefinitionInput,
 ): void {
   if (axis.constrainToData !== undefined && typeof axis.constrainToData !== "boolean") {
-    errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} constrainToData must be boolean` });
+    invalidOption(errors, `axis ${axis.id} constrainToData must be boolean`);
   }
   if (axis.resetDomain !== undefined && (
     !Array.isArray(axis.resetDomain) || axis.resetDomain.length !== 2 ||
     !Number.isFinite(axis.resetDomain[0]) || !Number.isFinite(axis.resetDomain[1]) || axis.resetDomain[0] >= axis.resetDomain[1] ||
     (axis.scale?.type === "log" && axis.resetDomain[0] <= 0)
   )) {
-    errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} resetDomain must be a finite increasing domain valid for its scale` });
+    invalidOption(errors, `axis ${axis.id} resetDomain must be a finite increasing domain valid for its scale`);
   }
   if (axis.type === "category") {
     const ids = axis.categories?.map((category) => typeof category === "string" ? category : category?.id);
     if (!ids?.length || ids.some((id) => typeof id !== "string" || !id.length) || new Set(ids).size !== ids.length) {
-      errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} requires a nonempty category dictionary with unique string IDs` });
+      invalidOption(errors, `axis ${axis.id} requires a nonempty category dictionary with unique string IDs`);
     }
     if (axis.scale?.type && axis.scale.type !== "linear") {
-      errors.push({ code: "invalid_definition_options", reason: `category axis ${axis.id} requires a linear band mapping` });
+      invalidOption(errors, `category axis ${axis.id} requires a linear band mapping`);
     }
   } else if (axis.categories !== undefined) {
-    errors.push({ code: "invalid_definition_options", reason: `axis ${axis.id} categories require type category` });
+    invalidOption(errors, `axis ${axis.id} categories require type category`);
+  }
+  if (axis.tickCount !== undefined && (!Number.isInteger(axis.tickCount) || axis.tickCount < 1)) {
+    invalidOption(errors, `axis ${axis.id} tickCount must be a positive integer`);
   }
   const format = axis.format;
   if (!format) {
@@ -593,18 +594,15 @@ function validateAxisFormat(
           (item) => typeof item === "string" && item.trim().length > 0,
         ));
     if (!validShape) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} format.locale must be a locale string or non-empty locale list`,
-      });
+      invalidOption(
+        errors,
+        `axis ${axis.id} format.locale must be a locale string or non-empty locale list`,
+      );
     } else {
       try {
         Intl.getCanonicalLocales(locale);
       } catch {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `axis ${axis.id} format.locale is invalid`,
-        });
+        invalidOption(errors, `axis ${axis.id} format.locale is invalid`);
       }
     }
   }
@@ -612,74 +610,46 @@ function validateAxisFormat(
   const type = axis.type ?? "number";
   if (format.notation !== undefined) {
     if (type !== "number") {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} format.notation is only valid for number axes`,
-      });
+      invalidOption(errors, `axis ${axis.id} format.notation is only valid for number axes`);
     } else if (format.notation !== "standard" && format.notation !== "si" && format.notation !== "percent") {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} has invalid format.notation ${String(format.notation)}`,
-      });
+      invalidOption(
+        errors,
+        `axis ${axis.id} has invalid format.notation ${String(format.notation)}`,
+      );
     }
   }
 
   if (format.siPrefix !== undefined) {
-    const validPrefixes = [
-      "auto",
-      "y",
-      "z",
-      "a",
-      "f",
-      "p",
-      "n",
-      "µ",
-      "m",
-      "k",
-      "M",
-      "G",
-      "T",
-      "P",
-      "E",
-      "Z",
-      "Y",
-    ];
     if (type !== "number") {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} format.siPrefix is only valid for number axes`,
-      });
+      invalidOption(errors, `axis ${axis.id} format.siPrefix is only valid for number axes`);
     } else {
       if (format.notation !== "si") {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `axis ${axis.id} format.siPrefix requires SI notation`,
-        });
+        invalidOption(errors, `axis ${axis.id} format.siPrefix requires SI notation`);
       }
-      if (!validPrefixes.includes(format.siPrefix)) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `axis ${axis.id} has invalid format.siPrefix ${String(format.siPrefix)}`,
-        });
+      if (format.siPrefix !== "auto" && !Object.hasOwn(SI_PREFIX_EXPONENTS, format.siPrefix)) {
+        invalidOption(
+          errors,
+          `axis ${axis.id} has invalid format.siPrefix ${String(format.siPrefix)}`,
+        );
       }
     }
   }
 
   if (format.maximumFractionDigits !== undefined) {
     if (type !== "number") {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} format.maximumFractionDigits is only valid for number axes`,
-      });
+      invalidOption(
+        errors,
+        `axis ${axis.id} format.maximumFractionDigits is only valid for number axes`,
+      );
     } else if (
       !Number.isInteger(format.maximumFractionDigits) ||
       format.maximumFractionDigits < 0 ||
       format.maximumFractionDigits > 20
     ) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `axis ${axis.id} format.maximumFractionDigits must be an integer from 0 to 20`,
-      });
+      invalidOption(
+        errors,
+        `axis ${axis.id} format.maximumFractionDigits must be an integer from 0 to 20`,
+      );
     }
   }
 
@@ -687,29 +657,20 @@ function validateAxisFormat(
     return;
   }
   if ((axis.type ?? "number") !== "time") {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} format.timeZone is only valid for time axes`,
-    });
+    invalidOption(errors, `axis ${axis.id} format.timeZone is only valid for time axes`);
     return;
   }
   if (
     typeof format.timeZone !== "string" ||
     format.timeZone.trim().length === 0
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} format.timeZone must be a non-empty timezone identifier`,
-    });
+    invalidOption(errors, `axis ${axis.id} format.timeZone must be a non-empty timezone identifier`);
     return;
   }
   try {
     new Intl.DateTimeFormat("en", { timeZone: format.timeZone }).format(0);
   } catch {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} format.timeZone ${format.timeZone} is invalid`,
-    });
+    invalidOption(errors, `axis ${axis.id} format.timeZone ${format.timeZone} is invalid`);
   }
 }
 
@@ -725,30 +686,21 @@ function validateAxisScale(
     scale.type !== undefined &&
     !["linear", "log", "symlog", "time"].includes(scale.type)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} has invalid scale type ${String(scale.type)}`,
-    });
+    invalidOption(errors, `axis ${axis.id} has invalid scale type ${String(scale.type)}`);
   }
   if (
     scale.type === "log" &&
     scale.base !== undefined &&
     (!Number.isFinite(scale.base) || scale.base <= 1)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} log scale base must be finite and greater than 1`,
-    });
+    invalidOption(errors, `axis ${axis.id} log scale base must be finite and greater than 1`);
   }
   if (
     scale.type === "symlog" &&
     scale.constant !== undefined &&
     (!Number.isFinite(scale.constant) || scale.constant <= 0)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `axis ${axis.id} symlog constant must be finite and positive`,
-    });
+    invalidOption(errors, `axis ${axis.id} symlog constant must be finite and positive`);
   }
 }
 
@@ -757,80 +709,75 @@ function validateSeriesOptions(
   series: SeriesDefinitionInput,
 ): void {
   if (!["line", "scatter", "bar", "area", "interval", "heatmap", "pie", "radar", "radial", "polar-bar", "candlestick", "ohlc", "boxplot", "errorbar"].includes(series.type)) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `series ${series.id} has invalid type ${String(series.type)}`,
-    });
+    invalidOption(errors, `series ${series.id} has invalid type ${String(series.type)}`);
   }
   const subject = `series ${series.id}`;
   for (const field of numericMarkFields(series)) {
-    if (typeof field !== "string" || !field.length) errors.push({ code: "invalid_definition_options", reason: `${subject} requires all numeric field bindings` });
+    if (typeof field !== "string" || !field.length) invalidOption(errors, `${subject} requires all numeric field bindings`);
   }
-  if (numericMarkFields(series).length && series.transforms?.length) errors.push({ code: "invalid_definition_options", reason: `${subject} multi-field marks do not accept x/y-only transforms` });
+  if (numericMarkFields(series).length && series.transforms?.length) invalidOption(errors, `${subject} multi-field marks do not accept x/y-only transforms`);
   if (series.type === "polar-bar") {
     const turn=series.angleUnit==="radians" ? Math.PI*2 : 360;
-    if (series.angleUnit!==undefined && !["degrees","radians"].includes(series.angleUnit)) errors.push({code:"invalid_definition_options",reason:`${subject} invalid angleUnit`});
-    if (series.zeroAngle!==undefined && !Number.isFinite(series.zeroAngle)) errors.push({code:"invalid_definition_options",reason:`${subject} zeroAngle must be finite`});
-    if (series.clockwise!==undefined && typeof series.clockwise!=="boolean") errors.push({code:"invalid_definition_options",reason:`${subject} clockwise must be boolean`});
-    if (series.angularWidth!==undefined && (!Number.isFinite(series.angularWidth) || series.angularWidth<=0 || series.angularWidth>turn)) errors.push({code:"invalid_definition_options",reason:`${subject} angularWidth must be within one revolution`});
-    if (series.baseline!==undefined && !Number.isFinite(series.baseline)) errors.push({code:"invalid_definition_options",reason:`${subject} baseline must be finite`});
-    if (series.outerRadius!==undefined && (!Number.isFinite(series.outerRadius)||series.outerRadius<=0||series.outerRadius>1)) errors.push({code:"invalid_definition_options",reason:`${subject} outerRadius must be in (0,1]`});
-    if (series.gridLevels!==undefined && (!Number.isInteger(series.gridLevels)||series.gridLevels<0||series.gridLevels>20)) errors.push({code:"invalid_definition_options",reason:`${subject} gridLevels must be an integer in [0,20]`});
-    if (series.angularTicks && (series.angularTicks.length>360 || !series.angularTicks.every(Number.isFinite))) errors.push({code:"invalid_definition_options",reason:`${subject} invalid angularTicks`});
-    if ((series.sectors?.length ?? 0)>10000) errors.push({code:"invalid_definition_options",reason:`${subject} has too many sectors`});
+    if (series.angleUnit!==undefined && !["degrees","radians"].includes(series.angleUnit)) invalidOption(errors, `${subject} invalid angleUnit`);
+    if (series.zeroAngle!==undefined && !Number.isFinite(series.zeroAngle)) invalidOption(errors, `${subject} zeroAngle must be finite`);
+    if (series.clockwise!==undefined && typeof series.clockwise!=="boolean") invalidOption(errors, `${subject} clockwise must be boolean`);
+    if (series.angularWidth!==undefined && (!Number.isFinite(series.angularWidth) || series.angularWidth<=0 || series.angularWidth>turn)) invalidOption(errors, `${subject} angularWidth must be within one revolution`);
+    validateBaseline(errors, subject, series.baseline);
+    if (series.outerRadius!==undefined && (!Number.isFinite(series.outerRadius)||series.outerRadius<=0||series.outerRadius>1)) invalidOption(errors, `${subject} outerRadius must be in (0,1]`);
+    if (series.gridLevels!==undefined && (!Number.isInteger(series.gridLevels)||series.gridLevels<0||series.gridLevels>20)) invalidOption(errors, `${subject} gridLevels must be an integer in [0,20]`);
+    if (series.angularTicks && (series.angularTicks.length>360 || !series.angularTicks.every(Number.isFinite))) invalidOption(errors, `${subject} invalid angularTicks`);
+    if ((series.sectors?.length ?? 0)>10000) invalidOption(errors, `${subject} has too many sectors`);
     for (const sector of series.sectors ?? []) {
-      if (![sector.startAngle,sector.endAngle,sector.innerRadius??0,sector.outerRadius].every(Number.isFinite) || (sector.innerRadius??0)>sector.outerRadius || Math.abs(sector.endAngle-sector.startAngle)>turn+1e-10) errors.push({code:"invalid_definition_options",reason:`${subject} invalid sector angles or radii`});
+      if (![sector.startAngle,sector.endAngle,sector.innerRadius??0,sector.outerRadius].every(Number.isFinite) || (sector.innerRadius??0)>sector.outerRadius || Math.abs(sector.endAngle-sector.startAngle)>turn+1e-10) invalidOption(errors, `${subject} invalid sector angles or radii`);
       validateFill(errors,subject,sector.fill);validateStroke(errors,subject,sector.stroke);
     }
     validateFill(errors,subject,series.fill);validateStroke(errors,subject,series.stroke);
-    const domain=series.colorScale?.domain;
-    if (domain && (!domain.every(Number.isFinite)||domain[0]>=domain[1])) errors.push({code:"invalid_definition_options",reason:`${subject} invalid color scale domain`});
-    for (const color of series.colorScale?.colors ?? []) validateColor(errors,subject,"colors",color);
+    validateColorScale(errors, subject, series.colorScale);
   }
   if (series.type === "radar" || series.type === "radial") {
-    if (series.startAngle !== undefined && !Number.isFinite(series.startAngle)) errors.push({ code: "invalid_definition_options", reason: `${subject} startAngle must be finite` });
-    if (series.outerRadius !== undefined && (!Number.isFinite(series.outerRadius) || series.outerRadius <= 0 || series.outerRadius > 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} outerRadius must be in (0, 1]` });
+    if (series.startAngle !== undefined && !Number.isFinite(series.startAngle)) invalidOption(errors, `${subject} startAngle must be finite`);
+    if (series.outerRadius !== undefined && (!Number.isFinite(series.outerRadius) || series.outerRadius <= 0 || series.outerRadius > 1)) invalidOption(errors, `${subject} outerRadius must be in (0, 1]`);
     if (series.type === "radar") {
       validateFill(errors, subject, series.fill);
       validateStroke(errors, subject, series.stroke);
       validateNonNegative(errors, subject, "markerRadius", series.markerRadius);
-      if (series.gridShape !== undefined && !["polygon", "circle", "none"].includes(series.gridShape)) errors.push({ code: "invalid_definition_options", reason: `${subject} gridShape must be polygon, circle, or none` });
-      if (series.gridLevels !== undefined && (!Number.isInteger(series.gridLevels) || series.gridLevels < 1 || series.gridLevels > 20)) errors.push({ code: "invalid_definition_options", reason: `${subject} gridLevels must be an integer from 1 to 20` });
+      if (series.gridShape !== undefined && !["polygon", "circle", "none"].includes(series.gridShape)) invalidOption(errors, `${subject} gridShape must be polygon, circle, or none`);
+      if (series.gridLevels !== undefined && (!Number.isInteger(series.gridLevels) || series.gridLevels < 1 || series.gridLevels > 20)) invalidOption(errors, `${subject} gridLevels must be an integer from 1 to 20`);
     } else {
       const sweep = (series.endAngle ?? (series.startAngle ?? -Math.PI / 2) + Math.PI * 2) - (series.startAngle ?? -Math.PI / 2);
-      if (!Number.isFinite(sweep) || sweep <= 0 || sweep > Math.PI * 2 + 1e-10) errors.push({ code: "invalid_definition_options", reason: `${subject} sweep must be in (0, 2*pi]` });
-      if (series.innerRadius !== undefined && (!Number.isFinite(series.innerRadius) || series.innerRadius < 0 || series.innerRadius >= (series.outerRadius ?? 1))) errors.push({ code: "invalid_definition_options", reason: `${subject} innerRadius must be nonnegative and smaller than outerRadius` });
-      if ((series.innerRadius ?? 0.3) >= (series.outerRadius ?? 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} innerRadius must be smaller than outerRadius` });
+      if (!Number.isFinite(sweep) || sweep <= 0 || sweep > Math.PI * 2 + 1e-10) invalidOption(errors, `${subject} sweep must be in (0, 2*pi]`);
+      const innerRadius = series.innerRadius ?? 0.3;
+      if (!Number.isFinite(innerRadius) || innerRadius < 0 || innerRadius >= (series.outerRadius ?? 1)) invalidOption(errors, `${subject} innerRadius must be nonnegative and smaller than outerRadius`);
       validateNonNegative(errors, subject, "barGap", series.barGap);
       validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
       validateColor(errors, subject, "trackColor", series.trackColor);
-      for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
+      validateColors(errors, subject, series.colors);
     }
   }
   if (series.type === "pie") {
-    if (series.innerRadius !== undefined && (!Number.isFinite(series.innerRadius) || series.innerRadius < 0 || series.innerRadius >= 1)) errors.push({ code: "invalid_definition_options", reason: `${subject} innerRadius must be between zero (inclusive) and one (exclusive)` });
-    if (series.padAngle !== undefined && (!Number.isFinite(series.padAngle) || series.padAngle < 0 || series.padAngle > Math.PI)) errors.push({ code: "invalid_definition_options", reason: `${subject} padAngle must be between zero and pi` });
-    for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
+    if (series.innerRadius !== undefined && (!Number.isFinite(series.innerRadius) || series.innerRadius < 0 || series.innerRadius >= 1)) invalidOption(errors, `${subject} innerRadius must be between zero (inclusive) and one (exclusive)`);
+    if (series.padAngle !== undefined && (!Number.isFinite(series.padAngle) || series.padAngle < 0 || series.padAngle > Math.PI)) invalidOption(errors, `${subject} padAngle must be between zero and pi`);
+    validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
+    validateColors(errors, subject, series.colors);
   }
   if (series.type === "interval") {
     validatePositive(errors, subject, "cellHeight", series.cellHeight);
     validateNonNegative(errors, subject, "minWidth", series.minWidth);
+    validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
     validateFill(errors, subject, series.fill);
     validateStroke(errors, subject, series.stroke);
-    for (const color of series.colors ?? []) validateColor(errors, subject, "colors", color);
-    if (series.colorField && !series.colors?.length) errors.push({code:"invalid_definition_options",reason:`${subject} colorField requires a palette`});
+    validateColors(errors, subject, series.colors);
+    if (series.colorField && !series.colors?.length) invalidOption(errors, `${subject} colorField requires a palette`);
   }
   if (series.type === "heatmap") {
     validatePositive(errors, subject, "cellWidth", series.cellWidth);
     validatePositive(errors, subject, "cellHeight", series.cellHeight);
-    const domain = series.colorScale?.domain;
-    if (domain && (!domain.every(Number.isFinite) || domain[0] >= domain[1])) errors.push({ code: "invalid_definition_options", reason: `${subject} color domain must be finite and increasing` });
-    for (const color of series.colorScale?.colors ?? []) validateColor(errors, subject, "colors", color);
+    validateColorScale(errors, subject, series.colorScale);
   }
   if (series.type === "bar") {
-    if (series.orientation !== undefined && !["vertical", "horizontal"].includes(series.orientation)) errors.push({ code: "invalid_definition_options", reason: `${subject} has invalid orientation` });
-    if (series.stack !== undefined && (typeof series.stack !== "string" || !series.stack.trim())) errors.push({ code: "invalid_definition_options", reason: `${subject} stack must not be empty` });
-    if (series.stackMode !== undefined && (!series.stack || !["sum", "percent"].includes(series.stackMode))) errors.push({ code: "invalid_definition_options", reason: `${subject} stackMode requires a named stack and sum or percent` });
+    if (series.orientation !== undefined && !["vertical", "horizontal"].includes(series.orientation)) invalidOption(errors, `${subject} has invalid orientation`);
+    if (series.stack !== undefined && (typeof series.stack !== "string" || !series.stack.trim())) invalidOption(errors, `${subject} stack must not be empty`);
+    if (series.stackMode !== undefined && (!series.stack || !["sum", "percent"].includes(series.stackMode))) invalidOption(errors, `${subject} stackMode requires a named stack and sum or percent`);
   }
   if (series.type === "candlestick" || series.type === "ohlc" || series.type === "boxplot" || series.type === "errorbar") validatePositive(errors, subject, "width", series.width);
 
@@ -849,70 +796,51 @@ function validateSeriesOptions(
   } else if (series.type === "scatter") {
     validateMarker(errors, subject, series.marker);
   } else if (series.type === "bar") {
+    validateBaseline(errors, subject, series.baseline);
     validateStroke(errors, subject, series.stroke);
     validateFill(errors, subject, series.fill);
     validatePositive(errors, subject, "width", series.width);
     validateNonNegative(errors, subject, "cornerRadius", series.cornerRadius);
     validateNonNegative(errors, subject, "barGap", series.barGap);
   } else if (series.type === "area") {
+    validateBaseline(errors, subject, series.baseline);
     validateStroke(errors, subject, series.stroke);
     validateFill(errors, subject, series.fill);
     validateGradient(errors, subject, series.fill?.gradient);
     validateCurve(errors, subject, series.curve);
     if (series.baseline !== undefined && series.baselineField !== undefined) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} baseline and baselineField are mutually exclusive`,
-      });
+      invalidOption(errors, `${subject} baseline and baselineField are mutually exclusive`);
     }
     if (
       series.stack !== undefined &&
       (typeof series.stack !== "string" || series.stack.trim().length === 0)
     ) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} stack must be a non-empty string`,
-      });
+      invalidOption(errors, `${subject} stack must be a non-empty string`);
     }
     if (
       series.stackGaps !== undefined &&
       series.stackGaps !== "zero" &&
       series.stackGaps !== "gap"
     ) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} has invalid stackGaps ${String(series.stackGaps)}`,
-      });
+      invalidOption(errors, `${subject} has invalid stackGaps ${String(series.stackGaps)}`);
     }
     if (series.stackGaps !== undefined && series.stack === undefined) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} stackGaps requires stack`,
-      });
+      invalidOption(errors, `${subject} stackGaps requires stack`);
     }
     if (
       series.stack !== undefined &&
       (series.baseline !== undefined || series.baselineField !== undefined)
     ) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} stack cannot be combined with baseline or baselineField`,
-      });
+      invalidOption(errors, `${subject} stack cannot be combined with baseline or baselineField`);
     }
     if (
       series.baselineField !== undefined &&
       (series.transforms?.length ?? 0) > 0
     ) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} baselineField cannot be combined with transforms`,
-      });
+      invalidOption(errors, `${subject} baselineField cannot be combined with transforms`);
     }
     if (series.stack !== undefined && (series.transforms?.length ?? 0) > 0) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `${subject} stack cannot be combined with transforms`,
-      });
+      invalidOption(errors, `${subject} stack cannot be combined with transforms`);
     }
   }
   for (const transform of series.transforms ?? []) {
@@ -947,10 +875,20 @@ function validateTheme(
     validateMarker(errors, "theme line", theme.marks.line.markers);
   }
   validateMarker(errors, "theme scatter", theme.marks?.scatter?.marker);
+  validateBaseline(errors, "theme bar", theme.marks?.bar?.baseline);
   validateFill(errors, "theme bar", theme.marks?.bar?.fill);
   validateStroke(errors, "theme bar", theme.marks?.bar?.stroke);
   validatePositive(errors, "theme bar", "width", theme.marks?.bar?.width);
   validateNonNegative(errors, "theme bar", "cornerRadius", theme.marks?.bar?.cornerRadius);
+  validateNonNegative(errors, "theme bar", "stackGap", theme.marks?.bar?.stackGap);
+  validateNonNegative(errors, "theme line", "outline", theme.marks?.line?.outline);
+  validateNonNegative(errors, "theme heatmap", "gap", theme.marks?.heatmap?.gap);
+  theme.marks?.heatmap?.colors?.forEach((color, index) => {
+    validateColor(errors, "theme heatmap", `colors[${index}]`, color);
+  });
+  validateColor(errors, "theme candlestick", "risingColor", theme.marks?.candlestick?.risingColor);
+  validateColor(errors, "theme candlestick", "fallingColor", theme.marks?.candlestick?.fallingColor);
+  validateBaseline(errors, "theme area", theme.marks?.area?.baseline);
   validateFill(errors, "theme area", theme.marks?.area?.fill);
   validateGradient(errors, "theme area", theme.marks?.area?.fill?.gradient);
   validateStroke(errors, "theme area", theme.marks?.area?.stroke);
@@ -983,19 +921,13 @@ function validateStroke(
       "long-dash-dot",
     ].includes(stroke.dash)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} stroke.dash has invalid value ${stroke.dash}`,
-    });
+    invalidOption(errors, `${subject} stroke.dash has invalid value ${stroke.dash}`);
   }
   if (
     stroke?.join !== undefined &&
     !["miter", "round", "bevel"].includes(stroke.join)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} stroke.join has invalid value ${stroke.join}`,
-    });
+    invalidOption(errors, `${subject} stroke.join has invalid value ${stroke.join}`);
   }
 }
 
@@ -1004,11 +936,8 @@ function validateCurve(
   subject: string,
   curve: string | undefined,
 ): void {
-  if (curve !== undefined && curve !== "linear" && curve !== "step-after" && curve !== "step-before") {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} curve must be linear, step-after or step-before`,
-    });
+  if (curve !== undefined && curve !== "linear" && curve !== "smooth" && curve !== "step-after" && curve !== "step-before") {
+    invalidOption(errors, `${subject} curve must be linear, smooth, step-after or step-before`);
   }
 }
 
@@ -1035,14 +964,31 @@ function validateMarker(
     marker.shape !== undefined &&
     !["circle", "square", "diamond"].includes(marker.shape)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} marker.shape must be circle, square, or diamond`,
-    });
+    invalidOption(errors, `${subject} marker.shape must be circle, square, or diamond`);
   }
   validatePositive(errors, subject, "marker.radius", marker.radius);
   validateFill(errors, subject, marker.fill);
   validateStroke(errors, subject, marker.stroke);
+}
+
+function validateColors(
+  errors: ChartValidationError[],
+  subject: string,
+  colors: readonly Color[] | undefined,
+): void {
+  for (const color of colors ?? []) validateColor(errors, subject, "colors", color);
+}
+
+function validateColorScale(
+  errors: ChartValidationError[],
+  subject: string,
+  scale: ColorScaleInput | undefined,
+): void {
+  const domain = scale?.domain;
+  if (domain && (!domain.every(Number.isFinite) || domain[0] >= domain[1])) {
+    invalidOption(errors, `${subject} color domain must be finite and increasing`);
+  }
+  validateColors(errors, subject, scale?.colors);
 }
 
 function validateColor(
@@ -1056,10 +1002,7 @@ function validateColor(
     (color.length !== 4 ||
       color.some((value) => !Number.isFinite(value) || value < 0 || value > 1))
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} ${name} must contain four finite components from 0 to 1`,
-    });
+    invalidOption(errors, `${subject} ${name} must contain four finite components from 0 to 1`);
   }
 }
 
@@ -1073,11 +1016,12 @@ function validateOpacity(
     opacity !== undefined &&
     (!Number.isFinite(opacity) || opacity < 0 || opacity > 1)
   ) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} ${name} must be between 0 and 1`,
-    });
+    invalidOption(errors, `${subject} ${name} must be between 0 and 1`);
   }
+}
+
+function validateBaseline(errors: ChartValidationError[], subject: string, baseline: number | undefined): void {
+  if (baseline !== undefined && !Number.isFinite(baseline)) invalidOption(errors, `${subject} baseline must be finite`);
 }
 
 function validatePositive(
@@ -1087,10 +1031,7 @@ function validatePositive(
   value: number | undefined,
 ): void {
   if (value !== undefined && (!Number.isFinite(value) || value <= 0)) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} ${name} must be finite and positive`,
-    });
+    invalidOption(errors, `${subject} ${name} must be finite and positive`);
   }
 }
 
@@ -1101,10 +1042,7 @@ function validateNonNegative(
   value: number | undefined,
 ): void {
   if (value !== undefined && (!Number.isFinite(value) || value < 0)) {
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `${subject} ${name} must be finite and non-negative`,
-    });
+    invalidOption(errors, `${subject} ${name} must be finite and non-negative`);
   }
 }
 
@@ -1113,17 +1051,12 @@ function validateTransform(
   seriesId: string,
   transform: DataTransformInput,
 ): void {
-  const invalid = (reason: string) =>
-    errors.push({
-      code: "invalid_definition_options",
-      reason: `series ${seriesId} ${reason}`,
-    });
   if (transform.type === "filter") {
     if (
       !Number.isFinite(transform.value) ||
       (transform.operator === "between" && !Number.isFinite(transform.max))
     ) {
-      invalid("filter bounds must be finite");
+      invalidOption(errors, `series ${seriesId} filter bounds must be finite`);
     }
   } else if (transform.type === "calculate") {
     if (
@@ -1131,31 +1064,31 @@ function validateTransform(
       transform.operation !== "log" &&
       !Number.isFinite(transform.value)
     ) {
-      invalid(`calculate ${transform.operation} requires a finite value`);
+      invalidOption(errors, `series ${seriesId} calculate ${transform.operation} requires a finite value`);
     }
   } else if (transform.type === "bin") {
     if (
       transform.step !== undefined &&
       (!Number.isFinite(transform.step) || transform.step <= 0)
     ) {
-      invalid("bin step must be finite and positive");
+      invalidOption(errors, `series ${seriesId} bin step must be finite and positive`);
     }
     if (
       transform.maxBins !== undefined &&
       (!Number.isInteger(transform.maxBins) || transform.maxBins < 1)
     ) {
-      invalid("bin maxBins must be a positive integer");
+      invalidOption(errors, `series ${seriesId} bin maxBins must be a positive integer`);
     }
   } else if (transform.type === "window") {
     if (!Number.isInteger(transform.size) || transform.size < 1) {
-      invalid("window size must be a positive integer");
+      invalidOption(errors, `series ${seriesId} window size must be a positive integer`);
     }
   } else if (transform.type === "histogram") {
     if (
       transform.bins !== undefined &&
       (!Number.isInteger(transform.bins) || transform.bins < 1)
     ) {
-      invalid("histogram bins must be a positive integer");
+      invalidOption(errors, `series ${seriesId} histogram bins must be a positive integer`);
     }
   }
 }
@@ -1311,18 +1244,10 @@ function isAxisSideForDimension(
     : side === "left" || side === "right";
 }
 
-function defaultAxisSide<Dimension extends AxisDimension>(
-  dimension: Dimension,
-) {
-  return (dimension === "x" ? "bottom" : "left") as Dimension extends "x"
-    ? "bottom"
-    : "left";
-}
-
 function validateGradient(errors: ChartValidationError[], subject: string, gradient: readonly [number, number] | undefined): void {
   if (gradient === undefined) return;
   if (!Array.isArray(gradient) || gradient.length !== 2) {
-    errors.push({ code: "invalid_definition_options", reason: `${subject} fill.gradient requires two opacity multipliers` });
+    invalidOption(errors, `${subject} fill.gradient requires two opacity multipliers`);
     return;
   }
   gradient.forEach((value, index) => validateOpacity(errors, subject, `fill.gradient[${index}]`, value));

@@ -27,8 +27,6 @@ bad_binding = kc.add_series(definition,series,type='line',x=source.columns.time,
 bad_pane = kc.add_pane(definition,pane,x_axes=[y],y_axes=[y])  # expect: wrong-pane-axis
 bad_pane_id = kc.add_pane(definition,'main',x_axes=[x],y_axes=[y])  # expect: untyped-pane-id
 bad_series_id = kc.remove_series(definition,'s')  # expect: untyped-series-id
-old_factory = kc.chart({})  # expect: removed-chart-factory
-kc.show()  # expect: removed-global-show
 
 bad_default_field = kc.add_series(definition,type='line',x=source.columns.time,y=source.columns.label)  # expect: default-wrong-column-kind
 bad_default_key = kc.add_series(definition,type='line',x='time',y=source.columns.value)  # expect: default-untyped-field

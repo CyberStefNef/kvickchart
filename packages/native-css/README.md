@@ -22,7 +22,7 @@ SVG exports serialize the same resolved drawing scene and reuse outlined glyphs.
 From the repository root:
 
 ```sh
-CARGO_TARGET_DIR=packages/python-native/target cargo test --release --locked --manifest-path packages/native-css/Cargo.toml
+cargo test -p kvickchart-native-css
 python scripts/build-python-native.py
 ```
 
@@ -39,7 +39,7 @@ Mono and Noto Sans fonts are supported. Licenses for the fonts are included.
 The stylesheet is supplied per chart instance; repainting after an internal stylesheet
 change refreshes resolved renderer paint without resetting navigation. No network or system-font
 loading is enabled; this is a supported subset of HTML/CSS, not a general web
-browser. Blitz remains pinned to `0.3.0-beta.4`.
+browser. Blitz is pinned in `Cargo.toml`, because it is a beta.
 
 Native annotations and point styles are shared with SVG export. All 14 mark
 types, gaps, alpha, pane clipping, multi-pane axes, discrete cell colors, rotated

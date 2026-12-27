@@ -1,12 +1,12 @@
 import { createAtom } from "@tanstack/store";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 
 import {
-  ChartValidationException,
   axisDomainsFeature,
   chartFeatures,
   createKvickChartCore,
   defineChart,
+  formatChartValidationError,
   rangeField,
   reconcileKvickChartState,
   selectionFeature,
@@ -21,43 +21,18 @@ import type {
   ChartFeature,
   ColumnData,
   CommandResult,
-  NormalizedFeatureState,
   RendererPickResult,
   SelectionState,
   SeriesVisibilityState,
 } from "../src";
-
-type Row = {
-  time: number;
-  temperature: number;
-  pressure: number;
-};
-
-type ThresholdState = {
-  readonly threshold: number;
-};
-
-type ThresholdMethods = {
-  readonly setThresholdValue: (threshold: number) => Promise<CommandResult>;
-};
-
-type ThresholdResolvedState = {
-  readonly thresholdLabel: string;
-};
-
-type ThresholdInternalAtoms = {
-  readonly thresholdUpdateCount: number;
-};
-
-type ThresholdCounterMethods = ThresholdMethods & {
-  readonly setCountedThresholdValue: (
-    threshold: number,
-  ) => Promise<CommandResult>;
-};
-
-type ThresholdCounterResolvedState = ThresholdResolvedState & {
-  readonly thresholdUpdateCount: number;
-};
+import { temperatureOnlyDef, type Row } from "./fixtures";
+import {
+  thresholdCounterFeature,
+  thresholdFeature,
+  thresholdMethodFeature,
+  thresholdResolvedFeature,
+  type ThresholdState,
+} from "./threshold-feature";
 
 const rows: Row[] = [
   { time: 0, temperature: 10, pressure: 100 },
@@ -101,39 +76,6 @@ const chartDef = defineChart<Row>()({
   ],
 });
 
-const temperatureOnlyDef = defineChart<Row>()({
-  axes: [
-    { id: "timeAxis", dimension: "x" },
-    { id: "temperatureAxis", dimension: "y" },
-  ],
-  panes: [{ id: "main", xAxes: ["timeAxis"], yAxes: ["temperatureAxis"] }],
-  series: [
-    {
-      id: "temperature",
-      type: "line",
-      x: "time",
-      xAxis: "timeAxis",
-      y: "temperature",
-      yAxis: "temperatureAxis",
-      pane: "main",
-    },
-  ],
-});
-
-const thresholdFeature: ChartFeature<"threshold", ThresholdState> = {
-  key: "threshold",
-  commands: {
-    setThreshold: ({ payload, tx }) => {
-      const threshold = Number(
-        (payload as { readonly threshold?: unknown }).threshold,
-      );
-      tx.setFeatureState("threshold", () => ({ threshold }), ["threshold"]);
-    },
-  },
-  getDefaultState: () => ({ threshold: 1 }),
-  normalizeState: (_ctx, state) => normalizeThresholdState(state),
-};
-
 const validatingThresholdFeature: ChartFeature<"threshold", ThresholdState> = {
   ...thresholdFeature,
   validateState: (_ctx, state) =>
@@ -146,98 +88,6 @@ const validatingThresholdFeature: ChartFeature<"threshold", ThresholdState> = {
           },
         ],
 };
-
-const thresholdMethodFeature: ChartFeature<
-  "threshold",
-  ThresholdState,
-  ThresholdMethods
-> = {
-  key: "threshold",
-  commands: thresholdFeature.commands,
-  getDefaultState: thresholdFeature.getDefaultState,
-  normalizeState: thresholdFeature.normalizeState,
-  createChart: ({ chart }) => ({
-    setThresholdValue: (threshold) =>
-      chart.dispatchCommand("setThreshold", { threshold }, "api"),
-  }),
-};
-
-const thresholdResolvedFeature: ChartFeature<
-  "threshold",
-  ThresholdState,
-  ThresholdMethods,
-  ThresholdResolvedState
-> = {
-  ...thresholdMethodFeature,
-  createResolvedAtoms: ({ atoms }) => ({
-    thresholdLabel: createAtom(() => {
-      const state = atoms.threshold?.get();
-      return isThresholdState(state)
-        ? `threshold:${state.threshold}`
-        : "threshold:1";
-    }),
-  }),
-};
-
-const thresholdCounterFeature: ChartFeature<
-  "threshold",
-  ThresholdState,
-  ThresholdCounterMethods,
-  ThresholdCounterResolvedState,
-  ThresholdInternalAtoms
-> = {
-  ...thresholdFeature,
-  createAtoms: () => ({
-    thresholdUpdateCount: createAtom(0),
-  }),
-  createResolvedAtoms: ({ atoms, featureAtoms }) => ({
-    thresholdLabel: createAtom(() => {
-      const state = atoms.threshold?.get();
-      return isThresholdState(state)
-        ? `threshold:${state.threshold}`
-        : "threshold:1";
-    }),
-    thresholdUpdateCount: createAtom(
-      () => featureAtoms.thresholdUpdateCount?.get() ?? 0,
-    ),
-  }),
-  createChart: ({ chart, featureAtoms }) => ({
-    setThresholdValue: (threshold) =>
-      chart.dispatchCommand("setThreshold", { threshold }, "api"),
-    setCountedThresholdValue: (threshold) => {
-      featureAtoms.thresholdUpdateCount?.set((count) => count + 1);
-      return chart.dispatchCommand("setThreshold", { threshold }, "api");
-    },
-  }),
-};
-
-function normalizeThresholdState(
-  state: unknown,
-): NormalizedFeatureState<ThresholdState> {
-  if (isThresholdState(state)) {
-    return { state, errors: [] };
-  }
-  if (state === undefined) {
-    return { state: { threshold: 1 }, errors: [] };
-  }
-  return {
-    state: { threshold: 1 },
-    errors: [
-      {
-        code: "invalid_definition_options",
-        reason: "threshold must be finite",
-      },
-    ],
-  };
-}
-
-function isThresholdState(value: unknown): value is ThresholdState {
-  if (!value || typeof value !== "object" || !("threshold" in value)) {
-    return false;
-  }
-  const threshold = (value as { readonly threshold: unknown }).threshold;
-  return typeof threshold === "number" && Number.isFinite(threshold);
-}
 
 describe("TanStack Store state surfaces", () => {
   test("reconcileKvickChartState normalizes app-loaded state for the current definition", () => {
@@ -365,7 +215,7 @@ describe("TanStack Store state surfaces", () => {
           threshold: { threshold: -1 },
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/threshold must be non-negative/);
   });
 
   test("custom feature commands write internal feature state slices", async () => {
@@ -485,7 +335,7 @@ describe("TanStack Store state surfaces", () => {
           threshold: invalidThresholdAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/threshold must be non-negative/);
   });
 
   test("custom feature createChart installs instance methods", async () => {
@@ -517,7 +367,7 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createChart method batch conflicts/);
   });
 
   test("custom feature createResolvedAtoms installs derived resolved atoms", async () => {
@@ -556,7 +406,7 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createResolvedAtoms atom status conflicts/);
   });
 
   test("custom feature createAtoms provides private atoms to methods and resolved atoms", async () => {
@@ -596,19 +446,17 @@ describe("TanStack Store state surfaces", () => {
         definition: temperatureOnlyDef,
         features: chartFeatures({ conflictingFeature }),
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/createAtoms atom threshold conflicts/);
   });
 
   test("requires exactly one definition owner", () => {
-    expect(() => createKvickChartCore({} as never)).toThrow(
-      ChartValidationException,
-    );
+    expect(() => createKvickChartCore({} as never)).toThrow(/exactly one of definition/);
     expect(() =>
       createKvickChartCore({
         definition: chartDef,
         definitionAtom: createAtom(chartDef),
       } as never),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/exactly one of definition/);
   });
 
   test("creates internal base atoms, readonly atoms, and aggregate store", () => {
@@ -785,6 +633,38 @@ describe("TanStack Store state surfaces", () => {
     expect([...restackedTopValues.values]).toEqual([13, 16]);
     expect([...restackedTopBaselines.values]).toEqual([2, 3]);
     expect(hiddenInput.axisDomains.value.domain).toEqual([0, 16]);
+
+    // The range of the sums did not change.
+    const { events } = await chart.batch((tx) => tx.selectSeries("top"));
+    expect(events).toMatchObject([{ type: "stateChanged", slice: "selection" }]);
+    expect((await chart.selectSeries("bottom")).events).toHaveLength(1);
+  });
+
+  test("renderer domains stay while rows are added and the view moves", async () => {
+    const chart = createKvickChartCore({
+      definition: chartDef,
+      data: { time: [1, 2], temperature: [10, 14], pressure: [100, 104] },
+    });
+    const temperature = () => chart.resolvedStore.state.axisDomains.temperatureAxis;
+    chart.setRendererAxisDomains({
+      ...chart.resolvedStore.state.axisDomains,
+      temperatureAxis: {
+        source: "data", domain: [9.5, 14.5], sourceDetail: "data", contributors: ["temperature"],
+      },
+    });
+    await chart.setAxisDomain("timeAxis", [1, 1.5]);
+    expect(temperature().domain).toEqual([9.5, 14.5]);
+    const { events } = await chart.appendData({ time: [3], temperature: [30], pressure: [120] });
+    expect(events).toEqual([{ type: "dataChanged", source: "data" }]);
+    expect(temperature().domain).toEqual([9.5, 14.5]);
+    // The renderer answers with the next picture.
+    chart.setRendererAxisDomains({
+      ...chart.resolvedStore.state.axisDomains,
+      temperatureAxis: { ...temperature(), domain: [9, 31] },
+    });
+    expect(temperature().domain).toEqual([9, 31]);
+    await chart.setData({ time: [1], temperature: [50], pressure: [100] });
+    expect(temperature().domain).not.toEqual([9, 31]);
   });
 
   test("renderer domains replace provisional data domains and expire with new data", async () => {
@@ -1011,6 +891,70 @@ describe("TanStack Store state surfaces", () => {
     });
   });
 
+  test.each(["rows", "columns"])("replaceFieldData keeps the fields that no series uses yet (%s)", async (kind) => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const columns: ColumnData<Row> = { time: [0, 1], temperature: [1, 2], pressure: [3, 4] };
+    const data = kind === "columns" ? columns : [
+      { time: 0, temperature: 1, pressure: 3 },
+      { time: 1, temperature: 2, pressure: 4 },
+    ];
+    const chart = createKvickChartCore({ definitionAtom, data });
+    expect(await chart.replaceFieldData("temperature", [5, 6])).toMatchObject({ status: "applied" });
+    expect(await chart.replaceFieldData("none" as "pressure", [5, 6])).toMatchObject({
+      status: "failed", error: { code: "data_field_missing", field: "none" },
+    });
+    definitionAtom.set(chartDef);
+    expect(await chart.setOptions({})).toMatchObject({ status: "applied" });
+    expect(chart.data.fields.get("temperature")).toMatchObject({ values: Float64Array.of(5, 6) });
+    expect(chart.data.fields.get("pressure")).toMatchObject({ values: Float64Array.of(3, 4) });
+  });
+
+  test("an error names a field that was lost by appending", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const chart = createKvickChartCore({ definitionAtom, data: rows });
+    await chart.appendData({ time: [4], temperature: [1], pressure: [2] });
+    await chart.appendData({ time: [5], temperature: [1] });
+    definitionAtom.set(chartDef);
+    const result = await chart.setOptions({});
+    expect(result.status === "failed" && formatChartValidationError(result.error)).toBe(
+      "Missing data field: pressure (appending keeps only the fields that a series uses)",
+    );
+  });
+
+  test("appendData takes null as a gap", async () => {
+    const chart = createKvickChartCore({
+      definition: temperatureOnlyDef,
+      data: { time: [0, 1], temperature: [1, 2] } as ColumnData<Row>,
+    });
+    const result = await chart.appendData({ time: [2, 3], temperature: [null, 4] });
+    expect(result.status).toBe("applied");
+    const temperature = chart.data.fields.get("temperature");
+    expect(temperature?.kind === "numeric" && [...temperature.values]).toEqual([1, 2, NaN, 4]);
+  });
+
+  test("appendData with keepLast drops old points once 10% more have gathered", async () => {
+    const chart = createKvickChartCore({
+      definition: temperatureOnlyDef,
+      data: { time: rangeField({ start: 0, step: 2, length: 0 }), temperature: [] } as ColumnData<Row>,
+    });
+    const add = (from: number, count: number) => chart.appendData(
+      { temperature: Array.from({ length: count }, (_, index) => from + index) },
+      { keepLast: 20 },
+    );
+    await add(0, 22);
+    expect(chart.data.rowCount).toBe(22);
+    await add(22, 1);
+    expect(chart.data.rowCount).toBe(20);
+    // The first 3 points are gone, so the time starts 3 steps later.
+    expect(chart.data.fields.get("time")).toMatchObject({ kind: "range", start: 6, length: 20 });
+    const temperature = chart.data.fields.get("temperature");
+    expect(temperature?.kind === "numeric" && [temperature.values[0], temperature.values[19], temperature.chunks.length])
+      .toEqual([3, 22, 1]);
+    expect(chart.resolvedAtoms.axisDomains?.get().timeAxis?.domain).toEqual([6, 44]);
+    await add(23, 1);
+    expect(chart.data.rowCount).toBe(21);
+  });
+
   test("appendFieldData appends a field and extends paired generated x ranges", async () => {
     const columnData: ColumnData<Row> = {
       time: rangeField({ start: 0, step: 1, length: 2 }),
@@ -1039,7 +983,7 @@ describe("TanStack Store state surfaces", () => {
     const temperature = chart.data.fields.get("temperature");
     expect(temperature?.kind).toBe("numeric");
     if (temperature?.kind === "numeric") {
-      expect(temperature.chunks).toHaveLength(2);
+      expect([...temperature.values]).toEqual([10, 20, 30, 40]);
       expect(temperature.change).toMatchObject({ kind: "append" });
     }
     expect(chart.resolvedAtoms.axisDomains?.get().timeAxis).toMatchObject({
@@ -1341,6 +1285,13 @@ describe("TanStack Store state surfaces", () => {
     expect(chart.resolvedStore.state.status).not.toBe(status);
   });
 
+  test("a renderer that has drawn is no longer being replaced", () => {
+    const chart = createKvickChartCore({ definition: chartDef, data: rows });
+    chart.setStatus({ replacing: true });
+    chart.setStatus({ replacing: false });
+    expect(chart.resolvedStore.state.status.replacing).toBe(false);
+  });
+
   test("commands build on a definitionAtom value that was set outside the chart", async () => {
     const definitionAtom = createAtom<ChartDefinitionInput<Row>>(chartDef);
     const chart = createKvickChartCore({ definitionAtom, data: rows });
@@ -1353,6 +1304,36 @@ describe("TanStack Store state surfaces", () => {
     expect(result.status).toBe("applied");
     expect(definitionAtom.get().series.map((series) => series.id)).toEqual(["temperature", "copy"]);
     expect([...chart.model.seriesById.keys()]).toEqual(["temperature", "copy"]);
+  });
+
+  test("commands do not write over an invalid definitionAtom value", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const events: ChartEvent[] = [];
+    const chart = createKvickChartCore({
+      definitionAtom,
+      data: { time: [0, 1], temperature: [1, 2] } as ColumnData<Row>,
+      onChartEvent: (event) => events.push(event),
+    });
+    const error = { code: "data_field_missing", field: "pressure" };
+    const rejected = { type: "commandFailed", command: "setOptions", error };
+    definitionAtom.set(chartDef);
+
+    expect(await chart.addAxis("other", { dimension: "y" })).toMatchObject({ status: "failed", error });
+    expect(events).toMatchObject([rejected]);
+    expect(await chart.batch((tx) => tx.removeSeries("temperature"))).toMatchObject({ status: "failed", error });
+    expect(definitionAtom.get()).toBe(chartDef);
+
+    // What does not change the definition still works, and the same definition is not reported again.
+    expect(await chart.batch((tx) => tx.setAxisDomain("timeAxis", [0, 5]))).toMatchObject({ status: "applied" });
+    expect(await chart.appendData({ time: [2], temperature: [3] })).toMatchObject({ status: "applied" });
+    expect(events.filter((event) => event.type === "commandFailed")).toMatchObject([rejected]);
+    expect(chart.data.rowCount).toBe(3);
+
+    events.length = 0;
+    expect(await chart.setData(rows)).toMatchObject({ status: "applied" });
+    expect(events.some((event) => event.type === "commandFailed")).toBe(false);
+    expect([...chart.model.seriesById.keys()]).toEqual(["temperature", "pressure"]);
+    expect(await chart.addAxis("other", { dimension: "y" })).toMatchObject({ status: "applied" });
   });
 
   test("a definitionAtom subscriber sees a command as already applied", async () => {
@@ -2437,6 +2418,23 @@ describe("TanStack Store state surfaces", () => {
     });
   });
 
+  test("a log axis follows the values above zero", () => {
+    const domainOf = (temperature: number[]) =>
+      createKvickChartCore({
+        definition: defineChart<Row>()({
+          ...temperatureOnlyDef,
+          axes: [
+            { id: "timeAxis", dimension: "x" },
+            { id: "temperatureAxis", dimension: "y", scale: { type: "log" } },
+          ],
+        }),
+        data: temperature.map((value, index) => ({ ...rows[0]!, time: index, temperature: value })),
+      }).resolvedStore.state.axisDomains.temperatureAxis?.domain;
+    expect(domainOf([5, 0, 2, 200, -3])).toEqual([2, 200]);
+    expect(domainOf([0.5])).toEqual([0.25, 1]);
+    expect(domainOf([0])).toEqual([1, 10]);
+  });
+
   test("axis domains are validated against the axis scale before committing", async () => {
     const definition = defineChart<Row>()({
       ...temperatureOnlyDef,
@@ -2475,7 +2473,7 @@ describe("TanStack Store state surfaces", () => {
           axisDomains: { temperatureAxis: { source: "fixed", domain: [-1, 100] } },
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/log scale domain must be positive/);
 
     // Imperative zoom uses the same scale space as native wheel zoom.
     await chart.zoomAxisDomain("temperatureAxis", 10, 0.5);
@@ -2708,6 +2706,25 @@ describe("TanStack Store state surfaces", () => {
     expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
   });
 
+  test("follows an atom from another copy of the store library", async () => {
+    // A query gives a second instance of the module that holds the store's state.
+    const atomModule = new URL("./atom.js?copy", import.meta.resolve("@tanstack/store")).href;
+    const otherStore: typeof import("@tanstack/store") = await import(/* @vite-ignore */ atomModule);
+    expect(otherStore.createAtom).not.toBe(createAtom);
+    const data = {
+      timeAxis: { source: "data" },
+      temperatureAxis: { source: "data" },
+      pressureAxis: { source: "data" },
+    } satisfies Record<string, AxisDomainState>;
+    const fixed = { ...data, pressureAxis: { source: "fixed", domain: [90, 130] } } satisfies Record<string, AxisDomainState>;
+    const axisDomainsAtom = otherStore.createAtom<Record<string, AxisDomainState>>(data);
+    const chart = createKvickChartCore({ definition: chartDef, atoms: { axisDomains: axisDomainsAtom } });
+    expect(chart.atoms.axisDomains.get()).toEqual(data);
+    axisDomainsAtom.set(fixed);
+    expect(chart.atoms.axisDomains.get()).toEqual(fixed);
+    expect(chart.store.state.axisDomains).toEqual(fixed);
+  });
+
   test("reset commands block externally owned atoms", async () => {
     const axisDomainsAtom = createAtom<Record<string, AxisDomainState>>({
       timeAxis: { source: "data" },
@@ -2858,6 +2875,46 @@ describe("TanStack Store state surfaces", () => {
     expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
   });
 
+  test("a batch applies its commands in the order of the calls", async () => {
+    const chart = createKvickChartCore({ definition: chartDef, data: rows });
+    const window = (max: number) => ({ id: "window", axisId: "timeAxis" as const, domain: [0, max] as const });
+    await chart.addSelectionInterval(window(1));
+
+    const result = await chart.batch((tx) => {
+      tx.removeSelectionInterval("window");
+      tx.addSelectionInterval(window(2));
+      tx.deselectSeries("pressure");
+      tx.selectSeries("pressure");
+      tx.fitAxisDomain("temperatureAxis");
+      tx.setAxisDomain("temperatureAxis", [0, 50]);
+      tx.fitAxisDomain("pressureAxis");
+      tx.followAxisData("pressureAxis");
+    });
+
+    expect(result.status).toBe("applied");
+    expect(chart.store.state.selection).toMatchObject({ series: ["pressure"], intervals: [window(2)] });
+    expect(chart.store.state.axisDomains).toMatchObject({
+      temperatureAxis: { source: "fixed", domain: [0, 50] },
+      pressureAxis: { source: "data" },
+    });
+
+    await chart.batch((tx) => {
+      tx.selectSeries("temperature");
+      tx.clearSelection();
+    });
+    expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
+  });
+
+  test("a missing series cannot be moved next to itself", async () => {
+    const chart = createKvickChartCore({ definitionAtom: createAtom<ChartDefinitionInput<Row>>(chartDef), data: rows });
+    const missing = { status: "failed", error: { code: "missing_series", seriesId: "none" } };
+    for (const move of ["moveSeriesBefore", "moveSeriesAfter"] as const) {
+      expect(await chart[move]("none", "none")).toMatchObject(missing);
+      expect(await chart.batch((tx) => tx[move]("none", "none"))).toMatchObject(missing);
+      expect(await chart.batch((tx) => tx[move]("pressure", "pressure"))).toMatchObject({ status: "applied" });
+    }
+  });
+
   test("rejects duplicate initialState and external atom ownership", () => {
     const axisDomainsAtom = createAtom<Record<string, AxisDomainState>>({
       timeAxis: { source: "data" },
@@ -2877,7 +2934,7 @@ describe("TanStack Store state surfaces", () => {
           axisDomains: axisDomainsAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/Duplicate ownership for axisDomains/);
   });
 
   test("rejects incomplete externally owned atoms", () => {
@@ -2892,7 +2949,7 @@ describe("TanStack Store state surfaces", () => {
           seriesVisibility: visibilityAtom,
         },
       }),
-    ).toThrow(ChartValidationException);
+    ).toThrow(/Missing seriesVisibility state ID: pressure/);
   });
 
   test("state commands update the owning internal atom", async () => {

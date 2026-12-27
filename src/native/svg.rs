@@ -9,34 +9,16 @@ pub(super) fn escape(value: &str) -> String {
         .replace('\'', "&apos;")
 }
 fn color(c: Color) -> String {
-    fn channel(v: f32) -> u8 {
-        let v = v.clamp(0.0, 1.0);
-        ((if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        }) * 255.0)
-            .round() as u8
-    }
-    format!(
-        "#{:02x}{:02x}{:02x}",
-        channel(c[0]),
-        channel(c[1]),
-        channel(c[2])
-    )
+    let [r, g, b, _] = srgb8(c);
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 fn point(p: [f32; 2], w: u32, h: u32) -> [f32; 2] {
     [(p[0] + 1.0) * 0.5 * w as f32, (1.0 - p[1]) * 0.5 * h as f32]
 }
-fn text(out: &mut String, x: f64, y: f64, label: &str, size: f64, anchor: &str, rotate: bool) {
+fn text(out: &mut String, x: f64, y: f64, label: &str, size: f64) {
     let _ = write!(
         out,
-        "<text x=\"{x:.2}\" y=\"{y:.2}\" font-size=\"{size:.2}\" text-anchor=\"{anchor}\"{}>{}</text>",
-        if rotate {
-            format!(" transform=\"rotate(-90 {x:.2} {y:.2})\"")
-        } else {
-            String::new()
-        },
+        "<text x=\"{x:.2}\" y=\"{y:.2}\" font-size=\"{size:.2}\" text-anchor=\"start\">{}</text>",
         escape(label)
     );
 }
@@ -102,6 +84,74 @@ fn solids(out: &mut String, scene: &PreparedScene, range: Range<usize>, w: u32, 
         );
     }
 }
+fn outline(elements: &[PathElement]) -> String {
+    let mut path = String::new();
+    for element in elements {
+        let _ = match *element {
+            PathElement::MoveTo(x, y) => write!(path, "M{x:.2},{y:.2}"),
+            PathElement::LineTo(x, y) => write!(path, "L{x:.2},{y:.2}"),
+            PathElement::QuadTo(x0, y0, x1, y1) => {
+                write!(path, "Q{x0:.2},{y0:.2} {x1:.2},{y1:.2}")
+            }
+            PathElement::Close => write!(path, "Z"),
+        };
+    }
+    path
+}
+fn fills(
+    out: &mut String,
+    scene: &PreparedScene,
+    range: Range<usize>,
+    plot: [u32; 4],
+    size: [u32; 2],
+) {
+    let start = range.start;
+    let mut shapes = Vec::new();
+    presentation::fills(&mut shapes, scene, range, plot, size);
+    for (index, shape) in shapes.iter().enumerate() {
+        let _ = match shape {
+            PresentationShape::Rect { rect, fill, .. } | PresentationShape::Tile { rect, fill } => {
+                write!(
+                    out,
+                    "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\" fill-opacity=\"{:.4}\"/>",
+                    rect[0],
+                    rect[1],
+                    rect[2],
+                    rect[3],
+                    color(*fill),
+                    fill[3]
+                )
+            }
+            PresentationShape::Path(path) => {
+                let fill = path.fill.unwrap_or_default();
+                write!(
+                    out,
+                    "<path d=\"{}\" fill=\"{}\" fill-opacity=\"{:.4}\"/>",
+                    outline(&path.elements),
+                    color(fill),
+                    fill[3]
+                )
+            }
+            PresentationShape::Fade {
+                elements,
+                fill,
+                stops: [from, to],
+            } => {
+                let paint = color(*fill);
+                let [first, last] = [from, to].map(|stop| stop[1] * f64::from(fill[3]));
+                write!(
+                    out,
+                    "<defs><linearGradient id=\"fade{}\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" x2=\"0\" y1=\"{:.2}\" y2=\"{:.2}\"><stop stop-color=\"{paint}\" stop-opacity=\"{first:.4}\"/><stop offset=\"1\" stop-color=\"{paint}\" stop-opacity=\"{last:.4}\"/></linearGradient></defs><path d=\"{}\" fill=\"url(#fade{0})\"/>",
+                    start + index,
+                    from[0],
+                    to[0],
+                    outline(elements)
+                )
+            }
+            PresentationShape::Circle { .. } => Ok(()),
+        };
+    }
+}
 fn stroke(out: &mut String, path: &str, paint: Color, width: f32) {
     if path.is_empty() {
         return;
@@ -113,8 +163,8 @@ fn stroke(out: &mut String, path: &str, paint: Color, width: f32) {
         paint[3]
     );
 }
-fn markers(out: &mut String, scene: &PreparedScene, range: Range<usize>, w: u32, h: u32) {
-    for mark in &scene.marker_instances[range] {
+fn markers(out: &mut String, scene: &PreparedScene, series: usize, w: u32, h: u32) {
+    for mark in scene.markers(series) {
         let [x, y] = point(mark.center, w, h);
         let r = mark.radius;
         let style = format!(
@@ -130,19 +180,13 @@ fn markers(out: &mut String, scene: &PreparedScene, range: Range<usize>, w: u32,
                 out,
                 "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"{r:.2}\" {style}/>"
             );
-        } else if mark.shape == 1.0 || mark.shape == 3.0 {
-            let half = if mark.shape == 3.0 {
-                mark.rectangle_half_size
-            } else {
-                [r; 2]
-            };
+        } else if mark.shape == 1.0 {
+            let size = r * 2.0;
             let _ = write!(
                 out,
-                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" {style}/>",
-                x - half[0],
-                y - half[1],
-                half[0] * 2.0,
-                half[1] * 2.0
+                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{size:.2}\" height=\"{size:.2}\" {style}/>",
+                x - r,
+                y - r
             );
         } else {
             let _ = write!(
@@ -179,15 +223,7 @@ pub(super) fn present(
         bg[3]
     );
     if !chart.title.is_empty() {
-        text(
-            &mut out,
-            16.0,
-            font * 1.3,
-            &chart.title,
-            font * 1.15,
-            "start",
-            false,
-        );
+        text(&mut out, 16.0, font * 1.3, &chart.title, font * 1.15);
     }
     for (i, (_, label, visible, x, y, _)) in chart.legend_entries().iter().enumerate() {
         let paint = input.series[i]
@@ -200,7 +236,7 @@ pub(super) fn present(
             y - font * 0.65,
             color(paint)
         );
-        text(&mut out, x + 18.0, *y, label, font, "start", false);
+        text(&mut out, x + 18.0, *y, label, font);
         out.push_str("</g>");
     }
     for (i, group) in scene.draw_groups.iter().enumerate() {
@@ -224,10 +260,11 @@ pub(super) fn present(
             grid.values.visit_present(0..grid.length,|i,value|{if !value.is_finite(){return}let x=grid.start+grid.step*i as f64;let x0=interpolate_scale_position(x-grid.width*0.5,xs);let x1=interpolate_scale_position(x+grid.width*0.5,xs);let y0=interpolate_scale_position(grid.y-grid.height*0.5,ys);let y1=interpolate_scale_position(grid.y+grid.height*0.5,ys);let t=((value-grid.domain[0])/(grid.domain[1]-grid.domain[0])).clamp(0.0,1.0);let pos=t*(grid.colors.len().saturating_sub(1)) as f64;let a=pos.floor() as usize;let b=(a+1).min(grid.colors.len()-1);let paint=std::array::from_fn(|c|grid.colors[a][c]+(grid.colors[b][c]-grid.colors[a][c])*(pos-a as f64) as f32);let _=write!(out,"<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" fill=\"{}\" fill-opacity=\"{:.4}\"/>",x0.min(x1),y0.min(y1),(x1-x0).abs(),(y1-y0).abs(),color(paint),paint[3]*heatmap.opacity);});
         }
         solids(&mut out, scene, group.data_solid.clone(), w, h);
+        fills(&mut out, scene, group.fill.clone(), group.scissor, [w, h]);
         for draw in &scene.line_draws[group.line_draws.clone()] {
             match draw.kind {
                 LineSceneKind::Resident(index) => {
-                    let style = scene.resident_styles[index * 6];
+                    let style = scene.resident_styles[index * geometry::STYLE_VERTICES];
                     let mut path = String::new();
                     let mut previous = None;
                     for i in draw.range.clone() {
@@ -267,22 +304,11 @@ pub(super) fn present(
                         stroke(&mut out, &path, first.color, first.width);
                     }
                 }
-                LineSceneKind::Compact => {
-                    for s in &scene.compact_line_segments[draw.range.clone()] {
-                        stroke(
-                            &mut out,
-                            &format!(
-                                "M{:.2},{:.2}L{:.2},{:.2}",
-                                s.start[0], s.start[1], s.end[0], s.end[1]
-                            ),
-                            s.color,
-                            s.width,
-                        );
-                    }
-                }
             }
         }
-        markers(&mut out, scene, group.marker.clone(), w, h);
+        for series in scene.series_with_markers(i) {
+            markers(&mut out, scene, series, w, h);
+        }
         solids(&mut out, scene, group.overlay_solid.clone(), w, h);
         out.push_str("</g>");
     }
@@ -294,17 +320,16 @@ pub(super) fn present(
             "<defs><clipPath id=\"extra-{i}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\"/></clipPath></defs><g clip-path=\"url(#extra-{i})\">"
         );
         for shape in &pane.shapes {
-            if let PresentationShape::Path(path) = shape {
-                if let ([PathElement::MoveTo(x0, y0), PathElement::LineTo(x1, y1)], Some(paint)) =
+            if let PresentationShape::Path(path) = shape
+                && let ([PathElement::MoveTo(x0, y0), PathElement::LineTo(x1, y1)], Some(paint)) =
                     (path.elements.as_slice(), path.stroke)
-                {
-                    stroke(
-                        &mut out,
-                        &format!("M{x0:.2},{y0:.2}L{x1:.2},{y1:.2}"),
-                        paint.color,
-                        paint.width as f32,
-                    );
-                }
+            {
+                stroke(
+                    &mut out,
+                    &format!("M{x0:.2},{y0:.2}L{x1:.2},{y1:.2}"),
+                    paint.color,
+                    paint.width as f32,
+                );
             }
         }
         out.push_str("</g>");

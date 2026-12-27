@@ -1,5 +1,5 @@
 /** Turns the tool arguments a model writes into a KvickChart snapshot. */
-import {normalizeChartDefinition, colorFromHex, DEFAULT_SERIES_PALETTE,
+import {normalizeChartDefinition, colorFromHex, kvickTheme,
   type ChartDefinitionInput, type Color} from '@kvickchart/core';
 import type {Payload} from '../../../packages/python/viewer/data';
 import {legendWidth, paletteColor, shorten, type Names} from './legend';
@@ -145,7 +145,10 @@ export function buildChart(input: unknown, options: {background?: string; height
   // Bars over a long time range stay on a time axis; otherwise each bar gets its own label.
   const longest = Math.max(...series.map(item => column(item.x, 'x').length));
   const xAxis = position(series.map(item => item.x), 'x', series.some(item => NAMED_X.has(item.type) && !(item.type === 'bar' && longest > 100)));
-  if (series.some(item => item.type === 'interval')) position(series.map(item => item.x2!), 'x2', false);
+  const spans = series.filter(item => item.type === 'interval');
+  if (spans.some(item => column(item.x2, 'x2').some(value => value !== null))
+    && position(spans.map(item => item.x2!), 'x2', false).kind !== position(spans.map(item => item.x), 'x', false).kind)
+    throw new Error('x2 must hold the same kind of values as x: numbers or ISO dates');
   const lanes = series.some(item => ['heatmap', 'interval'].includes(item.type));
   const yAxis: Axis = lanes ? position(series.map(item => item.y), 'y', true) : {kind: 'number', categories: new Set()};
   const right = series.some(item => item.axis === 'right');
@@ -188,7 +191,7 @@ export function buildChart(input: unknown, options: {background?: string; height
     return {categories: vertical ? list.reverse() : list};
   };
   const positionAxis = {type: xAxis.kind, label: chart.x_label ?? (horizontal || polar ? '' : chart.x), ...(xAxis.kind === 'category' && labels(xAxis, horizontal))};
-  const days = xAxis.kind === 'time' ? timeSpan(series.map(item => column(item.x, 'x'))) / 86_400_000 : 0;
+  const days = xAxis.kind === 'time' ? timeSpan([...series.map(item => column(item.x, 'x')), ...spans.map(item => column(item.x2, 'x2'))]) / 86_400_000 : 0;
   // Fewer days than ticks would print the same date twice.
   if (days >= 1 && days < 6) Object.assign(positionAxis, {tickCount: Math.floor(days) + 1});
   const onlyLeft = series.filter(item => item.axis !== 'right');
@@ -214,13 +217,15 @@ export function buildChart(input: unknown, options: {background?: string; height
     throw new Error(reasons?.length ? reasons.join('; ') : error instanceof Error ? error.message : String(error));
   }
 
-  let theme: ChartDefinitionInput['theme'];
+  let theme: ChartDefinitionInput['theme'], palette: readonly Color[] | undefined;
   if (options.background) {
     const background = hex(options.background, 'background');
     const dark = background[0] * .2126 + background[1] * .7152 + background[2] * .0722 < .2;
+    const look = kvickTheme[dark ? 'dark' : 'light'];
+    palette = look.palette;
     const ink = colorFromHex(dark ? '#eeeeee' : '#222222');
     // Blend in linear light: a dark page needs far less ink for the same contrast.
-    theme = {background, palette: DEFAULT_SERIES_PALETTE, grid: {color: mix(background, ink, dark ? .04 : .2)},
+    theme = {...look, background, grid: {...look.grid, color: mix(background, ink, dark ? .04 : .2)},
       axisLine: {color: mix(background, ink, dark ? .25 : .65)}};
   }
   const height = options.height ?? chart.height ?? 400;
@@ -230,14 +235,14 @@ export function buildChart(input: unknown, options: {background?: string; height
   if (polar && series[0].type !== 'polar-bar') {
     const {type} = series[0], ids = [...xAxis.categories], values = column(series[0].y, 'y').map(Number);
     const total = values.reduce((sum, value) => sum + value, 0);
-    const colors = series[0].colors?.map(value => hex(value, 'colors'));
+    const colors = series[0].colors?.map(value => hex(value, 'colors')) ?? palette;
     names = {
       spokes: type === 'radar' ? ids.map(shorten) : [],
       entries: type !== 'radar' ? ids.map((id, i) => {
         const value = values[column(series[0].x, 'x').findIndex(cell => String(cell) === id)];
         return {name: shorten(id), color: paletteColor(i, colors),
           value: type === 'pie' ? total ? percent.format(value / total) : '' : chart.y_format === 'percent' ? percent.format(value) : plain.format(value)};
-      }) : series.length > 1 ? series.map((item, i) => ({name: shorten(item.label ?? item.y), value: '', color: item.color ?? paletteColor(i)})) : [],
+      }) : series.length > 1 ? series.map((item, i) => ({name: shorten(item.label ?? item.y), value: '', color: item.color ?? paletteColor(i, palette)})) : [],
     };
     // Names replace the axes, which mean nothing here.
     for (const axis of definition.axes) Object.assign(axis, {tickValues: []});

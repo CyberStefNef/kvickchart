@@ -23,7 +23,6 @@ view = chart.show()
 chart = chart.with_options(theme={'background':'#ffffff'})
 other = chart.show()
 '''
-reports = []
 from importlib.metadata import version
 selected = os.environ.get('KVICKCHART_NOTEBOOK_FRONTEND')
 for frontend, route in (('jupyterlab', 'lab/tree'), ('notebook', 'notebooks')):
@@ -152,12 +151,7 @@ for frontend, route in (('jupyterlab', 'lab/tree'), ('notebook', 'notebooks')):
                         assert image['height']==440,image
                         assert max(image['corner'][:3])<128,image
                         assert image['blue']>100 and image['title']>20 and image['axis']>=10,image
-                        report = {'frontend':frontend,'version':version(frontend),'observedFrontendErrors':frontend_errors,'executedInUi':True,'multipleFigures':True,'savedReopened':True,
-                                  'kernelStopped':True,'keyboardZoomAfterKernelExit':True,'rendered':True,
-                                  'liveTheme':True,'explicitThemePreserved':True,'clipboardDeniedAndRetried':True,'clipboardPng':image}
-                        reports.append(report)
-                        (output / 'frontends-report.json').write_text(json.dumps(reports, indent=2))
-                        print(json.dumps(report), flush=True)
+                        print('PASS:', frontend, version(frontend), image, 'page errors:', frontend_errors, flush=True)
                     finally:
                         (output / (frontend + '-last-body.txt')).write_text(page.locator('body').inner_text())
                         browser.close()
@@ -168,4 +162,3 @@ for frontend, route in (('jupyterlab', 'lab/tree'), ('notebook', 'notebooks')):
                 except subprocess.TimeoutExpired:
                     server.kill()
                     server.wait()
-(output / 'frontends-report.json').write_text(json.dumps(reports, indent=2))

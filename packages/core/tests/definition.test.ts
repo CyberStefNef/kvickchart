@@ -1,4 +1,4 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test } from "vite-plus/test";
 
 import {
   addAxis,
@@ -8,6 +8,7 @@ import {
   colorFromHex,
   colorToHex,
   createNullableNumericFieldBuilder,
+  type ChartDefinitionInput,
   defineChart,
   moveSeriesAfter,
   moveSeriesBefore,
@@ -25,6 +26,7 @@ import {
   validateChartData,
   validateChartDefinition,
 } from "../src";
+import { appendNormalizedChartFields, reconcileNormalizedChartData } from "../src/data";
 
 type Row = {
   time: number;
@@ -73,7 +75,7 @@ const chartDef = defineChart<Row>()({
 });
 
 describe("chart definition validation", () => {
-  test.each(["step-after", "step-before"] as const)("accepts step curves, named dashes, zero lines, area baselines, and stacks (%s)", (curve) => {
+  test.each(["smooth", "step-after", "step-before"] as const)("accepts curves, named dashes, zero lines, area baselines, and stacks (%s)", (curve) => {
     type BandRow = {
       time: number;
       upper: number;
@@ -167,7 +169,7 @@ describe("chart definition validation", () => {
         expect.stringContaining("zero line stroke.dash"),
         expect.stringContaining("stroke.dash"),
         expect.stringContaining("stroke.join"),
-        expect.stringContaining("curve must be linear, step-after or step-before"),
+        expect.stringContaining("curve must be linear, smooth, step-after or step-before"),
         expect.stringContaining("mutually exclusive"),
         expect.stringContaining(
           "baselineField cannot be combined with transforms",
@@ -594,6 +596,25 @@ describe("chart definition validation", () => {
   });
 });
 
+test("tick counts and baselines that nothing can draw are not valid", () => {
+  const { axes, series } = chartDef;
+  const reasons = (definition: ChartDefinitionInput<Row>) =>
+    validateChartDefinition(definition).map((error) => ("reason" in error ? error.reason : error.code));
+  for (const tickCount of [0, -1, 2.5]) {
+    expect(reasons({ ...chartDef, axes: [{ ...axes[0], tickCount }, axes[1], axes[2]] })).toEqual([
+      "axis timeAxis tickCount must be a positive integer",
+    ]);
+  }
+  for (const type of ["bar", "area"] as const) {
+    expect(reasons({ ...chartDef, series: [{ ...series[0], type, baseline: Number.NaN }] })).toEqual([
+      "series temperature baseline must be finite",
+    ]);
+    expect(reasons({ ...chartDef, theme: { marks: { [type]: { baseline: Infinity } } } })).toEqual([
+      `theme ${type} baseline must be finite`,
+    ]);
+  }
+});
+
 describe("chart data normalization", () => {
   test("normalizes and length-checks variable area baselines", () => {
     type BandRow = { time: number; upper: number; lower: number };
@@ -673,11 +694,14 @@ describe("chart data normalization", () => {
       ],
     });
 
-    expect(errors.map((error) => error.code)).toEqual(
-      expect.arrayContaining([
-        "invalid_data_value",
-      ]),
-    );
+    expect(errors).toEqual([
+      {
+        code: "invalid_data_value",
+        field: "temperature",
+        index: 0,
+        reason: "y infinities are not accepted",
+      },
+    ]);
   });
 
   test("normalizes column data with rangeField x descriptors", () => {
@@ -698,6 +722,40 @@ describe("chart data normalization", () => {
       domain: [10, 14],
     });
     expect(data.rowCount).toBe(3);
+  });
+
+  test("takes whole-number arrays, and null as a gap", () => {
+    const { fields } = normalizeChartData({
+      definition: chartDef,
+      data: { time: Uint32Array.of(1, 2, 3), temperature: [1, null, undefined], pressure: Int16Array.of(-1, 0, 1) },
+    });
+    expect(fields.get("time")).toMatchObject({ kind: "numeric", domain: [1, 3] });
+    expect(fields.get("temperature")).toMatchObject({ values: Float64Array.of(1, NaN, NaN), domain: [1, 1] });
+    expect(fields.get("pressure")).toMatchObject({ values: Float64Array.of(-1, 0, 1) });
+    expect(() => normalizeChartData({
+      definition: chartDef,
+      data: { time: [1, null], temperature: [1, 2], pressure: [1, 2] },
+    })).toThrow();
+  });
+
+  test("an empty range grows with the values that are appended to it", () => {
+    const empty = normalizeChartData({
+      definition: chartDef,
+      data: {
+        time: rangeField({ start: 10, step: 2, length: 0 }),
+        temperature: [],
+        pressure: [],
+      },
+    });
+    expect(empty.rowCount).toBe(0);
+    expect(empty.fields.get("time")?.domain).toBeUndefined();
+
+    const grown = appendNormalizedChartFields({
+      data: empty,
+      definition: chartDef,
+      fields: { temperature: [1, 2, 3], pressure: [4, 5, 6] },
+    });
+    expect(grown.fields.get("time")).toMatchObject({ kind: "range", length: 3, domain: [10, 14] });
   });
 
   test("retains packed nullable columns and materializes nulls lazily", () => {
@@ -752,6 +810,33 @@ describe("chart data normalization", () => {
       length: 4,
       domain: [10, 40],
     });
+  });
+
+  test("keeps a missing value in a packed chunk missing", () => {
+    const chunk = { length: 3, presence: "all" as const, values: [5, null, undefined] };
+    const builder = createNullableNumericFieldBuilder();
+    builder.append(chunk);
+    for (const temperature of [nullableNumericField([chunk]), builder.finish()]) {
+      const data = normalizeChartData({ data: { time: [1, 2, 3], temperature, pressure: [1, 2, 3] }, definition: chartDef });
+      expect(data.fields.get("temperature")).toMatchObject({
+        domain: [5, 5],
+        values: new Float64Array([5, Number.NaN, Number.NaN]),
+      });
+    }
+  });
+
+  test("a packed column follows a change of transferOwnership", () => {
+    const chunks = [{ length: 1, presence: "all" as const, values: new Float64Array([1]) }];
+    const normalized = (transferOwnership: boolean) =>
+      normalizeChartData({
+        data: { time: [1], temperature: nullableNumericField(chunks, { transferOwnership }), pressure: [1] },
+        definition: chartDef,
+      });
+    for (const next of [true, false]) {
+      expect(reconcileNormalizedChartData(normalized(!next), normalized(next)).fields.get("temperature")).toMatchObject({
+        transferOwnership: next,
+      });
+    }
   });
 
   test("rejected nullable chunks leave the builder domain unchanged", () => {
@@ -858,7 +943,22 @@ describe("chart data normalization", () => {
     );
   });
 
-  test("rejects invalid range fields and x/y length mismatches", () => {
+  test.each([
+    [{ start: 0, step: 1, length: 1.5 }, "length must be an integer >= 0"],
+    [{ start: 0, step: 1, end: 1, length: 2 }, "provide exactly one of step or end"],
+    [{ start: 0, step: Infinity, length: 2 }, "step must be finite"],
+    [{ start: 0, end: NaN, length: 2 }, "end must be finite"],
+    [{ start: 0, end: 1, length: 1 }, "start must equal end when length is 1"],
+  ])("rejects the range %o", (range, reason) => {
+    expect(
+      validateChartData({
+        definition: chartDef,
+        data: { time: rangeField(range as never), temperature: [], pressure: [] },
+      }),
+    ).toEqual([{ code: "invalid_range_field", field: "time", reason }]);
+  });
+
+  test("rejects x/y length mismatches, each once", () => {
     const errors = validateChartData({
       definition: chartDef,
       data: {
@@ -868,18 +968,16 @@ describe("chart data normalization", () => {
       },
     });
 
-    expect(errors).toEqual(
-      expect.arrayContaining([
-        {
-          code: "data_length_mismatch",
-          seriesId: "temperature",
-          xField: "time",
-          yField: "temperature",
-          xLength: 2,
-          yLength: 3,
-        },
-      ]),
-    );
+    expect(errors).toEqual([
+      {
+        code: "data_length_mismatch",
+        seriesId: "temperature",
+        xField: "time",
+        yField: "temperature",
+        xLength: 2,
+        yLength: 3,
+      },
+    ]);
   });
 
   test("throws validation exception from normalize helpers", () => {

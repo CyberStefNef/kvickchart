@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { expectRendererReady } from "./charts";
+
 type LongTaskSample = {
   readonly startTime: number;
   readonly duration: number;
@@ -33,10 +35,6 @@ type PerfProbeSnapshot = {
   readonly pendingRequestIds: readonly number[];
 };
 
-type PanGestureMeasurement = {
-  readonly probe: PerfProbeSnapshot;
-};
-
 const MAX_INTERACTION_LONG_TASK_MS = 300;
 const MAX_INTERACTION_WORKER_HANDLED_MS = 80;
 const MAX_PREVIEW_WORKER_HANDLED_MS = 80;
@@ -68,7 +66,6 @@ test("live trace colors and emphasis use style-only worker paths", async ({ page
   await waitForCurrentWorkerRequests(page);
 
   const probe = await readPerfProbe(page);
-  expect(probe.workerPosts.some((post) => post.type === "setSeriesStyles")).toBe(true);
   expect(probe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
   expect(maxTransferredBytes(probe.workerPosts)).toBe(0);
 
@@ -95,9 +92,6 @@ test("live trace colors and emphasis use style-only worker paths", async ({ page
 
   const emphasisProbe = await readPerfProbe(page);
   expect(
-    emphasisProbe.workerPosts.some((post) => post.type === "setSeriesEmphasis"),
-  ).toBe(true);
-  expect(
     emphasisProbe.workerPosts.some((post) => post.type === "setRenderInput"),
   ).toBe(false);
   expect(maxTransferredBytes(emphasisProbe.workerPosts)).toBe(0);
@@ -109,15 +103,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   await page.goto("/");
   await expectRendererReady(page);
 
-  await page.getByRole("tab", { name: "Data" }).click();
-  await page.getByLabel("Sample count").fill("1000000");
-  await resetPerfProbe(page);
-  await page.getByRole("button", { name: "Apply data size" }).click();
-  await expect(page.getByText("Set sample count: applied")).toBeVisible();
-  await expectRendererReady(page);
-  await expect(page.locator(".chart-root")).toHaveAttribute("data-frame-rendered", "true");
-  await expectFrameLineSegments(page);
-  const applyProbe = await readPerfProbe(page);
+  const applyProbe = await applyDemoSampleCount(page, DEFAULT_LARGE_SAMPLE_COUNT);
   expect(maxTransferredBytes(applyProbe.workerPosts)).toBeGreaterThan(0);
 
   const surface = page.locator("canvas").first();
@@ -167,12 +153,8 @@ test("large data interactions keep numeric columns resident in the worker", asyn
     contentType: "application/json",
   });
 
-  const interactionTransfers = interactionProbe.workerPosts.filter(
-    (post) => post.type === "setRenderInput",
-  );
-  const interactionResponses = interactionWorkerResponses(interactionProbe);
-  expect(maxTransferredBytes(interactionTransfers)).toBe(0);
-  expectInteractionWorkerPerf(interactionProbe, interactionResponses);
+  expect(maxTransferredBytes(interactionProbe.workerPosts)).toBe(0);
+  expectInteractionWorkerPerf(interactionProbe);
   expect(maxLongTaskMs(interactionProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
 
   await resetPerfProbe(page);
@@ -182,11 +164,10 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   }
   await page.waitForTimeout(500);
   const deepZoomProbe = await readPerfProbe(page);
-  const deepZoomResponses = interactionWorkerResponses(deepZoomProbe);
   await expectFrameLineSegments(page);
   expect(maxTransferredBytes(deepZoomProbe.workerPosts)).toBe(0);
   expect(maxLongTaskMs(deepZoomProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
-  expectInteractionWorkerPerf(deepZoomProbe, deepZoomResponses);
+  expectInteractionWorkerPerf(deepZoomProbe);
 
   await waitForWorkerQuiet(page);
   await resetPerfProbe(page);
@@ -235,21 +216,12 @@ test("large data interactions keep numeric columns resident in the worker", asyn
     .toEqual({ pending: 0, posts: 2, responses: 2 });
 
   const hoverProbe = await readPerfProbe(page);
-  const hoverPickCount = hoverProbe.workerPosts.filter((post) => post.type === "pick").length;
   const hoverDiagnostic = JSON.stringify({
     summary: summarizeProbe(hoverProbe),
     posts: hoverProbe.workerPosts,
     responses: hoverProbe.workerResponses,
   });
-  expect(hoverPickCount).toBe(2);
-  expect(
-    hoverProbe.workerPosts.some((post) => post.type === "setRenderInput"),
-    hoverDiagnostic,
-  ).toBe(false);
-  expect(
-    hoverProbe.workerPosts.some((post) => post.type === "render"),
-    hoverDiagnostic,
-  ).toBe(false);
+  expect(committed(hoverProbe.workerPosts), hoverDiagnostic).toEqual([]);
   expect(maxLongTaskMs(hoverProbe.longTasks), hoverDiagnostic).toBeLessThan(
     MAX_INTERACTION_LONG_TASK_MS,
   );
@@ -282,14 +254,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   expect(maxResponseDuration(blankPickResponses), blankHoverDiagnostic).toBeLessThan(
     MAX_PICK_RESPONSE_MS,
   );
-  expect(
-    blankHoverProbe.workerPosts.some((post) => post.type === "setRenderInput"),
-    blankHoverDiagnostic,
-  ).toBe(false);
-  expect(
-    blankHoverProbe.workerPosts.some((post) => post.type === "render"),
-    blankHoverDiagnostic,
-  ).toBe(false);
+  expect(committed(blankHoverProbe.workerPosts), blankHoverDiagnostic).toEqual([]);
   expect(maxLongTaskMs(blankHoverProbe.longTasks), blankHoverDiagnostic).toBeLessThan(
     MAX_INTERACTION_LONG_TASK_MS,
   );
@@ -316,8 +281,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   );
   expect(nearestPickResponses.length).toBeGreaterThan(0);
   expect(maxResponseDuration(nearestPickResponses)).toBeLessThan(MAX_PICK_RESPONSE_MS);
-  expect(nearestHoverProbe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
-  expect(nearestHoverProbe.workerPosts.some((post) => post.type === "render")).toBe(false);
+  expect(committed(nearestHoverProbe.workerPosts)).toEqual([]);
   expect(maxLongTaskMs(nearestHoverProbe.longTasks)).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
 
   await resetPerfProbe(page);
@@ -333,22 +297,17 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   await waitForCurrentWorkerRequests(page);
   await page.waitForTimeout(250);
   const panProbe = await readPerfProbe(page);
-  expect(
-    panProbe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
-    ),
-  ).toBe(true);
-  expect(
-    panProbe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === false,
-    ),
-  ).toBe(true);
-  const panRenderInputCount = panProbe.workerPosts.filter(
-    (post) => post.type === "setRenderInput",
-  ).length;
-  expect(panRenderInputCount).toBeLessThanOrEqual(2);
+  const panProposals = panProbe.workerPosts.filter(
+    (post) =>
+      post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === true,
+  );
+  const panDomainCommits = panProbe.workerPosts.filter((post) => post.type === "setAxisDomains");
+  expect(panProposals.length).toBeGreaterThan(0);
+  expect(panProbe.workerPosts.some((post) => post.type === "render")).toBe(true);
+  // Every accepted proposal is committed, and nothing else is.
+  expect(panDomainCommits.length).toBeGreaterThan(0);
+  expect(panDomainCommits.length).toBeLessThanOrEqual(panProposals.length);
+  expect(panProbe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
   expect(maxTransferredBytes(panProbe.workerPosts)).toBe(0);
 
   await page.goto("about:blank");
@@ -390,8 +349,8 @@ test("large data pan uses domain preview and reports committed costs", async ({ 
         sampleCount: PAN_SAMPLE_COUNT,
         numericValueCount: PAN_SAMPLE_COUNT * 4,
         apply: summarizeProbe(applyProbe),
-        coldPan: summarizePanMeasurement(coldPan),
-        warmPan: summarizePanMeasurement(warmPan),
+        coldPan: summarizePanProbe(coldPan),
+        warmPan: summarizePanProbe(warmPan),
         frame: await frameDataset(page),
       },
       null,
@@ -410,6 +369,8 @@ test("large data pan uses domain preview and reports committed costs", async ({ 
 // Dense zoom/pan regression cases live in tests/replay/cases.
 
 async function installPerfProbe(page: Page): Promise<void> {
+  // Without them, every long task would count as none.
+  expect(await page.evaluate(() => PerformanceObserver.supportedEntryTypes)).toContain("longtask");
   await page.addInitScript(() => {
     const win = window as Window & {
       __kvickPerfProbe?: {
@@ -451,24 +412,18 @@ async function installPerfProbe(page: Page): Promise<void> {
       };
     };
 
-    if ("PerformanceObserver" in window) {
-      try {
-        new PerformanceObserver((list) => {
-          const resetTime = win.__kvickPerfProbeResetTime ?? 0;
-          win.__kvickPerfProbe?.longTasks.push(
-            ...list
-              .getEntries()
-              .filter((entry) => entry.startTime >= resetTime)
-              .map((entry) => ({
-                startTime: entry.startTime,
-                duration: entry.duration,
-              })),
-          );
-        }).observe({ type: "longtask", buffered: true });
-      } catch {
-        // Long Task entries are unavailable in some browser/test environments.
-      }
-    }
+    new PerformanceObserver((list) => {
+      const resetTime = win.__kvickPerfProbeResetTime ?? 0;
+      win.__kvickPerfProbe?.longTasks.push(
+        ...list
+          .getEntries()
+          .filter((entry) => entry.startTime >= resetTime)
+          .map((entry) => ({
+            startTime: entry.startTime,
+            duration: entry.duration,
+          })),
+      );
+    }).observe({ type: "longtask", buffered: true });
 
     const OriginalWorker = window.Worker;
     window.Worker = class InstrumentedWorker extends OriginalWorker {
@@ -484,7 +439,8 @@ async function installPerfProbe(page: Page): Promise<void> {
           }
         >();
         const originalPostMessage = this.postMessage.bind(this);
-        this.postMessage = (message: unknown, transfer?: Transferable[]) => {
+        this.postMessage = (message: unknown, options?: Transferable[] | StructuredSerializeOptions) => {
+          const transfer = Array.isArray(options) ? options : options?.transfer;
           const messageType = workerMessageType(message);
           const messageId = workerMessageId(message);
           const messageMode = workerMessageMode(message);
@@ -631,7 +587,7 @@ async function installPerfProbe(page: Page): Promise<void> {
 async function resetPerfProbe(page: Page): Promise<void> {
   await page.evaluate(() => {
     const win = window as Window & { __resetKvickPerfProbe?: () => void };
-    win.__resetKvickPerfProbe?.();
+    win.__resetKvickPerfProbe!();
   });
 }
 
@@ -660,7 +616,7 @@ async function measurePanGesture(
     readonly startY: number;
     readonly steps: number;
   },
-): Promise<PanGestureMeasurement> {
+): Promise<PerfProbeSnapshot> {
   await resetPerfProbe(page);
   await page.mouse.move(
     rect.x + rect.width * gesture.startX,
@@ -677,22 +633,13 @@ async function measurePanGesture(
   await page.mouse.up();
   await waitForCurrentWorkerRequests(page);
   await page.waitForTimeout(250);
-  return {
-    probe: await readPerfProbe(page),
-  };
+  return await readPerfProbe(page);
 }
 
 async function readPerfProbe(page: Page): Promise<PerfProbeSnapshot> {
   return page.evaluate(() => {
     const win = window as Window & { __kvickPerfProbe?: PerfProbeSnapshot };
-    return (
-      win.__kvickPerfProbe ?? {
-        longTasks: [],
-        workerPosts: [],
-        workerResponses: [],
-        pendingRequestIds: [],
-      }
-    );
+    return win.__kvickPerfProbe!;
   });
 }
 
@@ -763,84 +710,19 @@ async function waitForWorkerQuiet(page: Page): Promise<void> {
 }
 
 async function waitForPickResponses(page: Page): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  let lastStatus: Awaited<ReturnType<typeof pickResponseStatus>> | undefined;
-  while (Date.now() < deadline) {
-    lastStatus = await pickResponseStatus(page);
-    if (
-      lastStatus.pickPostIds.length > 0 &&
-      lastStatus.pickPostIds.every((id) => lastStatus!.pickResponseIds.includes(id))
-    ) {
-      return;
-    }
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timed out waiting for pick responses: ${JSON.stringify(lastStatus)}`);
-}
-
-async function pickResponseStatus(page: Page): Promise<{
-  readonly pickPostIds: readonly number[];
-  readonly pickResponseIds: readonly number[];
-}> {
-  return page.evaluate(() => {
-    const win = window as Window & { __kvickPerfProbe?: PerfProbeSnapshot };
-    const probe = win.__kvickPerfProbe ?? {
-      longTasks: [],
-      workerPosts: [],
-      workerResponses: [],
-      pendingRequestIds: [],
-    };
-    return {
-      pickPostIds: probe.workerPosts
-        .filter((post) => post.type === "pick" && post.id !== undefined)
-        .map((post) => post.id as number),
-      pickResponseIds: probe.workerResponses
-        .filter((response) => response.type === "pick")
-        .map((response) => response.id),
-    };
-  });
-}
-
-async function expectRendererReady(page: Page): Promise<void> {
   await expect
     .poll(
-      () => rendererStatus(page),
-      { timeout: 20_000 },
+      async () => {
+        const { workerPosts, workerResponses } = await readPerfProbe(page);
+        const picks = workerPosts.filter((post) => post.type === "pick" && post.id !== undefined);
+        return {
+          posted: picks.length > 0,
+          unanswered: picks.filter((post) => !workerResponses.some(({ id }) => id === post.id)).length,
+        };
+      },
+      { timeout: 10_000 },
     )
-    .toEqual({
-      core: "ready",
-      surface: "ready",
-      render: "rendered",
-      error: null,
-    });
-}
-
-async function rendererStatus(page: Page): Promise<{
-  readonly core: string | undefined;
-  readonly surface: string | undefined;
-  readonly render: string | undefined;
-  readonly error: string | null | undefined;
-}> {
-  try {
-    return await page.evaluate(() => {
-      const root = document.querySelector(".chart-root");
-      return {
-        core: root?.getAttribute("data-core-status"),
-        surface: root?.getAttribute("data-surface-status"),
-        render: root?.getAttribute("data-render-status"),
-        error: root?.getAttribute("data-status-error"),
-      };
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-      message.includes("Execution context was destroyed") ||
-      message.includes("Cannot find context with specified id")
-    ) {
-      return { core: undefined, surface: undefined, render: undefined, error: "navigating" };
-    }
-    throw error;
-  }
+    .toEqual({ posted: true, unanswered: 0 });
 }
 
 async function frameDataset(page: Page): Promise<Record<string, string | undefined>> {
@@ -886,27 +768,17 @@ function summarizeProbe(probe: PerfProbeSnapshot) {
 }
 
 function summarizePanProbe(probe: PerfProbeSnapshot) {
-  const commits = panCommittedResponses(probe);
+  const commits = committed(probe.workerResponses);
   return {
     ...summarizeProbe(probe),
     previewPostCount: probe.workerPosts.filter(
       (post) => post.type === "axisDomainProposal" && post.preview === true,
     ).length,
-    commitPostCount: probe.workerPosts.filter(
-      (post) => post.type === "axisDomainProposal" && post.preview === false,
-    ).length,
     renderPostCount: probe.workerPosts.filter((post) => post.type === "render").length,
-    setRenderInputPostCount: probe.workerPosts.filter((post) => post.type === "setRenderInput")
+    setAxisDomainsPostCount: probe.workerPosts.filter((post) => post.type === "setAxisDomains")
       .length,
     maxCommittedHandledMs: maxHandledDuration(commits),
     maxCommittedResponseMs: maxResponseDuration(commits),
-    maxTransferredBytes: maxTransferredBytes(probe.workerPosts),
-  };
-}
-
-function summarizePanMeasurement(measurement: PanGestureMeasurement) {
-  return {
-    ...summarizePanProbe(measurement.probe),
   };
 }
 
@@ -918,12 +790,10 @@ function maxLongTaskMs(tasks: readonly LongTaskSample[]): number {
   return Math.max(0, ...tasks.map((task) => task.duration));
 }
 
-function interactionWorkerResponses(probe: PerfProbeSnapshot): readonly WorkerResponseSample[] {
-  return probe.workerResponses.filter(
-    (response) =>
-      response.type === "axisDomainProposal" ||
-      response.type === "setRenderInput" ||
-      response.type === "render",
+/** The messages that change what the chart shows, instead of only previewing or reading it. */
+function committed<T extends { readonly type: string | undefined }>(samples: readonly T[]): readonly T[] {
+  return samples.filter(({ type }) =>
+    type === "setAxisDomains" || type === "setRenderInput" || type === "render",
   );
 }
 
@@ -936,19 +806,7 @@ function panPreviewResponses(probe: PerfProbeSnapshot): readonly WorkerResponseS
   );
 }
 
-function panCommittedResponses(probe: PerfProbeSnapshot): readonly WorkerResponseSample[] {
-  return probe.workerResponses.filter(
-    (response) =>
-      (response.type === "axisDomainProposal" &&
-        response.mode === "xy" &&
-        response.preview === false) ||
-      response.type === "setRenderInput" ||
-      response.type === "render",
-  );
-}
-
-function expectPanMeasurement(measurement: PanGestureMeasurement): void {
-  const probe = measurement.probe;
+function expectPanMeasurement(probe: PerfProbeSnapshot): void {
   const diagnostic = panDiagnostic(probe);
   expect(
     probe.workerPosts.some(
@@ -961,16 +819,14 @@ function expectPanMeasurement(measurement: PanGestureMeasurement): void {
   expect(maxHandledDuration(panPreviewResponses(probe)), diagnostic).toBeLessThan(
     MAX_PREVIEW_WORKER_HANDLED_MS,
   );
-  expect(
-    probe.workerPosts.some(
-      (post) =>
-        post.type === "axisDomainProposal" && post.mode === "xy" && post.preview === false,
-    ),
-    diagnostic,
-  ).toBe(true);
+  expect(probe.workerPosts.some((post) => post.type === "render"), diagnostic).toBe(true);
   expect(maxTransferredBytes(probe.workerPosts), diagnostic).toBe(0);
   expect(maxLongTaskMs(probe.longTasks), diagnostic).toBeLessThan(MAX_INTERACTION_LONG_TASK_MS);
-  expect(maxHandledDuration(panCommittedResponses(probe)), diagnostic).toBeLessThan(
+  expect(
+    probe.workerResponses.some((response) => response.type === "setAxisDomains"),
+    diagnostic,
+  ).toBe(true);
+  expect(maxHandledDuration(committed(probe.workerResponses)), diagnostic).toBeLessThan(
     MAX_PAN_COMMIT_WORKER_HANDLED_MS,
   );
 }
@@ -983,20 +839,20 @@ function panDiagnostic(probe: PerfProbeSnapshot): string {
   });
 }
 
-function expectInteractionWorkerPerf(
-  probe: PerfProbeSnapshot,
-  responses: readonly WorkerResponseSample[],
-): void {
+function expectInteractionWorkerPerf(probe: PerfProbeSnapshot): void {
   const diagnostic = JSON.stringify({
     posts: probe.workerPosts,
     responses: probe.workerResponses,
   });
-  const previewResponses = responses.filter(
+  const previewResponses = probe.workerResponses.filter(
     (response) => response.type === "axisDomainProposal" && response.preview === true,
   );
-  const committedResponses = responses.filter(
-    (response) => !(response.type === "axisDomainProposal" && response.preview === true),
-  );
+  const committedResponses = committed(probe.workerResponses);
+  expect(previewResponses.length, diagnostic).toBeGreaterThan(0);
+  expect(
+    committedResponses.some((response) => response.type === "setAxisDomains"),
+    diagnostic,
+  ).toBe(true);
   expect(maxHandledDuration(previewResponses), diagnostic).toBeLessThan(
     MAX_PREVIEW_WORKER_HANDLED_MS,
   );

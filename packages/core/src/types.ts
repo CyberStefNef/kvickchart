@@ -169,7 +169,7 @@ export type StrokeDash =
 export type LineJoin = "miter" | "round" | "bevel";
 
 /** Path interpolation supported by line and area strokes. */
-export type LineCurve = "linear" | "step-after" | "step-before";
+export type LineCurve = "linear" | "smooth" | "step-after" | "step-before";
 
 /** How a stacked area treats an x value that is absent from one member. */
 export type AreaStackGaps = "zero" | "gap";
@@ -296,7 +296,7 @@ export type BarSeriesDefinitionInput<
   readonly stackMode?: "sum" | "percent";
   /** Gap in CSS pixels between grouped category bars. Defaults to 4; shrinks to fit. */
   readonly barGap?: number;
-  /** Radius in CSS pixels on exposed bar ends. Defaults to 4; use 0 for square ends. */
+  /** Radius in CSS pixels on exposed bar ends. Defaults to that of bars in the theme (2 in `kvickTheme`), or 0. */
   readonly cornerRadius?: number;
   readonly fill?: FillStyleInput;
   readonly stroke?: StrokeStyleInput;
@@ -311,7 +311,7 @@ export type AreaSeriesDefinitionInput<
 > = SeriesDefinitionCommon<Field, Id> & {
   readonly type: "area";
   readonly fill?: FillStyleInput & {
-    /** Opacity multipliers at the plot top and bottom; solid by default. */
+    /** Opacity multipliers at the plot top and bottom. Defaults to that of the theme, or `[1, 1]` (even). */
     readonly gradient?: readonly [number, number];
   };
   readonly stroke?: StrokeStyleInput;
@@ -334,6 +334,8 @@ export type IntervalSeriesDefinitionInput<Field extends string = string, Id exte
   readonly minWidth?: number;
   /** Height in y-axis units; category lanes default to 0.8. */
   readonly cellHeight?: number;
+  /** Radius of the corners in CSS pixels. Defaults to that of bars in the theme (2 in `kvickTheme`), or 0. */
+  readonly cornerRadius?: number;
   /** Optional zero-based per-observation palette index. */
   readonly colorField?: Field;
   readonly colors?: readonly Color[];
@@ -360,7 +362,10 @@ export type PieSeriesDefinitionInput<Field extends string = string, Id extends s
   readonly type: "pie";
   /** Inner radius as a fraction of outer radius. Zero produces a pie. */
   readonly innerRadius?: number;
+  /** Gap between slices in radians. Defaults to 0.015. */
   readonly padAngle?: number;
+  /** Radius of the corners of slices in CSS pixels. Defaults to that of bars in the theme (2 in `kvickTheme`), or 0. */
+  readonly cornerRadius?: number;
   readonly colors?: readonly Color[];
 };
 /** A closed polygon over the category x axis, with radius measured on the y axis. */
@@ -390,7 +395,7 @@ export type RadialSeriesDefinitionInput<Field extends string = string, Id extend
   readonly outerRadius?: number;
   /** Gap between category rings in CSS pixels. Defaults to 4; shrinks to fit. */
   readonly barGap?: number;
-  /** Rounded arc ends in CSS pixels. Defaults to 4; zero makes square ends. */
+  /** Rounded arc ends in CSS pixels. Defaults to that of bars in the theme, or 0. */
   readonly cornerRadius?: number;
   readonly colors?: readonly Color[];
   /** Optional background track; defaults to the theme grid color. */
@@ -483,23 +488,46 @@ export type ChartThemeInput = {
     readonly activeColor?: Color;
     readonly tickLength?: number;
     readonly inset?: number;
+    /** Shows the line of x axes. Defaults to true. */
+    readonly horizontal?: boolean;
+    /** Shows the line of y axes. Defaults to false. */
+    readonly vertical?: boolean;
   };
   readonly marks?: {
     readonly line?: {
       readonly stroke?: StrokeStyleInput;
       readonly markers?: MarkerStyleInput;
+      /**
+       * Pixels of background beside a line where it crosses others, so that you see which one is
+       * above. Only charts with up to 4096 points draw it. Defaults to 0.
+       */
+      readonly outline?: number;
     };
     readonly scatter?: Pick<ScatterSeriesDefinitionInput, "marker">;
     readonly bar?: Pick<
       BarSeriesDefinitionInput,
       "fill" | "stroke" | "width" | "baseline" | "cornerRadius"
-    >;
+    > & {
+      /** Pixels between the parts of a stacked bar. Defaults to 0. */
+      readonly stackGap?: number;
+    };
     readonly area?: Pick<
       AreaSeriesDefinitionInput,
       "fill" | "stroke" | "baseline"
     >;
+    readonly heatmap?: {
+      /** From the lowest to the highest value, unless a series has a `colorScale` with colors. */
+      readonly colors?: readonly Color[];
+      /** Pixels between cells that are large enough for it. Defaults to 0. */
+      readonly gap?: number;
+    };
+    /** Also for OHLC bars. */
+    readonly candlestick?: Pick<FinancialSeriesDefinitionInput, "risingColor" | "fallingColor">;
   };
 };
+
+/** A theme from the surroundings of a chart. A definition's own theme wins over it. */
+export type ChartBaseTheme = ChartThemeInput;
 
 declare const chartDefinitionRow: unique symbol;
 
@@ -776,7 +804,7 @@ export type ChartValidationError =
       readonly axisId: string;
       readonly reason: string;
     }
-  | { readonly code: "data_field_missing"; readonly field: string }
+  | { readonly code: "data_field_missing"; readonly field: string; readonly reason?: string }
   | {
       readonly code: "unsupported_accessor";
       readonly field: string;
@@ -880,23 +908,23 @@ export function formatChartValidationError(
     case "changed_state_ownership":
       return `State ownership changed: ${error.reason}`;
     case "unknown_state_id":
-      return `Unknown ${String(error.slice)} state ID: ${error.id}`;
+      return `Unknown ${error.slice} state ID: ${error.id}`;
     case "missing_state_id":
-      return `Missing ${String(error.slice)} state ID: ${error.id}`;
+      return `Missing ${error.slice} state ID: ${error.id}`;
     case "unregistered_state_slice":
       return `Unregistered state slice: ${error.slice}`;
     case "duplicate_state_ownership":
-      return `Duplicate ownership for ${String(error.slice)}: ${error.owners.join(", ")}`;
+      return `Duplicate ownership for ${error.slice}: ${error.owners.join(", ")}`;
     case "readonly_definition":
       return `Readonly definition blocked command ${error.command}`;
     case "readonly_state_atom":
-      return `Readonly state atom blocked ${error.command} on ${String(error.slice)}`;
+      return `Readonly state atom blocked ${error.command} on ${error.slice}`;
     case "external_atom_owned":
-      return `External atom owns ${String(error.slice)} for ${error.command}`;
+      return `External atom owns ${error.slice} for ${error.command}`;
     case "invalid_axis_domain":
       return `Axis ${error.axisId} domain is invalid: ${error.reason}`;
     case "data_field_missing":
-      return `Missing data field: ${error.field}`;
+      return `Missing data field: ${error.field}${error.reason ? ` (${error.reason})` : ""}`;
     case "unsupported_accessor":
       return `Unsupported accessor ${error.field}: ${error.reason}`;
     case "unsupported_temporal_value":

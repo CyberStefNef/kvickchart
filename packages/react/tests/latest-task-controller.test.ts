@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vite-plus/test";
 
 import { createLatestTaskController } from "../src/controllers/latest-task-controller";
 
@@ -23,18 +23,18 @@ describe("latest task controller", () => {
     const first = deferred();
     const runs: number[] = [];
     const currentChecks: Array<() => boolean> = [];
-    const controller = createLatestTaskController();
+    const controller = createLatestTaskController({ onError: vi.fn() });
 
-    controller.schedule(async ({ revision, isCurrent }) => {
-      runs.push(revision);
+    controller.schedule(async ({ isCurrent }) => {
+      runs.push(1);
       currentChecks.push(isCurrent);
       await first.promise;
     });
-    controller.schedule(({ revision }) => {
-      runs.push(revision);
+    controller.schedule(() => {
+      runs.push(2);
     });
-    controller.schedule(({ revision }) => {
-      runs.push(revision);
+    controller.schedule(() => {
+      runs.push(3);
     });
 
     expect(runs).toEqual([1]);
@@ -46,7 +46,7 @@ describe("latest task controller", () => {
     expect(controller.isIdle()).toBe(true);
   });
 
-  test("cancel invalidates running work, drops waiting work, and reports task errors", async () => {
+  test("cancel invalidates running work, drops waiting work, and drops its error", async () => {
     const first = deferred();
     const onError = vi.fn();
     const controller = createLatestTaskController({ onError });
@@ -65,15 +65,20 @@ describe("latest task controller", () => {
 
     expect(runningIsCurrent).toBe(false);
     expect(skipped).not.toHaveBeenCalled();
-    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "failed task" }));
+    expect(onError).not.toHaveBeenCalled();
     expect(controller.isIdle()).toBe(true);
+
+    controller.schedule(() => {
+      throw new Error("failed task");
+    });
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ message: "failed task" }));
   });
 });
 
 
 test("queued updates preserve active work, while cancellation revokes it", async () => {
   const first = deferred();
-  const controller = createLatestTaskController();
+  const controller = createLatestTaskController({ onError: vi.fn() });
   let active!: () => boolean;
   controller.schedule(async ({ isActive }) => { active = isActive; await first.promise; });
   controller.schedule(() => {});

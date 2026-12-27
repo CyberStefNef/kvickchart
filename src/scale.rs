@@ -47,24 +47,64 @@ pub(super) fn tick_values(scale: &NativePreparedScale, tick_count: usize) -> Vec
 }
 
 pub(super) fn interpolate_position(value: f64, scale: &NativePreparedScale) -> f64 {
-    let domain = [
-        transform(scale.scale, scale.domain[0]),
-        transform(scale.scale, scale.domain[1]),
-    ];
-    let transformed = transform(scale.scale, value);
-    let mut range = scale.range;
-    if scale.scale.reverse {
-        range.swap(0, 1);
+    ScalePositions::new(scale).at(value)
+}
+
+/// A scale with what all of its values have in common worked out, for many values in a row.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct ScalePositions {
+    scale: NativeScaleSpec,
+    start: f64,
+    /// Not a number where the domain has no extent, and so are all positions.
+    span: f64,
+    range_start: f64,
+    range_span: f64,
+}
+
+impl ScalePositions {
+    #[inline]
+    pub(super) fn new(scale: &NativePreparedScale) -> Self {
+        let start = transform(scale.scale, scale.domain[0]);
+        let span = transform(scale.scale, scale.domain[1]) - start;
+        let mut range = scale.range;
+        if scale.scale.reverse {
+            range.swap(0, 1);
+        }
+        Self {
+            scale: scale.scale,
+            start,
+            span: if span.is_finite() && span.abs() > f64::EPSILON {
+                span
+            } else {
+                f64::NAN
+            },
+            range_start: range[0],
+            range_span: range[1] - range[0],
+        }
     }
-    let span = domain[1] - domain[0];
-    if !span.is_finite() || span.abs() <= f64::EPSILON || !transformed.is_finite() {
-        return f64::NAN;
+
+    #[inline(always)]
+    pub(super) fn at(&self, value: f64) -> f64 {
+        let transformed = transform(self.scale, value);
+        if !transformed.is_finite() {
+            return f64::NAN;
+        }
+        let mut fraction = (transformed - self.start) / self.span;
+        if self.scale.clamp {
+            fraction = fraction.clamp(0.0, 1.0);
+        }
+        self.range_start + fraction * self.range_span
     }
-    let mut fraction = (transformed - domain[0]) / span;
-    if scale.scale.clamp {
-        fraction = fraction.clamp(0.0, 1.0);
+
+    /// Whether the way from here to the other positions is the same share of the distance everywhere.
+    pub(super) fn moves_evenly_to(&self, other: &Self) -> bool {
+        self.scale == other.scale && !self.scale.clamp
     }
-    range[0] + fraction * (range[1] - range[0])
+
+    /// How long a distance on the transformed scale is in pixels.
+    pub(super) fn distance(&self, transformed: f64) -> f64 {
+        (transformed / self.span * self.range_span).abs()
+    }
 }
 
 pub(super) fn inverse_interpolate_position(pixel: f64, scale: &NativePreparedScale) -> f64 {
@@ -93,6 +133,7 @@ pub(super) fn inverse_interpolate_axis_position(
     domain[0] + fraction * (domain[1] - domain[0])
 }
 
+#[inline(always)]
 pub(super) fn transform(scale: NativeScaleSpec, value: f64) -> f64 {
     match scale.kind {
         NativeScaleType::Linear | NativeScaleType::Time => value,

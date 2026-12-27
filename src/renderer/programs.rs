@@ -6,6 +6,8 @@ use crate::gl::{Layout, Program, ProgramSpec};
 const PRELUDE: &str = include_str!("../shaders/prelude.glsl");
 const COLOR: &str = include_str!("../shaders/color.glsl");
 const PALETTE: &str = include_str!("../shaders/palette.glsl");
+const CELL_COLOR: &str = include_str!("../shaders/cell_color.glsl");
+const CELL_SHAPE: &str = include_str!("../shaders/cell_shape.glsl");
 
 static SOLID: ProgramSpec = ProgramSpec {
     label: "solid",
@@ -18,6 +20,19 @@ static SOLID: ProgramSpec = ProgramSpec {
     fragment: &[PRELUDE, include_str!("../shaders/solid.frag")],
     layouts: &[SolidVertex::LAYOUT],
     strip: false,
+};
+
+static FILL: ProgramSpec = ProgramSpec {
+    label: "fill",
+    vertex: &[
+        PRELUDE,
+        COLOR,
+        PALETTE,
+        include_str!("../shaders/fill.vert"),
+    ],
+    fragment: &[PRELUDE, CELL_SHAPE, include_str!("../shaders/fill.frag")],
+    layouts: &[FillInstance::LAYOUT],
+    strip: true,
 };
 
 const LINE_VERTEX: &str = include_str!("../shaders/line.vert");
@@ -46,19 +61,6 @@ static RESIDENT_LINE: ProgramSpec = ProgramSpec {
     strip: true,
 };
 
-static COMPACT_LINE: ProgramSpec = ProgramSpec {
-    label: "compact line",
-    vertex: &[
-        PRELUDE,
-        COLOR,
-        PALETTE,
-        include_str!("../shaders/compact_line.vert"),
-    ],
-    fragment: &[PRELUDE, include_str!("../shaders/compact_line.frag")],
-    layouts: &[LineQuadVertex::LAYOUT, CompactLineSegmentInstance::LAYOUT],
-    strip: false,
-};
-
 const MARKER_VERTEX: &[&str] = &[
     PRELUDE,
     COLOR,
@@ -75,24 +77,56 @@ static MARKER: ProgramSpec = ProgramSpec {
     strip: false,
 };
 
-static COMPACT_MARKER: ProgramSpec = ProgramSpec {
-    label: "compact marker",
+static POINT: ProgramSpec = ProgramSpec {
+    label: "point",
     vertex: MARKER_VERTEX,
     fragment: MARKER_FRAGMENT,
-    layouts: &[scatter::STYLE_LAYOUT, scatter::POINT_LAYOUT],
+    layouts: &[points::STYLE_LAYOUT, points::POINT_LAYOUT],
     strip: true,
 };
 
 static HEATMAP: ProgramSpec = ProgramSpec {
     label: "heatmap",
     vertex: &[PRELUDE, include_str!("../shaders/heatmap.vert")],
-    fragment: &[PRELUDE, COLOR, include_str!("../shaders/heatmap.frag")],
+    fragment: &[
+        PRELUDE,
+        COLOR,
+        CELL_SHAPE,
+        include_str!("../shaders/heatmap.frag"),
+    ],
     layouts: &[Layout {
         stride: std::mem::size_of::<heatmap::CellView>(),
         instanced: true,
         attributes: &[(0, 4), (1, 4), (2, 4)],
         integer: Some(2),
     }],
+    strip: true,
+};
+
+static CELLS: ProgramSpec = ProgramSpec {
+    label: "cells",
+    vertex: &[
+        PRELUDE,
+        COLOR,
+        CELL_COLOR,
+        include_str!("../shaders/cells.vert"),
+    ],
+    fragment: &[PRELUDE, CELL_SHAPE, include_str!("../shaders/cells.frag")],
+    layouts: &[crate::geometry::CellInstance::LAYOUT],
+    strip: true,
+};
+
+static CELL_GRID: ProgramSpec = ProgramSpec {
+    label: "cell grid",
+    vertex: &[PRELUDE, include_str!("../shaders/cell_grid.vert")],
+    fragment: &[
+        PRELUDE,
+        COLOR,
+        CELL_COLOR,
+        CELL_SHAPE,
+        include_str!("../shaders/cell_grid.frag"),
+    ],
+    layouts: &[],
     strip: true,
 };
 
@@ -106,7 +140,7 @@ static IMAGE: ProgramSpec = ProgramSpec {
 
 pub(super) struct Programs {
     gl: Rc<Gl>,
-    cells: [OnceCell<Program>; 8],
+    cells: [OnceCell<Program>; 10],
 }
 
 macro_rules! programs {
@@ -123,11 +157,13 @@ programs! {
     solid: 0 SOLID,
     line: 1 LINE,
     resident_line: 2 RESIDENT_LINE,
-    compact_line: 3 COMPACT_LINE,
-    marker: 4 MARKER,
-    compact_marker: 5 COMPACT_MARKER,
-    heatmap: 6 HEATMAP,
-    image: 7 IMAGE,
+    marker: 3 MARKER,
+    point: 4 POINT,
+    heatmap: 5 HEATMAP,
+    image: 6 IMAGE,
+    fill: 7 FILL,
+    cells: 8 CELLS,
+    cell_grid: 9 CELL_GRID,
 }
 
 impl Programs {

@@ -33,7 +33,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://cyberstefnef.github.io/kvickchart/"
-Documentation = "https://cyberstefnef.github.io/kvickchart/docs/meta/python/"
+Documentation = "https://cyberstefnef.github.io/kvickchart/docs/python/"
 Source = "https://github.com/CyberStefNef/kvickchart"
 Issues = "https://github.com/CyberStefNef/kvickchart/issues"
 

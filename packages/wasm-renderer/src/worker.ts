@@ -18,6 +18,7 @@ import type {
 
 import {
   createWasmRendererBridge,
+  notInitialized,
   type WasmRendererBindings,
   type WasmRendererBridgeOptions,
   type WasmStreamSource,
@@ -27,44 +28,14 @@ import type {
   WorkerRendererDataFieldPayload,
   WorkerRendererInputPayloadValue,
 } from "./index.ts";
-
-type RendererWorkerRequestType =
-  | "loadStream"
-  | "initialize"
-  | "setRenderInput"
-  | "setAxisDomains"
-  | "setAxisNavigation"
-  | "setSeriesEmphasis"
-  | "setSeriesStyles"
-  | "resize"
-  | "render"
-  | "finishReveal"
-  | "axisTicks"
-  | "resolvedAxisDomains"
-  | "axisDomainProposal"
-  | "pick"
-  | "navigatePick"
-  | "destroy";
-
-type RendererWorkerRequest = {
-  readonly id: number;
-  readonly type: RendererWorkerRequestType;
-  readonly payload?: unknown;
-  readonly revision?: number;
-  readonly receivedAt?: number;
-};
-
-type RendererSurfaceConfigPayload = {
-  readonly width: number;
-  readonly height: number;
-  readonly devicePixelRatio: number;
-};
+import type { RendererSurfaceConfigPayload, RendererWorkerRequest } from "./protocol.ts";
 
 type WorkerGlobalLike = {
-  readonly addEventListener: (
-    type: "message",
-    listener: (event: { readonly data: unknown }) => void,
-  ) => void;
+  readonly addEventListener: {
+    (type: "message", listener: (event: { readonly data: unknown }) => void): void;
+    (type: "error", listener: (event: ErrorEvent) => void): void;
+    (type: "unhandledrejection", listener: (event: PromiseRejectionEvent) => void): void;
+  };
   readonly postMessage: (message: unknown) => void;
 };
 
@@ -84,6 +55,9 @@ const renderer = createWasmRendererBridge({
 renderer.onContextRestored?.(() =>
   workerGlobal.postMessage({ type: "contextRestored" }),
 );
+renderer.onFrameNeeded?.(() =>
+  workerGlobal.postMessage({ type: "frameNeeded" }),
+);
 let currentCanvas: OffscreenCanvas | undefined;
 const numericColumns = new Map<
   string,
@@ -92,28 +66,33 @@ const numericColumns = new Map<
   | NormalizedResidentField
 >();
 let serializedQueue: Promise<void> = Promise.resolve();
-let appliedRenderInputRevision = 0;
 let currentSourceInput: RendererInput | undefined;
 
+// Idle work, animation frames and a restored context run outside of a request.
+workerGlobal.addEventListener("error", (event) => {
+  if (reportCrash(event.error)) event.preventDefault();
+});
+workerGlobal.addEventListener("unhandledrejection", (event) => {
+  if (reportCrash(event.reason)) event.preventDefault();
+});
+
 workerGlobal.addEventListener("message", (event) => {
-  const message: RendererWorkerRequest = {
-    ...(event.data as RendererWorkerRequest),
-    receivedAt: performance.now(),
-  };
+  const message = event.data as RendererWorkerRequest;
+  const receivedAt = performance.now();
   if (message.type === "initialize") {
     warmCanvasContext((message.payload as RendererSurface).canvas);
   }
   if (!shouldSerializeRequest(message.type)) {
-    void handleMessage(message);
+    void handleMessage(message, receivedAt);
     return;
   }
   serializedQueue = serializedQueue.then(
-    () => handleMessage(message),
-    () => handleMessage(message),
+    () => handleMessage(message, receivedAt),
+    () => handleMessage(message, receivedAt),
   );
 });
 
-function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
+function shouldSerializeRequest(type: RendererWorkerRequest["type"]): boolean {
   return ![
     "setAxisNavigation",
     "loadStream",
@@ -124,15 +103,17 @@ function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
   ].includes(type);
 }
 
-async function handleMessage(message: RendererWorkerRequest): Promise<void> {
+async function handleMessage(message: RendererWorkerRequest, receivedAt: number): Promise<void> {
   const start = performance.now();
   try {
-    const result = await handleRequest(message);
+    const result = await handleRequest(message, receivedAt);
     const handledMs = performance.now() - start;
+    if ("error" in result && reportCrash(result.error.cause)) return;
     if (message.id !== 0) {
       workerGlobal.postMessage({ id: message.id, result, handledMs });
     }
   } catch (cause) {
+    if (reportCrash(cause)) return;
     const handledMs = performance.now() - start;
     if (message.id !== 0) {
       workerGlobal.postMessage({
@@ -151,7 +132,14 @@ async function handleMessage(message: RendererWorkerRequest): Promise<void> {
   }
 }
 
-async function handleRequest(message: RendererWorkerRequest) {
+/** After a trap, the memory of the WASM instance cannot be trusted. The page then replaces this worker. */
+function reportCrash(cause: unknown): boolean {
+  if (!(cause instanceof WebAssembly.RuntimeError)) return false;
+  workerGlobal.postMessage({ type: "crashed", message: cause.message });
+  return true;
+}
+
+async function handleRequest(message: RendererWorkerRequest, receivedAt: number) {
   switch (message.type) {
     case "loadStream": {
       if (loadedSource)
@@ -192,12 +180,6 @@ async function handleRequest(message: RendererWorkerRequest) {
       return await renderer.initialize(message.payload as RendererSurface);
     case "setAxisDomains":
     case "setRenderInput":
-      if (
-        message.revision !== undefined &&
-        message.revision <= appliedRenderInputRevision
-      ) {
-        return { status: "ok", value: undefined } as const;
-      }
       if (message.type === "setAxisDomains" && !currentSourceInput) {
         throw new Error("Axis domains require an installed source input");
       }
@@ -216,17 +198,12 @@ async function handleRequest(message: RendererWorkerRequest) {
           ...hydrated,
           reveal: {
             ...hydrated.reveal,
-            arrivalTime: message.receivedAt,
+            arrivalTime: receivedAt,
           } as RendererInput["reveal"],
         };
       }
       currentSourceInput = hydrated;
-      const setInputResult = await renderer.setRenderInput(hydrated);
-      if (setInputResult.status === "ok") {
-        if (message.revision !== undefined)
-          appliedRenderInputRevision = message.revision;
-      }
-      return setInputResult;
+      return await renderer.setRenderInput(hydrated);
     case "setSeriesStyles":
       return await renderer.setSeriesStyles(
         message.payload as readonly RendererSeriesStyleUpdate[],
@@ -243,15 +220,7 @@ async function handleRequest(message: RendererWorkerRequest) {
             value: undefined,
           };
     case "resize":
-      if (!currentCanvas) {
-        return {
-          status: "error",
-          error: {
-            code: "renderer_not_initialized",
-            message: "Renderer has not been initialized",
-          },
-        } as const;
-      }
+      if (!currentCanvas) return notInitialized();
       return await renderer.resize({
         canvas: currentCanvas,
         ...(message.payload as RendererSurfaceConfigPayload),
@@ -279,7 +248,6 @@ async function handleRequest(message: RendererWorkerRequest) {
       currentCanvas = undefined;
       currentSourceInput = undefined;
       numericColumns.clear();
-      appliedRenderInputRevision = 0;
       return { status: "ok", value: undefined } as const;
     default:
       return {
@@ -306,9 +274,7 @@ function hydrateWorkerRendererInput(
   payload: WorkerRendererInputPayloadValue,
 ): RendererInput {
   const fields = new Map<string, NormalizedDataField>();
-  const seenFields = new Set<string>();
   for (const [fieldId, field] of payload.data.fields) {
-    seenFields.add(fieldId);
     if (field.kind === "numeric") {
       fields.set(fieldId, hydrateNumericField(fieldId, field));
       continue;
@@ -321,7 +287,7 @@ function hydrateWorkerRendererInput(
   }
 
   for (const fieldId of numericColumns.keys()) {
-    if (!seenFields.has(fieldId)) {
+    if (!payload.data.fields.has(fieldId)) {
       numericColumns.delete(fieldId);
     }
   }

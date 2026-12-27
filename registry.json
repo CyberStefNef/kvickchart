@@ -4,28 +4,12 @@
   "homepage": "https://github.com/CyberStefNef/kvickchart",
   "items": [
     {
-      "name": "kvick-chart",
-      "type": "registry:ui",
-      "title": "KvickChart",
-      "description": "Styled, user-owned components for the headless KvickChart React primitives.",
-      "dependencies": [
-        "@kvickchart/react"
-      ],
-      "files": [
-        {
-          "path": "registry/default/ui/kvick-chart.tsx",
-          "type": "registry:ui",
-          "target": "components/ui/kvick-chart.tsx"
-        }
-      ]
-    },
-    {
       "name": "kvick-chart-basic",
       "type": "registry:block",
       "title": "Basic KvickChart",
-      "description": "A reusable Cartesian frame with axes, navigation, inspection, help, and data access.",
-      "registryDependencies": [
-        "kvick-chart"
+      "description": "A finished chart with axes, zoom, tooltip, keyboard help, and a data table.",
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -40,8 +24,8 @@
       "type": "registry:block",
       "title": "Remote signal",
       "description": "A native-source chart with cancellation, retry, source cleanup, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -56,8 +40,8 @@
       "type": "registry:block",
       "title": "Many sensor signals",
       "description": "A dense chart with searchable series, reversible isolation, and paged readings.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -72,8 +56,8 @@
       "type": "registry:block",
       "title": "Line",
       "description": "Line chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -88,8 +72,8 @@
       "type": "registry:block",
       "title": "Area",
       "description": "Area chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -100,12 +84,28 @@
       ]
     },
     {
+      "name": "kvick-chart-fan",
+      "type": "registry:block",
+      "title": "Fan chart",
+      "description": "A measured series that opens into nested forecast ranges.",
+      "dependencies": [
+        "@kvickchart/react"
+      ],
+      "files": [
+        {
+          "path": "registry/default/blocks/kvick-chart-fan.tsx",
+          "type": "registry:component",
+          "target": "components/kvick-chart-fan.tsx"
+        }
+      ]
+    },
+    {
       "name": "kvick-chart-scatter",
       "type": "registry:block",
       "title": "Scatter",
       "description": "Scatter chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -120,8 +120,8 @@
       "type": "registry:block",
       "title": "Bar",
       "description": "Bar chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -136,8 +136,8 @@
       "type": "registry:block",
       "title": "Grouped bars",
       "description": "Grouped bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -152,8 +152,8 @@
       "type": "registry:block",
       "title": "Stacked bars",
       "description": "Stacked bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -168,8 +168,8 @@
       "type": "registry:block",
       "title": "Percent stacked bars",
       "description": "Percent stacked bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -184,8 +184,8 @@
       "type": "registry:block",
       "title": "Horizontal bars",
       "description": "Horizontal bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -200,8 +200,8 @@
       "type": "registry:block",
       "title": "Interval timeline",
       "description": "Independent start/end intervals, repeated lanes, overlaps and native inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -216,8 +216,8 @@
       "type": "registry:block",
       "title": "Heatmap",
       "description": "Heatmap chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -232,8 +232,8 @@
       "type": "registry:block",
       "title": "Pie",
       "description": "Pie chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -248,8 +248,8 @@
       "type": "registry:block",
       "title": "Donut",
       "description": "Donut chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -264,8 +264,8 @@
       "type": "registry:block",
       "title": "Radar",
       "description": "Radar chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -280,8 +280,8 @@
       "type": "registry:block",
       "title": "Radial bars",
       "description": "Radial bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -296,8 +296,8 @@
       "type": "registry:block",
       "title": "Candlestick",
       "description": "Candlestick chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -312,8 +312,8 @@
       "type": "registry:block",
       "title": "OHLC",
       "description": "OHLC chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -328,8 +328,8 @@
       "type": "registry:block",
       "title": "Box plot",
       "description": "Box plot chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {
@@ -344,8 +344,8 @@
       "type": "registry:block",
       "title": "Error bars",
       "description": "Error bars chart with editable sample data, theme support, and inspection.",
-      "registryDependencies": [
-        "kvick-chart"
+      "dependencies": [
+        "@kvickchart/react"
       ],
       "files": [
         {

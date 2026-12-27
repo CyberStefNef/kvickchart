@@ -9,14 +9,13 @@ pub(super) fn format_tick(
 ) -> Result<String> {
     if let (Some(values), Some(labels)) =
         (axis["tickValues"].as_array(), axis["tickLabels"].as_array())
+        && let Some(i) = values.iter().position(|v| v.as_f64() == Some(value))
     {
-        if let Some(i) = values.iter().position(|v| v.as_f64() == Some(value)) {
-            return Ok(labels
-                .get(i)
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_owned());
-        }
+        return Ok(labels
+            .get(i)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned());
     }
     if axis["type"] == "category" {
         return Ok(axis["categories"]

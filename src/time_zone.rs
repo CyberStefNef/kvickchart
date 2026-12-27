@@ -1,7 +1,7 @@
 //! UTC offsets for calendar-aligned time-axis ticks.
 //!
 //! Tick generation is bounded, but grid lines are rebuilt with each scene, so
-//! offsets are cached per zone and UTC hour. UTC axes never call into JS.
+//! offsets are cached per zone and quarter hour. UTC axes never call into JS.
 
 /// Returns the offset of `time_zone` from UTC, in milliseconds, at `utc_ms`.
 pub(crate) fn utc_offset_ms(time_zone: Option<&str>, utc_ms: f64) -> f64 {
@@ -98,7 +98,7 @@ fn zone_offset_ms(zone: &str, utc_ms: f64) -> f64 {
     offset
 }
 
-// Native builds (tests and benchmarks) have no time zone database.
+// Without the `native` feature there is no time zone database.
 #[cfg(all(not(target_arch = "wasm32"), not(feature = "native")))]
 fn zone_offset_ms(_zone: &str, _utc_ms: f64) -> f64 {
     0.0

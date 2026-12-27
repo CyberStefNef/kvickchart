@@ -297,6 +297,28 @@ impl Gl {
     /// One float per texel, read by exact coordinates.
     pub fn float_texture(self: &Rc<Self>, size: [u32; 2], values: &[f32]) -> Texture {
         let texture = self.texture(Raw::R32F, size);
+        self.write_floats(&texture, 0, values);
+        texture
+    }
+
+    /// The same without values yet.
+    pub fn empty_float_texture(self: &Rc<Self>, size: [u32; 2]) -> Texture {
+        self.texture(Raw::R32F, size)
+    }
+
+    /// Fills the texels from the start of a row on. Only a last row may stay incomplete.
+    pub fn write_floats(&self, texture: &Texture, row: usize, values: &[f32]) {
+        let width = texture.size[0] as usize;
+        let (whole, rest) = values.split_at(values.len() / width * width);
+        self.write_float_rows(texture, row, width, whole);
+        self.write_float_rows(texture, row + whole.len() / width, rest.len(), rest);
+    }
+
+    fn write_float_rows(&self, texture: &Texture, row: usize, width: usize, values: &[f32]) {
+        if values.is_empty() {
+            return;
+        }
+        self.bind_texture(texture);
         // SAFETY: the view is consumed by the call below, before Rust can allocate.
         let view = unsafe { js_sys::Float32Array::view(values) };
         let _ = self
@@ -305,14 +327,13 @@ impl Gl {
                 Raw::TEXTURE_2D,
                 0,
                 0,
-                0,
-                size[0] as i32,
-                size[1] as i32,
+                row as i32,
+                width as i32,
+                (values.len() / width) as i32,
                 Raw::RED,
                 Raw::FLOAT,
                 Some(&view),
             );
-        texture
     }
 
     /// A color image that can be drawn into and then read by exact coordinates.

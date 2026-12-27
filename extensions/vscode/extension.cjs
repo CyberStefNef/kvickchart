@@ -130,7 +130,7 @@ function activate(context) {
       try {
         endpoint=`http://127.0.0.1:${server.address().port}`;
         await fs.mkdir(registry,{recursive:true,mode:0o700});
-        await fs.writeFile(record,JSON.stringify({protocol:1,endpoint,token,pid:process.pid,
+        await fs.writeFile(record,JSON.stringify({protocol:compatibility.protocol,endpoint,token,pid:process.pid,
           workspaces:(vscode.workspace.workspaceFolders || []).filter(f=>f.uri.scheme==='file').map(f=>f.uri.fsPath)}),{mode:0o600});
         if (stopping) {await fs.unlink(record).catch(()=>{});return resolve();}
         const collection=context.environmentVariableCollection;

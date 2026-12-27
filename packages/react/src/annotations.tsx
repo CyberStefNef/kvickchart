@@ -133,6 +133,7 @@ export function ChartAnnotationOverlay({
   const input = useChartRendererInput();
   const coordinates = annotationCoordinates(input, paneId, xAxisId, yAxisId);
   // Presentation changes stay outside React and do not recreate chart inputs.
+  // This also runs after every render, so it sets the opacity and width of every mark.
   // All overlapping source marks respond; none is chosen as authoritative.
   useChartPointerPosition((pointer) => {
     if (!coordinates || !overlayRef.current) return;
@@ -155,12 +156,9 @@ export function ChartAnnotationOverlay({
         mark.type === "line" ? (hovered || selected ? 3 : 2) : selected ? 2 : hovered ? 1.75 : 1,
       );
       if (mark.type === "rectangle") {
+        const base = mark.fillOpacity ?? 0.07;
         shape.style.fillOpacity = String(
-          selected
-            ? Math.max(mark.fillOpacity ?? 0.07, 0.22)
-            : hovered
-              ? Math.max(mark.fillOpacity ?? 0.07, 0.14)
-              : (mark.fillOpacity ?? 0.07),
+          selected ? Math.max(base, 0.22) : hovered ? Math.max(base, 0.14) : base,
         );
       }
     }
@@ -188,7 +186,6 @@ export function ChartAnnotationOverlay({
       {annotations.map((mark) => {
         const p = coordinates.project(mark);
         if (!p) return null;
-        const selected = mark.id === selectedId;
         return (
           <g
             key={mark.id}
@@ -196,7 +193,7 @@ export function ChartAnnotationOverlay({
             role={onSelect ? "button" : undefined}
             tabIndex={onSelect ? 0 : undefined}
             aria-label={mark.label ?? mark.id}
-            aria-pressed={onSelect ? selected : undefined}
+            aria-pressed={onSelect ? mark.id === selectedId : undefined}
             onKeyDown={(event) => {
               if (event.key === "Enter" || event.key === " ") {
                 event.preventDefault();
@@ -212,16 +209,11 @@ export function ChartAnnotationOverlay({
                 width={Math.abs(p.x2 - p.x1)}
                 height={Math.abs(p.y2 - p.y1)}
                 fill={mark.fill ?? mark.color ?? "currentColor"}
-                fillOpacity={
-                  selected ? Math.max(mark.fillOpacity ?? 0.07, 0.22) : (mark.fillOpacity ?? 0.07)
-                }
                 style={{
                   transition:
                     "fill-opacity 140ms ease, stroke-opacity 140ms ease, stroke-width 140ms ease",
                 }}
                 stroke={mark.color ?? "currentColor"}
-                strokeOpacity={selected ? 1 : 0.5}
-                strokeWidth={selected ? 2 : 1}
               />
             ) : (
               <line
@@ -230,7 +222,6 @@ export function ChartAnnotationOverlay({
                 y1={p.y1}
                 y2={p.y2}
                 stroke={mark.color ?? "currentColor"}
-                strokeWidth={selected ? 3 : 2}
                 style={{ transition: "stroke-opacity 140ms ease, stroke-width 140ms ease" }}
               />
             )}

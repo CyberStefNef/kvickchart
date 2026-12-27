@@ -1,8 +1,7 @@
 "use client"
 
-import { useMemo } from "react"
-import { defineChart, useKvickChart } from "@kvickchart/react"
-import { KvickChartFrame, kvickChartThemes } from "@/components/ui/kvick-chart"
+import { KvickChart, colorFromHex, defineChart } from "@kvickchart/react"
+import "@kvickchart/react/styles.css"
 
 export type IntervalDatum = { start: number; end: number | null; lane: string; state: number }
 
@@ -16,15 +15,32 @@ const sampleData: readonly IntervalDatum[] = [
 const definition = defineChart<IntervalDatum>()({
   axes: [
     { id: "time", dimension: "x", type: "time" },
-    { id: "lane", dimension: "y", type: "category", categories: [{ id: "pump-a", label: "Pump A" }, { id: "pump-b", label: "Pump B" }] },
+    {
+      id: "lane", dimension: "y", type: "category",
+      categories: [
+        { id: "pump-a", label: "Pump A" },
+        { id: "pump-b", label: "Pump B" },
+      ],
+    },
   ],
   panes: [{ id: "main", xAxes: ["time"], yAxes: ["lane"] }],
-  series: [{ id: "activity", label: "Activity", type: "interval", x: "start", x2: "end", y: "lane", colorField: "state", colors: kvickChartThemes.light.palette, cellHeight: 0.65, xAxis: "time", yAxis: "lane", pane: "main" }],
+  series: [
+    {
+      id: "activity", label: "Activity", type: "interval", pane: "main",
+      x: "start", x2: "end", xAxis: "time", y: "lane", yAxis: "lane",
+      colorField: "state", colors: [colorFromHex("#d14b38"), colorFromHex("#1289a8")], cellHeight: 0.5,
+    },
+  ],
 })
 
-/** Each source row retains its own start/end boundaries, including overlaps. */
-export function KvickChartInterval({ data = sampleData, theme = "light" }: { data?: readonly IntervalDatum[]; theme?: "light" | "dark" }) {
-  const themedDefinition = useMemo(() => ({ ...definition, series: definition.series.map(series => ({ ...series, colors: kvickChartThemes[theme].palette })), theme: kvickChartThemes[theme] }), [theme])
-  const chart = useKvickChart({ data, definition: themedDefinition })
-  return <KvickChartFrame chart={chart} aria-label="Interval chart" />
+/** Each row keeps its own start and end, also where rows overlap. `state` picks one of the colors. */
+export function KvickChartInterval({ data = sampleData }: { data?: readonly IntervalDatum[] }) {
+  return (
+    <KvickChart
+      data={data}
+      definition={definition}
+      aria-label="Interval chart"
+      className="rounded-lg border"
+    />
+  )
 }

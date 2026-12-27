@@ -33,62 +33,6 @@ impl DataBounds {
     }
 }
 
-pub fn lower_bound_ascending(values: &[f64], target: f64) -> usize {
-    let mut left = 0;
-    let mut right = values.len();
-    while left < right {
-        let mid = left + (right - left) / 2;
-        if values[mid] < target {
-            left = mid + 1;
-        } else {
-            right = mid;
-        }
-    }
-    left
-}
-
-pub fn upper_bound_ascending(values: &[f64], target: f64) -> usize {
-    let mut left = 0;
-    let mut right = values.len();
-    while left < right {
-        let mid = left + (right - left) / 2;
-        if values[mid] <= target {
-            left = mid + 1;
-        } else {
-            right = mid;
-        }
-    }
-    left
-}
-
-pub fn lower_bound_descending(values: &[f64], target: f64) -> usize {
-    let mut left = 0;
-    let mut right = values.len();
-    while left < right {
-        let mid = left + (right - left) / 2;
-        if values[mid] > target {
-            left = mid + 1;
-        } else {
-            right = mid;
-        }
-    }
-    left
-}
-
-pub fn upper_bound_descending(values: &[f64], target: f64) -> usize {
-    let mut left = 0;
-    let mut right = values.len();
-    while left < right {
-        let mid = left + (right - left) / 2;
-        if values[mid] >= target {
-            left = mid + 1;
-        } else {
-            right = mid;
-        }
-    }
-    left
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,42 +53,5 @@ mod tests {
     fn data_bounds_empty_is_invalid() {
         let bounds = DataBounds::empty();
         assert!(!bounds.is_valid());
-    }
-
-    #[test]
-    fn lower_bound_ascending_empty() {
-        assert_eq!(lower_bound_ascending(&[], 5.0), 0);
-    }
-
-    #[test]
-    fn lower_bound_ascending_finds_correct_index() {
-        let values = [1.0, 3.0, 5.0, 7.0, 9.0];
-        assert_eq!(lower_bound_ascending(&values, 4.0), 2);
-        assert_eq!(lower_bound_ascending(&values, 1.0), 0);
-        assert_eq!(lower_bound_ascending(&values, 10.0), 5);
-    }
-
-    #[test]
-    fn upper_bound_ascending_finds_correct_index() {
-        let values = [1.0, 3.0, 5.0, 7.0, 9.0];
-        assert_eq!(upper_bound_ascending(&values, 4.0), 2);
-        assert_eq!(upper_bound_ascending(&values, 5.0), 3);
-        assert_eq!(upper_bound_ascending(&values, 0.0), 0);
-    }
-
-    #[test]
-    fn lower_bound_descending_finds_correct_index() {
-        let values = [9.0, 7.0, 5.0, 3.0, 1.0];
-        assert_eq!(lower_bound_descending(&values, 4.0), 3);
-        assert_eq!(lower_bound_descending(&values, 9.0), 0);
-        assert_eq!(lower_bound_descending(&values, 0.0), 5);
-    }
-
-    #[test]
-    fn upper_bound_descending_finds_correct_index() {
-        let values = [9.0, 7.0, 5.0, 3.0, 1.0];
-        assert_eq!(upper_bound_descending(&values, 4.0), 3);
-        assert_eq!(upper_bound_descending(&values, 5.0), 3);
-        assert_eq!(upper_bound_descending(&values, 10.0), 0);
     }
 }

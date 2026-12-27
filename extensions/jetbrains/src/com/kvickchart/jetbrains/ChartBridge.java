@@ -78,7 +78,7 @@ public final class ChartBridge implements Disposable {
             record = directory.resolve(UUID.randomUUID() + ".json");
             Path temporary = Files.createTempFile(directory, "bridge-", ".tmp");
             try {
-                Files.writeString(temporary, JSON.toJson(Map.of("protocol",1,"endpoint",endpoint(),"token",token,
+                Files.writeString(temporary, JSON.toJson(Map.of("protocol",COMPATIBILITY.get("protocol").getAsInt(),"endpoint",endpoint(),"token",token,
                     "workspaces",new String[]{project.getBasePath() == null ? "" : project.getBasePath()})));
                 Files.move(temporary, record, StandardCopyOption.REPLACE_EXISTING);
             } finally { Files.deleteIfExists(temporary); }

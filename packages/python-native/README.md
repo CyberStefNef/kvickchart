@@ -10,7 +10,7 @@ use the `kvickchart-native-css` library: Blitz HTML/CSS layout, Parley text and
 Vello CPU painting, directly from typed geometry. SVG export uses a Rust writer;
 the lower-level legacy `NativeChart::frame().png()` API retains resvg. Bundled
 Atkinson Hyperlegible, IBM Plex Mono and Noto Sans fonts have adjacent OFL licenses.
-The extension API is version 3; upgrade the single `kvickchart` package.
+The extension API is version 4; upgrade the single `kvickchart` package.
 
 ```sh
 python scripts/build-python-native.py
@@ -54,14 +54,14 @@ replacement for every browser presentation: native text layout and locale format
 have their own implementation and require visual qualification for each report family.
 
 ```sh
-cargo test --features native --lib
+cargo test --features native -p kvickchart -p kvickchart-native-css
 PYTHONPATH=packages/python/src examples/python/.venv/bin/python -m unittest discover \
   -s packages/python/tests -p 'test_*.py'
 ```
 
 CSS styling, native annotations, per-point styles and the optional Plotly bridge are documented in [native rendering](../../docs/native-rendering.md).
 
-The wheel also exposes a persistent `NativeRenderer` batch pool (batch API 1). Source PyBytes buffers stay owned by the caller while Rust workers borrow them without a Python-to-Rust source copy. GIL release covers native rendering and pool shutdown.
+The wheel also exposes a persistent `NativeRenderer` batch pool. Source PyBytes buffers stay owned by the caller while Rust workers borrow them without a Python-to-Rust source copy. GIL release covers native rendering and pool shutdown.
 
 For release wheels and installed-package checks, see
 [native release qualification](../../docs/native-release.md).

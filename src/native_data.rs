@@ -40,16 +40,33 @@ impl NativeAxisBoundsBuilder {
         }
     }
 
-    pub(super) fn into_extent(self, axis_id: &str) -> Option<NativeAxisExtent> {
+    pub(super) fn into_extent(
+        self,
+        axis_id: &str,
+        kind: crate::axis_ticks::AxisKind,
+        scale: NativeScaleType,
+    ) -> Option<NativeAxisExtent> {
         (self.min.is_finite() && self.max.is_finite() && self.min <= self.max).then(|| {
             let domain = if self.min == self.max {
-                widened_constant_domain(self.min)
+                // An hour around a lone time has ticks that a reader can use.
+                let span = if kind == crate::axis_ticks::AxisKind::Date {
+                    3_600_000.0
+                } else {
+                    1.0
+                };
+                // Counts that are all zero belong at the bottom.
+                if self.dimension == "y" && self.min == 0.0 {
+                    [0.0, span]
+                } else if scale == NativeScaleType::Log {
+                    [self.min * 0.5, (self.min * 2.0).min(f64::MAX)]
+                } else {
+                    widened_constant_domain(self.min, span)
+                }
             } else {
                 [self.min, self.max]
             };
             NativeAxisExtent {
                 axis_id: axis_id.to_string(),
-                dimension: self.dimension.to_string(),
                 domain,
                 contributors: self.contributors,
             }
@@ -57,15 +74,11 @@ impl NativeAxisBoundsBuilder {
     }
 }
 
-/// Gives equal values a usable domain. One unit is lost to rounding from 2^53, so large values
-/// widen by a share of their own size instead.
-fn widened_constant_domain(value: f64) -> [f64; 2] {
-    let span = native_minimum_interaction_domain_span([value, value]).max(1.0);
-    if (value + span).is_finite() {
-        [value, value + span]
-    } else {
-        [value - span, value]
-    }
+/// Gives equal values a usable domain with them in the middle. One unit is lost to rounding from
+/// 2^53, so large values widen by a share of their own size instead.
+fn widened_constant_domain(value: f64, span: f64) -> [f64; 2] {
+    let half = native_minimum_interaction_domain_span([value, value]).max(span) * 0.5;
+    [(value - half).max(f64::MIN), (value + half).min(f64::MAX)]
 }
 
 /// Source rows behind every transformed row, as ranges into one shared index list.
@@ -217,7 +230,8 @@ pub(super) fn validate_native_data_field(
             field.field_id, field.kind, handle.kind
         )));
     }
-    if handle.length != field.length {
+    // A column has more values than rows if another one did not fit into the memory.
+    if handle.length < field.length {
         return Err(KvickError::message(format!(
             "Native render input data field {} expected length {} but Rust registered {}",
             field.field_id, field.length, handle.length
@@ -318,7 +332,6 @@ pub(super) fn validate_native_axis(axis: &NativeRenderAxis) -> KvickResult<()> {
             axis.id
         )));
     }
-    let _ = (axis.kind, axis.label.as_deref());
     Ok(())
 }
 
@@ -510,7 +523,6 @@ pub(super) fn validate_native_series(
             series.id
         )));
     }
-    let _ = series.mark;
     Ok(())
 }
 
@@ -543,17 +555,42 @@ pub(super) fn validate_native_series_axis(
 }
 
 impl NativeXPickIndex {
-    pub(super) fn append_point(&mut self, x: f64, index: usize) {
-        let block_start = (index / NATIVE_X_PICK_INDEX_BLOCK) * NATIVE_X_PICK_INDEX_BLOCK;
-        if let Some(block) = self
-            .blocks
-            .last_mut()
-            .filter(|block| block.start == block_start)
-        {
-            block.include(x);
-        } else {
-            self.blocks.push(NativeXPickIndexBlock::new(block_start, x));
+    /// Adds the rows up to `length`. `x` tells where a row has a point.
+    fn extend(
+        &mut self,
+        length: usize,
+        mut x: impl FnMut(usize) -> Option<f64>,
+    ) -> KvickResult<()> {
+        const PART: usize = NATIVE_X_PICK_INDEX_BLOCK * 64;
+        while self.length < length {
+            let end = (self.length / PART + 1) * PART;
+            self.extend_part(end.min(length), &mut x)?;
         }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn extend_part(
+        &mut self,
+        length: usize,
+        mut x: impl FnMut(usize) -> Option<f64>,
+    ) -> KvickResult<()> {
+        let mut whole = Vec::new();
+        while self.length < length {
+            let block = self.length / NATIVE_X_PICK_INDEX_BLOCK;
+            let end = (block + 1) * NATIVE_X_PICK_INDEX_BLOCK;
+            for x in (self.length..end.min(length)).filter_map(&mut x) {
+                let [min, max] = self.rest.unwrap_or([x; 2]);
+                self.rest = Some([min.min(x), max.max(x)]);
+            }
+            self.length = end.min(length);
+            if self.length == end {
+                whole.push(self.rest.take().unwrap_or([f64::NAN; 2]));
+            }
+        }
+        self.blocks
+            .append(whole.len(), numeric_values::copy_slice(&whole))
+            .map_err(|_| KvickError::message(numeric_values::MEMORY_FULL))
     }
 
     pub(super) fn visit_overlapping_blocks(
@@ -561,83 +598,24 @@ impl NativeXPickIndex {
         domain: [f64; 2],
         length: usize,
         mut visit: impl FnMut(std::ops::Range<usize>),
-    ) -> bool {
+    ) {
         let x0 = domain[0].min(domain[1]);
         let x1 = domain[0].max(domain[1]);
-        if !x0.is_finite() || !x1.is_finite() {
-            return false;
-        }
-
-        let mut visited = false;
-        for block in &self.blocks {
-            let end = block.end.min(length);
-            if block.start >= end {
-                continue;
-            }
-            if block.min <= x1 && block.max >= x0 {
-                visited = true;
-                visit(block.start..end);
+        let blocks = self.blocks.slices(0..self.blocks.len()).flatten();
+        // Without a tolerance the domain has no end, and all blocks overlap it.
+        for (block, [min, max]) in blocks.chain(&self.rest).enumerate() {
+            let start = block * NATIVE_X_PICK_INDEX_BLOCK;
+            if *min <= x1 && *max >= x0 && start < length {
+                visit(start..(start + NATIVE_X_PICK_INDEX_BLOCK).min(length));
             }
         }
-        visited
     }
 }
 
-impl NativeXPickIndexBlock {
-    pub(super) fn new(block_start: usize, x: f64) -> Self {
-        Self {
-            start: block_start,
-            end: block_start + NATIVE_X_PICK_INDEX_BLOCK,
-            min: x,
-            max: x,
-        }
-    }
-
-    pub(super) fn include(&mut self, x: f64) {
-        self.min = self.min.min(x);
-        self.max = self.max.max(x);
-    }
-}
-
-impl NativeXPickIndexBuilder {
-    pub(super) fn new() -> Self {
-        Self {
-            blocks: Vec::new(),
-            current: None,
-        }
-    }
-
-    pub(super) fn push(&mut self, x: f64, index: usize) {
-        let block_start = (index / NATIVE_X_PICK_INDEX_BLOCK) * NATIVE_X_PICK_INDEX_BLOCK;
-        if self
-            .current
-            .as_ref()
-            .is_none_or(|block| block.start != block_start)
-        {
-            self.flush();
-            self.current = Some(NativeXPickIndexBlock::new(block_start, x));
-            return;
-        }
-
-        self.current
-            .as_mut()
-            .expect("current x pick block exists")
-            .include(x);
-    }
-
-    pub(super) fn finish(mut self) -> Option<NativeXPickIndex> {
-        self.flush();
-        (!self.blocks.is_empty()).then_some(NativeXPickIndex {
-            blocks: self.blocks,
-        })
-    }
-
-    pub(super) fn flush(&mut self) {
-        let Some(block) = self.current.take() else {
-            return;
-        };
-        self.blocks.push(block);
-    }
+/// The x value of a row that has both values.
+fn point_x(xs: &mut ColumnCursor, ys: &mut ColumnCursor, row: usize) -> Option<f64> {
+    let x = xs.at(row);
+    (x.is_finite() && ys.at(row).is_finite()).then_some(x)
 }
 
 /// One pass over the samples of a series.
@@ -649,8 +627,63 @@ struct NativeSeriesScan {
     x_direction: i8,
     previous_x: Option<f64>,
     line_envelope: Option<ChunkedMinMaxBuilder>,
-    finite_runs: Vec<std::ops::Range<usize>>,
-    finite_run_start: Option<usize>,
+    finite_runs: Option<FiniteRuns>,
+    gaps: LineGaps,
+}
+
+/// The values that have no place on the y axis. They interrupt a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum LineGaps {
+    Missing,
+    /// A log axis has no place for zero and negative values.
+    MissingOrNotPositive,
+}
+
+/// What a mark needs to know about its samples beyond their bounds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct SeriesIndexes {
+    /// The lowest and highest value of any stretch, to draw many samples per pixel.
+    pub(super) envelope: bool,
+    /// Where a line or an area is interrupted.
+    pub(super) runs: bool,
+    /// The nearest sample of an x value where x is not sorted.
+    pub(super) nearest_x: bool,
+}
+
+impl SeriesIndexes {
+    /// The other edge of an area. It is only drawn, never picked.
+    pub(super) const BASELINE: Self = Self {
+        envelope: true,
+        runs: true,
+        nearest_x: false,
+    };
+
+    pub(super) fn of(mark: MarkKind) -> Self {
+        Self {
+            envelope: matches!(mark, MarkKind::Line | MarkKind::Area | MarkKind::Bar),
+            runs: matches!(mark, MarkKind::Line | MarkKind::Area),
+            nearest_x: true,
+        }
+    }
+}
+
+impl LineGaps {
+    pub(super) fn of(scale: &NativePreparedScale) -> Self {
+        if scale.scale.kind == NativeScaleType::Log {
+            Self::MissingOrNotPositive
+        } else {
+            Self::Missing
+        }
+    }
+
+    #[inline]
+    pub(super) fn apply(self, y: f64) -> f64 {
+        if self == Self::MissingOrNotPositive && y <= 0.0 {
+            f64::NAN
+        } else {
+            y
+        }
+    }
 }
 
 impl NativeSeriesScan {
@@ -659,10 +692,15 @@ impl NativeSeriesScan {
     /// Takes a chunk per call, out of line: V8 replaces its baseline WASM code
     /// between calls, so one call for a whole series would never be optimized.
     #[inline(never)]
-    fn extend(&mut self, x: &StoredColumn, y: &StoredColumn, samples: std::ops::Range<usize>) {
-        for index in samples {
-            let x = x.value_at(index);
-            let y = y.value_at(index);
+    fn extend(
+        &mut self,
+        x: &mut ColumnCursor<'_>,
+        y: &mut ColumnCursor<'_>,
+        samples: std::ops::Range<usize>,
+    ) -> KvickResult<()> {
+        for index in samples.clone() {
+            let x = x.at(index);
+            let y = y.at(index);
             if x.is_finite() {
                 if let Some(previous_x) = self.previous_x {
                     let delta = x - previous_x;
@@ -679,22 +717,42 @@ impl NativeSeriesScan {
             } else {
                 self.all_x_finite = false;
             }
-            if x.is_finite() && y.is_finite() {
+            let y = self.gaps.apply(y);
+            let finite = x.is_finite() && y.is_finite();
+            if finite {
                 self.bounds.include_point(x, y);
-                if self.finite_run_start.is_none() {
-                    self.finite_run_start = Some(index);
-                }
             } else {
                 self.all_points_finite = false;
-                if let Some(start) = self.finite_run_start.take() {
-                    self.finite_runs.push(start..index);
-                }
             }
-            if let Some(envelope) = &mut self.line_envelope {
-                envelope.push(y, index);
+            if let Some(runs) = &mut self.finite_runs {
+                runs.push(index, finite)?;
+            }
+        }
+        if let Some(envelope) = &mut self.line_envelope {
+            envelope.extend(|index| self.gaps.apply(y.at(index)), samples);
+        }
+        Ok(())
+    }
+}
+
+/// Out of line and for a chunk at a time, like the scan above.
+#[inline(never)]
+fn smallest_sorted_step(
+    drawn: &mut impl FnMut(usize) -> Option<f64>,
+    samples: std::ops::Range<usize>,
+    last: &mut Option<f64>,
+) -> f64 {
+    let mut smallest = f64::INFINITY;
+    for value in samples.filter_map(drawn) {
+        if let Some(last) = last.replace(value) {
+            let step = (value - last).abs();
+            // Bars at the same place share one.
+            if step > 0.0 {
+                smallest = smallest.min(step);
             }
         }
     }
+    smallest
 }
 
 impl DataStore {
@@ -704,84 +762,104 @@ impl DataStore {
         self.columns.remove(field_id).is_some()
     }
 
-    pub(super) fn register_numeric(
+    /// Registers a column under a new name, or gives an existing one other values.
+    pub(super) fn write_numeric(
         &mut self,
-        field_id: String,
-        values: Vec<f64>,
-    ) -> Result<DataColumnHandle, JsValue> {
-        validate_field_id(&field_id)?;
-        validate_numeric_values(&field_id, &values)?;
-        self.provenance.remove(&field_id);
-        self.columns.insert(
-            field_id.clone(),
-            StoredColumn::Numeric {
-                values: Arc::new(values),
-                revision: 1,
-            },
-        );
-        self.changes
-            .insert(field_id.clone(), StoredColumnChange::Replace);
-        Ok(self
-            .column_handle(&field_id)
-            .expect("registered numeric column should have a handle"))
-    }
-
-    pub(super) fn replace_numeric(
-        &mut self,
-        field_id: String,
-        values: Vec<f64>,
-    ) -> Result<DataColumnHandle, JsValue> {
-        validate_field_id(&field_id)?;
-        validate_numeric_values(&field_id, &values)?;
-        self.provenance.remove(&field_id);
+        field_id: &str,
+        count: usize,
+        write: impl FnMut(usize, &mut [f64]),
+    ) -> Result<DataColumnHandle, NumericError> {
+        validate_field_id(field_id).map_err(NumericError::Other)?;
+        self.provenance.remove(field_id);
+        // The values before leave first, so that both never have to fit.
         let revision = self
             .columns
-            .get(&field_id)
+            .remove(field_id)
             .map(|column| column.revision().wrapping_add(1))
             .unwrap_or(1);
+        let mut values = NumericValues::default();
+        let result = self.fill(&mut values, count, write);
         self.columns.insert(
-            field_id.clone(),
+            field_id.to_string(),
             StoredColumn::Numeric {
                 values: Arc::new(values),
                 revision,
             },
         );
         self.changes
-            .insert(field_id.clone(), StoredColumnChange::Replace);
+            .insert(field_id.to_string(), StoredColumnChange::Replace);
+        result.map_err(|error| NumericError::of(field_id, error))?;
         Ok(self
-            .column_handle(&field_id)
-            .expect("replaced numeric column should have a handle"))
+            .column_handle(field_id)
+            .expect("written numeric column should have a handle"))
     }
 
-    pub(super) fn append_numeric(
+    pub(super) fn extend_numeric(
         &mut self,
-        field_id: String,
-        values: Vec<f64>,
-    ) -> Result<DataColumnHandle, JsValue> {
-        validate_field_id(&field_id)?;
-        validate_numeric_values(&field_id, &values)?;
-        let (base_revision, base_length) = {
-            let Some(StoredColumn::Numeric {
-                values: current,
-                revision,
-            }) = self.columns.get_mut(&field_id)
-            else {
-                return Err(JsValue::from_str(&format!(
-                    "Column {field_id} must be registered as numeric before append"
-                )));
-            };
-            let base_revision = *revision;
-            let base_length = current.len();
-            let current = Arc::make_mut(current);
-            current.reserve_exact(values.len());
-            current.extend(values);
-            *revision = (*revision).wrapping_add(1);
-            (base_revision, base_length)
+        field_id: &str,
+        count: usize,
+        write: impl FnMut(usize, &mut [f64]),
+    ) -> Result<DataColumnHandle, NumericError> {
+        validate_field_id(field_id).map_err(NumericError::Other)?;
+        let Some(StoredColumn::Numeric { values, revision }) = self.columns.get_mut(field_id)
+        else {
+            return Err(NumericError::Other(JsValue::from_str(&format!(
+                "Column {field_id} must be registered as numeric before append"
+            ))));
         };
-        self.record_append(&field_id, base_revision, base_length);
+        let base_revision = *revision;
+        let mut column = std::mem::take(values);
+        let base_length = column.len();
+        let result = self.fill(Arc::make_mut(&mut column), count, write);
+        let Some(StoredColumn::Numeric { values, revision }) = self.columns.get_mut(field_id)
+        else {
+            unreachable!("the column was there above");
+        };
+        *values = column;
+        result.map_err(|error| NumericError::of(field_id, error))?;
+        *revision = base_revision.wrapping_add(1);
+        self.record_append(field_id, base_revision, base_length);
         Ok(self
-            .column_handle(&field_id)
+            .column_handle(field_id)
             .expect("appended numeric column should have a handle"))
+    }
+
+    /// Drops the last values of a numeric column.
+    pub(super) fn keep_values(&mut self, field_id: &str, length: usize) {
+        let Some(StoredColumn::Numeric { values, revision }) = self.columns.get_mut(field_id)
+        else {
+            return;
+        };
+        if values.len() <= length {
+            return;
+        }
+        Arc::make_mut(values).truncate(length);
+        *revision = revision.wrapping_add(1);
+        // If only new values leave, the column still extends the one that is prepared.
+        let extends = matches!(
+            self.changes.get(field_id),
+            Some(StoredColumnChange::Append { base_length, .. }) if *base_length <= length
+        );
+        if !extends {
+            self.changes
+                .insert(field_id.to_owned(), StoredColumnChange::Replace);
+        }
+    }
+
+    fn fill(
+        &mut self,
+        values: &mut NumericValues,
+        count: usize,
+        write: impl FnMut(usize, &mut [f64]),
+    ) -> Result<(), AppendError> {
+        let before = values.len();
+        let unprepared = self.unprepared_values + count;
+        values.append_if(count, write, || {
+            before.div_ceil(BLOCK) == (before + count).div_ceil(BLOCK)
+                || memory_has_room_to_draw(unprepared)
+        })?;
+        self.unprepared_values = unprepared;
+        Ok(())
     }
 
     pub(super) fn register_range(
@@ -903,20 +981,23 @@ impl DataStore {
     }
 
     pub(super) fn mark_prepared(&mut self) {
+        self.unprepared_values = 0;
         for field_id in self.columns.keys() {
             self.changes
                 .insert(field_id.clone(), StoredColumnChange::Clean);
         }
     }
 
-    pub(super) fn was_appended_since(&self, field_id: &str, revision: u64, length: usize) -> bool {
-        matches!(
-            self.changes.get(field_id),
-            Some(StoredColumnChange::Append {
-                base_revision,
-                base_length,
-            }) if *base_revision == revision && *base_length == length
-        )
+    /// Whether the column still begins with the `length` values that it had at `revision`.
+    pub(super) fn keeps_values_of(&self, field_id: &str, revision: u64, length: usize) -> bool {
+        self.column_revision(field_id) == Some(revision)
+            || matches!(
+                self.changes.get(field_id),
+                Some(StoredColumnChange::Append {
+                    base_revision,
+                    base_length,
+                }) if *base_revision == revision && *base_length >= length
+            )
     }
 
     pub(super) fn series_data_meta(
@@ -924,7 +1005,8 @@ impl DataStore {
         x_field_id: &str,
         y_field_id: &str,
         length: usize,
-        mark: MarkKind,
+        indexes: SeriesIndexes,
+        gaps: LineGaps,
     ) -> KvickResult<NativeSeriesDataMeta> {
         let x = self
             .columns
@@ -942,12 +1024,19 @@ impl DataStore {
             x_is_monotonic: true,
             x_direction: 0,
             previous_x: None,
-            line_envelope: (mark == MarkKind::Line).then(ChunkedMinMaxBuilder::new),
-            finite_runs: Vec::new(),
-            finite_run_start: None,
+            // Without an envelope a chart draws slowly, without memory not at all.
+            line_envelope: (indexes.envelope && memory_has_room_to_draw(length))
+                .then(ChunkedMinMaxBuilder::new),
+            finite_runs: indexes.runs.then(FiniteRuns::default),
+            gaps,
         };
+        let (mut xs, mut ys) = (ColumnCursor::new(x), ColumnCursor::new(y));
         for start in (0..length).step_by(NativeSeriesScan::CHUNK) {
-            scan.extend(x, y, start..length.min(start + NativeSeriesScan::CHUNK));
+            scan.extend(
+                &mut xs,
+                &mut ys,
+                start..length.min(start + NativeSeriesScan::CHUNK),
+            )?;
         }
         let NativeSeriesScan {
             bounds,
@@ -956,28 +1045,22 @@ impl DataStore {
             x_is_monotonic,
             x_direction,
             line_envelope,
-            mut finite_runs,
-            finite_run_start,
+            finite_runs,
             ..
         } = scan;
-        if let Some(start) = finite_run_start {
-            finite_runs.push(start..length);
+        let mut finite_runs = finite_runs.filter(|_| !all_points_finite);
+        if let Some(runs) = &mut finite_runs {
+            runs.store()?;
         }
 
         let x_direction = (all_x_finite && x_is_monotonic).then_some(x_direction);
-        let x_pick_index = (!matches!(x_direction, Some(1) | Some(-1)))
-            .then(|| {
-                let mut index_builder = NativeXPickIndexBuilder::new();
-                for index in 0..length {
-                    let xv = x.value_at(index);
-                    if xv.is_finite() && y.value_at(index).is_finite() {
-                        index_builder.push(xv, index);
-                    }
-                }
-                index_builder.finish()
-            })
-            .flatten()
-            .map(Arc::new);
+        let x_pick_index = if indexes.nearest_x && !matches!(x_direction, Some(1) | Some(-1)) {
+            let mut index = NativeXPickIndex::default();
+            index.extend(length, |row| point_x(&mut xs, &mut ys, row))?;
+            Some(Arc::new(index))
+        } else {
+            None
+        };
 
         Ok(NativeSeriesDataMeta {
             bounds: bounds.is_valid().then_some(bounds),
@@ -990,49 +1073,51 @@ impl DataStore {
             } else {
                 None
             },
-            finite_runs: (mark == MarkKind::Line && !all_points_finite)
-                .then(|| Arc::new(finite_runs)),
+            finite_runs: finite_runs.map(Arc::new),
         })
     }
 
     pub(super) fn series_data_meta_appended(
         &self,
-        previous: &NativePreparedSeries,
-        length: usize,
-        mark: MarkKind,
+        [x_field_id, y_field_id]: [&str; 2],
+        previous: &NativeSeriesDataMeta,
+        [previous_length, length]: [usize; 2],
+        indexes: SeriesIndexes,
+        gaps: LineGaps,
     ) -> KvickResult<NativeSeriesDataMeta> {
-        let x = self.columns.get(&previous.x_field_id).ok_or_else(|| {
-            KvickError::message(format!("Column {} is not registered", previous.x_field_id))
-        })?;
-        let y = self.columns.get(&previous.y_field_id).ok_or_else(|| {
-            KvickError::message(format!("Column {} is not registered", previous.y_field_id))
-        })?;
+        let column = |field_id: &str| {
+            self.columns
+                .get(field_id)
+                .ok_or_else(|| KvickError::message(format!("Column {field_id} is not registered")))
+        };
+        let (x, y) = (column(x_field_id)?, column(y_field_id)?);
         let length = length.min(x.length()).min(y.length());
-        if previous.finite_runs.is_some() {
-            return self.series_data_meta(&previous.x_field_id, &previous.y_field_id, length, mark);
-        }
-        let start = previous.length.min(length);
-        let mut bounds = previous.data_bounds.unwrap_or_else(DataBounds::empty);
+        let rescan = || self.series_data_meta(x_field_id, y_field_id, length, indexes, gaps);
+        let start = previous_length.min(length);
+        let mut bounds = previous.bounds.unwrap_or_else(DataBounds::empty);
         let mut direction = previous.x_direction;
         let mut previous_x = start.checked_sub(1).map(|index| x.value_at(index));
-        let mut x_pick_index = previous
-            .x_pick_index
-            .as_deref()
-            .cloned()
-            .unwrap_or(NativeXPickIndex { blocks: Vec::new() });
+        // Without gaps so far, the first one splits what is there.
+        let mut finite_runs = previous.finite_runs.as_deref().cloned();
+        let (mut xs, mut ys) = (ColumnCursor::new(x), ColumnCursor::new(y));
+        let mut value_at = |index| gaps.apply(ys.at(index));
 
         for index in start..length {
-            let x_value = x.value_at(index);
-            let y_value = y.value_at(index);
-            if !x_value.is_finite() || !y_value.is_finite() {
-                return self.series_data_meta(
-                    &previous.x_field_id,
-                    &previous.y_field_id,
-                    length,
-                    mark,
-                );
+            let x_value = xs.at(index);
+            let y_value = value_at(index);
+            if !x_value.is_finite() && direction.is_some() {
+                return rescan();
             }
-            bounds.include_point(x_value, y_value);
+            let finite = x_value.is_finite() && y_value.is_finite();
+            if finite {
+                bounds.include_point(x_value, y_value);
+            }
+            if indexes.runs && finite_runs.is_none() && !finite {
+                finite_runs = Some(FiniteRuns::unbroken(index)?);
+            }
+            if let Some(runs) = &mut finite_runs {
+                runs.push(index, finite)?;
+            }
             if let Some(current_direction) = direction.as_mut()
                 && let Some(previous_x) = previous_x
             {
@@ -1042,50 +1127,45 @@ impl DataStore {
                     if *current_direction == 0 {
                         *current_direction = next_direction;
                     } else if *current_direction != next_direction {
-                        return self.series_data_meta(
-                            &previous.x_field_id,
-                            &previous.y_field_id,
-                            length,
-                            mark,
-                        );
+                        return rescan();
                     }
                 }
             }
             previous_x = Some(x_value);
-            if direction.is_none() || matches!(direction, Some(0)) {
-                x_pick_index.append_point(x_value, index);
-            }
         }
 
-        let x_pick_index =
-            (!matches!(direction, Some(1) | Some(-1))).then_some(Arc::new(x_pick_index));
-        let line_envelope = if mark == MarkKind::Line && direction.is_some() {
-            match (
-                &previous.line_envelope,
-                self.numeric_values(&previous.y_field_id),
-            ) {
-                (Some(envelope), Some(values)) => {
-                    Some(Arc::new(envelope.appended(values, start, length)))
-                }
-                _ => {
-                    return self.series_data_meta(
-                        &previous.x_field_id,
-                        &previous.y_field_id,
-                        length,
-                        mark,
-                    );
-                }
+        if let Some(runs) = &mut finite_runs {
+            runs.store()?;
+        }
+        let line_envelope = match &previous.line_envelope {
+            _ if !indexes.envelope || direction.is_none() => None,
+            Some(envelope) => Some(envelope.appended(value_at, start, length)),
+            // Without any value so far there was nothing to build one from.
+            None if previous.bounds.is_none() => {
+                Some(ChunkedMinMaxPyramid::default().appended(value_at, start, length))
             }
+            // It did not fit into the memory. One of the new samples alone would hide the rest.
+            None => memory_has_room_to_draw(length)
+                .then(|| ChunkedMinMaxPyramid::default().appended(value_at, 0, length)),
+        }
+        .map(Arc::new);
+        let x_pick_index = if indexes.nearest_x && !matches!(direction, Some(1) | Some(-1)) {
+            let mut index = previous
+                .x_pick_index
+                .as_deref()
+                .cloned()
+                .unwrap_or_default();
+            index.extend(length, |row| point_x(&mut xs, &mut ys, row))?;
+            Some(Arc::new(index))
         } else {
             None
         };
-
         Ok(NativeSeriesDataMeta {
             bounds: bounds.is_valid().then_some(bounds),
             x_direction: direction,
             x_pick_index,
             line_envelope,
-            finite_runs: None,
+            finite_runs: finite_runs.map(Arc::new),
         })
     }
 
@@ -1144,17 +1224,16 @@ impl DataStore {
             .get(field_id)
             .ok_or_else(|| KvickError::message(format!("Column {field_id} is not registered")))?;
         Ok(match column {
-            StoredColumn::Numeric { values, .. } => values.as_ref().clone(),
-            StoredColumn::Packed { values, .. } => {
-                (0..values.length).map(|i| values.value_at(i)).collect()
+            StoredColumn::Numeric { values, .. } => {
+                let mut result = Vec::new();
+                result
+                    .try_reserve_exact(values.len())
+                    .map_err(|_| KvickError::message(MEMORY_FULL))?;
+                result.extend(values.iter());
+                result
             }
-            StoredColumn::Range {
-                start,
-                step,
-                length,
-                ..
-            } => (0..*length)
-                .map(|index| *start + *step * index as f64)
+            _ => (0..column.length())
+                .map(|index| column.value_at(index))
                 .collect(),
         })
     }
@@ -1165,29 +1244,64 @@ impl DataStore {
             .map(|column| column.value_at(index))
     }
 
-    pub(super) fn include_y_field_bounds(
-        &self,
-        bounds: &mut DataBounds,
-        x_field_id: &str,
-        y_field_id: &str,
-        length: usize,
-    ) -> KvickResult<()> {
-        let x = self
-            .columns
-            .get(x_field_id)
-            .ok_or_else(|| KvickError::message(format!("Column {x_field_id} is not registered")))?;
-        let y = self
-            .columns
-            .get(y_field_id)
-            .ok_or_else(|| KvickError::message(format!("Column {y_field_id} is not registered")))?;
-        for index in 0..length.min(x.length()).min(y.length()) {
-            let x_value = x.value_at(index);
-            let y_value = y.value_at(index);
-            if x_value.is_finite() && y_value.is_finite() {
-                bounds.include_point(x_value, y_value);
-            }
+    /// The smallest distance between two drawn samples along a scale, before it becomes pixels.
+    /// `previous` is what the first `from` samples had.
+    pub(super) fn smallest_x_step(
+        x: &StoredColumn,
+        y: &StoredColumn,
+        samples: std::ops::Range<usize>,
+        direction: Option<i8>,
+        scale: NativeScaleSpec,
+        previous: Option<f64>,
+    ) -> Option<f64> {
+        let length = samples.end.min(x.length()).min(y.length());
+        let sorted = matches!(direction, Some(1) | Some(-1));
+        let (mut xs, mut ys) = (ColumnCursor::new(x), ColumnCursor::new(y));
+        let mut drawn = |index: usize| {
+            let value = scale::transform(scale, xs.at(index));
+            (value.is_finite() && ys.at(index).is_finite()).then_some(value)
+        };
+        if !sorted {
+            return native_smallest_step((0..length).filter_map(drawn));
         }
-        Ok(())
+        // The last sample before the new ones also has a distance to the first of them.
+        let before = (0..samples.start.min(length)).rev().find_map(&mut drawn);
+        let mut smallest = previous.unwrap_or(f64::INFINITY);
+        let mut last = before;
+        for start in (samples.start..length).step_by(NativeSeriesScan::CHUNK) {
+            smallest = smallest.min(smallest_sorted_step(
+                &mut drawn,
+                start..length.min(start + NativeSeriesScan::CHUNK),
+                &mut last,
+            ));
+        }
+        smallest.is_finite().then_some(smallest)
+    }
+
+    /// The lowest value above zero, where a log axis can begin.
+    pub(super) fn lowest_positive_value(
+        &self,
+        field_id: &str,
+        length: usize,
+        direction: Option<i8>,
+    ) -> Option<f64> {
+        let column = self.columns.get(field_id)?;
+        let length = length.min(column.length());
+        let value = match direction {
+            Some(direction @ (1 | -1)) => {
+                let (start, end) =
+                    column.x_index_range(length, f64::MIN_POSITIVE, f64::INFINITY, direction > 0);
+                if start == end {
+                    return None;
+                }
+                column.value_at(if direction > 0 { start } else { end - 1 })
+            }
+            _ => (0..length)
+                .map(|index| column.value_at(index))
+                .filter(|value| *value > 0.0)
+                .fold(f64::INFINITY, f64::min),
+        };
+        value.is_finite().then_some(value)
     }
 
     pub(super) fn series_x_index_range(
@@ -1197,31 +1311,11 @@ impl DataStore {
         domain: [f64; 2],
         increasing: bool,
     ) -> KvickResult<(usize, usize)> {
-        self.series_x_index_range_with_right_edge(
-            x_field_id, length, domain[0], domain[1], increasing, true,
-        )
-    }
-
-    pub(super) fn series_x_index_range_with_right_edge(
-        &self,
-        x_field_id: &str,
-        length: usize,
-        x0: f64,
-        x1: f64,
-        increasing: bool,
-        include_right_edge: bool,
-    ) -> KvickResult<(usize, usize)> {
         let x = self
             .columns
             .get(x_field_id)
             .ok_or_else(|| KvickError::message(format!("Column {x_field_id} is not registered")))?;
-        Ok(x.x_index_range(
-            length.min(x.length()),
-            x0,
-            x1,
-            increasing,
-            include_right_edge,
-        ))
+        Ok(x.x_index_range(length.min(x.length()), domain[0], domain[1], increasing))
     }
 
     pub(super) fn column_length(&self, field_id: &str) -> Option<usize> {
@@ -1232,9 +1326,10 @@ impl DataStore {
         self.columns.get(field_id).map(StoredColumn::revision)
     }
 
-    pub(super) fn numeric_values(&self, field_id: &str) -> Option<&[f64]> {
+    #[cfg(test)]
+    pub(super) fn numeric_values(&self, field_id: &str) -> Option<Vec<f64>> {
         match self.columns.get(field_id)? {
-            StoredColumn::Numeric { values, .. } => Some(values.as_slice()),
+            StoredColumn::Numeric { values, .. } => Some(values.iter().collect()),
             StoredColumn::Range { .. } | StoredColumn::Packed { .. } => None,
         }
     }
@@ -1282,48 +1377,36 @@ impl NativeTransformedPair {
         if !value.is_finite() {
             return Err(KvickError::message("Filter value must be finite"));
         }
-        let values = self.values(field)?;
-        let keep: Vec<bool> = values
-            .iter()
-            .map(|candidate| match operator {
-                "eq" => *candidate == value,
-                "neq" => *candidate != value,
-                "lt" => *candidate < value,
-                "lte" => *candidate <= value,
-                "gt" => *candidate > value,
-                "gte" => *candidate >= value,
-                "between" => max.filter(|max| max.is_finite()).is_some_and(|max| {
-                    *candidate >= value.min(max) && *candidate <= value.max(max)
-                }),
-                _ => false,
-            })
-            .collect();
-        if !matches!(
-            operator,
-            "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "between"
-        ) {
-            return Err(KvickError::message(format!(
-                "Unknown filter operator {operator}"
-            )));
+        let max = max.filter(|max| max.is_finite());
+        let keeps: fn(f64, f64, f64) -> bool = match operator {
+            "eq" => |candidate, value, _| candidate == value,
+            "neq" => |candidate, value, _| candidate != value,
+            "lt" => |candidate, value, _| candidate < value,
+            "lte" => |candidate, value, _| candidate <= value,
+            "gt" => |candidate, value, _| candidate > value,
+            "gte" => |candidate, value, _| candidate >= value,
+            "between" if max.is_none() => {
+                return Err(KvickError::message("Filter between needs a finite max"));
+            }
+            "between" => {
+                |candidate, value, max| candidate >= value.min(max) && candidate <= value.max(max)
+            }
+            _ => {
+                return Err(KvickError::message(format!(
+                    "Unknown filter operator {operator}"
+                )));
+            }
+        };
+        let max = max.unwrap_or(value);
+        let values = self.values(field)?.iter();
+        let keep: Vec<bool> = values.map(|row| keeps(*row, value, max)).collect();
+        fn retain<T>(rows: &mut Vec<T>, keep: &[bool]) {
+            let mut keep = keep.iter();
+            rows.retain(|_| keep.next() == Some(&true));
         }
-        let mut index = 0usize;
-        self.x.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
-        index = 0;
-        self.y.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
-        index = 0;
-        self.provenance.rows.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
+        retain(&mut self.x, &keep);
+        retain(&mut self.y, &keep);
+        retain(&mut self.provenance.rows, &keep);
         Ok(())
     }
 
@@ -1340,7 +1423,7 @@ impl NativeTransformedPair {
             )));
         }
         for candidate in self.values_mut(field)? {
-            *candidate = match operation {
+            let result = match operation {
                 "add" => *candidate + value.unwrap_or_default(),
                 "subtract" => *candidate - value.unwrap_or_default(),
                 "multiply" => *candidate * value.unwrap_or_default(),
@@ -1354,6 +1437,8 @@ impl NativeTransformedPair {
                     )));
                 }
             };
+            // The logarithm of zero and a division by zero have no place on an axis: a gap.
+            *candidate = if result.is_finite() { result } else { f64::NAN };
         }
         Ok(())
     }
@@ -1419,11 +1504,9 @@ impl NativeTransformedPair {
         if group_by == "x" {
             self.x = grouped;
             self.y = aggregated;
-        } else if group_by == "y" {
+        } else {
             self.x = aggregated;
             self.y = grouped;
-        } else {
-            return Err(KvickError::message("Aggregate groupBy must be x or y"));
         }
         self.provenance.group(grouped_rows)
     }
@@ -1588,15 +1671,125 @@ pub(super) fn aggregate_values_for_operation(operation: &str, values: &[f64]) ->
     }
 }
 
-impl StoredColumn {
-    #[expect(dead_code, reason = "Retained optional contiguous-column accessor")]
-    pub(super) fn numeric_values(&self) -> Option<&[f64]> {
-        match self {
-            Self::Numeric { values, .. } => Some(values.as_slice()),
-            Self::Range { .. } | Self::Packed { .. } => None,
+/// Reads rows that are close to each other without finding their chunk each time.
+pub(super) struct NearbyValues<'a> {
+    source: ValueSource<'a>,
+    chunk: std::cell::Cell<(usize, &'a [f64])>,
+}
+
+enum ValueSource<'a> {
+    Column(&'a StoredColumn),
+    Values(&'a NumericValues),
+}
+
+impl<'a> NearbyValues<'a> {
+    pub(super) fn new(column: &'a StoredColumn) -> Self {
+        Self {
+            source: ValueSource::Column(column),
+            chunk: Default::default(),
         }
     }
 
+    pub(super) fn of(values: &'a NumericValues) -> Self {
+        Self {
+            source: ValueSource::Values(values),
+            chunk: Default::default(),
+        }
+    }
+
+    #[inline(always)]
+    pub(super) fn at(&self, index: usize) -> f64 {
+        let (start, values) = self.chunk.get();
+        match values.get(index.wrapping_sub(start)) {
+            Some(value) => *value,
+            None => self.move_to(index),
+        }
+    }
+
+    /// The values of some rows, if they lie next to each other in memory.
+    #[inline]
+    pub(super) fn slice(&self, rows: Range<usize>) -> Option<&'a [f64]> {
+        let part = || {
+            let (start, values) = self.chunk.get();
+            values.get(rows.start.wrapping_sub(start)..rows.end.wrapping_sub(start))
+        };
+        part().or_else(|| {
+            self.move_to(rows.start);
+            part()
+        })
+    }
+
+    #[inline(never)]
+    fn move_to(&self, index: usize) -> f64 {
+        let chunk = match self.source {
+            ValueSource::Column(StoredColumn::Packed { values, .. }) => values.dense_chunk(index),
+            ValueSource::Column(StoredColumn::Numeric { values, .. }) => values.block(index),
+            ValueSource::Values(values) => values.block(index),
+            ValueSource::Column(StoredColumn::Range { .. }) => None,
+        };
+        if let Some(chunk) = chunk {
+            self.chunk.set(chunk);
+            return chunk.1[index - chunk.0];
+        }
+        match self.source {
+            ValueSource::Column(column) => column.value_at(index),
+            ValueSource::Values(_) => f64::NAN,
+        }
+    }
+}
+
+/// Reads a column in order, a part at a time, because finding one value takes a while in a
+/// column of many chunks.
+struct ColumnCursor<'a> {
+    column: &'a StoredColumn,
+    start: usize,
+    part: Vec<f64>,
+}
+
+impl<'a> ColumnCursor<'a> {
+    const PART: usize = 4096;
+
+    fn new(column: &'a StoredColumn) -> Self {
+        Self {
+            column,
+            start: 0,
+            part: Vec::new(),
+        }
+    }
+
+    #[inline]
+    fn at(&mut self, index: usize) -> f64 {
+        if let Some(value) = self.part.get(index.wrapping_sub(self.start)) {
+            return *value;
+        }
+        self.move_to(index)
+    }
+
+    #[inline(never)]
+    fn move_to(&mut self, index: usize) -> f64 {
+        self.start = index - index % Self::PART;
+        self.part.clear();
+        let range = self.start..self.column.length().min(self.start + Self::PART);
+        match self.column {
+            StoredColumn::Numeric { values, .. } => {
+                for slice in values.slices(range) {
+                    self.part.extend_from_slice(slice);
+                }
+            }
+            StoredColumn::Packed { values, .. } => values.read(range, &mut self.part),
+            StoredColumn::Range { .. } => {
+                self.part
+                    .extend(range.map(|index| self.column.value_at(index)));
+            }
+        }
+        self.part
+            .get(index - self.start)
+            .copied()
+            .unwrap_or(f64::NAN)
+    }
+}
+
+impl StoredColumn {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Numeric { .. } | Self::Packed { .. } => "numeric",
@@ -1622,7 +1815,7 @@ impl StoredColumn {
 
     pub(super) fn value_at(&self, index: usize) -> f64 {
         match self {
-            Self::Numeric { values, .. } => values.get(index).copied().unwrap_or(f64::NAN),
+            Self::Numeric { values, .. } => values.get(index).unwrap_or(f64::NAN),
             Self::Packed { values, .. } => values.value_at(index),
             Self::Range { start, step, .. } => *start + *step * index as f64,
         }
@@ -1634,60 +1827,23 @@ impl StoredColumn {
         x0: f64,
         x1: f64,
         increasing: bool,
-        include_right_edge: bool,
     ) -> (usize, usize) {
-        match self {
-            Self::Numeric { values, .. } => {
-                let values = &values[..length.min(values.len())];
-                if increasing {
-                    let start = lower_bound_ascending(values, x0);
-                    let end = if include_right_edge {
-                        upper_bound_ascending(values, x1)
-                    } else {
-                        lower_bound_ascending(values, x1)
-                    };
-                    (start, end.max(start))
-                } else {
-                    let start = if include_right_edge {
-                        lower_bound_descending(values, x1)
-                    } else {
-                        upper_bound_descending(values, x1)
-                    };
-                    let end = upper_bound_descending(values, x0);
-                    (start, end.max(start))
-                }
-            }
-            Self::Packed { .. } => {
-                let bound = |target, lower| self.packed_bound(length, target, increasing, lower);
-                if increasing {
-                    (bound(x0, true), bound(x1, !include_right_edge))
-                } else {
-                    (bound(x1, include_right_edge), bound(x0, false))
-                }
-            }
-            Self::Range { start, step, .. } => {
-                if increasing {
-                    let range_start = regular_column_lower_bound(*start, *step, length, x0);
-                    let range_end = if include_right_edge {
-                        regular_column_upper_bound(*start, *step, length, x1)
-                    } else {
-                        regular_column_lower_bound(*start, *step, length, x1)
-                    };
-                    (range_start, range_end.max(range_start))
-                } else {
-                    let range_start = if include_right_edge {
-                        regular_column_lower_bound(*start, *step, length, x1)
-                    } else {
-                        regular_column_upper_bound(*start, *step, length, x1)
-                    };
-                    let range_end = regular_column_upper_bound(*start, *step, length, x0);
-                    (range_start, range_end.max(range_start))
-                }
-            }
-        }
+        let bound = |target, lower| self.sorted_bound(length, target, increasing, lower);
+        let (start, end) = if increasing {
+            (bound(x0, true), bound(x1, false))
+        } else {
+            (bound(x1, true), bound(x0, false))
+        };
+        (start, end.max(start))
     }
 
-    fn packed_bound(&self, length: usize, target: f64, increasing: bool, lower: bool) -> usize {
+    pub(super) fn sorted_bound(
+        &self,
+        length: usize,
+        target: f64,
+        increasing: bool,
+        lower: bool,
+    ) -> usize {
         let mut lo = 0;
         let mut hi = length.min(self.length());
         while lo < hi {
@@ -1713,26 +1869,10 @@ impl StoredColumn {
         target: f64,
         increasing: bool,
     ) -> Option<Vec<usize>> {
-        if length == 0 || !target.is_finite() {
+        if length.min(self.length()) == 0 || !target.is_finite() {
             return None;
         }
-        let boundary = match self {
-            Self::Numeric { values, .. } => {
-                let values = &values[..length.min(values.len())];
-                if values.is_empty() {
-                    return None;
-                }
-                if increasing {
-                    lower_bound_ascending(values, target)
-                } else {
-                    lower_bound_descending(values, target)
-                }
-            }
-            Self::Packed { .. } => self.packed_bound(length, target, increasing, true),
-            Self::Range { start, step, .. } => {
-                regular_column_lower_bound(*start, *step, length, target)
-            }
-        };
+        let boundary = self.sorted_bound(length, target, increasing, true);
         let mut indexes = Vec::with_capacity(4);
         push_unique_index(&mut indexes, boundary.saturating_sub(1), length);
         push_unique_index(&mut indexes, boundary, length);
@@ -1748,40 +1888,6 @@ pub(super) fn push_unique_index(indexes: &mut Vec<usize>, index: usize, length: 
     indexes.push(index);
 }
 
-pub(super) fn regular_column_lower_bound(start: f64, step: f64, len: usize, target: f64) -> usize {
-    regular_column_bound(start, step, len, target, true)
-}
-
-pub(super) fn regular_column_upper_bound(start: f64, step: f64, len: usize, target: f64) -> usize {
-    regular_column_bound(start, step, len, target, false)
-}
-
-pub(super) fn regular_column_bound(
-    start: f64,
-    step: f64,
-    len: usize,
-    target: f64,
-    lower: bool,
-) -> usize {
-    let mut lo = 0usize;
-    let mut hi = len;
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let value = start + step * mid as f64;
-        let before = if step >= 0.0 {
-            value < target || (!lower && value <= target)
-        } else {
-            value > target || (!lower && value >= target)
-        };
-        if before {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
-}
-
 pub(super) fn column_handle_value(handle: DataColumnHandle) -> Result<JsValue, JsValue> {
     serde_wasm_bindgen::to_value(&handle).map_err(js_error)
 }
@@ -1793,13 +1899,30 @@ pub(super) fn validate_field_id(field_id: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(super) fn validate_numeric_values(field_id: &str, values: &[f64]) -> Result<(), JsValue> {
-    if values.iter().any(|value| value.is_infinite()) {
-        return Err(JsValue::from_str(&format!(
-            "Column {field_id} contains infinite values"
-        )));
+#[derive(Debug)]
+pub(super) enum NumericError {
+    MemoryFull,
+    Other(JsValue),
+}
+
+impl NumericError {
+    fn of(field_id: &str, error: AppendError) -> Self {
+        match error {
+            AppendError::MemoryFull => Self::MemoryFull,
+            AppendError::Infinite => Self::Other(JsValue::from_str(&format!(
+                "Column {field_id} contains infinite values"
+            ))),
+        }
     }
-    Ok(())
+}
+
+impl From<NumericError> for JsValue {
+    fn from(error: NumericError) -> Self {
+        match error {
+            NumericError::MemoryFull => JsValue::from_str(MEMORY_FULL),
+            NumericError::Other(error) => error,
+        }
+    }
 }
 
 pub(super) fn validate_range_column(
@@ -1827,11 +1950,25 @@ pub(super) fn validate_range_column(
     Ok(())
 }
 
-pub(super) fn set_panic_hook() {
-    #[cfg(feature = "console_error_panic_hook")]
-    console_error_panic_hook::set_once();
-}
-
 pub(super) fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
+}
+
+#[cfg(test)]
+impl DataStore {
+    pub(super) fn register_numeric(
+        &mut self,
+        field_id: String,
+        values: Vec<f64>,
+    ) -> Result<DataColumnHandle, NumericError> {
+        self.write_numeric(&field_id, values.len(), copy_slice(&values))
+    }
+
+    pub(super) fn append_numeric(
+        &mut self,
+        field_id: String,
+        values: Vec<f64>,
+    ) -> Result<DataColumnHandle, NumericError> {
+        self.extend_numeric(&field_id, values.len(), copy_slice(&values))
+    }
 }

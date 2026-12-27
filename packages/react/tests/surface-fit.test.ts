@@ -1,4 +1,4 @@
-import { expect, test } from "vitest";
+import { expect, test } from "vite-plus/test";
 import { surfaceObjectFit } from "../src/internal/surface-fit.ts";
 
 test("fractional CSS boxes do not stretch a one-to-one bitmap", () => {

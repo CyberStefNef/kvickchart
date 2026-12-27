@@ -220,7 +220,11 @@ export type RendererPickItem = {
   readonly canvasY?: number;
   readonly distancePx: number;
   readonly mark: import("./types.ts").SeriesType;
-  /** Named native values for multi-field marks; allocated only for picked observations. */
+  /**
+   * Named native values for multi-field marks; allocated only for picked observations.
+   * In a stack, `value` is what this item adds, from `stackStart` to `stackEnd`. For a stacked
+   * area, `y` is the upper edge of what is drawn, so it includes the areas below.
+   */
   readonly values?: Readonly<Record<string, number>>;
   readonly provenance: {
     readonly sourceIndices: readonly number[];
@@ -290,6 +294,8 @@ export type RendererNavigatePickRequest = {
 /** Outcome and optional diagnostic statistics for one rendered frame. */
 export type RendererFrameResult = {
   readonly rendered: boolean;
+  /** Set when the memory has no room for all rows: how many from the start it shows. */
+  readonly rowsInMemory?: number;
   readonly stats?: unknown;
   /** Actual backing bitmap size. A worker-owned canvas's DOM attributes may be stale. */
   readonly surface?: {
@@ -305,7 +311,11 @@ export type RendererBridgeError = {
     | "wasm_load_failed"
     | "renderer_not_initialized"
     | "render_failed"
-    | "pick_failed";
+    | "pick_failed"
+    /** The WASM engine stopped. It starts again with other data or another definition. */
+    | "renderer_crashed"
+    /** The chart works, but its memory only holds the rows that the message names. */
+    | "memory_full";
   readonly message: string;
   readonly cause?: unknown;
 };
@@ -360,5 +370,10 @@ export type KvickRendererBridge = {
    * drew its last input again. Returns a function that removes the listener.
    */
   readonly onContextRestored?: (listener: () => void) => () => void;
+  /**
+   * Calls the listener when the renderer has rows that only another `render` can show.
+   * Returns a function that removes the listener.
+   */
+  readonly onFrameNeeded?: (listener: () => void) => () => void;
   readonly destroy: () => void;
 };

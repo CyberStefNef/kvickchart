@@ -105,6 +105,10 @@ class PlotlyBridgeTests(unittest.TestCase):
             with self.subTest(figure=figure), self.assertRaises(UnsupportedFigure):
                 from_plotly(figure)
 
+    def test_png_export_does_not_ignore_css_silently(self):
+        with self.assertRaisesRegex(ValueError, 'SVG only'):
+            from_plotly({'data': [{'x': [0, 1], 'y': [1, 2]}]}).to_bytes(ignore_css=True)
+
     @unittest.skipUnless(importlib.util.find_spec('kvickchart._kvickchart_native'), 'native wheel is not installed')
     def test_native_css_and_svg_export_without_browser_or_process(self):
         f = from_plotly({'data': [{'x': [0, 1], 'y': [1, 2], 'mode': 'markers', 'marker': {'color': ['red', 'blue'], 'size': [4, 8]}}]}, width=420, height=240, scale=2)

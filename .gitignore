@@ -2,12 +2,12 @@
 node_modules/
 /target/
 /packages/*/dist/
+/packages/react/docs/
+/packages/react/AGENTS.md
 /apps/*/dist/
 /apps/*/dist-types/
-/apps/site/.source/
-/apps/site/.tanstack/
+/apps/site/.generated/
 /.release/
-/apps/site/content/docs/api/
 *.tsbuildinfo
 
 # Tests and diagnostics
@@ -43,16 +43,7 @@ Thumbs.db
 
 # Python trace tooling and nested Playwright output
 __pycache__/
-/tests/replay/tests/replay/report/
 /tests/replay/tests/replay/results/
-
-# Built registry items and public sample
-/apps/site/public/r/
-/apps/site/public/examples/signal.columns
-
-# Chart docs and preview catalog are generated from registry sources.
-/apps/site/content/docs/components/
-/apps/site/src/components/registry-chart-catalog.tsx
 
 # Local render diagnostics
 /output/
@@ -64,20 +55,14 @@ __pycache__/
 /dist/
 *.egg-info/
 /packages/python/src/kvickchart/viewer.js
-/packages/python/src/kvickchart/assets/
 /extensions/vscode/assets/
 /extensions/vscode/*.vsix
 /extensions/vscode/compatibility.json
 /packages/python/THIRD_PARTY_NOTICES.txt
 
 # Optional native Rust/Python build artifacts
-/packages/python-native/target/
 /.venv-native-ci/
 /kvickchart-native.png
-
-/packages/native-css/target/
-
-/packages/python-native/target-manylinux/
 
 # Local development extension; release wheels are built by maturin.
 /packages/python/src/kvickchart/*.so
@@ -85,4 +70,6 @@ __pycache__/
 
 # MCP server build
 /extensions/mcp/dist/
-/extensions/mcp/render/target/
+
+# Built from src by `vp run wasm`
+/packages/wasm-renderer/src/generated/

@@ -1,6 +1,5 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   parseReplay,
   redactReplayCredentials,
@@ -16,13 +15,15 @@ import {
   normalizeChartData,
 } from "../../packages/core/dist/index.js";
 import { checkBudgets, chartFrameIntervals, countLiveRenders, mouseCommand } from "./metrics.mjs";
+import { smokeCase } from "./runner.mjs";
 
 test("held-gesture correctness waits for refinement without extending performance acceptance", () => {
+  const stats = { renderer: { presented: true } };
   const requests = [
-    { type: "render", end: 1500 },
-    { type: "render", end: 1700, error: "failed" },
+    { type: "render", end: 1500, stats },
+    { type: "render", end: 1700, stats, error: "failed" },
     { type: "axisTicks", end: 1800 },
-    { type: "render", end: 2500 },
+    { type: "render", end: 2500, stats },
   ];
   const held = [{ type: "down", buttons: 1 }, { type: "move", buttons: 1 }];
   assert.equal(countLiveRenders(requests, held, false, 1000, 2000), 1);
@@ -30,15 +31,12 @@ test("held-gesture correctness waits for refinement without extending performanc
   const released = [...held, { type: "up", buttons: 0 }];
   assert.equal(countLiveRenders(requests, released, false, 1000, 2000), 0);
 });
-const fixture = () =>
-  parseReplay(
-    readFileSync(
-      new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url),
-      "utf8",
-    ),
-  );
+/** What a chart shows at a checkpoint. */
+const observation = (changes) => ({
+  rendered: true, domains: {}, hoverSeries: [], selectedCount: 0, lineSegments: 1, ...changes,
+});
 test("round trips ranges, packed missing samples, chunks, and nonfinite columns", () => {
-  const original = fixture();
+  const original = smokeCase();
   original.fixture = {
     kind: "snapshot",
     snapshot: {
@@ -92,7 +90,7 @@ test("round trips ranges, packed missing samples, chunks, and nonfinite columns"
   assert.equal(data.fields.get("y").kind, "nullableNumeric");
 });
 test("round trips resident handles and a stream request without observation arrays", () => {
-  const original = fixture();
+  const original = smokeCase();
   const data = {x: rangeField({start: 0, step: 1, length: 1_000_000}), y: residentNumericField({id: "source", column: 0}, 1_000_000, [0, 100])};
   original.fixture = {kind: "snapshot", snapshot: {
     data, stream: {id: "source", request: {url: "http://localhost/source.columns"}},
@@ -116,19 +114,13 @@ test("rejects broken gestures, mistyped assertions, old schemas, unknown inputs 
     (c) =>
       (c.phases[0].events = c.phases[0].events.filter((e) => e.type !== "up")),
   ]) {
-    const c = fixture();
+    const c = smokeCase();
     change(c);
     assert.throws(() => validateReplayCase(c));
   }
 });
 test("semantic assertions detect wrong zoom, hover, selection and missing worker work", () => {
-  const initial = {
-    rendered: true,
-    domains: { time: [0, 100] },
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 10,
-  };
+  const initial = observation({ domains: { time: [0, 100] } });
   const expected = {
     domainsChanged: ["time"],
     domains: { time: { value: [20, 80], tolerance: 0.01 } },
@@ -198,34 +190,27 @@ test("maps normalized coordinates and preserves actual double click and modifier
 });
 
 test("pixel expectations fail on blank screenshots and missing measurements", () => {
-  const observation = {
-    rendered: true,
-    domains: {},
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 1000,
-  };
   for (const coloredPixels of [undefined, 0, 499])
     assert.equal(
       assertReplayObservation(
         { minColoredPixels: 500 },
-        { ...observation, coloredPixels },
-        observation,
+        observation({ coloredPixels }),
+        observation(),
       ).length,
       1,
     );
   assert.deepEqual(
     assertReplayObservation(
       { minColoredPixels: 500 },
-      { ...observation, coloredPixels: 501 },
-      observation,
+      observation({ coloredPixels: 501 }),
+      observation(),
     ),
     [],
   );
 });
 
 test("checkpoints can inspect a held drag but the complete replay must release it", () => {
-  const replay = fixture();
+  const replay = smokeCase();
   const down = { type: "down", at: 0, x: 0.6, y: 0.5, button: 0, buttons: 1 };
   const move = { type: "move", at: 100, x: 0.2, y: 0.5, buttons: 1 };
   const up = { type: "up", at: 0, x: 0.2, y: 0.5, button: 0, buttons: 0 };
@@ -243,14 +228,7 @@ test("checkpoints can inspect a held drag but the complete replay must release i
 });
 
 test("release stability compares measured pixels and fails closed when missing", () => {
-  const initial = {
-    rendered: true,
-    domains: {},
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 1,
-    pixelDigest: "before",
-  };
+  const initial = observation({ pixelDigest: "before" });
   assert.deepEqual(
     assertReplayObservation({ pixelsUnchanged: true }, initial, initial),
     [],
@@ -274,13 +252,7 @@ test("release stability compares measured pixels and fails closed when missing",
 });
 
 test("live geometry checks require a completed render before the last input", () => {
-  const initial = {
-    rendered: true,
-    domains: {},
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 1,
-  };
+  const initial = observation();
   assert.equal(
     assertReplayObservation({ minLiveRenders: 1 }, initial, initial).length,
     1,
@@ -319,7 +291,7 @@ test("binary replay columns preserve subarray offsets and reject malformed byte 
     Buffer.from(bytes.buffer, 8, 40).toString("base64"),
   );
   assert.equal(encoded.column.values, undefined);
-  const c = fixture();
+  const c = smokeCase();
   c.extra = { $typed: "Float64Array", base64: "AA==" };
   assert.throws(() => parseReplay(JSON.stringify(c)), /byte length/);
   c.extra.base64 = "garbage!";
@@ -329,14 +301,7 @@ test("binary replay columns preserve subarray offsets and reject malformed byte 
 });
 
 test("settling checks compare early pixels and fail closed when the sample is missing", () => {
-  const state = {
-    rendered: true,
-    domains: {},
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 10,
-    pixelDigest: "final",
-  };
+  const state = observation({ pixelDigest: "final" });
   const expected = { pixelsStableAfterMs: 100 };
   assert.equal(assertReplayObservation(expected, state, state, {}).length, 1);
   assert.equal(
@@ -429,14 +394,7 @@ test("chart cadence detects stale GPU content while browser animation frames rem
 });
 
 test("moving-chart assertions reject frozen images and missing samples", () => {
-  const before = {
-    rendered: true,
-    domains: {},
-    hoverSeries: [],
-    selectedCount: 0,
-    lineSegments: 1,
-    pixelDigest: "before",
-  };
+  const before = observation({ pixelDigest: "before" });
   assert.deepEqual(
     assertReplayObservation(
       { pixelsChanged: true },
@@ -475,6 +433,7 @@ test("live rendering includes presented native previews and excludes cancelled o
     { type: "axisDomainProposal", end: 140 },
     { type: "axisDomainProposal", end: 160, previewPresented: true, error: "failed" },
     { type: "render", end: 180, stats: { renderer: { presented: false } } },
+    { type: "render", end: 190 },
     { type: "render", end: 200, stats: { renderer: { presented: true } } },
     { type: "axisDomainProposal", end: 300, previewPresented: true },
   ];

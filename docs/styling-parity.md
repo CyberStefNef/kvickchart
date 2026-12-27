@@ -39,7 +39,7 @@ await chart.setOptions({ definition: { ...definition, theme } });
 The third argument chooses how many zero-based CSS palette entries to resolve;
 missing entries use the shared renderer fallback palette. Omit it when no CSS
 palette is needed. Existing `useCssColors` remains available for arbitrary
-application token names and observation of ancestor theme class/style changes.
+application token names. It follows the same page color changes as `KvickChart`.
 Native resolves the same standard tokens when rendering, independently of
 whether legend entries exist. Put paint tokens on the root/ancestor, not just on
 an individual plot or legend node.
@@ -55,8 +55,8 @@ Native exposes `kvick-chart`, `kvick-plot`, `kvick-header`, `kvick-legend`,
 `kvick-axis-tick-label`, `kvick-axis-label`, `kvick-cell-label` and
 `kvick-annotation` hooks. Axis text carries `data-axis-id`, `data-pane-id` and
 `data-side`. The React root/plot and Python web viewer expose corresponding hooks;
-the copied React registry legend exposes `kvick-legend`. Applications own their
-header/legend markup in React and can use these hooks themselves.
+the legend of `KvickChart` exposes `kvick-legend`. Applications with their own
+header or legend in React can use these hooks themselves.
 
 This is a styling ownership and leaf-selector contract, not a promise that native
 can execute React components or arbitrary browser HTML. The frames still differ

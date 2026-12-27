@@ -1,17 +1,19 @@
 import { defineConfig } from "@playwright/test";
-const port = Number(process.env.REPLAY_PORT || 59741);
+import { testPort } from "../../scripts/test-port.ts";
+
+const port = await testPort("REPLAY_PORT");
 export default defineConfig({
   testDir: ".",
   testMatch: /.*\.spec\.ts/,
-  workers: 1,
-  fullyParallel: false,
+  workers: Number(process.env.KVICKCHART_TEST_WORKERS ?? 2),
+  fullyParallel: true,
   retries: 0,
   timeout: 120000,
   outputDir: process.env.REPLAY_OUTPUT || "./results",
   reporter: [
     ["list"],
-    ["html", { outputFolder: "tests/replay/report", open: "never" }],
-    ["junit", { outputFile: "tests/replay/results/junit.xml" }],
+    ["html", { outputFolder: "report", open: "never" }],
+    ["junit", { outputFile: "results/junit.xml" }],
   ],
   use: {
     channel: "chromium",

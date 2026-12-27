@@ -54,36 +54,24 @@ class NativeFigure:
         from ._native import extension, size
 
         size(self, self.width, self.height, self.scale)
+        if format not in ("png", "svg"):
+            raise ValueError("Native export supports png and svg")
+        if ignore_css and format != "svg":
+            raise ValueError("ignore_css applies to SVG only")
         metadata = json.dumps(self._metadata, allow_nan=False)
-        if format == "png":
-            return extension().render_css(
-                metadata,
-                self._data,
-                self.css + ("\n" + css if css else ""),
-                self.width,
-                self.height,
-                self.scale,
+        if ignore_css:
+            return extension().render_plain_svg(
+                metadata, self._data, self.width, self.height
             )
-        if format == "svg":
-            if ignore_css:
-                return extension().render(
-                    metadata, self._data, self.width, self.height, 1.0, "svg"
-                )
-            engine = extension()
-            if getattr(engine, "SVG_API_VERSION", None) != 1:
-                raise RuntimeError(
-                    "Styled SVG export needs the updated matching kvickchart platform wheel"
-                )
-            return engine.render_css(
-                metadata,
-                self._data,
-                self.css + ("\n" + css if css else ""),
-                self.width,
-                self.height,
-                1.0,
-                "svg",
-            )
-        raise ValueError("Native export supports png and svg")
+        return extension().render_css(
+            metadata,
+            self._data,
+            self.css + ("\n" + css if css else ""),
+            self.width,
+            self.height,
+            1.0 if format == "svg" else self.scale,
+            format,
+        )
 
     def save(self, path, *, css=None, ignore_css=False):
         path = Path(path)
@@ -132,12 +120,7 @@ class NativeRenderer:
             or not 32 <= memory_limit_mb <= 16384
         ):
             raise ValueError("memory_limit_mb must be an integer in [32, 16384]")
-        engine = extension()
-        if getattr(engine, "BATCH_API_VERSION", None) != 1:
-            raise RuntimeError(
-                "Native batching needs the updated matching kvickchart platform wheel"
-            )
-        self._renderer = engine.NativeRenderer(workers, memory_limit_mb)
+        self._renderer = extension().NativeRenderer(workers, memory_limit_mb)
         self.last_metrics = {}
         self._closed = False
 
@@ -152,13 +135,6 @@ class NativeRenderer:
             raise RuntimeError("Native renderer is closed")
         if format not in ("png", "svg"):
             raise ValueError("Native export supports png and svg")
-        if format == "svg":
-            from ._native import extension
-
-            if getattr(extension(), "SVG_API_VERSION", None) != 1:
-                raise RuntimeError(
-                    "Styled SVG export needs the updated matching kvickchart platform wheel"
-                )
         start = time.perf_counter()
         items = list(figures.items() if isinstance(figures, Mapping) else figures)
         keys = [key for key, _ in items]
@@ -189,11 +165,7 @@ class NativeRenderer:
             except Exception as error:
                 raise BatchRenderError({key: str(error)}) from error
         prepared = time.perf_counter() - start
-        images, errors, metrics = (
-            self._renderer.render_many(jobs, "svg")
-            if format == "svg"
-            else self._renderer.render_many(jobs)
-        )
+        images, errors, metrics = self._renderer.render_many(jobs, format)
         self.last_metrics = json.loads(metrics)
         self.last_metrics.update(
             python_prepare_seconds=prepared, total_seconds=time.perf_counter() - start

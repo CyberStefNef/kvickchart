@@ -80,19 +80,17 @@ pub fn run_window(mut chart: CssChart, smoke: bool) -> Result<()> {
                 previous = None
             }
             down = now;
-            if !dirty {
-                if let (Some(plot), Some(native)) = (chart.plot, chart.native.as_ref()) {
-                    let values = native.hover(x as f64 - plot.x, y as f64 - plot.y);
-                    let status = values
-                        .iter()
-                        .map(|(id, x, y)| format!("{id}: x={x:.3}, y={y:.3}"))
-                        .collect::<Vec<_>>()
-                        .join(" | ");
-                    window.set_title(&format!(
-                        "{base} — {}",
-                        if status.is_empty() { help } else { &status }
-                    ));
-                }
+            if !dirty && let (Some(plot), Some(native)) = (chart.plot, chart.native.as_ref()) {
+                let values = native.hover(x as f64 - plot.x, y as f64 - plot.y);
+                let status = values
+                    .iter()
+                    .map(|(id, x, y)| format!("{id}: x={x:.3}, y={y:.3}"))
+                    .collect::<Vec<_>>()
+                    .join(" | ");
+                window.set_title(&format!(
+                    "{base} — {}",
+                    if status.is_empty() { help } else { &status }
+                ));
             }
         }
         if window.is_key_pressed(Key::S, KeyRepeat::No) {
@@ -101,7 +99,9 @@ pub fn run_window(mut chart: CssChart, smoke: bool) -> Result<()> {
         if dirty {
             let rgba = chart.pixels()?;
             pixels = rgba
-                .chunks_exact(4)
+                .as_chunks::<4>()
+                .0
+                .iter()
                 .map(|p| (p[0] as u32) << 16 | (p[1] as u32) << 8 | p[2] as u32)
                 .collect();
             dirty = false

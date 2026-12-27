@@ -1,5 +1,4 @@
 export type LatestTaskContext = {
-  readonly revision: number;
   readonly isCurrent: () => boolean;
   /** Remains active when newer work queues, but ends on explicit cancellation. */
   readonly isActive: () => boolean;
@@ -8,14 +7,15 @@ export type LatestTaskContext = {
 export type LatestTask = (context: LatestTaskContext) => void | Promise<void>;
 
 export type LatestTaskController = {
-  readonly schedule: (task: LatestTask) => number;
+  readonly schedule: (task: LatestTask) => void;
   readonly cancel: () => void;
   readonly isIdle: () => boolean;
 };
 
 export function createLatestTaskController(options: {
-  readonly onError?: (error: unknown) => void;
-} = {}): LatestTaskController {
+  /** Receives what a task throws, unless it was cancelled. */
+  readonly onError: (error: unknown) => void;
+}): LatestTaskController {
   let revision = 0;
   let running = false;
   let cancellation = 0;
@@ -31,12 +31,11 @@ export function createLatestTaskController(options: {
     pending = undefined;
     try {
       await next.task({
-        revision: next.revision,
         isCurrent: () => revision === next.revision,
         isActive: () => cancellation === activeCancellation,
       });
     } catch (error) {
-      options.onError?.(error);
+      if (cancellation === activeCancellation) options.onError(error);
     } finally {
       running = false;
       if (pending) {
@@ -50,7 +49,6 @@ export function createLatestTaskController(options: {
       revision += 1;
       pending = { revision, task };
       void drain();
-      return revision;
     },
     cancel: () => {
       cancellation += 1;

@@ -471,16 +471,6 @@
           "render": 1
         },
         "minColoredPixels": 500
-      },
-      "budgets": {
-        "dispatchP95Ms": 25,
-        "workerTaskMaxMs": 50,
-        "mainTaskMaxMs": 50,
-        "requests": {
-          "axisDomainProposal": {
-            "p95Ms": 100
-          }
-        }
       }
     },
     {

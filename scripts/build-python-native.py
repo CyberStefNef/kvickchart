@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
-"""Build the pinned native wheel; standalone window binary is opt-in."""
+"""Build the native wheel for this machine; --window also builds the standalone window program."""
 
 import argparse
-import os
 from pathlib import Path
 import subprocess
 
@@ -13,13 +12,11 @@ parser.add_argument(
 )
 parser.add_argument("--out", type=Path, default=root / "dist/python")
 args = parser.parse_args()
-env = dict(os.environ)
-env.setdefault("CARGO_TARGET_DIR", str(root / "packages/python-native/target"))
 subprocess.run(["node", "scripts/check-versions.mjs"], cwd=root, check=True)
 subprocess.run(
     [
         "uvx",
-        "maturin",
+        "maturin@1.16.0",
         "build",
         "--locked",
         "--release",
@@ -27,7 +24,6 @@ subprocess.run(
         str(args.out),
     ],
     cwd=root / "packages/python",
-    env=env,
     check=True,
 )
 if args.window:
@@ -43,6 +39,5 @@ if args.window:
             "kvickchart-native",
         ],
         cwd=root,
-        env=env,
         check=True,
     )

@@ -29,6 +29,12 @@ class BrowserServiceTests(unittest.TestCase):
             view.close()
         view.close()
 
+    def test_viewer_that_ends_too_early_gives_a_readable_error(self):
+        for code in ('', 'import sys; sys.stdin.read()'):
+            with self.subTest(code), patch.object(_browser, '_viewer_command', return_value=[sys.executable, '-c', code]):
+                with self.assertRaisesRegex(RuntimeError, 'viewer failed before its readiness'):
+                    _browser.show(kc.plot([1.,2.,3.]), open_browser=False)
+
     def test_service_starts_without_a_dns_lookup(self):
         with patch('socket.getfqdn', side_effect=AssertionError('looked up a DNS name')):
             _browser._Server(('127.0.0.1', 0), None).server_close()

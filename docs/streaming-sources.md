@@ -1,9 +1,13 @@
 # Streaming sources
 
 How `loadWasmStream` brings numeric columns from a server into the renderer without
-JavaScript arrays. The [site guide](../apps/site/content/docs/data/wasm-streams.mdx) shows
-its use in React; this page covers the design and the wire format. There is no ready-made
-server-side encoder.
+JavaScript arrays. The [guide](guide/data.md#stream-from-a-server) shows its use in
+React and on the server; this page covers the design and the wire format.
+
+`columnsResponse` from `@kvickchart/react/server` and `encode_columns` in the Python package
+write the format. Use them instead of your own encoder. Both need whole columns in memory on
+the server. They describe a column with even steps, such as most times, by its start and step
+instead of sending it.
 
 `loadWasmStream` creates the rendering worker before any chart canvas is mounted. That worker fetches the response, decodes only the JSON metadata in JavaScript, and passes incoming bytes directly to `WasmStreamSource`. Rust validates frame boundaries, logical extents, bitmaps, the final observation count, and end-of-stream. It computes column domains during ingestion. Only one unfinished frame is staged, and the worker finishes each native write before reading another network chunk.
 
@@ -12,6 +16,13 @@ The page receives immutable resident column handles, domains, counts, and ordina
 With `onUpdate`, the page receives the header first and then handles for each newly received column prefix, so a chart can draw during the transfer. All prefixes share one native source.
 
 This removes duplicate full source datasets from JavaScript. Network chunks, native frame staging, indexes and GPU geometry still need memory. It is not literal zero copying across the browser, WASM and GPU boundaries, and it requires no experimental browser features.
+
+When the memory is full, the worker stops reading and cancels the request. The source keeps the
+rows that arrived in all columns, `memoryFull` is true, and the chart says how many it shows. If
+not a single row is complete, the load fails instead. While values arrive faster than the worker
+stores them, it answers the chart every few milliseconds, so that zooming goes on.
+
+Equal chunk lengths let the renderer find a row without a search. Both encoders send them.
 
 ## Performance contract for API and component changes
 
@@ -41,8 +52,8 @@ JavaScript-owned rows. A bounded native row reader is not currently shipped.
 
 `useChartData()` exposes a UI data view with explicit local/native field access,
 row count, and opt-in indexed reads. Native reads return `undefined` without
-worker traffic. `KvickChartDataTable` checks that capability and shows customizable
-unavailable content for native sources. Local reads traverse chunks without
+worker traffic. The data table of `KvickChart` checks that capability and shows
+the `dataView` prop instead for native sources. Local reads traverse chunks without
 materializing complete numeric columns.
 
 `useChartRendererInput()` exposes advanced normalized renderer input. Resident
@@ -53,7 +64,7 @@ inspection keep using the existing picking path.
 
 Do not convert the full source into JavaScript arrays to enable a table.
 
-The headless primitives and copy-owned registry remain the presentation model.
+`KvickChart` and the headless `Chart.*` parts both present a streamed chart.
 Source improvements should make those components easier to compose without
 moving ingestion or chart semantics into copied UI.
 
@@ -62,7 +73,7 @@ moving ingestion or chart semantics into copied UI.
 All integers and values below are little endian:
 
 - Eight ASCII bytes `KVICK001` or `KVICK002`, then a u32 JSON-header byte length.
-- JSON `{ "columns": [{ "length": logicalLength }, ...], "metadata": applicationMetadata }`.
+- JSON `{ "columns": [{ "name": fieldName, "length": logicalLength }, ...], "metadata": applicationMetadata }`. A named column is in `data` under this name; `name` is optional. A column with even steps also has `"start"` and `"step"`, no frames, and no column index.
 - Each frame: u32 column index, u32 logical length, u32 observed count. Frames append to their own column and may be interleaved across columns.
 - If `0 < observed count < logical length`, a bitmap of `ceil(logical length / 8)` bytes follows, least-significant bit first. Empty and entirely present frames omit the bitmap.
 - Exactly `observed count` Float64 values follow in logical-index order. Missing entries consume no value slots.

@@ -1,14 +1,13 @@
 import {test, expect} from "@playwright/test";
-import {readFileSync, writeFileSync} from "node:fs";
-import {parseReplay, stringifyReplay} from "./support/case.ts";
+import {writeFileSync} from "node:fs";
 import {rangeField, nullableNumericField} from "../../packages/core/dist/index.js";
-import {installProbe, settle, dispatchInputs} from "./runner.mjs";
+import {dispatchInputs, openReplay, settle, smokeCase} from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "Explicit cases exclude framework contracts");
 test.use({viewport: {width: 800, height: 600}, deviceScaleFactor: 1});
 
 test("[correctness] dense vertical strokes keep screen width through fractional zoom", async ({page}, info) => {
-  const replay = parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
+  const replay = smokeCase();
   // Long monotonic lines and 32 series deliberately enter the dense resident
   // renderer. An isolated near-vertical edge exposes image scaling without
   // confusing stroke width with the density of different source curves.
@@ -26,13 +25,7 @@ test("[correctness] dense vertical strokes keep screen width through fractional 
     surface: {wheelZoom: "focused", wheelZoomMode: "x", dragPan: true},
     layout: {width: 700, height: 500, plots: [{paneId: "main", x: 50, y: 40, width: 600, height: 420}]},
   }};
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", r => r.fulfill({contentType: "application/json", body: stringifyReplay(replay)}));
-  if (process.env.SHARPNESS_REFERENCE_WASM) {
-    const body = readFileSync(process.env.SHARPNESS_REFERENCE_WASM);
-    await page.route("**/*.wasm", r => r.fulfill({contentType: "application/wasm", body}));
-  }
-  await page.goto("/");
+  await openReplay(page, replay, {wasm: process.env.SHARPNESS_REFERENCE_WASM});
   await settle(page);
   const canvas = page.getByLabel("Replay chart");
   await canvas.focus();
@@ -42,10 +35,25 @@ test("[correctness] dense vertical strokes keep screen width through fractional 
   const initialStats = await page.evaluate(() => window.__probe.requests.filter((r: any) => r.type === "render").map((r: any) => r.stats));
   expect(initialStats.some((stats: any) => stats?.renderer?.rawPoints === samples * 32)).toBe(true);
   writeFileSync(info.outputPath("stats.json"), JSON.stringify(initialStats, null, 2));
+  const view = () => page.evaluate(() => {
+    const [start, end] = window.__replay.observe().domains.time;
+    const { delivered, requests } = window.__probe;
+    return {
+      span: end - start,
+      wheels: delivered.filter((event: any) => event.type === "wheel").length,
+      frames: requests.filter((r: any) => r.previewPresented || r.stats?.renderer?.presented).length,
+    };
+  });
   for (const [name, delta] of [["initial", 0], ["fractional", -470], ["deeper", -800], ["out", 900]] as const) {
     if (delta) {
+      const before = await view();
       await dispatchInputs(cdp, [{type: "wheel", at: 0, x: .5, y: .5, deltaX: 0, deltaY: delta, deltaMode: 0, buttons: 0}], box);
+      // The browser can deliver the wheel after it has answered the command.
+      await page.waitForFunction((wheels) => window.__probe.delivered.filter((event: any) => event.type === "wheel").length > wheels, before.wheels);
       await settle(page);
+      const after = await view();
+      expect(Math.sign(after.span - before.span), `${name}: direction of the zoom`).toBe(Math.sign(delta));
+      expect(after.frames, `${name}: a new picture`).toBeGreaterThan(before.frames);
     }
     const png = await canvas.screenshot({path: info.outputPath(`${name}.png`)});
     const profile = await page.evaluate(async encoded => {

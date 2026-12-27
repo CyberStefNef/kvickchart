@@ -1,9 +1,12 @@
 //! SVG serialization of the same post-layout drawing commands used by PNG.
 //! No DOM reconstruction, text reshaping, SVG parsing or system font lookup.
 use super::{Result, escape};
-use anyrender::{Paint, Scene, recording::RenderCommand};
+use anyrender::{
+    BoxShadowGeometry, Paint, Scene,
+    recording::{BoxShadowCommand, RenderCommand},
+};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use kurbo::{Affine, BezPath, Diagonal2, Join, PathEl, StrokeOpts};
+use kurbo::{Affine, BezPath, Diagonal2, Join, PathEl, Shape, StrokeOpts};
 use peniko::{Color, Extend, Fill, GradientKind, ImageAlphaType, ImageFormat, Style};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
@@ -193,17 +196,16 @@ impl Writer {
                 let p = &image.image;
                 let mut rgba = p.data.data().to_vec();
                 if p.format == ImageFormat::Bgra8 {
-                    for px in rgba.chunks_exact_mut(4) {
+                    for px in rgba.as_chunks_mut::<4>().0 {
                         px.swap(0, 2);
                     }
                 }
                 if p.alpha_type == ImageAlphaType::AlphaPremultiplied {
-                    for px in rgba.chunks_exact_mut(4) {
+                    for px in rgba.as_chunks_mut::<4>().0 {
                         let a = px[3] as u32;
-                        if a > 0 {
-                            for c in &mut px[..3] {
-                                *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-                            }
+                        for c in &mut px[..3] {
+                            let straight = (*c as u32 * 255 + a / 2).checked_div(a);
+                            *c = straight.unwrap_or(0).min(255) as u8;
                         }
                     }
                 }
@@ -329,6 +331,51 @@ impl Writer {
         self.body.push_str("</g>");
         Ok(())
     }
+    fn shadow(&mut self, c: &BoxShadowCommand) {
+        let g = BoxShadowGeometry::new(&c.box_shape, c.offset, c.spread, c.std_dev, c.kind);
+        let clipped = g.needs_clip();
+        if clipped {
+            self.clip(&g.area, Fill::NonZero, c.transform);
+        }
+        let blur = 3.0 * g.std_dev;
+        let (shape, filter) = if blur > 0.0 {
+            let mut bounds = g.shadow.rect.inflate(blur, blur);
+            let shape = if g.is_inset() {
+                // The solid part has to reach past the box, or its outer edge would blur too.
+                bounds = bounds.union(g.box_shape.rect.inflate(blur, blur));
+                let mut frame = bounds.to_path(0.1);
+                frame.extend(g.shadow.to_path(0.1).reverse_subpaths());
+                frame
+            } else {
+                g.shadow.to_path(0.1)
+            };
+            let id = self.id("shadow");
+            let _ = write!(
+                self.defs,
+                "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{}\"/></filter>",
+                bounds.x0,
+                bounds.y0,
+                bounds.width(),
+                bounds.height(),
+                g.std_dev
+            );
+            (shape, format!(" filter=\"url(#{id})\""))
+        } else {
+            (g.unblurred_path(), String::new())
+        };
+        let _ = write!(
+            self.body,
+            "<g transform=\"{}\"><path d=\"{}\" fill=\"{}\" fill-opacity=\"{}\"{filter}/></g>",
+            matrix(c.transform),
+            path(&shape),
+            color(c.color),
+            alpha(c.color)
+        );
+        if clipped {
+            self.layers.pop();
+            self.body.push_str("</g>");
+        }
+    }
     fn commands(&mut self, scene: &Scene) -> Result<()> {
         for cmd in &scene.commands {
             match cmd {
@@ -408,29 +455,9 @@ impl Writer {
                     }
                     self.glyphs(c)?;
                 }
-                RenderCommand::BoxShadow(c) => {
-                    let id = self.id("shadow");
-                    let _ = write!(
-                        self.defs,
-                        "<filter id=\"{id}\" filterUnits=\"userSpaceOnUse\" x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" color-interpolation-filters=\"sRGB\"><feGaussianBlur stdDeviation=\"{}\"/></filter>",
-                        c.rect.x0 - 3.0 * c.std_dev,
-                        c.rect.y0 - 3.0 * c.std_dev,
-                        c.rect.width() + 6.0 * c.std_dev,
-                        c.rect.height() + 6.0 * c.std_dev,
-                        c.std_dev
-                    );
-                    let _ = write!(
-                        self.body,
-                        "<g transform=\"{}\"><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"{}\" fill=\"{}\" fill-opacity=\"{}\" filter=\"url(#{id})\"/></g>",
-                        matrix(c.transform),
-                        c.rect.x0,
-                        c.rect.y0,
-                        c.rect.width(),
-                        c.rect.height(),
-                        c.radius,
-                        color(c.brush),
-                        alpha(c.brush)
-                    );
+                RenderCommand::BoxShadow(c) => self.shadow(c),
+                RenderCommand::PushMaskLayer(_) => {
+                    return Err("Native SVG does not support CSS masks; use PNG".into());
                 }
             }
         }

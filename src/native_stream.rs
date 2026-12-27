@@ -17,26 +17,39 @@ struct StreamColumnSnapshot {
     domain: Option<[f64; 2]>,
 }
 
+fn join_domains(a: [f64; 2], b: [f64; 2]) -> [f64; 2] {
+    [a[0].min(b[0]), a[1].max(b[1])]
+}
+
 struct Frame {
     column: usize,
     length: usize,
     observed: usize,
+    /// Of the body, and of the bitmap that it begins with.
     bytes: usize,
+    bitmap_bytes: usize,
 }
 struct StreamDecoder {
     columns: Vec<Arc<PackedColumn>>,
     info: Vec<StreamColumnInfo>,
+    /// The first row and the domain of each frame of a column.
+    frames: Vec<Vec<(usize, [f64; 2])>>,
+    has_room: fn(usize) -> bool,
     pending: Vec<u8>,
     frame: Option<Frame>,
     points: u64,
     complete: bool,
     max_pending_bytes: usize,
     metadata: Option<String>,
+    /// A frame had no room. The ones before it stay.
+    memory_full: bool,
 }
 impl StreamDecoder {
     fn new(lengths: Vec<usize>) -> Self {
         Self {
             columns: lengths.iter().map(|_| Arc::default()).collect(),
+            frames: vec![Vec::new(); lengths.len()],
+            has_room: memory_has_room_to_draw,
             info: lengths
                 .into_iter()
                 .map(|length| StreamColumnInfo {
@@ -50,18 +63,45 @@ impl StreamDecoder {
             complete: false,
             max_pending_bytes: 0,
             metadata: None,
+            memory_full: false,
         }
     }
-    fn write(&mut self, mut bytes: &[u8]) -> Result<(), String> {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), String> {
+        match self.decode(bytes) {
+            // The chart goes on with what it has.
+            Err(error) if error == MEMORY_FULL && self.received_length() > 0 => {
+                self.memory_full = true;
+                Ok(())
+            }
+            result => result,
+        }
+    }
+    fn received_length(&self) -> usize {
+        self.columns
+            .iter()
+            .map(|column| column.length)
+            .min()
+            .unwrap_or(0)
+    }
+    /// Of the rows that a chart can show. The memory can be full before each column has them all.
+    fn domain(&self, column: usize) -> Option<[f64; 2]> {
+        if !self.memory_full {
+            return self.info[column].domain;
+        }
+        let rows = self.received_length();
+        let shown = self.frames[column]
+            .iter()
+            .take_while(|frame| frame.0 < rows);
+        shown.map(|frame| frame.1).reduce(join_domains)
+    }
+    fn decode(&mut self, mut bytes: &[u8]) -> Result<(), String> {
         while !bytes.is_empty() {
             if self.complete {
                 return Err("Trailing bytes after the source terminator".into());
             }
             let expected = self.frame.as_ref().map_or(12, |frame| frame.bytes);
             let count = bytes.len().min(expected - self.pending.len());
-            self.pending
-                .try_reserve(count)
-                .map_err(|_| "Source frame allocation failed")?;
+            self.pending.try_reserve(count).map_err(|_| MEMORY_FULL)?;
             self.pending.extend_from_slice(&bytes[..count]);
             bytes = &bytes[count..];
             self.max_pending_bytes = self.max_pending_bytes.max(self.pending.len());
@@ -89,25 +129,24 @@ impl StreamDecoder {
                         String::from_utf8(payload).map_err(|_| "Invalid source metadata UTF-8")?,
                     );
                 } else {
-                    let bitmap_bytes = if frame.observed > 0 && frame.observed < frame.length {
-                        frame.length.div_ceil(8)
-                    } else {
-                        0
-                    };
+                    if !(self.has_room)(self.points as usize) {
+                        return Err(MEMORY_FULL.into());
+                    }
                     let mut values = Vec::new();
                     values
                         .try_reserve_exact(frame.observed)
-                        .map_err(|_| "Source values allocation failed")?;
-                    let info = &mut self.info[frame.column];
-                    for bytes in payload[bitmap_bytes..].chunks_exact(8) {
-                        let value = f64::from_le_bytes(bytes.try_into().unwrap());
+                        .map_err(|_| MEMORY_FULL)?;
+                    let mut domain: Option<[f64; 2]> = None;
+                    for bytes in payload[frame.bitmap_bytes..].as_chunks().0 {
+                        let value = f64::from_le_bytes(*bytes);
                         if value.is_infinite() {
                             return Err("Source values must not be infinite".into());
                         }
                         if value.is_finite() {
-                            info.domain = Some(info.domain.map_or([value, value], |[min, max]| {
-                                [min.min(value), max.max(value)]
-                            }));
+                            domain = Some(
+                                domain
+                                    .map_or([value; 2], |domain| join_domains(domain, [value; 2])),
+                            );
                         }
                         values.push(value);
                     }
@@ -118,12 +157,18 @@ impl StreamDecoder {
                     } else {
                         2
                     };
+                    let start = self.columns[frame.column].length;
                     Arc::make_mut(&mut self.columns[frame.column]).append(
                         frame.length,
                         presence,
-                        &payload[..bitmap_bytes],
+                        &payload[..frame.bitmap_bytes],
                         values,
                     )?;
+                    if let Some(domain) = domain {
+                        self.frames[frame.column].push((start, domain));
+                        let all = &mut self.info[frame.column].domain;
+                        *all = Some(all.map_or(domain, |all| join_domains(all, domain)));
+                    }
                     self.points = self
                         .points
                         .checked_add(frame.observed as u64)
@@ -134,6 +179,7 @@ impl StreamDecoder {
                 let length = u32::from_le_bytes(self.pending[4..8].try_into().unwrap()) as usize;
                 let observed = u32::from_le_bytes(self.pending[8..12].try_into().unwrap()) as usize;
                 self.pending.clear();
+                let mut bitmap_bytes = 0;
                 let body_bytes = if column == u32::MAX as usize {
                     if length != 0 || observed != 0 {
                         return Err("Invalid source terminator".into());
@@ -152,26 +198,25 @@ impl StreamDecoder {
                     {
                         return Err("Invalid source frame length".into());
                     }
-                    let bitmap = if observed > 0 && observed < length {
-                        length.div_ceil(8)
-                    } else {
-                        0
-                    };
+                    if observed > 0 && observed < length {
+                        bitmap_bytes = length.div_ceil(8);
+                    }
                     observed
                         .checked_mul(8)
-                        .and_then(|size| size.checked_add(bitmap))
+                        .and_then(|size| size.checked_add(bitmap_bytes))
                         .ok_or("Source frame size overflow")?
                 };
-                self.frame = Some(Frame {
-                    column,
-                    length,
-                    observed,
-                    bytes: body_bytes,
-                });
                 // A missing-only frame has no body, so consume it even at a network boundary.
                 if body_bytes == 0 {
-                    self.frame = None;
                     Arc::make_mut(&mut self.columns[column]).append(length, 0, &[], vec![])?;
+                } else {
+                    self.frame = Some(Frame {
+                        column,
+                        length,
+                        observed,
+                        bytes: body_bytes,
+                        bitmap_bytes,
+                    });
                 }
             }
         }
@@ -217,13 +262,18 @@ impl WasmStreamSource {
             .info
             .iter()
             .zip(&self.decoder.columns)
-            .map(|(info, column)| StreamColumnSnapshot {
+            .enumerate()
+            .map(|(index, (info, column))| StreamColumnSnapshot {
                 length: info.length,
                 received_length: column.length,
-                domain: info.domain,
+                domain: self.decoder.domain(index),
             })
             .collect();
         serde_wasm_bindgen::to_value(&columns).map_err(js_error)
+    }
+    /// Whether a frame had no room. The source keeps the ones before it.
+    pub fn memory_full(&self) -> bool {
+        self.decoder.memory_full
     }
     pub fn max_pending_bytes(&self) -> usize {
         self.decoder.max_pending_bytes
@@ -232,12 +282,7 @@ impl WasmStreamSource {
         self.decoder.metadata.take()
     }
     pub fn received_length(&self) -> usize {
-        self.decoder
-            .columns
-            .iter()
-            .map(|column| column.length)
-            .min()
-            .unwrap_or(0)
+        self.decoder.received_length()
     }
 }
 #[wasm_bindgen]
@@ -327,6 +372,29 @@ mod tests {
         assert_eq!(prefix.value_at(1), 2.0);
         assert!(prefix.value_at(2).is_nan());
         assert_eq!(decoder.columns[0].value_at(3), 4.0);
+    }
+
+    #[test]
+    fn a_full_memory_leaves_the_domains_of_the_rows_that_every_column_has() {
+        let frame = |column: u32, values: [f64; 2]| {
+            let mut bytes = Vec::new();
+            for word in [column, 2, 2] {
+                bytes.extend(word.to_le_bytes());
+            }
+            bytes.extend(values.map(f64::to_le_bytes).as_flattened());
+            bytes
+        };
+        let mut decoder = StreamDecoder::new(vec![4, 4]);
+        decoder.has_room = |points| points < 6;
+        decoder.write(&frame(0, [1.0, 2.0])).unwrap();
+        decoder.write(&frame(1, [5.0, 6.0])).unwrap();
+        decoder.write(&frame(0, [3.0, 40.0])).unwrap();
+        assert_eq!(decoder.domain(0), Some([1.0, 40.0]));
+        decoder.write(&frame(1, [70.0, 8.0])).unwrap();
+        assert!(decoder.memory_full);
+        assert_eq!(decoder.received_length(), 2);
+        assert_eq!(decoder.domain(0), Some([1.0, 2.0]));
+        assert_eq!(decoder.domain(1), Some([5.0, 6.0]));
     }
 
     fn fixture() -> Vec<u8> {
@@ -429,7 +497,7 @@ mod tests {
         });
         let layout = prepare_native_layout(&input, &store).unwrap();
         let prepared = layout.mark_data.as_ref().unwrap();
-        assert_eq!(prepared.series["temperature"].rows.len(), 3);
+        assert_eq!(prepared.series["temperature"].all_rows().len(), 3);
         for (name, column) in &store.columns {
             let index = fields.iter().position(|field| field == name).unwrap();
             let StoredColumn::Packed { values, .. } = column else {
@@ -437,7 +505,7 @@ mod tests {
             };
             assert!(Arc::ptr_eq(values, &decoder.columns[index]));
         }
-        let row = &prepared.series["temperature"].rows[1];
+        let row = &prepared.series["temperature"].row(1).unwrap();
         assert_eq!(row.values[..3], [4.0, 3.0, 6.0]);
     }
 }

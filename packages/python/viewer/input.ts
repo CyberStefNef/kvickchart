@@ -14,9 +14,9 @@ type Options = {
 export function connectInput({canvas,figure,selection,chart,renderer,interaction,enqueue,paint,showHover,isReady}: Options): ()=>void {
   const abort=new AbortController(), signal=abort.signal;
   const pointers=new Map<number,Point>();
-  let drag: {id:number;interactionId:number;start:Point;point:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
+  let drag: {id:number;interactionId:number;start:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
   let pinch: {id:number;start:Point;distance:number}|undefined;
-  let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0;
+  let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0,cancels=0;
   let current: RendererPickResult={active:false};
   const wheels=new Map<string,{deltaY:number;point:Point;mode:Interaction['wheelZoomMode'];target?:RendererAxisNavigationTarget}>();
   const point=(event:MouseEvent|PointerEvent):Point=>{const rect=canvas.getBoundingClientRect();return {x:event.clientX-rect.left,y:event.clientY-rect.top};};
@@ -25,7 +25,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     return lane?{axisId:lane.dataset.axisId!,paneId:lane.dataset.paneId!}:undefined;
   };
   const accepted=(event:Event)=>event.target===canvas||Boolean(target(event));
-  function hideHover() {hoverRevision++;current={active:false};showHover(current);}
+  function hideHover() {hoverRevision++;pinned=false;current={active:false};showHover(current);}
   async function proposal(request:RendererAxisDomainProposalRequest,source:ChangeSource) {
     if (!isReady()) return;
     hideHover();
@@ -72,7 +72,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     enqueue('hover',async()=>{
       if (!isReady()||pinned||revision!==hoverRevision) return;
       const result=await renderer.pick({...p,mode:interaction.hoverMode ?? 'auto'});
-      if (!isReady()||revision!==hoverRevision) return;
+      if (!isReady()||pinned||revision!==hoverRevision) return;
       if (result.status==='error') throw new Error(result.error.message);
       current=result.value;showHover(current);
     });
@@ -84,11 +84,11 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   figure.addEventListener('pointerdown',event=>{
     const e=event as PointerEvent;
     if (!accepted(e)||e.button!==0||!isReady()) return;
-    canvas.focus({preventScroll:true});
+    canvas.focus({preventScroll:true});cancels++;
     const p=point(e);pointers.set(e.pointerId,p);
     if (e.pointerType==='touch' && pointers.size===2) {
       const pair=touchPair();pinch={id:performance.now(),start:pair.center,distance:pair.distance};drag=undefined;
-    } else if (interaction.dragPan!==false||e.shiftKey||target(e)) drag={id:e.pointerId,interactionId:++gestureId,start:p,point:p,box:e.shiftKey,target:target(e)};
+    } else if (interaction.dragPan!==false||e.shiftKey||target(e)) drag={id:e.pointerId,interactionId:++gestureId,start:p,box:e.shiftKey,target:target(e)};
     if (drag||pinch) {canvas.setPointerCapture(e.pointerId);hideHover();}
   },{signal});
   figure.addEventListener('pointermove',event=>{
@@ -98,7 +98,6 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
       const pair=touchPair(),basis=pinch;
       if (pair.distance>0) queueProposal('pan',{type:'pinch',interactionId:basis.id,startX:basis.start.x,startY:basis.start.y,...pair.center,scale:basis.distance/pair.distance,mode:interaction.wheelZoomMode ?? 'xy',preview:true},'drag');
     } else if (drag&&drag.id===e.pointerId) {
-      drag.point=p;
       if (drag.box) {
         selection.hidden=false;
         Object.assign(selection.style,{left:`${Math.min(p.x,drag.start.x)}px`,top:`${Math.min(p.y,drag.start.y)}px`,width:`${Math.abs(p.x-drag.start.x)}px`,height:`${Math.abs(p.y-drag.start.y)}px`});
@@ -128,7 +127,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   },{signal});
   canvas.addEventListener('keydown',event=>{
     if (event.key==='Enter') {exploring=true;canvas.dataset.exploring='true';event.preventDefault();return;}
-    if (event.key==='Escape') {generation++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;pinned=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
+    if (event.key==='Escape') {generation++;cancels++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
     if (!exploring) return;
     const rect=chart.resolvedAtoms.renderInput!.get()?.plotRects[0];
     if (!rect) return;
@@ -136,7 +135,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     const key=event.key;
     if (['=','+','-','_'].includes(key)) {event.preventDefault();zoom(key==='-'||key==='_'?120:-120,center,event.shiftKey?'xy':'x');}
     else if (key==='Home'&&!event.ctrlKey) {event.preventDefault();queueProposal('reset',{type:'reset',...center,mode:'xy'},'keyboard');}
-    else if (key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned;}
+    else if (key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned&&current.active;}
     else if ((event.ctrlKey||event.metaKey)&&key.startsWith('Arrow')) {
       event.preventDefault();const dx=key==='ArrowLeft'?48:key==='ArrowRight'?-48:0,dy=key==='ArrowUp'?48:key==='ArrowDown'?-48:0;
       queueProposal('pan',{type:'pan',interactionId:performance.now(),startX:center.x,startY:center.y,x:center.x+dx,y:center.y+dy,mode:event.shiftKey?'xy':dx?'x':'y'},'keyboard');
@@ -145,12 +144,13 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
       const direction=directions[key];
       if (!direction) return;
       event.preventDefault();hoverRevision++;
+      const started=cancels;
       enqueue('hover',async()=>{
-        if (!isReady()) return;
+        if (!isReady()||started!==cancels) return;
         const item=current.active?current.items[0]:undefined;
         const result=await renderer.navigatePick({paneId:rect.paneId,current:item?{seriesId:item.seriesId,index:item.index}:undefined,direction,step:key.startsWith('Page')?10:1});
         if (result.status==='error') throw new Error(result.error.message);
-        if (isReady()) {current=result.value;showHover(current,true);}
+        if (isReady()&&started===cancels) {current=result.value;pinned&&=current.active;showHover(current,true);}
       });
     }
   },{signal});

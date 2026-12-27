@@ -1,6 +1,6 @@
 import {colorsFromCss} from '@kvickchart/wasm-renderer';
-import {colorToHex, DEFAULT_SERIES_PALETTE} from '@kvickchart/core';
-import type {Color,RendererBridgeResult,RendererFrameResult} from '@kvickchart/core';
+import {colorToHex, kvickTheme} from '@kvickchart/core';
+import type {ChartThemeInput,Color,RendererBridgeResult,RendererFrameResult} from '@kvickchart/core';
 type ReadyFrame = Promise<RendererBridgeResult<RendererFrameResult>>;
 
 declare global {
@@ -10,22 +10,34 @@ declare global {
 const background = 'var(--kvick-background, var(--kvickchart-preview-background, var(--vscode-editor-background, var(--jp-layout-color0, Canvas))))';
 const foreground = 'var(--kvick-foreground, var(--kvickchart-preview-foreground, var(--vscode-editor-foreground, var(--jp-ui-font-color1, CanvasText))))';
 const values = [background, foreground,
-  `var(--kvick-grid-color, color-mix(in srgb, ${foreground} 18%, ${background}))`,
-  `var(--kvick-axis-color, color-mix(in srgb, ${foreground} 55%, ${background}))`];
+  `var(--kvick-grid-color, color-mix(in srgb, ${foreground} 10%, ${background}))`,
+  `var(--kvick-axis-color, color-mix(in srgb, ${foreground} 22%, ${background}))`];
 
 export function cssColor(color: Color): string {
   return `${colorToHex(color)}${Math.round(color[3]*255).toString(16).padStart(2,'0')}`;
 }
 
-function resolveColors(element: HTMLElement, paletteSize: number): readonly Color[] {
-  return colorsFromCss([...values, ...Array.from({length:paletteSize},(_,i)=>
-    `var(--kvick-series-${i},${cssColor(DEFAULT_SERIES_PALETTE[i % DEFAULT_SERIES_PALETTE.length])})`)],element);
+export function lookFor(background: Color): ChartThemeInput {
+  return kvickTheme[background[0]*.2126+background[1]*.7152+background[2]*.0722<.2 ? 'dark' : 'light'];
 }
 
-export function observePreviewColors(element: HTMLElement, update: (colors: readonly Color[]) => void, paletteSize = 0): () => void {
+/** The color behind the chart: a see-through background shows the page. */
+export function backdrop(own: Color | undefined, page: Color): Color {
+  return own && own[3] >= .5 ? own : page;
+}
+
+/** The background, the text, the grid, the axis lines and then the series. */
+function resolveColors(element: HTMLElement, paletteSize: number, own?: Color): readonly Color[] {
+  const colors = colorsFromCss(values,element);
+  const palette = lookFor(backdrop(own,colors[0])).palette!;
+  return [...colors, ...colorsFromCss(Array.from({length:Math.max(paletteSize,palette.length)},(_,i)=>
+    `var(--kvick-series-${i},${cssColor(palette[i % palette.length])})`),element)];
+}
+
+export function observePreviewColors(element: HTMLElement, update: (colors: readonly Color[]) => void, paletteSize = 0, own?: Color): () => void {
   let previous: readonly Color[] = [];
   const resolve = () => {
-    const next = resolveColors(element,paletteSize);
+    const next = resolveColors(element,paletteSize,own);
     if (previous.length === next.length && previous.every((c,i)=>c.every((v,j)=>v===next[i][j]))) return;
     previous = next;
     update(next);
@@ -54,7 +66,7 @@ async function pngBlob(element: HTMLElement, ready: ReadyFrame): Promise<Blob> {
   const rect = element.getBoundingClientRect();
   if (!rect.width || !rect.height) throw new Error('Chart is not visible');
   const pixelRatio = Math.min(devicePixelRatio || 1,2,Math.sqrt(16_000_000/(rect.width*rect.height)));
-  const blob = await toBlob(element,{pixelRatio,skipFonts:true,filter:node => !(node instanceof Element && node.hasAttribute('data-export-exclude'))});
+  const blob = await toBlob(element,{pixelRatio,skipFonts:true});
   if (!blob) throw new Error('PNG capture failed');
   return blob;
 }

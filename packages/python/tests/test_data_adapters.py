@@ -66,6 +66,8 @@ class NumPyTests(unittest.TestCase):
         import numpy as np
         c = kc.plot(np.ma.array(['A', 'B', 'C'], mask=[False, True, False]), [1, 2, 3], kind='bar')
         self.assertEqual(c._snapshot()[0]['definition']['axes'][0]['categories'], ['A', 'C'])
+        c = kc.plot(np.ma.array([b'A', b'\xff', b'C'], mask=[False, True, False]), [1, 2, 3], kind='bar')
+        self.assertEqual(c._snapshot()[0]['definition']['axes'][0]['categories'], ['A', 'C'])
         values = np.array(['2025-01-01T00:00:00.123456', '2025-01-01T00:00:00.123457'], dtype='datetime64[us]')
         c = kc.plot(values, [1, 2])
         self.assertGreater(numeric(c, 'x')[1], numeric(c, 'x')[0])
@@ -88,6 +90,7 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(numeric(kc.plot(structured, x='time', y='value'), 'value'), [2, 4])
         chart = chart_fixture(np.array([[1.,2.],[3.,4.]]),column_names=['t','v'],x='t',y='v')
         self.assertEqual(numeric(chart, 'v'), [2, 4])
+        self.assertEqual(numeric(chart.set_data(np.array([[5.,6.],[7.,8.]])), 'v'), [6, 8])
         class ArrayLike:
             def __array__(self, dtype=None, copy=None):
                 return np.array([1., 2., 3.], dtype=dtype)
@@ -202,10 +205,6 @@ class NumbaTests(unittest.TestCase):
             return values * 2
         self.assertEqual(numeric(kc.plot(compute(np.array([1., 2., 3.])))), [2, 4, 6])
 
-
-if __name__ == '__main__':
-    unittest.main()
-
 @unittest.skipUnless(find_spec('xarray'), 'optional xarray integration')
 class XarrayTests(unittest.TestCase):
     def test_coordinates_and_one_dimensional_data(self):
@@ -229,3 +228,7 @@ class PandasIndexTests(unittest.TestCase):
         for index in (pd.CategoricalIndex(['A','B']), pd.IntervalIndex.from_breaks([0,1,2]), pd.MultiIndex.from_tuples([('a',1),('b',2)])):
             self.assertEqual(kc.plot(pd.Series([1,2],index=index))._snapshot()[0]['definition']['axes'][0]['type'], 'category')
         self.assertEqual(kc.plot(pd.Series([1,2],index=pd.period_range('2025-01',periods=2,freq='M')))._snapshot()[0]['definition']['axes'][0]['type'], 'time')
+
+
+if __name__ == '__main__':
+    unittest.main()

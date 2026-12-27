@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { expect, test, vi } from "vitest";
+import { expect, test, vi } from "vite-plus/test";
 import { readRelease, planPublication, waitForDownload } from "./release.mjs";
 
 const packages = ["core", "wasm-renderer", "react"].map(name => ({

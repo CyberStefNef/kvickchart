@@ -8,6 +8,47 @@ pub(super) fn only_grids(layout: &NativePreparedLayout) -> bool {
         })
 }
 
+/// The colors of a heatmap from its lowest to its highest value, or by their index.
+pub(super) fn cell_colors(data: &native_marks::NativeMarkSeriesData) -> &[Color] {
+    if data.options.color_field.is_some() {
+        return &data.options.colors;
+    }
+    scale_colors(data.options.color_scale.as_ref())
+}
+
+/// The colors of a scale from its lowest to its highest value.
+pub(super) fn scale_colors(scale: Option<&native_marks::NativeColorScale>) -> &[Color] {
+    scale
+        .map(|scale| scale.colors.as_slice())
+        .filter(|colors| !colors.is_empty())
+        .unwrap_or(&[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]])
+}
+
+/// The cells of a heatmap that has no regular lanes, if they can stay on the GPU.
+pub(super) fn cells<'a>(
+    layout: &'a NativePreparedLayout,
+    series: &NativePreparedSeries,
+) -> Option<(
+    &'a native_marks::NativeMarkSeriesData,
+    &'a native_mark_rows::MarkColumns,
+)> {
+    if series.mark != MarkKind::Heatmap {
+        return None;
+    }
+    let data = native_marks::native_mark_series(layout, series)?;
+    let columns = data.columns.as_ref()?;
+    // A cell has the same size everywhere only where a scale is linear.
+    let linear = |scale: usize| {
+        matches!(
+            layout.scales[scale].scale.kind,
+            NativeScaleType::Linear | NativeScaleType::Time
+        )
+    };
+    let fits = (1..=crate::geometry::CELL_COLORS).contains(&cell_colors(data).len());
+    (fits && linear(series.x_scale_index) && linear(series.y_scale_index))
+        .then_some((data, columns))
+}
+
 #[derive(Clone, Debug)]
 pub(crate) struct HeatmapGrid {
     pub(crate) values: StoredColumn,
@@ -20,6 +61,8 @@ pub(crate) struct HeatmapGrid {
     pub(crate) domain: [f64; 2],
     pub(crate) colors: Vec<Color>,
     pub(crate) valid_count: usize,
+    /// The mean. Where cells are smaller than pixels, the one farthest from it is drawn.
+    pub(crate) typical: f64,
 }
 
 impl HeatmapGrid {
@@ -71,7 +114,7 @@ impl HeatmapGrid {
         let y = y_column.value_at(0);
         let constant_y = match y_column {
             StoredColumn::Range { step, .. } => *step == 0.0,
-            StoredColumn::Numeric { values, .. } => values.iter().all(|value| *value == y),
+            StoredColumn::Numeric { values, .. } => values.iter().all(|value| value == y),
             _ => false,
         };
         if !constant_y || !y.is_finite() {
@@ -107,6 +150,7 @@ impl HeatmapGrid {
         let mut first = usize::MAX;
         let mut last = 0;
         let mut valid_count = 0;
+        let mut typical = 0.0;
         values.visit_present(0..source.length, |index, value| {
             if value.is_finite() {
                 domain[0] = domain[0].min(value);
@@ -114,6 +158,7 @@ impl HeatmapGrid {
                 first = first.min(index);
                 last = last.max(index);
                 valid_count += 1;
+                typical += (value - typical) / valid_count as f64;
             }
         });
         let bounds = (valid_count > 0).then(|| {
@@ -128,13 +173,10 @@ impl HeatmapGrid {
         });
         let scale = options.color_scale.as_ref();
         domain = scale.and_then(|scale| scale.domain).unwrap_or(domain);
-        let colors = scale
-            .map(|scale| scale.colors.clone())
-            .filter(|colors| !colors.is_empty())
-            .unwrap_or_else(|| vec![[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]]);
+        let colors = scale_colors(scale).to_vec();
         // The uniform palette is bounded; longer user palettes retain the
         // existing generic path rather than silently truncating their colors.
-        if colors.len() > 64 {
+        if colors.len() > crate::geometry::GRID_COLORS {
             return Ok(None);
         }
         Ok(Some((
@@ -149,6 +191,7 @@ impl HeatmapGrid {
                 domain,
                 colors,
                 valid_count,
+                typical,
             }),
             bounds,
         )))
@@ -215,8 +258,9 @@ impl StoredColumn {
         }
         match self {
             Self::Numeric { values, .. } => {
-                for (index, value) in values[range.start.min(end)..end].iter().enumerate() {
-                    visit(range.start + index, *value);
+                let present = values.slices(range.start..end).flatten();
+                for (index, value) in (range.start..).zip(present) {
+                    visit(index, *value);
                 }
             }
             Self::Packed { values, .. } => values.visit_present(range.start.min(end)..end, visit),
@@ -233,8 +277,10 @@ pub(super) fn scene(
     layout: &NativePreparedLayout,
     pane: &NativePreparedPane,
     series: &NativePreparedSeries,
-    grid: Arc<HeatmapGrid>,
-) -> crate::geometry::HeatmapScene {
+    metrics: RenderMetrics,
+) -> Option<crate::geometry::HeatmapScene> {
+    let data = native_marks::native_mark_series(layout, series)?;
+    let grid = data.grid.clone()?;
     let xs = &layout.scales[series.x_scale_index];
     let ys = &layout.scales[series.y_scale_index];
     let direction = if xs.scale.reverse { -1.0 } else { 1.0 };
@@ -250,14 +296,15 @@ pub(super) fn scene(
             interpolate_scale_position(grid.y + grid.height * 0.5, ys),
         ],
     };
-    crate::geometry::HeatmapScene {
+    Some(crate::geometry::HeatmapScene {
         pane_id: pane.pane_id.clone(),
         series_id: series.series_id.clone(),
         grid,
         opacity: series.opacity.unwrap_or(1.0),
         dim: 1.0,
+        gap: data.options.cell_gap.unwrap_or(0.0) * metrics.device_pixel_ratio,
         view,
-    }
+    })
 }
 
 pub(super) fn pick_grid(

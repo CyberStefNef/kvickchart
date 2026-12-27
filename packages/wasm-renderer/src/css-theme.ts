@@ -43,17 +43,20 @@ export function themeFromCss(
     throw new Error("CSS palette size must be an integer from 0 to 256");
   }
   const style = getComputedStyle(element);
-  const read = (token: string): Color | undefined => {
-    if (!style.getPropertyValue(token).trim()) return undefined;
-    return colorsFromCss([`var(${token})`], element)[0];
-  };
-  const background = explicit.background ?? read("--kvick-background");
-  const gridColor = explicit.grid?.color ?? read("--kvick-grid-color");
-  const axisColor = explicit.axisLine?.color ?? read("--kvick-axis-color");
-  const palette = explicit.palette ?? (paletteSize ? Array.from({ length: paletteSize }, (_, i) => {
-    const color = read(`--kvick-series-${i}`);
-    return color ?? DEFAULT_SERIES_PALETTE[i % DEFAULT_SERIES_PALETTE.length]!;
-  }) : undefined);
+  const seriesTokens = Array.from({ length: explicit.palette ? 0 : paletteSize }, (_, i) => `--kvick-series-${i}`);
+  const tokens = [
+    ...(explicit.background ? [] : ["--kvick-background"]),
+    ...(explicit.grid?.color ? [] : ["--kvick-grid-color"]),
+    ...(explicit.axisLine?.color ? [] : ["--kvick-axis-color"]),
+    ...seriesTokens,
+  ].filter(token => style.getPropertyValue(token).trim());
+  const resolved = tokens.length ? colorsFromCss(tokens.map(token => `var(${token})`), element) : [];
+  const colors = new Map(tokens.map((token, i) => [token, resolved[i]!]));
+  const background = explicit.background ?? colors.get("--kvick-background");
+  const gridColor = explicit.grid?.color ?? colors.get("--kvick-grid-color");
+  const axisColor = explicit.axisLine?.color ?? colors.get("--kvick-axis-color");
+  const palette = explicit.palette ?? (paletteSize ? seriesTokens.map((token, i) =>
+    colors.get(token) ?? DEFAULT_SERIES_PALETTE[i % DEFAULT_SERIES_PALETTE.length]!) : undefined);
   return {
     ...explicit,
     ...(background ? { background } : {}),

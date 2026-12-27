@@ -29,6 +29,7 @@ function note(text: string, role = 'alert') {
   element.setAttribute('role', role);
   element.textContent = text;
   holder.replaceChildren(element);
+  drawnFor = '';
 }
 
 /** Workers and WebAssembly are often blocked separately, so try both. */

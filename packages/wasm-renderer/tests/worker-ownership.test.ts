@@ -1,7 +1,11 @@
-import { afterEach, expect, test, vi } from "vitest";
+import type { RendererPickResult } from "@kvickchart/core";
+import { afterEach, expect, test, vi } from "vite-plus/test";
+
+import type { WasmKvickChart } from "../src/native.ts";
+import { nativeChart } from "./native-chart.ts";
 
 const state = vi.hoisted(() => ({
-  chart: {} as Record<string, unknown>,
+  chart: undefined as unknown as WasmKvickChart,
 }));
 vi.mock("../src/native.ts", async (importOriginal) => {
   const original = await importOriginal<typeof import("../src/native.ts")>();
@@ -11,83 +15,59 @@ vi.mock("../src/native.ts", async (importOriginal) => {
       original.createWasmRendererBridge({
         ...options,
         loadWasm: async () => ({
-          create_chart_offscreen: async () =>
-            state.chart as unknown as import("../src/native.ts").WasmKvickChart,
+          create_chart_offscreen: async () => state.chart,
         }),
       }),
   };
 });
 afterEach(() => vi.unstubAllGlobals());
 
-test("worker consumes transferred sources and keeps native sample indexes across zoom and append", async () => {
+/** Runs the worker script with this module as its global scope. */
+async function startWorker() {
   class Canvas {
     getContext() {
       return null;
     }
   }
   vi.stubGlobal("OffscreenCanvas", Canvas);
-  let receive!: (event: { data: unknown }) => void;
-  vi.stubGlobal("addEventListener", (_: string, callback: typeof receive) => {
-    receive = callback;
-  });
+  const listeners = new Map<string, (event: any) => void>();
+  vi.stubGlobal("addEventListener", (type: string, listener: (event: any) => void) => listeners.set(type, listener));
   const replies = new Map<number, (value: any) => void>();
+  const notices: unknown[] = [];
   vi.stubGlobal("postMessage", (message: any) => {
+    if (message.id === undefined) notices.push(message);
     replies.get(message.id)?.(message);
   });
   let id = 0;
   const send = (type: string, payload?: unknown) =>
     new Promise<any>((resolve) => {
       replies.set(++id, resolve);
-      receive({ data: { id, type, payload } });
+      listeners.get("message")!({ data: { id, type, payload } });
     });
+  vi.resetModules();
+  await import("../src/worker.ts");
+  return { canvas: new Canvas(), listeners, notices, send };
+}
+
+test("worker consumes transferred sources and keeps native sample indexes across zoom and append", async () => {
+  const { canvas, notices, send } = await startWorker();
   const sources = new Map<string, number[]>();
   let ingestions = 0;
-  state.chart = Object.fromEntries(
-    [
-      "bind_stream_column",
-      "begin_source_replacement",
-      "native_commit_axis_domains",
-      "set_series_emphasis",
-      "set_series_styles",
-      "native_preview_axis_domains",
-      "register_range_column",
-      "replace_range_column",
-      "append_range_column",
-      "remove_column",
-      "set_render_input",
-      "render",
-    ].map((name) => [name, () => undefined]),
-  );
-  Object.assign(state.chart, {
-    prepare_native_scene_step: () => 0,
-    native_animate_reveal: () => false,
-    native_finish_reveal: () => {},
-    native_set_axis_navigation: () => false,
-    native_warm_pan_cache: () => true,
-    native_axis_ticks: () => ({ active: false }),
-    native_resolved_axis_domains: () => ({}),
-    native_axis_domain_proposal: () => ({ active: false }),
-    apply_series_transforms: () => [],
-    register_numeric_column: (id: string, values: Float64Array) => {
+  state.chart = nativeChart({
+    register_numeric_column: (id, values) => {
       sources.set(id, [...values]);
       ingestions++;
     },
-    replace_numeric_column: (id: string, values: Float64Array) => {
+    replace_numeric_column: (id, values) => {
       sources.set(id, [...values]);
       ingestions++;
     },
-    append_numeric_column: (id: string, values: Float64Array) => {
+    append_numeric_column: (id, values) => {
       sources.get(id)!.push(...values);
       ingestions++;
     },
-    reset_nullable_column: (id: string) => sources.set(id, []),
-    append_nullable_chunk: (
-      id: string,
-      _length: number,
-      _presence: number,
-      _bitmap: Uint8Array,
-      values: Float64Array,
-    ) => {
+    reset_nullable_column: (id) => sources.set(id, []),
+    append_nullable_chunk: (id, _length, _presence, _bitmap, values) => {
       sources.get(id)!.push(...values);
       ingestions++;
     },
@@ -101,20 +81,9 @@ test("worker consumes transferred sources and keeps native sample indexes across
           provenance: { sourceIndices: [100_002] },
         },
       ],
-    }),
-    native_navigate_pick: (request: unknown) => request,
+    }) as unknown as RendererPickResult,
   });
-  await import("../src/worker.ts");
-  expect(
-    (
-      await send("initialize", {
-        canvas: new Canvas(),
-        width: 800,
-        height: 400,
-        devicePixelRatio: 1,
-      })
-    ).result.status,
-  ).toBe("ok");
+  expect((await send("initialize", { canvas, width: 800, height: 400, devicePixelRatio: 1 })).result.status).toBe("ok");
   const sparseChunks = [
     { length: 100_000, presence: "none", values: new Float64Array() },
     {
@@ -195,5 +164,44 @@ test("worker consumes transferred sources and keeps native sample indexes across
   ).toBe("ok");
   expect(appended).toHaveLength(0);
   expect(sources.get("dense")).toEqual([1, 2, 3, 4, 5]);
+  Object.assign(state.chart, { native_idle_step: () => -2 });
+  await send("render");
+  await vi.waitFor(() => expect(notices).toEqual([{ type: "frameNeeded" }]));
   await send("destroy");
+});
+
+test.each(["native_idle_step", "native_animate_reveal"] as const)("reports a trap in %s as a crash", async (method) => {
+  const { canvas, listeners, notices, send } = await startWorker();
+  // A browser gives what a timer or a frame throws to the global error listeners.
+  const wait = globalThis.setTimeout;
+  vi.stubGlobal("setTimeout", (run: () => void, ms: number) =>
+    wait(() => {
+      try {
+        run();
+      } catch (error) {
+        listeners.get("error")?.({ error, preventDefault: () => {} });
+      }
+    }, ms),
+  );
+  const finishReveal = vi.fn();
+  state.chart = nativeChart({ native_finish_reveal: finishReveal });
+  await send("initialize", { canvas, width: 800, height: 400, devicePixelRatio: 1 });
+  await send("setRenderInput", {
+    definition: { axes: [], panes: [], series: [] },
+    data: { fields: new Map(), fieldUses: new Map(), rowCount: 0, revision: 1 },
+    axisDomains: {},
+    seriesVisibility: {},
+    seriesStyleOverrides: {},
+    plotRects: {},
+    reveal: { durationMs: 100 },
+  });
+  finishReveal.mockClear();
+  Object.assign(state.chart, {
+    [method]: () => {
+      throw new WebAssembly.RuntimeError("unreachable");
+    },
+  });
+  await send("render");
+  await vi.waitFor(() => expect(notices).toEqual([{ type: "crashed", message: "unreachable" }]));
+  expect(finishReveal).not.toHaveBeenCalled();
 });

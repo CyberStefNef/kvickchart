@@ -5,6 +5,9 @@ uniform sampler2D image;
 flat in vec4 v_sampling;
 flat in ivec4 v_indices;
 flat in float v_left;
+flat in float v_height;
+flat in float v_gap;
+in float v_from_middle;
 out vec4 result;
 
 void main() {
@@ -21,6 +24,9 @@ void main() {
     uint lo = uint(floor(t));
     uint hi = min(lo + 1u, count.x - 1u);
     vec4 color = render_color(mix(colors[lo], colors[hi], fract(t)));
-    float alpha = color.a * v_sampling.w;
+    float per_pixel = max(abs(v_sampling.y), 1e-9);
+    vec2 place = vec2((coordinate - nearest) / per_pixel, v_from_middle);
+    vec2 size = vec2(2.0 * min(v_sampling.z, 0.5) / per_pixel, v_height);
+    float alpha = color.a * v_sampling.w * cell_cover(place, size, v_gap);
     result = vec4(color.rgb * alpha, alpha);
 }

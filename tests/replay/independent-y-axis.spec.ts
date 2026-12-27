@@ -1,11 +1,10 @@
 import { test, expect } from "@playwright/test";
-import { readFileSync } from "node:fs";
-import { parseReplay, stringifyReplay } from "./support/case.ts";
-import { installProbe, settle } from "./runner.mjs";
+import { rangeField } from "../../packages/core/dist/index.js";
+import { openReplay, settle, smokeCase } from "./runner.mjs";
 
 test.skip(Boolean(process.env.REPLAY_CASE), "An explicit case excludes framework contract tests");
 test("[correctness] independent value axes use resident transforms during held dense gestures", async ({ page }) => {
-  const source = parseReplay(readFileSync(new URL("./cases/raw-sensor-zoom-smoke.replay.json", import.meta.url), "utf8"));
+  const source = smokeCase();
   const samples = 20_000;
   const series = Array.from({ length: 12 }, (_, i) => ({
     id: `signal-${i}`, type: "line" as const, x: "time", y: `signal-${i}`,
@@ -16,7 +15,7 @@ test("[correctness] independent value axes use resident transforms during held d
     kind: "snapshot",
     snapshot: {
       data: {
-        time: { kind: "range", start: 1_788_134_400_000, step: 60_000, length: samples },
+        time: rangeField({ start: 1_788_134_400_000, step: 60_000, length: samples }),
         ...Object.fromEntries(series.map((s, i) => [s.y,
           Float64Array.from({ length: samples }, (_, n) => 50 + i + 10 * Math.sin(n * 0.017 + i)),
         ])),
@@ -30,13 +29,7 @@ test("[correctness] independent value axes use resident transforms during held d
       layout: { width: 1100, height: 700, plots: [{ paneId: "main", x: 150, y: 30, width: 930, height: 620 }] },
     },
   };
-  await page.addInitScript(installProbe);
-  await page.route("**/case.json", r => r.fulfill({ contentType: "application/json", body: stringifyReplay(source) }));
-  if (process.env.REPLAY_REFERENCE_WASM) {
-    const body = readFileSync(process.env.REPLAY_REFERENCE_WASM);
-    await page.route("**/*.wasm", route => route.fulfill({ contentType: "application/wasm", body }));
-  }
-  await page.goto("/");
+  await openReplay(page, source, { wasm: process.env.REPLAY_REFERENCE_WASM });
   await expect.poll(() => page.evaluate(() => window.__replay?.error() ?? window.__replay?.observe().rendered), { timeout: 15000 }).toBe(true);
   await settle(page);
   const initial = await page.evaluate(() => window.__replay.observe());

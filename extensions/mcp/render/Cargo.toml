@@ -1,8 +1,8 @@
 [package]
 name = "kvickchart-mcp-render"
 version = "0.1.0"
-edition = "2024"
-license = "MIT"
+edition.workspace = true
+license.workspace = true
 publish = false
 description = "Native KvickChart SVG and PNG export compiled to WebAssembly for the MCP server"
 
@@ -10,15 +10,6 @@ description = "Native KvickChart SVG and PNG export compiled to WebAssembly for 
 crate-type = ["cdylib"]
 
 [dependencies]
-kvickchart = { path = "../../..", default-features = false, features = ["native"] }
-wasm-bindgen = "0.2.108"
-png = "0.17"
-
-[profile.release]
-opt-level = "s"
-lto = true
-codegen-units = 1
-panic = "abort"
-strip = "debuginfo"
-
-[workspace]
+kvickchart = { workspace = true, features = ["native"] }
+wasm-bindgen.workspace = true
+png.workspace = true
