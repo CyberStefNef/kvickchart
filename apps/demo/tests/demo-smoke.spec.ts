@@ -492,6 +492,19 @@ test("supports interval selection without a pointer drag", async ({ page }) => {
   await expect(page.locator(".kvick-interaction-preview")).toHaveCount(0);
 });
 
+test("a wheel zoom drops the start point of a box, which would lie on other values", async ({ page }) => {
+  await page.goto("/touch");
+  const root = page.locator('[data-slot="kvick-chart"]').first();
+  await expect(root).toHaveAttribute("data-render-status", "rendered");
+  await root.getByRole("button", { name: "select", exact: true }).click();
+  const plot = (await root.locator('[data-slot="kvick-chart-frame-plot"]').boundingBox())!;
+  const preview = root.locator('[data-slot="kvick-chart-interaction-overlay"]');
+  await page.mouse.click(plot.x + 150, plot.y + 120);
+  await expect(preview).toHaveCount(1);
+  await page.mouse.wheel(0, -200);
+  await expect(preview).toHaveCount(0);
+});
+
 test("restores the renderer when the page returns from the back/forward cache", async ({
   page,
 }) => {

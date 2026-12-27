@@ -600,9 +600,12 @@ const ChartRoot = forwardRef<HTMLDivElement, ChartRootProps>(function ChartRoot(
     { result: ActivePickResult; shown: ActivePickResult; input: RendererInput | undefined } | undefined
   >(undefined);
   const clearPinnedInspection = useCallback(() => {
-    patchStore(inspectionStoreRef.current, {
+    const store = inspectionStoreRef.current;
+    patchStore(store, {
       pinned: false,
       pinnedResult: undefined,
+      // Its rows highlight their series. They get no event any more when they disappear.
+      ...(store.get().pinned ? { emphasizedSeriesId: undefined } : {}),
     });
   }, []);
   const pinInspection = useCallback(
@@ -1655,6 +1658,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         return;
       }
       event.preventDefault();
+      // The start point that a click has set would now lie on other values.
+      if (boxStateRef.current || boxAnchorRef.current) cancelBoxInteraction();
       // One proposal in flight; accumulate wheel deltas while it completes.
       // GPU submission already coalesces frames, so do not add an RAF delay.
       runWheelZoom();
@@ -2599,6 +2604,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
           !enqueueWheelInteraction(pendingWheelRef.current, point, deltaY, deltaMode, mode, target)
         )
           return false;
+        if (boxAnchorRef.current) cancelBoxInteraction();
         runWheelZoom();
         return true;
       },

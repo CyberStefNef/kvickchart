@@ -139,6 +139,17 @@ test("a pinned reading keeps clear of the finger, and its button closes it compl
   await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
 });
 
+test("closing a pinned reading also ends the highlight of its rows", async ({ page }) => {
+  const { root, at } = await open(page);
+  const dimmed = root.locator(".kvick-legend [data-dimmed]");
+  await tapAt(page, await at(0.2, 0.15));
+  await pinned(root).getByRole("button", { name: /^Cellar/ }).tap();
+  await expect(dimmed).toHaveCount(4);
+  await page.getByRole("heading").tap();
+  await expect(pinned(root)).toHaveCount(0);
+  await expect(dimmed).toHaveCount(0);
+});
+
 test("on a wide chart the reading is above or beside the finger", async ({ page }) => {
   await page.setViewportSize({ width: 740, height: 390 });
   const { root, at } = await open(page, "Second");
