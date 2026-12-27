@@ -167,6 +167,8 @@ export type ColumnData<Row> = Readonly<
   Partial<Record<FieldKey<Row>, ColumnFieldInput>>
 > &
   Readonly<Record<string, ColumnFieldInput | undefined>>;
+/** Names the fields that are gone from columns, because appending keeps only those that a series uses. */
+export const droppedFields = Symbol("droppedFields");
 /** Row-oriented objects or column-oriented fields accepted by normalization. */
 export type ChartData<Row> = readonly Row[] | ColumnData<Row>;
 
@@ -1187,7 +1189,12 @@ function normalizeColumnData<Row>(
   for (const [field, uses] of fieldUses) {
     const input = columns[field];
     if (input === undefined) {
-      errors.push({ code: "data_field_missing", field });
+      const dropped = (columns as { readonly [droppedFields]?: ReadonlySet<string> })[droppedFields];
+      errors.push({
+        code: "data_field_missing",
+        field,
+        ...(dropped?.has(field) ? { reason: "appending keeps only the fields that a series uses" } : {}),
+      });
       continue;
     }
 
@@ -2124,11 +2131,12 @@ function categoryIndexes(categories: readonly AxisCategory[]): ReadonlyMap<strin
   return indexes;
 }
 
-function categoryEncoder<Row>(
+/** The dictionary of a field on a category axis. */
+export function fieldCategories<Row>(
   definition: ChartDefinitionInput<Row>,
   field: string,
-  errors: ChartValidationError[],
-) {
+  errors: ChartValidationError[] = [],
+): readonly AxisCategory[] | undefined {
   if (!definition.axes.some((axis) => axis.type === "category"))
     return undefined;
   let categories: readonly AxisCategory[] | undefined;
@@ -2161,6 +2169,15 @@ function categoryEncoder<Row>(
       categories = next;
     }
   }
+  return categories;
+}
+
+function categoryEncoder<Row>(
+  definition: ChartDefinitionInput<Row>,
+  field: string,
+  errors: ChartValidationError[],
+) {
+  const categories = fieldCategories(definition, field, errors);
   if (!categories) return undefined;
   const ids = categoryIndexes(categories);
   return (value: unknown, index: number): number => {

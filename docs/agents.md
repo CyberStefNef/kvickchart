@@ -19,7 +19,7 @@ Rules:
 - Colors are made with `colorFromHex("#c8452f")`. CSS color strings do not work in a definition. Leave them out unless a color has a meaning: the default ones work together, in light, dark, and grey.
 - An axis fits its data, also appended points, until someone zooms or moves the chart. Bars and areas also include their baseline, which is 0.
 - Bars work on time and number axes too. Their width follows the spacing unless you set `width` in pixels.
-- For live data, call `const chart = useKvickChart({ data, definition })`, render `<KvickChart chart={chart} aria-label="…" />`, and add points with `chart.appendData({ time: [t], value: [v] })`, one array per field, with `null` for a gap. They stay when the definition changes. A new `data` prop replaces them. Add `{ keepLast: 10_000 }` as the second argument for a feed that never ends.
+- For live data, call `const chart = useKvickChart({ data, definition })`, render `<KvickChart chart={chart} aria-label="…" />`, and add points with `chart.appendData({ time: [t], value: [v] })`, one array per field, with `null` for a gap. They stay when the definition changes, unless it uses a field that no series used before. A new `data` prop replaces them. Add `{ keepLast: 10_000 }` as the second argument for a feed that never ends.
 - `Chart` parts and commands take IDs from that object, such as `chart.ids.axes.time`.
 - Commands return a promise with `applied`, `blocked`, or `failed`. They do not throw.
 - Next.js needs `"use client"` in the chart's file. Vite 6 and 7 need `optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] }`.

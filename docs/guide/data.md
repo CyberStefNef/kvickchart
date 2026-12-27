@@ -19,7 +19,7 @@ Keep the array outside your component or in `useMemo`. A new array loads all poi
 
 ## Live data
 
-Send only the new points with `appendData`, one array per field, with `null` for a gap. A new `data` prop replaces everything. A new definition keeps the added points.
+Send only the new points with `appendData`, one array per field, with `null` for a gap. A new `data` prop replaces everything. A new definition keeps the added points, unless it uses a field that no series used before. Appending keeps only the fields in use, so the chart then goes back to `data`.
 
 The axis grows with them until someone zooms or moves the chart.
 

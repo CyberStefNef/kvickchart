@@ -6,6 +6,7 @@ import {
   chartFeatures,
   createKvickChartCore,
   defineChart,
+  formatChartValidationError,
   rangeField,
   reconcileKvickChartState,
   selectionFeature,
@@ -888,6 +889,36 @@ describe("TanStack Store state surfaces", () => {
       source: "data",
       domain: [50, 60],
     });
+  });
+
+  test.each(["rows", "columns"])("replaceFieldData keeps the fields that no series uses yet (%s)", async (kind) => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const columns: ColumnData<Row> = { time: [0, 1], temperature: [1, 2], pressure: [3, 4] };
+    const data = kind === "columns" ? columns : [
+      { time: 0, temperature: 1, pressure: 3 },
+      { time: 1, temperature: 2, pressure: 4 },
+    ];
+    const chart = createKvickChartCore({ definitionAtom, data });
+    expect(await chart.replaceFieldData("temperature", [5, 6])).toMatchObject({ status: "applied" });
+    expect(await chart.replaceFieldData("none" as "pressure", [5, 6])).toMatchObject({
+      status: "failed", error: { code: "data_field_missing", field: "none" },
+    });
+    definitionAtom.set(chartDef);
+    expect(await chart.setOptions({})).toMatchObject({ status: "applied" });
+    expect(chart.data.fields.get("temperature")).toMatchObject({ values: Float64Array.of(5, 6) });
+    expect(chart.data.fields.get("pressure")).toMatchObject({ values: Float64Array.of(3, 4) });
+  });
+
+  test("an error names a field that was lost by appending", async () => {
+    const definitionAtom = createAtom<ChartDefinitionInput<Row>>(temperatureOnlyDef);
+    const chart = createKvickChartCore({ definitionAtom, data: rows });
+    await chart.appendData({ time: [4], temperature: [1], pressure: [2] });
+    await chart.appendData({ time: [5], temperature: [1] });
+    definitionAtom.set(chartDef);
+    const result = await chart.setOptions({});
+    expect(result.status === "failed" && formatChartValidationError(result.error)).toBe(
+      "Missing data field: pressure (appending keeps only the fields that a series uses)",
+    );
   });
 
   test("appendData takes null as a gap", async () => {

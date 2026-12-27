@@ -804,7 +804,7 @@ export type ChartValidationError =
       readonly axisId: string;
       readonly reason: string;
     }
-  | { readonly code: "data_field_missing"; readonly field: string }
+  | { readonly code: "data_field_missing"; readonly field: string; readonly reason?: string }
   | {
       readonly code: "unsupported_accessor";
       readonly field: string;
@@ -924,7 +924,7 @@ export function formatChartValidationError(
     case "invalid_axis_domain":
       return `Axis ${error.axisId} domain is invalid: ${error.reason}`;
     case "data_field_missing":
-      return `Missing data field: ${error.field}`;
+      return `Missing data field: ${error.field}${error.reason ? ` (${error.reason})` : ""}`;
     case "unsupported_accessor":
       return `Unsupported accessor ${error.field}: ${error.reason}`;
     case "unsupported_temporal_value":

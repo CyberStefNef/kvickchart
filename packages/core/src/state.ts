@@ -12,6 +12,8 @@ import {
 
 import {
   appendNormalizedChartFields,
+  droppedFields,
+  fieldCategories,
   keepLastValues,
   lowestPositiveValue,
   type AppendDataInput,
@@ -1664,11 +1666,14 @@ export function createKvickChartCore<
     },
     setData: (data, source = "data") => replaceData("setData", data, source),
     replaceFieldData: async (field, data, source = "data") => {
-      if (!instance.data.fields.has(field)) {
+      const columns = {
+        ...(Array.isArray(rawData) ? rowsAsColumns(rawData) : rawData),
+        ...normalizedDataAsColumns(instance.data, currentDefinition),
+      };
+      if (!hasOwn(columns, field)) {
         return failed("replaceFieldData", { code: "data_field_missing", field }, source);
       }
-      const columns = { ...normalizedDataAsColumns(instance.data), [field]: data };
-      return replaceData("replaceFieldData", columns as ColumnData<Row>, source);
+      return replaceData("replaceFieldData", { ...columns, [field]: data } as ColumnData<Row>, source);
     },
     appendFieldData: (field, data, source = "data") =>
       appendChartData(syncedContext(), {
@@ -2214,22 +2219,53 @@ async function appendChartData<Row>(
   if (nextData === context.chart.data) {
     return { status: "applied", events: [] };
   }
+  const previous = (context.rawData ?? {}) as RawColumns;
+  const nextRawData = normalizedDataAsColumns(nextData, context.currentDefinition);
+  nextRawData[droppedFields] = new Set([
+    ...(previous[droppedFields] ?? []),
+    ...Object.keys(Array.isArray(previous) ? (previous[0] ?? {}) : previous),
+    ...Object.keys(params.data),
+  ].filter((field) => !nextData.fields.has(field)));
   return setChartData(context, {
     command,
-    nextRawData: normalizedDataAsColumns(nextData) as ColumnData<Row>,
+    nextRawData: nextRawData as ColumnData<Row>,
     nextNormalizedData: nextData,
     source,
   });
 }
 
+type RawColumns = Record<string, ColumnFieldInput> & { [droppedFields]?: ReadonlySet<string> };
+
 function normalizedDataAsColumns(
   data: NormalizedChartData,
-): Record<string, ColumnFieldInput> {
-  const columns: Record<string, ColumnFieldInput> = {};
+  definition: ChartDefinitionInput<any>,
+): RawColumns {
+  const columns: RawColumns = {};
   for (const [field, value] of data.fields) {
-    columns[field] = normalizedFieldAsColumnInput(value);
+    const categories = value.kind === "numeric" ? fieldCategories(definition, field) : undefined;
+    if (value.kind !== "numeric" || !categories) {
+      columns[field] = normalizedFieldAsColumnInput(value);
+      continue;
+    }
+    // Another definition can have another order of the categories. Only then somebody reads the IDs.
+    Object.defineProperty(columns, field, {
+      enumerable: true,
+      get: () =>
+        Array.from(value.values, (code) => {
+          const category = categories[code];
+          return typeof category === "object" ? category.id : category;
+        }),
+    });
   }
   return columns;
+}
+
+function rowsAsColumns(rows: readonly object[]): Record<string, unknown[]> {
+  const fields = new Set<string>();
+  for (const row of rows) for (const field of Object.keys(row)) fields.add(field);
+  return Object.fromEntries(
+    [...fields].map((field) => [field, rows.map((row) => (row as Record<string, unknown>)[field])]),
+  );
 }
 
 function normalizedFieldAsColumnInput(

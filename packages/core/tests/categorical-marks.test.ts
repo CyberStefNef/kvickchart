@@ -261,3 +261,14 @@ test("radial options reject inverted bands and invalid angular sweeps", () => {
     expect(validateChartDefinition({ ...definition, series: [{ ...radial, ...patch }] })).toHaveLength(1);
   }
 });
+test("points keep their category when a new definition changes the order", async () => {
+  const chart = createKvickChartCore<typeof definition>({
+    definition,
+    data: { category: ["b", null, "a"], value: [2, 3, 1] },
+  });
+  await chart.appendData({ category: ["c"], value: [4] });
+  const [category, value] = definition.axes;
+  const reordered = { ...definition, axes: [{ ...category, categories: ["c", "b", "a"] }, value] };
+  expect(await chart.setOptions({ definition: reordered as unknown as typeof definition })).toMatchObject({ status: "applied" });
+  expect(chart.data.fields.get("category")).toMatchObject({ values: Float64Array.of(1, NaN, 2, 0) });
+});
