@@ -78,5 +78,5 @@ try{
  failedModule.exports.activate({extensionUri:{fsPath:resolve(import.meta.dirname,'..')},subscriptions:failedSubscriptions,environmentVariableCollection:{replace(){throw new Error('No capability should be injected');},clear(){}}});
  assert.equal(await providers.get('debugpy').resolveDebugConfigurationWithSubstitutedVariables(undefined,original),original);
  for(const disposable of failedSubscriptions.reverse())disposable.dispose();
- console.log(JSON.stringify({startupFailureDoesNotBlockDebugger:true,authentication:true,originRejection:true,frameValidation:true,compositionTransport:true,mixedColumns:true,panelReuse:true,disposeAccounting:true,userDebugConfigPreserved:true,pythonRegistryDiscovery:true,pythonWithoutIPython:true}));
+ console.log('PASS: companion protocol, authentication, frame checks, debug configuration and discovery from Python');
 }finally{for(const d of subscriptions.reverse())d.dispose();}
