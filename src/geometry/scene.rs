@@ -290,19 +290,6 @@ impl PreparedScene {
         let others = self.layer_ranges[series].marker.clone();
         points.chain(self.marker_instances[others].iter().copied())
     }
-
-    /// The series whose markers a draw group has.
-    pub(crate) fn series_with_markers(&self, group: usize) -> impl Iterator<Item = usize> + '_ {
-        let others = self.draw_groups[group].marker.clone();
-        (0..self.layer_ranges.len()).filter(move |series| {
-            let marker = &self.layer_ranges[*series].marker;
-            !marker.is_empty() && others.contains(&marker.start)
-                || self
-                    .point_layers
-                    .iter()
-                    .any(|points| points.series == *series && points.group == group)
-        })
-    }
 }
 
 /// The colors that a heatmap can keep on the GPU.

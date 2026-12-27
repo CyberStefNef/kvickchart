@@ -28,14 +28,11 @@ async function image(input: unknown, format: 'png' | 'svg', width: number, heigh
   const {metadata, bytes, names} = buildChart(input, {background, height, width});
   await loadRenderer();
   let picture: string = svg(JSON.stringify(metadata), bytes, width, metadata.height);
-  // Programs that open the SVG rarely have the exporter's font.
-  const font = 'font-family="Atkinson Hyperlegible, sans-serif"';
-  picture = picture.replace('font-family="Atkinson Hyperlegible"', font);
   if (names) {
     const margin = metadata.layout!.margin!, top = margin.top! + (metadata.title ? 25 : 0); // The exporter's title height.
     const plot = {x: margin.left!, y: top, width: width - margin.left! - margin.right!, height: metadata.height - top - margin.bottom!};
     const ink = /<g font-family="[^"]*" fill="(#[0-9a-f]{6})">/.exec(picture)?.[1] ?? '#20252b';
-    picture = picture.replace(/<\/svg>\s*$/, () => `<g ${font} font-size="13" fill="${ink}">${drawNames(names, plot, width)}</g></svg>`);
+    picture = picture.replace(/<\/svg>\s*$/, () => `<g font-family="Familjen Grotesk, sans-serif" font-size="13" fill="${ink}">${drawNames(names, plot, width)}</g></svg>`);
   }
   return format === 'svg' ? picture : png(picture, width, metadata.height, scale);
 }

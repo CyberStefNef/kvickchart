@@ -104,7 +104,7 @@ pub struct Presentation {
 }
 
 fn point(p: [f32; 2], w: u32, h: u32) -> [f64; 2] {
-    // Match the shared geometry's f32 pixel conversion used by SVG export.
+    // As the shared geometry converts pixels.
     [
         ((p[0] + 1.0) * 0.5 * w as f32) as f64,
         ((1.0 - p[1]) * 0.5 * h as f32) as f64,
@@ -193,8 +193,22 @@ fn rounded([l, t, r, b]: [f64; 4], [tl, tr, br, bl]: [f64; 4]) -> Vec<PathElemen
     ]
 }
 
+/// A cell between its neighbors. Small ones have no gap, as `cell_shape.glsl` says.
+fn tile([left, top, right, bottom]: [f64; 4], gap: f64, fill: Color) -> PresentationShape {
+    let [width, height] = [right - left, bottom - top];
+    let gap = if width.min(height) < 6.0 * gap {
+        0.0
+    } else {
+        gap
+    };
+    PresentationShape::Tile {
+        rect: [left + gap * 0.5, top + gap * 0.5, width - gap, height - gap],
+        fill,
+    }
+}
+
 /// Areas, bars, intervals and cells. The corners and gaps follow `fill.vert` and `cell_shape.glsl`.
-pub(super) fn fills(
+fn fills(
     out: &mut Vec<PresentationShape>,
     scene: &PreparedScene,
     range: Range<usize>,
@@ -223,16 +237,7 @@ pub(super) fn fills(
         let smallest = (right - left).min(bottom - top);
         if first.edge <= -2.0 {
             let gap = f64::from(-2.0 - first.edge);
-            let gap = if smallest < 6.0 * gap { 0.0 } else { gap * 0.5 };
-            out.push(PresentationShape::Tile {
-                rect: [
-                    left + gap,
-                    top + gap,
-                    right - left - 2.0 * gap,
-                    bottom - top - 2.0 * gap,
-                ],
-                fill: first.color,
-            });
+            out.push(tile([left, top, right, bottom], gap, first.color));
             continue;
         }
         let level = first.ends[..2] == first.ends[2..];
@@ -397,11 +402,8 @@ pub(super) fn present(
         let mut shapes = Vec::new();
         solids(&mut shapes, scene, group.grid_solid.clone(), w, h);
         for heatmap in scene.heatmaps.iter().filter(|s| s.pane_id == group.pane_id) {
-            let Some(series) = layout
-                .series
-                .iter()
-                .find(|s| s.pane_id == group.pane_id && s.mark == MarkKind::Heatmap)
-            else {
+            let mut series = layout.series.iter();
+            let Some(series) = series.find(|s| s.series_id == heatmap.series_id) else {
                 continue;
             };
             let xs = &layout.scales[series.x_scale_index];
@@ -416,20 +418,16 @@ pub(super) fn present(
                 let x1 = interpolate_scale_position(x + grid.width * 0.5, xs);
                 let y0 = interpolate_scale_position(grid.y - grid.height * 0.5, ys);
                 let y1 = interpolate_scale_position(grid.y + grid.height * 0.5, ys);
-                let t =
-                    ((value - grid.domain[0]) / (grid.domain[1] - grid.domain[0])).clamp(0.0, 1.0);
-                let pos = t * (grid.colors.len().saturating_sub(1)) as f64;
-                let a = pos.floor() as usize;
-                let b = (a + 1).min(grid.colors.len() - 1);
-                let mut fill = std::array::from_fn(|c| {
-                    grid.colors[a][c]
-                        + (grid.colors[b][c] - grid.colors[a][c]) * (pos - a as f64) as f32
-                });
+                let span = grid.domain[1] - grid.domain[0];
+                let share = if span > 0.0 {
+                    (value - grid.domain[0]) / span
+                } else {
+                    0.5
+                };
+                let mut fill = native_marks::color_at(&grid.colors, share);
                 fill[3] *= heatmap.opacity;
-                shapes.push(PresentationShape::Tile {
-                    rect: [x0.min(x1), y0.min(y1), (x1 - x0).abs(), (y1 - y0).abs()],
-                    fill,
-                });
+                let rect = [x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1)];
+                shapes.push(tile(rect, f64::from(heatmap.gap), fill));
             });
         }
         // Preserve source stacking across mark kinds. Drawing every line before
@@ -502,14 +500,13 @@ pub(super) fn present(
     })
 }
 
-pub(super) fn axis_labels(
+fn axis_labels(
     chart: &NativeChart,
     input: &NativeRenderInput,
     layout: &NativePreparedLayout,
 ) -> Result<Vec<PresentationLabel>> {
     let font = chart.font_size()?;
-    let bg = input.theme.background_color();
-    let foreground = if bg[0] * 0.2126 + bg[1] * 0.7152 + bg[2] * 0.0722 < 0.4 {
+    let foreground = if needs_light_text(input.theme.background_color()) {
         [0.9, 0.9, 0.9, 1.0]
     } else {
         [0.1, 0.12, 0.14, 1.0]
@@ -582,6 +579,7 @@ pub(super) fn axis_labels(
                 .position(|other| other == id)
                 .unwrap_or(0) as f64;
             let offset = lane * font * if horizontal { 3.0 } else { 4.5 };
+            let step = super::format::tick_step(&ticks.ticks);
             for tick in ticks.ticks {
                 if raw["showTickLabels"] == false {
                     continue;
@@ -596,7 +594,7 @@ pub(super) fn axis_labels(
                 labels.push(PresentationLabel {
                     x: tick.x + dx,
                     y: tick.y + dy,
-                    text: super::format::format_tick(raw, tick.value, layout)?,
+                    text: super::format::format_tick(raw, tick.value, step, layout)?,
                     size: font,
                     anchor,
                     angle: 0.0,

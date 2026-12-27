@@ -20,7 +20,7 @@
     "generate:site": "pnpm --filter @kvickchart/site run generate",
     "build:site": "pnpm --filter @kvickchart/site run build",
     "build:demo": "pnpm --filter @kvickchart/demo run build",
-    "test:speed": "KVICKCHART_TEST_PRODUCTION=1 playwright test --config apps/demo/playwright.config.ts --project=performance --workers=1",
+    "test:speed": "KVICKCHART_TEST_GPU=1 KVICKCHART_TEST_PRODUCTION=1 playwright test --config apps/demo/playwright.config.ts --project=performance --workers=1",
     "test:replay:speed": "node scripts/replay.mjs test --project performance",
     "test:webkit": "playwright test --config apps/site/playwright.config.ts --project=webkit-phone",
     "replay:import": "node scripts/replay.mjs import",

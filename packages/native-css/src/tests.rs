@@ -1288,6 +1288,16 @@ fn chart_scoped_background_token_reaches_canvas_and_explicit_paint_still_wins() 
 }
 
 #[test]
+fn a_transparent_background_keeps_the_text_dark() {
+    let (mut m, data) = fixture();
+    for (background, foreground) in [([0, 0, 0, 0], "#20252b"), ([0, 0, 0, 1], "#eeeeee")] {
+        m["definition"]["theme"]["background"] = json!(background);
+        let chart = CssChart::new(&m.to_string(), &data, "", 1000, 600).unwrap();
+        assert!(chart.html().contains(&format!("--foreground:{foreground}")));
+    }
+}
+
+#[test]
 fn styled_svg_reuses_png_layout_fonts_and_rotation() {
     let css = ":root{--background:#f5f7fa;--foreground:#123456;--space:9px}\
         body{font-family:'Noto Sans'} .legend{gap:15px;padding:11px}\

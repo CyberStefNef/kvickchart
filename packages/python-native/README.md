@@ -9,7 +9,7 @@ line reduction, mark geometry and picking. PNG and Python native-window pixels
 use the `kvickchart-native-css` library: Blitz HTML/CSS layout, Parley text and
 Vello CPU painting, directly from typed geometry. SVG export uses a Rust writer;
 the lower-level legacy `NativeChart::frame().png()` API retains resvg. Bundled
-Atkinson Hyperlegible, IBM Plex Mono and Noto Sans fonts have adjacent OFL licenses.
+Familjen Grotesk, Atkinson Hyperlegible, IBM Plex Mono and Noto Sans fonts have adjacent OFL licenses.
 The extension API is version 4; upgrade the single `kvickchart` package.
 
 ```sh

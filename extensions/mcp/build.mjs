@@ -43,7 +43,8 @@ try {
   // T3 Code refuses larger pages.
   if (Buffer.byteLength(html) > 5 * 1024 * 1024) throw new Error(`The chart page is ${Buffer.byteLength(html)} bytes; apps accept at most 5 MiB`);
   await writeFile(resolve(dist, 'chart.html'), html);
-  const notices = [`Atkinson Hyperlegible font\n${await readFile(resolve(root, 'packages/python-native/OFL.txt'), 'utf8')}`, ...await viewerNotices()];
+  const font = async (name, file) => `${name} font\n${await readFile(resolve(root, 'packages/python-native', file), 'utf8')}`;
+  const notices = [await font('Familjen Grotesk', 'OFL-FamiljenGrotesk.txt'), await font('Atkinson Hyperlegible', 'OFL.txt'), ...await viewerNotices()];
   await writeFile(resolve(dist, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n---\n\n'));
 } finally {
   await rm(bindings, {recursive: true, force: true});

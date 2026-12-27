@@ -6,7 +6,9 @@ use blitz_dom::{BoundingRect, DocumentConfig, FontContext, build_single_font_ctx
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use kurbo::Affine;
-use kvickchart::native::{MAX_SOURCE_BYTES, NativeChart, check_size, check_snapshot, srgb8};
+use kvickchart::native::{
+    MAX_SOURCE_BYTES, NativeChart, check_size, check_snapshot, lightness, needs_light_text, srgb8,
+};
 mod batch;
 mod direct;
 mod labels;
@@ -21,9 +23,14 @@ pub type Result<T> = std::result::Result<T, String>;
 pub const DEFAULT_CSS: &str = include_str!("default.css");
 thread_local! {static FONTS:RefCell<FontContext>=RefCell::new(fonts());}
 fn fonts() -> FontContext {
-    let mut context = build_single_font_ctx(include_bytes!(
-        "../../../src/native/AtkinsonHyperlegible-Regular.ttf"
-    ));
+    let mut context =
+        build_single_font_ctx(include_bytes!("../../../src/native/FamiljenGrotesk.ttf"));
+    context.collection.register_fonts(
+        parley_blob(
+            include_bytes!("../../../src/native/AtkinsonHyperlegible-Regular.ttf").to_vec(),
+        ),
+        None,
+    );
     context.collection.register_fonts(
         parley_blob(include_bytes!("../assets/IBMPlexMono-Regular.ttf").to_vec()),
         None,
@@ -99,9 +106,7 @@ fn mixed(ink: &Value, background: &Value, share: f32) -> Value {
     json!([channel(0), channel(1), channel(2), 1.0])
 }
 fn is_dark(color: [f32; 4]) -> bool {
-    // What lies behind a color that lets light through is taken as white.
-    let light = color[0] * 0.2126 + color[1] * 0.7152 + color[2] * 0.0722;
-    light * color[3] + 1.0 - color[3] < 0.2
+    lightness(color) < 0.2
 }
 /// Fills in what `own` leaves out.
 fn inherit(own: &mut Value, base: &Value) {
@@ -338,7 +343,7 @@ impl CssChart {
             .unwrap_or("#ffffff".into());
         let foreground = rgba(&self.metadata["definition"]["theme"]["background"])
             .map(|c| {
-                if c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722 < 0.4 {
+                if needs_light_text(c) {
                     "#eeeeee"
                 } else {
                     "#20252b"
