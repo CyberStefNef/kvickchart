@@ -608,12 +608,7 @@ pub(super) fn native_pick_nearest_series(
             tolerance_px,
         );
     }
-    let reach = tolerance_px
-        + match series.mark {
-            MarkKind::Scatter => f64::from(series.marker_radius),
-            MarkKind::Bar => f64::from(native_series_bar_width(layout, series, 1.0)) * 0.5,
-            _ => 0.0,
-        };
+    let reach = tolerance_px + native_mark_reach(layout, series);
     let x_scale = &layout.scales[series.x_scale_index];
     let [from, to] = native_pick_x_tolerance_domain(canvas_x, reach, x_scale);
     let (start, end) = series.x_column.x_index_range(
@@ -631,6 +626,15 @@ pub(super) fn native_pick_nearest_series(
         canvas_y,
         tolerance_px,
     )
+}
+
+/// How far a mark reaches to the sides of its x.
+fn native_mark_reach(layout: &NativePreparedLayout, series: &NativePreparedSeries) -> f64 {
+    match series.mark {
+        MarkKind::Scatter => f64::from(series.marker_radius),
+        MarkKind::Bar => f64::from(native_series_bar_width(layout, series, 1.0)) * 0.5,
+        _ => 0.0,
+    }
 }
 
 /// The rows of an unsorted series that can lie in a part of its axes, in the order in which they
@@ -745,12 +749,20 @@ pub(super) fn native_pick_nearest_series_placement_from_x_index(
     tolerance_px: f64,
 ) -> Option<NativeNearestPlacement> {
     let scales = [series.x_scale_index, series.y_scale_index].map(|index| &layout.scales[index]);
+    let mark_reach = native_mark_reach(layout, series).max(f64::from(series.marker_radius));
     let domains = |tolerance_px: f64| {
-        let reach = tolerance_px + f64::from(series.marker_radius);
-        [(canvas_x, scales[0]), (canvas_y, scales[1])].map(|(pixel, scale)| {
+        let [x, y] = [(canvas_x, scales[0]), (canvas_y, scales[1])].map(|(pixel, scale)| {
+            let reach = tolerance_px + mark_reach;
             let [from, to] = native_pick_x_tolerance_domain(pixel, reach, scale);
             [from.next_down(), to.next_up()]
-        })
+        });
+        // The end of a bar can be far from the part below the pointer.
+        let y = if series.mark == MarkKind::Bar {
+            [f64::NEG_INFINITY, f64::INFINITY]
+        } else {
+            y
+        };
+        [x, y]
     };
     let search = |tolerance_px: f64| {
         let rows = native_rows_near(layout, data_store, series, domains(tolerance_px));

@@ -28,7 +28,8 @@ enum Presence {
 
 impl PackedColumn {
     pub(crate) fn first_present(&self, range: Range<usize>, forward: bool) -> Option<usize> {
-        if range.start >= range.end {
+        let range = range.start..range.end.min(self.length);
+        if range.is_empty() {
             return None;
         }
         let lo = self
@@ -91,7 +92,8 @@ impl PackedColumn {
     /// Iterate retained values directly, skipping absent bitmap spans without
     /// allocating a dense column or doing a rank/binary search per sample.
     pub(crate) fn visit_present(&self, range: Range<usize>, mut visit: impl FnMut(usize, f64)) {
-        if range.start >= range.end {
+        let range = range.start..range.end.min(self.length);
+        if range.is_empty() {
             return;
         }
         for chunk in self
@@ -318,12 +320,13 @@ impl DataStore {
                 "Column {field_id} must be initialized as nullable before append"
             ));
         };
-        self.unprepared_values += appended.len();
-        if !memory_has_room_to_draw(self.unprepared_values) {
+        let unprepared_values = self.unprepared_values + appended.len();
+        if !memory_has_room_to_draw(unprepared_values) {
             return Err(MEMORY_FULL.into());
         }
         // Existing snapshots share immutable chunks; appending never clones source values.
         Arc::make_mut(values).append(length, presence, bitmap, appended)?;
+        self.unprepared_values = unprepared_values;
         *revision = revision.wrapping_add(1);
         self.changes
             .insert(field_id.to_owned(), StoredColumnChange::Replace);
@@ -371,6 +374,30 @@ mod tests {
         assert_eq!(source.first_present(0..source.length, false), Some(500_132));
         assert_eq!(source.first_present(3..500_003, true), None);
         assert_eq!(source.first_present(10..10, false), None);
+    }
+    #[test]
+    fn a_prefix_that_ends_inside_a_chunk_hides_the_rows_after_it() {
+        for (presence, bitmap) in [(1, vec![]), (2, vec![0b1111])] {
+            let mut source = PackedColumn::default();
+            source
+                .append(4, presence, &bitmap, vec![1.0, 2.0, 3.0, 4.0])
+                .unwrap();
+            let prefix = source.prefix(2);
+            assert_eq!(prefix.first_present(0..4, false), Some(1));
+            assert_eq!(prefix.first_present(2..4, true), None);
+            let mut visited = Vec::new();
+            prefix.visit_present(0..4, |index, value| visited.push((index, value)));
+            assert_eq!(visited, [(0, 1.0), (1, 2.0)]);
+        }
+    }
+    #[test]
+    fn a_rejected_chunk_does_not_count_as_waiting_values() {
+        let mut store = DataStore::default();
+        store.reset_nullable("y".into()).unwrap();
+        assert!(store.append_nullable("y", 3, 1, &[], vec![1.0]).is_err());
+        assert_eq!(store.unprepared_values, 0);
+        store.append_nullable("y", 1, 1, &[], vec![1.0]).unwrap();
+        assert_eq!(store.unprepared_values, 1);
     }
     #[test]
     fn values_are_found_in_equal_and_unequal_chunks() {

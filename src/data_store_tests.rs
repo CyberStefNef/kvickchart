@@ -2396,6 +2396,27 @@ fn nearest_mode_finds_a_bar_where_it_is_drawn() {
 }
 
 #[test]
+fn nearest_mode_finds_wide_bars_in_any_order() {
+    // Many points out of order have an index, few of them do not.
+    for rows in [3, 1 << 15] {
+        let (mut input, mut store) = plain_line(vec![5.0; rows], [0.0, 10.0]);
+        input.series[0].mark = MarkKind::Bar;
+        input.series[0].width = Some(100.0);
+        let x = (0..rows).map(|row| if row == 1 { 10.0 } else { 100.0 + row as f64 });
+        add_column(&mut input, &mut store, "time", x.collect());
+        set_fixed_axis_domain(&mut input, "timeAxis", [0.0, 20.0]);
+        let layout = prepare_native_layout(&input, &store).unwrap();
+        while store.index_points_step(&layout) {}
+        let middle = interpolate_scale_position(10.0, &layout.scales[0]);
+        let hits =
+            |x: f64, y: f64| native_pick(&layout, &store, middle + x, y, nearest(1.0)).active;
+        let bottom = interpolate_scale_position(0.2, &layout.scales[1]);
+        assert!(hits(45.0, bottom) && hits(-45.0, bottom), "{rows}");
+        assert!(!hits(55.0, bottom) && !hits(-55.0, bottom), "{rows}");
+    }
+}
+
+#[test]
 fn nearest_mode_finds_the_body_of_a_bar_or_an_area_on_a_log_axis() {
     for mark in [MarkKind::Area, MarkKind::Bar] {
         let (mut input, store) = plain_line(vec![10.0; 20], [1.0, 100.0]);
