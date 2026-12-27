@@ -1620,7 +1620,6 @@ fn native_marker_style(
         color: native_series_fill_color(theme, series, series_index, 1.0),
         stroke_color: series.marker_stroke_color.unwrap_or([0.0; 4]),
         stroke_width: pixels(series.marker_stroke_width),
-        rectangle_half_size: [0.0; 2],
     }
 }
 
@@ -2450,7 +2449,6 @@ fn native_add_isolated_dots(
             color,
             stroke_color: [0.0; 4],
             stroke_width: 0.0,
-            rectangle_half_size: [0.0; 2],
         });
     }
 }

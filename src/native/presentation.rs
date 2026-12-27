@@ -364,14 +364,9 @@ fn markers(out: &mut Vec<PresentationShape>, scene: &PreparedScene, series: usiz
                 fill: mark.color,
                 stroke,
             });
-        } else if mark.shape == 1.0 || mark.shape == 3.0 {
-            let [hw, hh] = if mark.shape == 3.0 {
-                mark.rectangle_half_size.map(f64::from)
-            } else {
-                [r; 2]
-            };
+        } else if mark.shape == 1.0 {
             out.push(PresentationShape::Rect {
-                rect: [x - hw, y - hh, hw * 2.0, hh * 2.0],
+                rect: [x - r, y - r, r * 2.0, r * 2.0],
                 fill: mark.color,
                 stroke: Some(stroke),
             });

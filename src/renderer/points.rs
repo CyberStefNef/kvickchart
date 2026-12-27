@@ -8,7 +8,7 @@ use crate::gl::Layout;
 pub(super) const STYLE_LAYOUT: Layout = Layout {
     stride: std::mem::size_of::<MarkerInstance>(),
     instanced: false,
-    attributes: &[(0, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1), (8, 2)],
+    attributes: &[(0, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1)],
     integer: None,
 };
 

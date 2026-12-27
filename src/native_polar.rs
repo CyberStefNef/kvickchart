@@ -522,7 +522,6 @@ pub(super) fn render_radar_markers(
             color,
             stroke_color: color,
             stroke_width: 0.0,
-            rectangle_half_size: [0.0; 2],
         });
     }
 }

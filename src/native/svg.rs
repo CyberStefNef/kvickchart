@@ -180,19 +180,13 @@ fn markers(out: &mut String, scene: &PreparedScene, series: usize, w: u32, h: u3
                 out,
                 "<circle cx=\"{x:.2}\" cy=\"{y:.2}\" r=\"{r:.2}\" {style}/>"
             );
-        } else if mark.shape == 1.0 || mark.shape == 3.0 {
-            let half = if mark.shape == 3.0 {
-                mark.rectangle_half_size
-            } else {
-                [r; 2]
-            };
+        } else if mark.shape == 1.0 {
+            let size = r * 2.0;
             let _ = write!(
                 out,
-                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{:.2}\" height=\"{:.2}\" {style}/>",
-                x - half[0],
-                y - half[1],
-                half[0] * 2.0,
-                half[1] * 2.0
+                "<rect x=\"{:.2}\" y=\"{:.2}\" width=\"{size:.2}\" height=\"{size:.2}\" {style}/>",
+                x - r,
+                y - r
             );
         } else {
             let _ = write!(

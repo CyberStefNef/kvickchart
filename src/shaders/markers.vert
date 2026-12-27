@@ -8,7 +8,6 @@ layout(location = 4) in float shape;
 layout(location = 5) in vec4 color;
 layout(location = 6) in vec4 stroke_color;
 layout(location = 7) in float stroke_width;
-layout(location = 8) in vec2 rectangle_half_size;
 
 out vec2 v_local;
 flat out vec4 v_color;
@@ -20,9 +19,7 @@ flat out float v_stroke_width;
 void main() {
     const float antialias_extent = 1.0;
     vec2 viewport = transform[0].xy;
-    bool rectangle = shape > 2.5;
-    vec2 extent = rectangle ? rectangle_half_size : vec2(radius + antialias_extent);
-    vec2 pixel_offset = corner * extent;
+    vec2 pixel_offset = corner * (radius + antialias_extent);
     vec2 clip_offset = vec2(pixel_offset.x, -pixel_offset.y) / viewport * 2.0;
     vec2 projected = center * transform[1].xy + transform[0].zw;
     vec2 pixel_center = vec2(
@@ -35,8 +32,7 @@ void main() {
         snapped.x / viewport.x * 2.0 - 1.0,
         1.0 - snapped.y / viewport.y * 2.0
     );
-    // Dense cells must keep their exact boundaries, including subpixel rows.
-    gl_Position = vec4((rectangle ? projected : snapped_center) + clip_offset, 0.0, 1.0);
+    gl_Position = vec4(snapped_center + clip_offset, 0.0, 1.0);
     v_local = pixel_offset;
     v_color = render_color(resolve_color(color));
     v_shape = shape;

@@ -178,15 +178,13 @@ pub struct MarkerInstance {
     pub color: Color,
     pub stroke_color: Color,
     pub stroke_width: f32,
-    /// Physical pixel half extents for exact rectangular cells, shape code 3.
-    pub rectangle_half_size: [f32; 2],
 }
 
 impl MarkerInstance {
     pub(crate) const LAYOUT: Layout = Layout {
         stride: std::mem::size_of::<Self>(),
         instanced: true,
-        attributes: &[(2, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1), (8, 2)],
+        attributes: &[(2, 2), (3, 1), (4, 1), (5, 4), (6, 4), (7, 1)],
         integer: None,
     };
 }

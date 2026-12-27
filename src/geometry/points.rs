@@ -673,7 +673,6 @@ mod tests {
             color: [0.5, 0.5, 0.5, 1.0],
             stroke_color: [0.0; 4],
             stroke_width: 0.0,
-            rectangle_half_size: [0.0; 2],
         }
     }
 

@@ -1814,7 +1814,6 @@ mod tests {
                     color: [1.0; 4],
                     stroke_color: [0.0; 4],
                     stroke_width: 0.0,
-                    rectangle_half_size: [0.0; 2],
                 })
                 .collect();
             for scale in [0.25, 1.0, 4.0] {
