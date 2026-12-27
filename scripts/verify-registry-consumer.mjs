@@ -3,6 +3,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -48,8 +49,10 @@ try {
   run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   if (publicRegistry) {
     const expected = JSON.parse(await readFile(resolve(workspaceRoot, "packages/react/package.json"), "utf8")).version;
+    // pnpm puts the packages that React needs next to it, not into the project.
+    const scope = resolve(await realpath(resolve(fixtureRoot, "node_modules/@kvickchart/react")), "..");
     for (const name of ["core", "wasm-renderer", "react"]) {
-      const installed = JSON.parse(await readFile(resolve(fixtureRoot, `node_modules/@kvickchart/${name}/package.json`), "utf8"));
+      const installed = JSON.parse(await readFile(resolve(scope, name, "package.json"), "utf8"));
       if (installed.version !== expected) throw new Error(`Public install resolved ${installed.name}@${installed.version}; expected ${expected}.`);
       process.stdout.write(`The public registry served ${installed.name}@${installed.version}.\n`);
     }

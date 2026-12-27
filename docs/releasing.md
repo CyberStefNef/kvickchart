@@ -87,7 +87,9 @@ pull request.
 
 Each npm package must trust `release.yml` in
 `CyberStefNef/kvickchart`, environment `npm`, for OIDC publication. No persistent
-npm token is used. The `github-pages` environment deploys from `main`.
+npm token is used. npm trusts the repository itself, not its name: after the repository is
+created again, `npm trust revoke` and `npm trust github` must replace the entry of each
+package, or publishing fails with `404 Not Found`. The `github-pages` environment deploys from `main`.
 
 ## Partial-publish recovery
 
