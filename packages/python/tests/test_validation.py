@@ -138,8 +138,8 @@ class ValidationTests(unittest.TestCase):
             result = subprocess.run([*command, '400', '300'], input=path + b'short', cwd=directory, env=environment, capture_output=True, timeout=60)
             self.assertIn(b'Truncated native window snapshot', result.stderr)
             self.assertIn(package, ast.literal_eval(path.decode()))
-        with patch.object(sys, 'frozen', True, create=True):
-            self.assertEqual(_native._window_command(), ([sys.executable, '-m', 'kvickchart._native_window'], b''))
+        with patch.object(sys, 'frozen', True, create=True), self.assertRaisesRegex(RuntimeError, 'chart.save'):
+            _native._window_command()
 
     def test_stub_names_exist_at_runtime(self):
         for module, name in ((kc, '__init__'), (kc._fields, '_fields'), (kc.native, 'native')):

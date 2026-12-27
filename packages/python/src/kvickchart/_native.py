@@ -81,7 +81,11 @@ class NativeDisplay:
 def _window_command():
     """The window's Python command, and the import path it reads from stdin first."""
     if getattr(sys, "frozen", False):
-        return [sys.executable, "-m", "kvickchart._native_window"], b""
+        # sys.executable is the app itself: it would start again, not open a window.
+        raise RuntimeError(
+            "A chart window needs a Python interpreter, which a frozen app does not have. "
+            "Use chart.save('chart.png')."
+        )
     # Python puts the current directory first on sys.path for -c and -m, so a
     # json.py there would run. Replace the path before importing anything.
     package = str(Path(__file__).resolve().parents[1])
