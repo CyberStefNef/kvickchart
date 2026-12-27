@@ -126,7 +126,10 @@ test("the remote chart can retry after a failed download", async ({ page }) => {
   await page.goto("/docs/charts/");
   const block = page.locator('[data-block="remote"]');
   await block.scrollIntoViewIfNeeded();
-  await block.getByRole("button", { name: "Try again" }).click();
+  const retry = block.getByRole("button", { name: "Try again" });
+  // Its only border is a shadow, in a color that must be known without a chart.
+  await expect(retry).not.toHaveCSS("box-shadow", "none");
+  await retry.click();
   const { canvas } = await openBlock(page, "remote");
   await canvas.focus();
   await page.keyboard.press("Shift+Enter");

@@ -16,7 +16,9 @@
    *
    * --kvick-ground and --kvick-ink are set by the component to the colors it found.
    */
-  .kvick-chart {
+  /* The box of a stream without data yet is only a frame. */
+  .kvick-chart,
+  .kvick-frame {
     --kvick-soft: var(--kvick-muted-color, color-mix(in srgb, var(--kvick-ink, currentColor) 66%, var(--kvick-ground, transparent)));
     --kvick-line: var(--kvick-border-color, color-mix(in srgb, var(--kvick-ink, currentColor) 14%, var(--kvick-ground, transparent)));
   }
