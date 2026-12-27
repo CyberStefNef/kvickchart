@@ -522,6 +522,11 @@
       position: absolute;
       inset: -2px -8px;
     }
+    /* It scrolls, which would cut off the room above the first row. Nothing moves. */
+    .kvick-footer {
+      margin-top: -2px;
+      padding-top: 2px !important;
+    }
     .kvick-line-names .kvick-legend-item {
       position: absolute;
     }
