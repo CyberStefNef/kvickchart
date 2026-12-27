@@ -202,10 +202,6 @@ class NumbaTests(unittest.TestCase):
             return values * 2
         self.assertEqual(numeric(kc.plot(compute(np.array([1., 2., 3.])))), [2, 4, 6])
 
-
-if __name__ == '__main__':
-    unittest.main()
-
 @unittest.skipUnless(find_spec('xarray'), 'optional xarray integration')
 class XarrayTests(unittest.TestCase):
     def test_coordinates_and_one_dimensional_data(self):
@@ -229,3 +225,7 @@ class PandasIndexTests(unittest.TestCase):
         for index in (pd.CategoricalIndex(['A','B']), pd.IntervalIndex.from_breaks([0,1,2]), pd.MultiIndex.from_tuples([('a',1),('b',2)])):
             self.assertEqual(kc.plot(pd.Series([1,2],index=index))._snapshot()[0]['definition']['axes'][0]['type'], 'category')
         self.assertEqual(kc.plot(pd.Series([1,2],index=pd.period_range('2025-01',periods=2,freq='M')))._snapshot()[0]['definition']['axes'][0]['type'], 'time')
+
+
+if __name__ == '__main__':
+    unittest.main()

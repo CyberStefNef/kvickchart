@@ -4,6 +4,7 @@ import {spawnSync} from 'node:child_process';
 import {mkdir,writeFile} from 'node:fs/promises';
 import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
+import {settled} from './settled.mjs';
 const root=resolve(import.meta.dirname,'../../..');
 const output=resolve(root,'output/python-native/preview');await mkdir(output,{recursive:true});
 const python=process.env.KVICKCHART_PYTHON || resolve(root,'examples/python/.venv/bin/python');
@@ -47,7 +48,6 @@ try{
  await page.route('http://localhost:19239/**' ,r=>r.fulfill({contentType:'text/html',body:`<html><head><meta charset="utf-8"><style>body{margin:0;--vscode-editor-background:#fff;--vscode-editor-foreground:#222}</style></head><body>${html}</body></html>`}));
  await page.goto('http://localhost:19239/');
  const chart=page.locator('[data-kvickchart-chart]').first();
- await chart.locator('[data-status]').count();
  await page.locator('[data-status="rendered"]').first().waitFor({timeout:30000});
  await page.locator('[data-status="rendered"]').nth(1).waitFor({timeout:30000});
  await page.evaluate(()=>{
@@ -57,11 +57,13 @@ try{
  });
  const shadow=page.locator('#shadow-notebook [data-kvickchart-chart]');
  await shadow.locator('canvas').waitFor();
- const canvas=chart.locator('canvas');await canvas.click();await page.mouse.wheel(0,-250);await page.waitForTimeout(500);
+ const canvas=chart.locator('canvas');await canvas.click();
+ let before=await settled(canvas);
+ await page.mouse.wheel(0,-250);before=await settled(canvas,before,'Wheel zoom changes GPU pixels');
  const text=await chart.innerText();
  await page.evaluate(()=>{document.body.style.setProperty('--vscode-editor-background','#1e1f22');document.body.style.setProperty('--vscode-editor-foreground','#d4d4d4');});
  await page.waitForFunction(()=>getComputedStyle(document.querySelector('[data-kvickchart-chart]')).backgroundColor==='rgb(30, 31, 34)');
- await page.waitForTimeout(600);
+ await settled(canvas,before,'Theme changes GPU pixels');
  await page.waitForFunction(()=>getComputedStyle(document.querySelector('#shadow-notebook').shadowRoot.querySelector('[data-kvickchart-chart]')).backgroundColor==='rgb(30, 31, 34)');
  assert.equal(await chart.innerText(),text,'Theme changes preserve zoom/interaction state and labels');
  assert.equal(await page.locator('[data-kvickchart-chart]').nth(1).evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(255, 255, 255)','Explicit chart background wins');
@@ -93,12 +95,11 @@ try{
  assert.equal(await page.evaluate(()=>window.failNextRender),false,'The injected render failure must be consumed');
  await preview.getByRole('button',{name:'Copy PNG',exact:true}).click();
  await preview.getByRole('status').filter({hasText:'Copied'}).waitFor({timeout:20000});
- // The DOM cutover owns these event paths directly; exercise real WASM output.
+ // Keyboard, pointer and touch input against the real WASM renderer.
  await canvas.focus();await canvas.press('Enter');
  assert.equal(await canvas.getAttribute('data-exploring'),'true');
- let before=await canvas.screenshot();
- await canvas.press('Equal');await page.waitForTimeout(400);
- assert(!before.equals(await canvas.screenshot()),'Keyboard zoom changes GPU pixels');
+ before=await settled(canvas);
+ await canvas.press('Equal');await settled(canvas,before,'Keyboard zoom changes GPU pixels');
  await canvas.press('ArrowRight');
  await chart.getByRole('tooltip').waitFor({state:'visible'});
  assert.match(await chart.getByRole('tooltip').innerText(),/Signal|Samples/);
@@ -106,31 +107,25 @@ try{
  assert.equal(await canvas.getAttribute('data-exploring'),'false');
  await chart.getByRole('tooltip').waitFor({state:'hidden'});
  const bounds=await canvas.boundingBox();
- before=await canvas.screenshot();
+ before=await settled(canvas);
  await page.mouse.move(bounds.x+350,bounds.y+200);await page.mouse.down();
  await page.mouse.move(bounds.x+440,bounds.y+200,{steps:8});await page.mouse.up();
- await page.waitForTimeout(400);
- assert(!before.equals(await canvas.screenshot()),'Pointer drag pans GPU output');
- before=await canvas.screenshot();
+ before=await settled(canvas,before,'Pointer drag pans GPU output');
  await page.keyboard.down('Shift');await page.mouse.move(bounds.x+250,bounds.y+120);await page.mouse.down();
  await page.mouse.move(bounds.x+650,bounds.y+290,{steps:5});await page.mouse.up();await page.keyboard.up('Shift');
- await page.waitForTimeout(400);
- assert(!before.equals(await canvas.screenshot()),'Shift drag zooms a rectangle');
- before=await canvas.screenshot();
- await canvas.dblclick({position:{x:400,y:200}});await page.waitForTimeout(400);
- assert(!before.equals(await canvas.screenshot()),'Double click resets domains');
+ before=await settled(canvas,before,'Shift drag zooms a rectangle');
+ await canvas.dblclick({position:{x:400,y:200}});
+ before=await settled(canvas,before,'Double click resets domains');
  const cdp=await context.newCDPSession(page);
- before=await canvas.screenshot();
  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x:300,y:240},{id:2,x:600,y:240}]});
  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{id:1,x:220,y:240},{id:2,x:680,y:240}]});
  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
- await page.waitForTimeout(500);
- assert(!before.equals(await canvas.screenshot()),'Two-finger pinch changes GPU output');
+ await settled(canvas,before,'Two-finger pinch changes GPU output');
  await cdp.detach();
  // No render loop may continue while the chart is idle.
- const settled=await page.evaluate(()=>JSON.stringify(window.workerMessages));
+ const idle=await page.evaluate(()=>JSON.stringify(window.workerMessages));
  await page.waitForTimeout(250);
- assert.equal(await page.evaluate(()=>JSON.stringify(window.workerMessages)),settled);
+ assert.equal(await page.evaluate(()=>JSON.stringify(window.workerMessages)),idle);
  await page.setViewportSize({width:860,height:1050});
  await page.waitForFunction(()=>document.querySelector('[data-kvickchart-chart] canvas').getBoundingClientRect().width===860);
  await page.waitForTimeout(400);
@@ -164,6 +159,5 @@ try{
  await page.waitForFunction(()=>window.liveWorkers===2);
  await writeFile(resolve(output,'copied.png'),Buffer.from(image.png,'base64'));delete image.png;
  assert.deepEqual(errors,[]);
- const report={failedInitializationPreserved:true,touchPinch:true,domKeyboard:true,dragPan:true,boxZoom:true,reset:true,resize:true,boundedIdleWork:true,shadowDisposal:true,remountDisposal:true,renderFailureReported:true,shadowRootTheme:true,editorCssTheme:true,liveThemeChange:true,interactionPreserved:true,explicitThemePreserved:true,clipboardPng:true,controlsExcluded:true,image};
- await writeFile(resolve(output,'report.json'),JSON.stringify(report,null,2));console.log(JSON.stringify(report));
+ console.log('PASS: Python viewer input, themes, PNG copy, failures and disposal',image);
 }finally{await browser.close();}
