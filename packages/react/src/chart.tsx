@@ -3536,7 +3536,7 @@ export type ChartLineEnd = {
   /** From the upper left corner of the chart, in CSS pixels. */
   readonly canvasX: number;
   readonly canvasY: number;
-  /** Whether this is the last row of the data, and not only the last one in view. */
+  /** Whether the data ends here, and not only the view. */
   readonly last: boolean;
 };
 
@@ -3569,6 +3569,13 @@ export function useChartLineEnds(
       pending = true;
       const results = await Promise.all(ids.map((seriesId) =>
         renderer.navigatePick({ current: { seriesId, index: 0 }, direction: "last" })));
+      // With the newest row first, a line ends at row 0. Then its other end is a later row.
+      const newestFirst = await Promise.all(ids.map(async (seriesId, index) => {
+        const result = results[index]!;
+        if (input.data.rowCount < 2 || result.status !== "ok" || !result.value.active || result.value.items[0]?.index !== 0) return false;
+        const other = await renderer.navigatePick({ current: { seriesId, index: 0 }, direction: "first" });
+        return other.status === "ok" && other.value.active && other.value.items[0]!.index > 0;
+      }));
       pending = false;
       if (stopped) return;
       callback.current(results.flatMap((result, index) => {
@@ -3576,7 +3583,7 @@ export function useChartLineEnds(
         // For a series that it does not draw, the renderer answers with another one.
         if (item?.seriesId !== ids[index] || item.canvasX === undefined || item.canvasY === undefined) return [];
         const { seriesId, x, y, canvasX, canvasY } = item;
-        return [{ seriesId, x, y, canvasX, canvasY, last: item.index === input.data.rowCount - 1 }];
+        return [{ seriesId, x, y, canvasX, canvasY, last: newestFirst[index] || item.index === input.data.rowCount - 1 }];
       }));
       if (again) void read();
     };

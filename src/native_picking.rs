@@ -230,7 +230,14 @@ pub(super) fn native_navigate_pick(
                 .and_then(|position| pane_series.get(position).copied())
                 .unwrap_or(pane_series[0]);
             let step = request.step.clamp(1, 1_000);
-            let (start, forward) = match request.direction.as_str() {
+            let direction = match request.direction.as_str() {
+                direction if !native_rows_run_left(layout, series) => direction,
+                "first" => "last",
+                "last" => "first",
+                "previous-x" => "next-x",
+                _ => "previous-x",
+            };
+            let (start, forward) = match direction {
                 "first" => (None, true),
                 "last" => (None, false),
                 "previous-x" => {
@@ -262,6 +269,29 @@ pub(super) fn native_navigate_pick(
     candidate
         .map(|candidate| native_navigate_pick_result(pane_id, candidate))
         .unwrap_or_else(NativePickResult::inactive)
+}
+
+/// Whether later rows lie further to the left, as when the newest row comes first. Keys go by what
+/// the reader sees. Rows without an order keep theirs, and so do bars that lie below each other.
+fn native_rows_run_left(layout: &NativePreparedLayout, series: &NativePreparedSeries) -> bool {
+    let marks = native_mark_series(layout, series);
+    if marks.is_some_and(|marks| marks.horizontal) {
+        return false;
+    }
+    let increasing = match series.x_direction {
+        Some(direction) => direction > 0,
+        None => {
+            let ends = marks.and_then(|marks| {
+                let last = series.length.checked_sub(1)?;
+                Some((marks.row(0)?.x, marks.row(last)?.x))
+            });
+            match ends {
+                Some((first, last)) if first != last => first < last,
+                _ => return false,
+            }
+        }
+    };
+    increasing == layout.scales[series.x_scale_index].scale.reverse
 }
 
 pub(super) fn native_navigate_visible_point(

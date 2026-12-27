@@ -281,6 +281,7 @@ export type RendererNavigatePickRequest = {
     readonly seriesId: string;
     readonly index: number;
   };
+  /** As the reader sees it: `next-x` goes to the right and `last` to the right end, however the rows are sorted. */
   readonly direction:
     | "previous-x"
     | "next-x"
