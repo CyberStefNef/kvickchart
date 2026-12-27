@@ -1087,7 +1087,10 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       appliedEmphasisRef.current = undefined;
       return;
     }
-    const nextEmphasis = emphasizedSeriesId ?? null;
+    const dimOpacity = Number.isFinite(inspectionDimOpacity)
+      ? Math.max(0, Math.min(1, inspectionDimOpacity))
+      : 0.18;
+    const nextEmphasis = emphasizedSeriesId === undefined ? null : `${dimOpacity} ${emphasizedSeriesId}`;
     if (appliedEmphasisRef.current === undefined && nextEmphasis === null) {
       return;
     }
@@ -1097,9 +1100,6 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     appliedEmphasisRef.current = nextEmphasis;
     const sequence = emphasisSequenceRef.current + 1;
     emphasisSequenceRef.current = sequence;
-    const dimOpacity = Number.isFinite(inspectionDimOpacity)
-      ? Math.max(0, Math.min(1, inspectionDimOpacity))
-      : 0.18;
     void renderer
       .setSeriesEmphasis({
         ...(emphasizedSeriesId ? { seriesId: emphasizedSeriesId } : {}),
