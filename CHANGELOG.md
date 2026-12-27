@@ -3,6 +3,28 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.1](https://github.com/CyberStefNef/kvickchart/compare/v0.6.0...v0.6.1) (2026-12-27)
+
+
+### Features
+
+* pin readings only if a chart asks for it ([#19](https://github.com/CyberStefNef/kvickchart/issues/19)) ([576217b](https://github.com/CyberStefNef/kvickchart/commit/576217b14673408469629c4863682fd648bf3673))
+* **react:** use every chart tool with fingers ([#13](https://github.com/CyberStefNef/kvickchart/issues/13)) ([1a9f3fd](https://github.com/CyberStefNef/kvickchart/commit/1a9f3fd6bc3e84dd1ad4baf3a4de8482ac444654))
+
+
+### Bug Fixes
+
+* **core:** show the color of the marks in the legend ([#17](https://github.com/CyberStefNef/kvickchart/issues/17)) ([97d821d](https://github.com/CyberStefNef/kvickchart/commit/97d821d2becec32f2d0903f194b8a6532bd88d34))
+* give neighboring ticks on a narrow range different labels ([#26](https://github.com/CyberStefNef/kvickchart/issues/26)) ([4f370f2](https://github.com/CyberStefNef/kvickchart/commit/4f370f267d646110dbade89261b245dfae0bbe5e))
+* keep the color of each series while others are hidden ([#15](https://github.com/CyberStefNef/kvickchart/issues/15)) ([dc0fdbf](https://github.com/CyberStefNef/kvickchart/commit/dc0fdbfc65174d7dc7006f2516b77d5657ea492c))
+* let arrow keys go where they point when the newest row comes first ([#22](https://github.com/CyberStefNef/kvickchart/issues/22)) ([7623973](https://github.com/CyberStefNef/kvickchart/commit/7623973742232c6b060b768d9676f921dc56cff5))
+* let stacked and horizontal bars fill the distance between them ([#25](https://github.com/CyberStefNef/kvickchart/issues/25)) ([4ba0b98](https://github.com/CyberStefNef/kvickchart/commit/4ba0b987394d6774f455b5c19a2c8657e23c2dc0))
+* **react:** count every key, and keep the reading at its value while the view moves ([#23](https://github.com/CyberStefNef/kvickchart/issues/23)) ([f527063](https://github.com/CyberStefNef/kvickchart/commit/f527063f80eba1c5d2637cc242e489d8fe3bdabf))
+* **react:** end the highlight with its reading, and drop old start points ([#18](https://github.com/CyberStefNef/kvickchart/issues/18)) ([eac5b3d](https://github.com/CyberStefNef/kvickchart/commit/eac5b3d27e5fd248d2653567b19d874931dbf2a6))
+* **react:** keep linked charts at the range of the application ([#24](https://github.com/CyberStefNef/kvickchart/issues/24)) ([c7529a0](https://github.com/CyberStefNef/kvickchart/commit/c7529a0be53eeb75ea860fd61486dc63d9ced53e))
+* **react:** keep the keyboard reading when the plot gets another place ([#28](https://github.com/CyberStefNef/kvickchart/issues/28)) ([03fc217](https://github.com/CyberStefNef/kvickchart/commit/03fc2178a7d05f90f0aa83e49db4ff3d47cb86e3))
+* show the color of the marks in the legend of exported pictures ([#21](https://github.com/CyberStefNef/kvickchart/issues/21)) ([32799ec](https://github.com/CyberStefNef/kvickchart/commit/32799ec332005e76957d2790e22288e0ff56180f))
+
 ## [0.6.0](https://github.com/CyberStefNef/kvickchart/compare/v0.5.0...v0.6.0) (2026-12-27)
 
 
