@@ -191,7 +191,7 @@ export function buildChart(input: unknown, options: {background?: string; height
     return {categories: vertical ? list.reverse() : list};
   };
   const positionAxis = {type: xAxis.kind, label: chart.x_label ?? (horizontal || polar ? '' : chart.x), ...(xAxis.kind === 'category' && labels(xAxis, horizontal))};
-  const days = xAxis.kind === 'time' ? timeSpan(series.map(item => column(item.x, 'x'))) / 86_400_000 : 0;
+  const days = xAxis.kind === 'time' ? timeSpan([...series.map(item => column(item.x, 'x')), ...spans.map(item => column(item.x2, 'x2'))]) / 86_400_000 : 0;
   // Fewer days than ticks would print the same date twice.
   if (days >= 1 && days < 6) Object.assign(positionAxis, {tickCount: Math.floor(days) + 1});
   const onlyLeft = series.filter(item => item.axis !== 'right');

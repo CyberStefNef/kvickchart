@@ -149,6 +149,10 @@ try {
   assert(!await overlap(live.frame, '#expand', '.kvick-chart'), 'The full-screen button must not cover the live chart');
   assert(!await overlap(live.frame, '#expand', '#chart button'), 'The full-screen button must not cover Copy PNG');
   await live.tab.screenshot({path: join(shots, 'live-dark.png')});
+  // The ends count too: starts one day apart do not make a short axis.
+  await live.show({...charts.interval, data: {...charts.interval.data, start: ['2026-01-01', '2026-01-02'], end: ['2026-02-01', '2026-03-01']}});
+  await expect(live.frame.locator('.kvick-axis-tick-label', {hasText: 'Design'})).toBeVisible();
+  assert(await live.frame.locator('.kvick-axis-tick-label[data-axis-id="x"]').count() > 3, 'The date axis needs enough ticks');
   await live.show(charts.pie);
   await live.frame.locator('.names text').first().waitFor();
   assert.match(await live.frame.locator('.names').textContent(), /North40%/);
