@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 export const root = resolve(import.meta.dirname, "../../..");
 const guideDir = resolve(root, "docs/guide");
 export const apiDir = resolve(root, "apps/site/.generated/api");
-export const siteUrl = "https://cyberstefnef.github.io/kvickchart";
+export const siteUrl = "https://kvickchart.com";
 
 /** Navigation order. The first guide is `/docs/`, the others `/docs/<slug>/`. */
 export const guideSlugs = [

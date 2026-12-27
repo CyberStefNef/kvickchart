@@ -5,7 +5,6 @@ import { defineConfig, type Plugin } from "vite";
 import { generatePages, pagesDir, publicDir } from "./build/pages.ts";
 
 const workspace = resolve(import.meta.dirname, "../..");
-const base = process.env.KVICKCHART_SITE_BASE_PATH ?? "/";
 const port = Number(process.env.KVICKCHART_SITE_TEST_PORT ?? 59608);
 
 /** Rebuilds the pages and reloads the browser when a guide changes. */
@@ -18,7 +17,7 @@ function guides(): Plugin {
       server.watcher.on("change", async (file) => {
         if (!file.startsWith(directory)) return;
         try {
-          await generatePages(base);
+          await generatePages();
           server.ws.send({ type: "full-reload" });
         } catch (error) {
           server.config.logger.error(String(error));
@@ -31,12 +30,11 @@ function guides(): Plugin {
 export default defineConfig(async () => ({
   root: pagesDir,
   publicDir,
-  base,
   appType: "mpa" as const,
   build: {
     outDir: resolve(import.meta.dirname, "dist"),
     emptyOutDir: true,
-    rolldownOptions: { input: await generatePages(base) },
+    rolldownOptions: { input: await generatePages() },
   },
   server: { host: "127.0.0.1", port, strictPort: true, fs: { allow: [workspace] } },
   preview: { host: "127.0.0.1", port, strictPort: true },

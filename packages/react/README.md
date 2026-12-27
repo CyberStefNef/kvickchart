@@ -1,7 +1,7 @@
 # @kvickchart/react
 
 Interactive charts for React that stay fast with millions of points.
-[See them live](https://cyberstefnef.github.io/kvickchart/).
+[See them live](https://kvickchart.com/).
 
 ```bash
 npm install @kvickchart/react
@@ -37,16 +37,16 @@ export default function MyChart() {
 
 Axes, tooltip, legend, zoom, keyboard control, and a data table are built in, and the chart takes
 its colors from your page. For your own layout, use the `Chart.*` parts:
-[Build your own](https://cyberstefnef.github.io/kvickchart/docs/build-your-own/).
+[Build your own](https://kvickchart.com/docs/build-your-own/).
 
 It needs React 19 and a browser with WebGL2. Vite 6 and 7 need
-[one setting](https://cyberstefnef.github.io/kvickchart/docs/help/#it-fails-to-load-in-vite-6-or-7).
+[one setting](https://kvickchart.com/docs/help/#it-fails-to-load-in-vite-6-or-7).
 This is an alpha, so the API may change between releases.
 
 ## Documentation
 
-- [Guides](https://cyberstefnef.github.io/kvickchart/docs/)
-- [Options](https://cyberstefnef.github.io/kvickchart/docs/options/)
-- [API reference](https://cyberstefnef.github.io/kvickchart/docs/api/react/)
+- [Guides](https://kvickchart.com/docs/)
+- [Options](https://kvickchart.com/docs/options/)
+- [API reference](https://kvickchart.com/docs/api/react/)
 - Coding agents: read `node_modules/@kvickchart/react/AGENTS.md`. It comes with the guides
   for the installed version.

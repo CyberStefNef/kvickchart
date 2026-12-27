@@ -67,13 +67,15 @@ not contain it. The build downloads the wasm-bindgen program and compares its ch
 installed on the computer is not used.
 
 After publication, the workflow deploys the validated static site to
-<https://cyberstefnef.github.io/kvickchart/>. A separate job without publishing rights
-then installs the packages from the public registry into an isolated consumer.
+<https://kvickchart.com/>. A separate job without publishing rights then installs the
+packages from the public registry into an isolated consumer.
 
 ## Repository setup
 
-Use GitHub Actions as the Pages build source, and set the repository homepage to the
-documentation URL above. The `npm` environment accepts only the `main` branch and the
+Use GitHub Actions as the Pages build source with the custom domain `kvickchart.com`, and
+set the repository homepage to it. The domain is at Cloudflare: its four `A` records and the
+`www` record point to GitHub Pages and must stay "DNS only", or GitHub cannot renew the
+certificate. The `npm` environment accepts only the `main` branch and the
 `pypi` environment only `v*` tags.
 
 No secret is needed. The Release workflow uses the token that GitHub gives each run, so

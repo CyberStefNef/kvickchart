@@ -1,7 +1,7 @@
 # Documentation
 
 The [guide](guide/get-started.md) is for everyone who uses KvickChart. The
-[website](https://cyberstefnef.github.io/kvickchart/) shows the same pages with live charts.
+[website](https://kvickchart.com/) shows the same pages with live charts.
 
 | Guide | Covers |
 | --- | --- |

@@ -53,8 +53,7 @@ chart.save("chart.png")  # needs no browser`;
 
 let poster: string | undefined;
 
-export function homeBody({ base, repository, charts, codeBox }: {
-  base: string;
+export function homeBody({ repository, charts, codeBox }: {
   repository: string;
   charts: readonly Section[];
   codeBox: (label: string, code: string, lang: string) => string;
@@ -73,8 +72,8 @@ export function homeBody({ base, repository, charts, codeBox }: {
 <h1 class="font-display text-[2.9rem] font-bold leading-[.98] tracking-[-0.04em] text-balance sm:text-6xl xl:text-7xl">Charts for millions of points</h1>
 <p class="mt-5 max-w-[34ch] text-lg leading-relaxed sm:text-xl">For React and Python, drawn with Rust and WebGL2. This one has 10 million points: drag it, or zoom in.</p>
 <p class="mt-8 flex flex-wrap gap-3 font-semibold">
-<a href="${base}docs/" class="rounded-md bg-brand px-5 py-2.5 text-brand-foreground transition-opacity hover:opacity-90">Get started</a>
-<a href="${base}docs/charts/" class="rounded-md border border-foreground/40 px-5 py-2.5 transition-colors hover:border-foreground">See all charts</a>
+<a href="/docs/" class="rounded-md bg-brand px-5 py-2.5 text-brand-foreground transition-opacity hover:opacity-90">Get started</a>
+<a href="/docs/charts/" class="rounded-md border border-foreground/40 px-5 py-2.5 transition-colors hover:border-foreground">See all charts</a>
 </p>
 </div>
 <div id="hero-chart" class="hero-figure"><div class="hero-poster">${poster ??= posterSvg()}</div></div>
@@ -93,7 +92,7 @@ ${code("Python", pythonInstall, "chart.py", python, "python")}
 <h2 class="${heading}">Made for real data</h2>
 <ul class="mt-8 grid gap-x-12 gap-y-8 md:grid-cols-3">
 ${strengths.map(([title, path, text]) => `<li class="border-t-2 border-foreground pt-4">
-<h3 class="font-display text-xl font-semibold"><a href="${base}docs/${path}" class="underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">${title}</a></h3>
+<h3 class="font-display text-xl font-semibold"><a href="/docs/${path}" class="underline decoration-foreground/25 underline-offset-4 transition-colors hover:decoration-foreground">${title}</a></h3>
 <p class="mt-2 max-w-[36ch] leading-relaxed text-foreground/85">${text}</p>
 </li>`).join("\n")}
 </ul>
@@ -102,7 +101,7 @@ ${strengths.map(([title, path, text]) => `<li class="border-t-2 border-foregroun
 <section class="mx-auto max-w-7xl px-4 pb-20 sm:px-6 md:pb-28 lg:px-8">
 <h2 class="${heading}">${kinds.length} charts</h2>
 <ul class="kinds mt-8 grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-${kinds.map((section) => `<li><a href="${base}docs/charts/#${section.id}" class="group block">
+${kinds.map((section) => `<li><a href="/docs/charts/#${section.id}" class="group block">
 ${chartThumbnail(section.id)}
 <span class="mt-2 block text-sm font-medium underline-offset-4 group-hover:underline">${section.title}</span>
 </a></li>`).join("\n")}
@@ -114,8 +113,8 @@ ${chartThumbnail(section.id)}
 ${mark("size-6 text-foreground")}
 <span>MIT license. Alpha: details may still change.</span>
 <nav aria-label="Footer" class="flex flex-wrap gap-5 sm:ml-auto">
-<a href="${base}docs/" class="transition-colors hover:text-foreground">Docs</a>
-<a href="${base}docs/python/" class="transition-colors hover:text-foreground">Python</a>
+<a href="/docs/" class="transition-colors hover:text-foreground">Docs</a>
+<a href="/docs/python/" class="transition-colors hover:text-foreground">Python</a>
 <a href="${repository}" class="transition-colors hover:text-foreground">GitHub</a>
 </nav>
 </div>

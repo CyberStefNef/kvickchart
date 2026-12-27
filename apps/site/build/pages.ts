@@ -50,13 +50,13 @@ function createLinkResolver(pages: readonly Page[]) {
 /** Pages to look something up in. The others are meant to be read in order. */
 const lookUp = ["options.md", "help.md"];
 
-function navigation(current: Page | undefined, guides: readonly Page[], api: readonly Page[], base: string) {
+function navigation(current: Page | undefined, guides: readonly Page[], api: readonly Page[]) {
   const inApi = current !== undefined && api.includes(current);
   const linkClass = (active: boolean) =>
     `block py-1 ${active ? "font-semibold text-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}`;
   const nested = (items: string) => `<ul class="mt-0.5 mb-2 border-l border-border pl-3.5 text-[13.5px]">${items}</ul>`;
   const item = (page: Page, inside = "") =>
-    `<li><a href="${base}${page.path}"${page === current ? ' aria-current="page"' : ""} class="${linkClass(page === current)}">${escapeHtml(page.title)}</a>${inside}</li>`;
+    `<li><a href="/${page.path}"${page === current ? ' aria-current="page"' : ""} class="${linkClass(page === current)}">${escapeHtml(page.title)}</a>${inside}</li>`;
   const withSections = (page: Page) => {
     const sections = page === current ? sectionsOf(page).filter((section) => section.level === 2) : [];
     return item(page, sections.length ? nested(sections.map((section) =>
@@ -69,8 +69,8 @@ ${group(guides.filter((page) => lookUp.includes(page.file)).map(withSections).jo
 </div>`;
 }
 
-function documentShell({ title, description, path, base, entry, body, markdown }: {
-  title: string; description: string; path: string; base: string; entry: "docs" | "home"; body: string; markdown?: boolean;
+function documentShell({ title, description, path, entry, body, markdown }: {
+  title: string; description: string; path: string; entry: "docs" | "home"; body: string; markdown?: boolean;
 }) {
   const activeNav = (prefix: string) =>
     path.startsWith(prefix) ? "font-medium text-foreground" : "text-muted-foreground transition-colors hover:text-foreground";
@@ -94,7 +94,7 @@ function documentShell({ title, description, path, base, entry, body, markdown }
 <meta name="twitter:card" content="summary_large_image">
 <meta name="theme-color" media="(prefers-color-scheme: light)" content="#f6e6b9">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#0d1b26">
-${markdown ? `<link rel="alternate" type="text/markdown" href="${base}${path}index.md">\n` : ""}<link rel="icon" type="image/svg+xml" href="${base}favicon.svg">
+${markdown ? `<link rel="alternate" type="text/markdown" href="/${path}index.md">\n` : ""}<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <script>
 (() => {
   let theme;
@@ -105,15 +105,15 @@ ${markdown ? `<link rel="alternate" type="text/markdown" href="${base}${path}ind
 </script>
 <script type="module">import "@site/${entry}.ts";</script>
 </head>
-<body data-base="${base}" class="min-h-screen bg-background text-foreground antialiased">
+<body class="min-h-screen bg-background text-foreground antialiased">
 <a href="#content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[60] focus:rounded-md focus:bg-foreground focus:px-3 focus:py-1.5 focus:text-sm focus:font-medium focus:text-surface">Skip to content</a>
 <header class="sticky top-0 z-50 h-14 border-b border-foreground/10 bg-hero">
 <div class="mx-auto flex h-full max-w-7xl items-center gap-4 px-4 sm:gap-6 sm:px-6 lg:px-8">
-<a href="${base}" class="inline-flex items-center gap-2 font-display text-xl font-bold tracking-[-0.035em] text-foreground">${mark("size-7 shrink-0")}<span class="hidden min-[360px]:inline">KvickChart</span></a>
+<a href="/" class="inline-flex items-center gap-2 font-display text-xl font-bold tracking-[-0.035em] text-foreground">${mark("size-7 shrink-0")}<span class="hidden min-[360px]:inline">KvickChart</span></a>
 <nav aria-label="Main" class="flex items-center gap-4 text-sm sm:gap-5">
-<a href="${base}docs/" class="${path.startsWith("docs/") && !path.startsWith("docs/charts/") && !path.startsWith("docs/api/") ? "font-medium text-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}">Docs</a>
-<a href="${base}docs/charts/" class="${activeNav("docs/charts/")}">Charts</a>
-<a href="${base}docs/api/" class="hidden sm:inline ${activeNav("docs/api/")}">API</a>
+<a href="/docs/" class="${path.startsWith("docs/") && !path.startsWith("docs/charts/") && !path.startsWith("docs/api/") ? "font-medium text-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}">Docs</a>
+<a href="/docs/charts/" class="${activeNav("docs/charts/")}">Charts</a>
+<a href="/docs/api/" class="hidden sm:inline ${activeNav("docs/api/")}">API</a>
 <a href="${repository}" class="hidden min-[430px]:inline text-muted-foreground transition-colors hover:text-foreground">GitHub</a>
 </nav>
 <div class="ml-auto flex items-center gap-1.5">
@@ -133,7 +133,7 @@ ${body}
 `;
 }
 
-export async function generatePages(base: string): Promise<string[]> {
+export async function generatePages(): Promise<string[]> {
   const guides = readGuides();
   const api = readApiPages();
   const pages = [...guides, ...api];
@@ -210,7 +210,7 @@ export async function generatePages(base: string): Promise<string[]> {
         },
         link({ href, tokens }) {
           const link = resolveLink(page, href);
-          const target = link ? `${base}${link.page.path}${link.hash}` : href.startsWith("/") ? `${base}${href.slice(1)}` : href;
+          const target = link ? `/${link.page.path}${link.hash}` : href;
           return `<a href="${escapeHtml(target)}" class="font-medium text-link underline decoration-link/35 underline-offset-[3px] transition-colors hover:decoration-link [&_code]:bg-transparent [&_code]:p-0 [&_code]:text-link">${this.parser.parseInline(tokens)}</a>`;
         },
         table(token) {
@@ -259,13 +259,12 @@ ${live}
     }
     const isApi = api.includes(page);
     const next = isApi ? undefined : guides[guides.indexOf(page) + 1];
-    const nav = navigation(page, guides, api, base);
+    const nav = navigation(page, guides, api);
 
     writePage(`${page.path}index.html`, documentShell({
       title: `${page.title} — KvickChart`,
       description: page.description,
       path: page.path,
-      base,
       entry: "docs",
       markdown: true,
       body: `<div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
@@ -285,8 +284,8 @@ ${live}
 <div class="mt-10">
 ${html}</div>
 <footer class="mt-20 flex flex-wrap items-baseline justify-between gap-x-6 gap-y-4 border-t border-border pt-5">
-${next ? `<a href="${base}${next.path}" class="font-semibold text-link underline-offset-4 hover:underline">Next: ${escapeHtml(next.title)}</a>` : "<span></span>"}
-<p class="flex flex-wrap gap-5 text-sm text-muted-foreground"><a href="${base}${page.path}index.md" class="underline-offset-4 hover:text-foreground hover:underline">Read as Markdown</a>${isApi ? "" : `<a href="${repository}/edit/main/docs/guide/${page.file}" class="underline-offset-4 hover:text-foreground hover:underline">Edit this page</a>`}</p>
+${next ? `<a href="/${next.path}" class="font-semibold text-link underline-offset-4 hover:underline">Next: ${escapeHtml(next.title)}</a>` : "<span></span>"}
+<p class="flex flex-wrap gap-5 text-sm text-muted-foreground"><a href="/${page.path}index.md" class="underline-offset-4 hover:text-foreground hover:underline">Read as Markdown</a>${isApi ? "" : `<a href="${repository}/edit/main/docs/guide/${page.file}" class="underline-offset-4 hover:text-foreground hover:underline">Edit this page</a>`}</p>
 </footer>
 </main>
 </div>
@@ -299,21 +298,19 @@ ${next ? `<a href="${base}${next.path}" class="font-semibold text-link underline
     title: "KvickChart — Charts for millions of points",
     description: "Interactive charts for React and Python that stay smooth with millions of points. Drawn with Rust and WebGL2.",
     path: "",
-    base,
     entry: "home",
-    body: homeBody({ base, repository, codeBox, charts: sectionsOf(guides[1]) }),
+    body: homeBody({ repository, codeBox, charts: sectionsOf(guides[1]) }),
   }));
   writePage("404.html", documentShell({
     title: "Page not found — KvickChart",
     description: "This page does not exist.",
     path: "404.html",
-    base,
     entry: "docs",
-    body: `<main id="content" class="mx-auto max-w-2xl px-4 py-24 sm:px-6"><h1 class="font-display text-3xl font-bold tracking-tight text-foreground">Page not found</h1><p class="mt-3 text-base text-muted-foreground">The address may have changed. Start from the <a href="${base}docs/" class="font-medium text-link underline underline-offset-4">documentation</a> or the <a href="${base}docs/charts/" class="font-medium text-link underline underline-offset-4">charts</a>.</p></main>`,
+    body: `<main id="content" class="mx-auto max-w-2xl px-4 py-24 sm:px-6"><h1 class="font-display text-3xl font-bold tracking-tight text-foreground">Page not found</h1><p class="mt-3 text-base text-muted-foreground">The address may have changed. Start from the <a href="/docs/" class="font-medium text-link underline underline-offset-4">documentation</a> or the <a href="/docs/charts/" class="font-medium text-link underline underline-offset-4">charts</a>.</p></main>`,
   }));
 
   for (const [from, to] of redirects(pages, resolveLink)) {
-    const target = `${base}${to}`;
+    const target = `/${to}`;
     write(publicDir, `${from}/index.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Moved — KvickChart</title>
 <meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${siteUrl}/${to}">

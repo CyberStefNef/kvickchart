@@ -5,9 +5,8 @@ type ChartComponent = ComponentType<{ url?: string; seriesCount?: number }>;
 
 const examples = import.meta.glob<{ default: ChartComponent }>("../.generated/examples/*.tsx");
 const blocks = import.meta.glob<Record<string, ChartComponent>>("../../../registry/default/blocks/*.tsx");
-const base = document.body.dataset.base ?? "/";
 const blockProps: Record<string, { url?: string; seriesCount?: number }> = {
-  remote: { url: `${base}examples/signal.columns` },
+  remote: { url: "/examples/signal.columns" },
   signals: { seriesCount: 623 },
 };
 
