@@ -105,7 +105,8 @@ nothing. Omit `onDomainChange` for a one-way controlled range. `KvickChart` wrap
 hook for its first x axis as `xRange` and `onXRangeChange`.
 
 `Chart.Tooltip` owns measured placement, edge clamping, pointer tracking and
-pinned mobile placement. Pass `content` and product styles through `className`.
+pinned mobile placement. A reading that a finger has pinned stands above or beside the
+finger; `useChartInspection().fromTouch` tells your own tooltip about it. Pass `content` and product styles through `className`.
 The optional `open` and `anchor: { x, y }` props support annotations with no active
 series pick. Coordinates are relative to the chart root. The component leaves
 pinned-reading controls and text to the application or registry wrapper.

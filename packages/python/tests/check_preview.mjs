@@ -132,6 +132,12 @@ try{
  await cdp.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[{id:1,x:220,y:240},{id:2,x:680,y:240}]});
  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
  await settled(canvas,before,'Two-finger pinch changes GPU output');
+ // A finger cannot hover, so a tap shows the values and the next touch elsewhere takes them away.
+ for (const [x,y,state] of [[bounds.x+350,bounds.y+200,'visible'],[bounds.x+200,bounds.y+bounds.height+20,'hidden']]) {
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{id:1,x,y}]});
+  await cdp.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+  await chart.getByRole('tooltip').waitFor({state});
+ }
  await cdp.detach();
  // No render loop may continue while the chart is idle.
  const idle=await page.evaluate(()=>JSON.stringify(window.workerMessages));

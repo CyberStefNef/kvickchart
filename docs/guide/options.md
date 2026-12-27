@@ -125,8 +125,22 @@ Pass them as `surfaceProps`, or to `Chart.Surface` if you [build your own](build
 | `dragPanMode`, `wheelZoomMode` | `"x"`, `"y"`, or `"xy"` |
 | `hoverMode` | `"auto"`, `"nearest"`, `"x"`, or `"x-interpolate"` |
 | `touchInteractions` | `true` also takes vertical swipes, `false` leaves only taps |
+| `touchInspection` | `false` stops taps and long presses from showing values |
 | `reveal` | Animates data: `{ mode: "initial" }` at the start, `{ mode: "append" }` for new points |
 | `pixelRatio` | `"device"` uses all pixels of a sharp screen, `1` is faster. `KvickChart` changes from one to the other above 20,000 points |
+
+## On a phone
+
+| Finger | What it does |
+| --- | --- |
+| Tap | Shows the values there until you tap elsewhere |
+| Long press, then move | Shows the values under the finger |
+| Swipe sideways | Moves the chart. Up and down scrolls the page |
+| Two fingers | Zoom and move, whatever the tool is |
+| Swipe or pinch on an axis | Moves or zooms only that axis |
+| Double tap | Resets the view |
+
+With `interactionTool="zoom"` or `"select"` on the chart, one finger draws the box, or two taps set its start and end. `selectionMode` says whether the box covers `"x"`, `"y"`, or `"xy"`. With `"x"`, swiping up and down still scrolls the page.
 
 ## Commands
 

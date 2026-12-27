@@ -1,48 +1,12 @@
-import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mountedChart } from "../../../scripts/first-point";
-import { collectErrors, span, xDomain } from "./charts";
-import { pinch, swipe, trustedGesture, type Point } from "./fingers";
-
-type View = {
-  readonly x: readonly [number, number];
-  readonly y: readonly [number, number];
-  readonly intervals: readonly { readonly axisId: string; readonly domain: readonly [number, number] }[];
-  readonly series: readonly string[];
-};
+import { expect, test } from "@playwright/test";
+import { collectErrors, span } from "./charts";
+import {
+  chartNamed, openTouch as open, pinch, pinned, preview, resetByDoubleTap, scrolled, swipe, tapAt, trustedGesture, useTool,
+  type Point,
+} from "./fingers";
 
 let errors: string[];
-
-/** A chart of `/touch` and places on its plot, from 0 to 1. */
-async function open(page: Page, name = "First", search = "") {
-  errors = collectErrors(page);
-  await page.goto(`/touch${search}`);
-  return chartNamed(page, name);
-}
-
-async function chartNamed(page: Page, name: string) {
-  const root = page.locator('[data-slot="kvick-chart"]').filter({ has: page.getByLabel(name, { exact: true }) });
-  await expect(root).toHaveAttribute("data-render-status", "rendered");
-  const at = async (x: number, y: number): Promise<Point> => {
-    const box = (await root.locator('[data-slot="kvick-chart-frame-plot"]').boundingBox())!;
-    return { x: box.x + box.width * x, y: box.y + box.height * y };
-  };
-  return { root, at, view: async () => (await mountedChart(root)).evaluate((chart): View => {
-    const { axisDomains } = chart.resolvedStore.state;
-    const { series, intervals } = chart.store.state.selection;
-    return { x: axisDomains.x.domain, y: axisDomains.y.domain, intervals, series };
-  }) };
-}
-
-async function useTool(root: Locator, tool: "pan" | "zoom" | "select", mode?: "x" | "y" | "xy") {
-  await root.getByRole("button", { name: tool, exact: true }).tap();
-  if (mode) await root.getByRole("button", { name: mode, exact: true }).tap();
-}
-
-const pinned = (root: Locator) => root.getByRole("group", { name: "Pinned chart reading" });
-const preview = (root: Locator) => root.locator('[data-slot="kvick-chart-interaction-overlay"]');
-const scrolled = (page: Page) => page.evaluate(() => Math.round(scrollY));
-const tapAt = (page: Page, { x, y }: Point) => page.touchscreen.tap(x, y);
-
+test.beforeEach(({ page }) => { errors = collectErrors(page); });
 test.afterEach(() => expect(errors).toEqual([]));
 
 for (const mode of ["x", "y", "xy"] as const) {
@@ -130,15 +94,9 @@ test("two fingers zoom and move in every tool, also when the first one has begun
     await expect.poll(async () => (await view()).x[0], tool).toBeGreaterThan(zoomed.x[0]);
     expect(span((await view()).x)).toBeCloseTo(span(zoomed.x), 3);
     await root.getByRole("button", { name: "pan", exact: true }).tap();
-    await doubleTap(page, await at(0.5, 0.5));
-    await expect.poll(async () => span((await view()).x)).toBeCloseTo(399, 0);
+    await resetByDoubleTap(page, await at(0.5, 0.5), async () => (await view()).x, [0, 399]);
   }
 });
-
-async function doubleTap(page: Page, point: Point) {
-  await tapAt(page, point);
-  await tapAt(page, { x: point.x + 4, y: point.y + 3 });
-}
 
 test("a double tap resets the view in every tool and leaves nothing open", async ({ page }) => {
   const { root, at, view } = await open(page);
@@ -148,8 +106,7 @@ test("a double tap resets the view in every tool and leaves nothing open", async
     await trustedGesture(page, pinch(await at(0.5, 0.5)));
     await expect.poll(async () => span((await view()).x)).toBeLessThan(250);
     await useTool(root, tool);
-    await doubleTap(page, await at(0.5, 0.5));
-    await expect.poll(async () => (await view()).x, tool).toEqual(start.x);
+    await resetByDoubleTap(page, await at(0.5, 0.5), async () => (await view()).x, start.x);
     await expect(pinned(root)).toHaveCount(0);
     await expect(preview(root)).toHaveCount(0);
   }
@@ -158,8 +115,7 @@ test("a double tap resets the view in every tool and leaves nothing open", async
   const place = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
   await trustedGesture(page, swipe(place, { x: place.x, y: place.y - 60 }));
   await expect.poll(async () => (await view()).y).not.toEqual(start.y);
-  await doubleTap(page, place);
-  await expect.poll(async () => (await view()).y).toEqual(start.y);
+  await resetByDoubleTap(page, place, async () => (await view()).y, start.y);
 });
 
 test("a pinned reading keeps clear of the finger, and its button closes it completely", async ({ page }) => {
@@ -265,6 +221,20 @@ test("linked charts follow each other under a finger", async ({ page }) => {
   await expect.poll(async () => span((await view()).x)).toBeLessThan(125);
   await expect.poll(async () => (await second.view()).x).toEqual((await view()).x);
   await second.root.scrollIntoViewIfNeeded();
-  await doubleTap(page, await second.at(0.5, 0.5));
-  await expect.poll(async () => span(await xDomain(root))).toBeCloseTo(399, 0);
+  await resetByDoubleTap(page, await second.at(0.5, 0.5), async () => (await view()).x, [0, 399]);
+});
+
+test("names in the legend react to a finger a little beside them, and nothing overflows", async ({ page }) => {
+  for (const width of [360, 390]) {
+    await page.setViewportSize({ width, height: 740 });
+    const { root } = await open(page);
+    const names = root.locator(".kvick-legend button");
+    const boxes = await names.evaluateAll((all) => all.map((name) => {
+      const { left, right, top, bottom } = name.getBoundingClientRect();
+      const reached = [[left - 6, top - 1], [right + 6, bottom + 1]].map(([x, y]) => document.elementFromPoint(x!, y!));
+      return { inside: left >= 0 && right <= innerWidth, reached: reached.every((element) => element === name) };
+    }));
+    expect(boxes).toEqual(boxes.map(() => ({ inside: true, reached: true })));
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+  }
 });

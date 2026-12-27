@@ -93,5 +93,11 @@ export default defineConfig({
         ...devices["Desktop Safari"],
       },
     },
+    {
+      name: "webkit-phone",
+      testMatch: "taps-mobile.spec.ts",
+      outputDir: "./test-results/webkit-phone",
+      use: { ...devices["iPhone 13"] },
+    },
   ],
 });

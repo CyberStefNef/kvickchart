@@ -338,7 +338,7 @@ jobs:
         run: pnpm exec playwright install webkit
       - name: Test production demo in WebKit
         working-directory: apps/demo
-        run: pnpm exec playwright test --project=webkit tests/demo-compat.spec.ts
+        run: pnpm exec playwright test --project=webkit --project=webkit-phone
         env:
           KVICKCHART_TEST_PRODUCTION: "1"
       - name: Upload failure diagnostics
