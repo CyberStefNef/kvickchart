@@ -27,38 +27,7 @@ import type {
   WorkerRendererDataFieldPayload,
   WorkerRendererInputPayloadValue,
 } from "./index.ts";
-
-type RendererWorkerRequestType =
-  | "loadStream"
-  | "initialize"
-  | "setRenderInput"
-  | "setAxisDomains"
-  | "setAxisNavigation"
-  | "setSeriesEmphasis"
-  | "setSeriesStyles"
-  | "resize"
-  | "render"
-  | "finishReveal"
-  | "axisTicks"
-  | "resolvedAxisDomains"
-  | "axisDomainProposal"
-  | "pick"
-  | "navigatePick"
-  | "destroy";
-
-type RendererWorkerRequest = {
-  readonly id: number;
-  readonly type: RendererWorkerRequestType;
-  readonly payload?: unknown;
-  readonly revision?: number;
-  readonly receivedAt?: number;
-};
-
-type RendererSurfaceConfigPayload = {
-  readonly width: number;
-  readonly height: number;
-  readonly devicePixelRatio: number;
-};
+import type { RendererSurfaceConfigPayload, RendererWorkerRequest } from "./protocol.ts";
 
 type WorkerGlobalLike = {
   readonly addEventListener: (
@@ -95,28 +64,25 @@ const numericColumns = new Map<
   | NormalizedResidentField
 >();
 let serializedQueue: Promise<void> = Promise.resolve();
-let appliedRenderInputRevision = 0;
 let currentSourceInput: RendererInput | undefined;
 
 workerGlobal.addEventListener("message", (event) => {
-  const message: RendererWorkerRequest = {
-    ...(event.data as RendererWorkerRequest),
-    receivedAt: performance.now(),
-  };
+  const message = event.data as RendererWorkerRequest;
+  const receivedAt = performance.now();
   if (message.type === "initialize") {
     warmCanvasContext((message.payload as RendererSurface).canvas);
   }
   if (!shouldSerializeRequest(message.type)) {
-    void handleMessage(message);
+    void handleMessage(message, receivedAt);
     return;
   }
   serializedQueue = serializedQueue.then(
-    () => handleMessage(message),
-    () => handleMessage(message),
+    () => handleMessage(message, receivedAt),
+    () => handleMessage(message, receivedAt),
   );
 });
 
-function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
+function shouldSerializeRequest(type: RendererWorkerRequest["type"]): boolean {
   return ![
     "setAxisNavigation",
     "loadStream",
@@ -127,10 +93,10 @@ function shouldSerializeRequest(type: RendererWorkerRequestType): boolean {
   ].includes(type);
 }
 
-async function handleMessage(message: RendererWorkerRequest): Promise<void> {
+async function handleMessage(message: RendererWorkerRequest, receivedAt: number): Promise<void> {
   const start = performance.now();
   try {
-    const result = await handleRequest(message);
+    const result = await handleRequest(message, receivedAt);
     const handledMs = performance.now() - start;
     if ("error" in result && reportCrash(result.error.cause)) return;
     if (message.id !== 0) {
@@ -163,7 +129,7 @@ function reportCrash(cause: unknown): boolean {
   return true;
 }
 
-async function handleRequest(message: RendererWorkerRequest) {
+async function handleRequest(message: RendererWorkerRequest, receivedAt: number) {
   switch (message.type) {
     case "loadStream": {
       if (loadedSource)
@@ -204,12 +170,6 @@ async function handleRequest(message: RendererWorkerRequest) {
       return await renderer.initialize(message.payload as RendererSurface);
     case "setAxisDomains":
     case "setRenderInput":
-      if (
-        message.revision !== undefined &&
-        message.revision <= appliedRenderInputRevision
-      ) {
-        return { status: "ok", value: undefined } as const;
-      }
       if (message.type === "setAxisDomains" && !currentSourceInput) {
         throw new Error("Axis domains require an installed source input");
       }
@@ -228,17 +188,12 @@ async function handleRequest(message: RendererWorkerRequest) {
           ...hydrated,
           reveal: {
             ...hydrated.reveal,
-            arrivalTime: message.receivedAt,
+            arrivalTime: receivedAt,
           } as RendererInput["reveal"],
         };
       }
       currentSourceInput = hydrated;
-      const setInputResult = await renderer.setRenderInput(hydrated);
-      if (setInputResult.status === "ok") {
-        if (message.revision !== undefined)
-          appliedRenderInputRevision = message.revision;
-      }
-      return setInputResult;
+      return await renderer.setRenderInput(hydrated);
     case "setSeriesStyles":
       return await renderer.setSeriesStyles(
         message.payload as readonly RendererSeriesStyleUpdate[],
@@ -291,7 +246,6 @@ async function handleRequest(message: RendererWorkerRequest) {
       currentCanvas = undefined;
       currentSourceInput = undefined;
       numericColumns.clear();
-      appliedRenderInputRevision = 0;
       return { status: "ok", value: undefined } as const;
     default:
       return {

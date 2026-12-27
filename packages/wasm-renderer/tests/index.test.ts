@@ -30,7 +30,6 @@ type RendererWorkerRequest = {
   readonly id: number;
   readonly type: string;
   readonly payload?: unknown;
-  readonly revision?: number;
 };
 
 class FakeRendererWorker implements WasmRendererWorkerLike {
@@ -931,7 +930,6 @@ describe("WASM renderer bridge", () => {
 
     const firstUpdate = bridge.setRenderInput(input);
     const firstRequest = worker.messages[1]?.message as RendererWorkerRequest;
-    expect(firstRequest.revision).toBe(1);
 
     const secondInput: RendererInput = {
       ...input,
@@ -960,10 +958,7 @@ describe("WASM renderer bridge", () => {
 
     expect(worker.messages).toHaveLength(3);
     const coalescedRequest = worker.messages[2]?.message as RendererWorkerRequest;
-    expect(coalescedRequest).toMatchObject({
-      type: "setAxisDomains",
-      revision: 2,
-    });
+    expect(coalescedRequest.type).toBe("setAxisDomains");
     expect((coalescedRequest.payload as RendererInput["axisDomains"]).timeAxis?.domain).toEqual([
       0.5, 1.5,
     ]);

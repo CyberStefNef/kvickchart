@@ -33,6 +33,7 @@ import {
   type RendererDataColumnSnapshot,
   type RendererSourceSignature,
 } from "./native.ts";
+import type { RendererSurfaceConfigPayload, RendererWorkerRequest } from "./protocol.ts";
 
 /** Worker fetch request for one immutable KVICK001 column stream. */
 export type StreamRequest = {
@@ -264,7 +265,6 @@ export function createWorkerWasmRendererBridge(
   let latestSeriesEmphasis: RendererSeriesEmphasis | undefined;
   let nextRequestId = 0;
   let lifecycleSequence = 0;
-  let renderInputRequestRevision = 0;
   let sentSourceSignature: RendererSourceSignature | undefined;
   let renderInputInFlight = false;
   let queuedRenderInput: QueuedWorkerRenderInput | undefined;
@@ -369,11 +369,10 @@ export function createWorkerWasmRendererBridge(
   };
 
   const request = async <T>(
-    type: RendererWorkerRequestType,
+    type: RendererWorkerRequest["type"],
     payload: unknown,
     transfer: readonly Transferable[] = [],
     failureCode: RendererBridgeError["code"] = "render_failed",
-    revision?: number,
     onPosted?: () => void,
   ): Promise<RendererBridgeResult<T>> => {
     if (workerFailure) return workerFailure;
@@ -396,12 +395,7 @@ export function createWorkerWasmRendererBridge(
       });
       try {
         targetWorker.postMessage(
-          {
-            id,
-            type,
-            payload,
-            ...(revision === undefined ? {} : { revision }),
-          } satisfies RendererWorkerRequest,
+          { id, type, payload } satisfies RendererWorkerRequest,
           [...transfer],
         );
         onPosted?.();
@@ -680,9 +674,7 @@ export function createWorkerWasmRendererBridge(
     const queued = queuedRenderInput;
     queuedRenderInput = undefined;
     renderInputInFlight = true;
-    const revision = renderInputRequestRevision + 1;
-    renderInputRequestRevision = revision;
-    const result = await sendWorkerRenderInput(queued.input, revision);
+    const result = await sendWorkerRenderInput(queued.input);
     for (const resolve of queued.resolve) {
       resolve(result);
     }
@@ -696,17 +688,10 @@ export function createWorkerWasmRendererBridge(
 
   async function sendWorkerRenderInput(
     input: RendererInput,
-    revision: number,
   ): Promise<RendererBridgeResult<void>> {
     const signature = rendererSourceSignature(input);
     if (rendererSourcesEqual(signature, sentSourceSignature)) {
-      return await request<void>(
-        "setAxisDomains",
-        input.axisDomains,
-        [],
-        "render_failed",
-        revision,
-      );
+      return await request<void>("setAxisDomains", input.axisDomains);
     }
     if (hasTransferredData(input, dataColumnSnapshots)) {
       return error(
@@ -721,7 +706,6 @@ export function createWorkerWasmRendererBridge(
       payload.input,
       payload.transfer,
       "render_failed",
-      revision,
       () => {
         dataColumnSnapshots = nextSnapshots;
       },
@@ -766,31 +750,6 @@ export function createWorkerWasmRendererBridge(
 
 type PendingWorkerRequest<T> = {
   readonly resolve: (result: RendererBridgeResult<T>) => void;
-};
-
-type RendererWorkerRequestType =
-  | "loadStream"
-  | "initialize"
-  | "setRenderInput"
-  | "setAxisDomains"
-  | "setAxisNavigation"
-  | "setSeriesEmphasis"
-  | "setSeriesStyles"
-  | "resize"
-  | "render"
-  | "finishReveal"
-  | "axisTicks"
-  | "resolvedAxisDomains"
-  | "axisDomainProposal"
-  | "pick"
-  | "navigatePick"
-  | "destroy";
-
-type RendererWorkerRequest = {
-  readonly id: number;
-  readonly type: RendererWorkerRequestType;
-  readonly payload?: unknown;
-  readonly revision?: number;
 };
 
 type QueuedWorkerRenderInput = {
@@ -841,12 +800,6 @@ function workerSurfaceConfigPayload(
     devicePixelRatio: surface.devicePixelRatio,
   };
 }
-
-type RendererSurfaceConfigPayload = {
-  readonly width: number;
-  readonly height: number;
-  readonly devicePixelRatio: number;
-};
 
 /** Incremental field metadata and transferable chunks sent to the renderer worker. */
 export type WorkerRendererDataFieldPayload =
