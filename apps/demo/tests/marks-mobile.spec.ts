@@ -72,6 +72,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
       await expect(tooltip).toHaveCount(0);
       if (!isRound) {
         const before = span(await xDomain(root));
+        // The chart can end below the screen, where no finger reaches it.
+        await root.locator("[data-example-plot]").scrollIntoViewIfNeeded();
         const plot = (await root.locator("[data-example-plot]").boundingBox())!;
         const center = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };
         const distance = Math.min(20, plot.width / 8);

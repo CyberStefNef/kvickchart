@@ -498,7 +498,6 @@ pub(super) fn render_radar_markers(
     pane: &NativePreparedPane,
     metrics: RenderMetrics,
     markers: &mut Vec<MarkerInstance>,
-    index: usize,
 ) {
     let radius = data.options.marker_radius.unwrap_or(3.0) as f32 * metrics.device_pixel_ratio;
     if radius <= 0.0 {
@@ -507,7 +506,7 @@ pub(super) fn render_radar_markers(
     let mut color = s
         .color_override
         .or(s.color)
-        .unwrap_or_else(|| layout.theme.palette_color(index));
+        .unwrap_or_else(|| layout.theme.palette_color(s.palette_index));
     color[3] *= s.opacity.unwrap_or(1.0);
     let outer = frame(pane).1 * data.options.outer_radius.unwrap_or(0.8);
     let pixel_angle = round_detail::pixel_angle(outer, f64::from(metrics.device_pixel_ratio));
@@ -765,18 +764,15 @@ fn polar_bar_frame(pane: &NativePreparedPane, o: &NativeMarkOptions) -> ([f64; 2
     (center, r * o.outer_radius.unwrap_or(0.8))
 }
 /// So many bars on top of each other hide what is below them.
-fn layers(
-    layout: &NativePreparedLayout,
-    s: &NativePreparedSeries,
-    o: &NativeMarkOptions,
-    index: usize,
-) -> usize {
+fn layers(layout: &NativePreparedLayout, s: &NativePreparedSeries, o: &NativeMarkOptions) -> usize {
     let alpha = if let Some(scale) = &o.color_scale {
         let colors = scale.colors.iter().map(|color| color[3]);
         let fill = o.fill.and_then(|fill| fill.opacity).unwrap_or(1.0);
         colors.fold(1.0, f32::min) * fill
     } else {
-        let color = s.fill_color.unwrap_or(layout.theme.palette_color(index));
+        let color = s
+            .fill_color
+            .unwrap_or(layout.theme.palette_color(s.palette_index));
         color[3].min(s.color_override.map_or(1.0, |color| color[3]))
     };
     shown_bars::covering_layers(alpha * s.opacity.unwrap_or(1.0))
@@ -833,10 +829,10 @@ fn render_polar_bars(
         } else {
             angular_position(o, sector.end_angle)
         };
-        let mut fill = sector
-            .fill
-            .and_then(|v| v.color)
-            .unwrap_or_else(|| s.color.unwrap_or(layout.theme.palette_color(index)));
+        let mut fill = sector.fill.and_then(|v| v.color).unwrap_or_else(|| {
+            s.color
+                .unwrap_or(layout.theme.palette_color(s.palette_index))
+        });
         fill[3] *= sector.fill.map(|v| v.opacity.unwrap_or(1.0)).unwrap_or(0.0);
         arc(
             out,
@@ -850,9 +846,10 @@ fn render_polar_bars(
             fill,
         );
         if let Some(stroke) = sector.stroke {
-            let mut color = stroke
-                .color
-                .unwrap_or_else(|| s.color.unwrap_or(layout.theme.palette_color(index)));
+            let mut color = stroke.color.unwrap_or_else(|| {
+                s.color
+                    .unwrap_or(layout.theme.palette_color(s.palette_index))
+            });
             color[3] *= stroke.opacity.unwrap_or(1.0);
             polar_stroke(
                 lines,
@@ -888,7 +885,7 @@ fn render_polar_bars(
             base: o.baseline.unwrap_or(0.0),
             sweep,
             pixel: pixel_angle,
-            layers: layers(layout, s, o, index),
+            layers: layers(layout, s, o),
         };
         shown.in_view(view, |row| reader.place(row), start)
     } else {
@@ -920,9 +917,10 @@ fn render_polar_bars(
             color,
         );
         if let Some(stroke) = o.stroke {
-            let mut color = stroke
-                .color
-                .unwrap_or_else(|| s.color.unwrap_or(layout.theme.palette_color(index)));
+            let mut color = stroke.color.unwrap_or_else(|| {
+                s.color
+                    .unwrap_or(layout.theme.palette_color(s.palette_index))
+            });
             color[3] *= stroke.opacity.unwrap_or(1.0) * s.opacity.unwrap_or(1.0);
             polar_stroke(
                 lines,

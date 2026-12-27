@@ -233,7 +233,8 @@ pub(super) fn prepare_native_layout_with_previous(
     let mut prepared_series = Vec::new();
     let mut pixel_mark_padding = false;
     let mut axis_bounds: HashMap<&str, NativeAxisBoundsBuilder> = HashMap::new();
-    for series in input.series.iter().filter(|series| series.visible) {
+    let all_series = input.series.iter().enumerate();
+    for (palette_index, series) in all_series.filter(|(_, series)| series.visible) {
         if !measured_panes.contains(series.pane.as_str()) {
             continue;
         }
@@ -449,6 +450,7 @@ pub(super) fn prepare_native_layout_with_previous(
         }
         let resolved_style = native_resolve_series_style(&input.theme, series);
         prepared_series.push(NativePreparedSeries {
+            palette_index,
             point_styles: Arc::new(series.point_styles.clone()),
             series_id: series.id.clone(),
             pane_id: series.pane.clone(),
