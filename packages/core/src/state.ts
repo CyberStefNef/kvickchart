@@ -2592,21 +2592,10 @@ async function commitChartUpdate<Row>(
   }
   events.push(...statePatchResult.events);
   const previousResolvedAxisDomains = resolveCurrentAxisDomains(chart);
-  const nextResolvedAxisDomains = resolveAxisDomains({
-    model: nextModel,
-    data: nextData,
-    axisDomains: isRecord(reconciledState.axisDomains)
-      ? (reconciledState.axisDomains as Readonly<
-          Record<string, AxisDomainState>
-        >)
-      : defaultAxisDomains(nextModel),
-    seriesVisibility: isRecord(reconciledState.seriesVisibility)
-      ? (reconciledState.seriesVisibility as SeriesVisibilityState)
-      : defaultSeriesVisibility(nextModel),
-  });
 
   // Atom subscribers run when the batch ends and must see the committed inputs.
   context.onCommit(params.nextDefinition, params.nextRawData);
+  let nextResolvedAxisDomains = previousResolvedAxisDomains;
   batch(() => {
     if (definitionChanged && context.definitionAtom.get() !== params.nextDefinition) {
       context.definitionAtom.set(params.nextDefinition);
@@ -2627,6 +2616,8 @@ async function commitChartUpdate<Row>(
         target.set(reconciledState[key]);
       }
     }
+    // Before the subscribers run, which can change the chart again.
+    nextResolvedAxisDomains = resolveCurrentAxisDomains(chart);
   });
   params.applyHandlers?.();
   const resolvedStateEvent = resolvedAxisDomainsChangedEvent(
@@ -3927,15 +3918,10 @@ function writeStateSlice<Row, Key extends keyof KvickChartState>(
   }
 
   const previousResolvedAxisDomains = resolveCurrentAxisDomains(chart);
-  const currentState = target.get();
-  const nextState = updater(currentState);
-  const nextResolvedAxisDomains = resolveAxisDomainsForStateSlice(
-    chart,
-    key,
-    nextState,
-  );
+  let nextResolvedAxisDomains = previousResolvedAxisDomains;
   batch(() => {
-    target.set(nextState);
+    target.set(updater(target.get()));
+    nextResolvedAxisDomains = resolveCurrentAxisDomains(chart);
   });
 
   const events: ChartEvent[] = [
@@ -3991,32 +3977,6 @@ function resolveCurrentAxisDomains<Row>(
   chart: AnyKvickChartCoreInstance<Row>,
 ): Record<string, ResolvedAxisDomain> {
   return chart.resolvedAtoms.axisDomains.get();
-}
-
-function resolveAxisDomainsForStateSlice<
-  Row,
-  Key extends keyof KvickChartState,
->(
-  chart: AnyKvickChartCoreInstance<Row>,
-  key: Key,
-  value: KvickChartState[Key],
-): Record<string, ResolvedAxisDomain> {
-  const seriesVisibility =
-    key === "seriesVisibility"
-      ? (value as KvickChartState["seriesVisibility"])
-      : readSeriesVisibility(chart.model, chart.atoms);
-  return resolveAxisDomains({
-    model: chart.model,
-    data: chart.data,
-    axisDomains:
-      key === "axisDomains"
-        ? (value as KvickChartState["axisDomains"])
-        : readAxisDomains(chart.model, chart.atoms),
-    seriesVisibility,
-    rendered: renderedAxisDomains(
-      rendererAxisDomainSnapshots.get(chart)?.get(), chart.model, chart.data, seriesVisibility,
-    ),
-  });
 }
 
 /** The ranges in the last picture, which stand in until the renderer has drawn the next one of the same data. */

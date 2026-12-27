@@ -632,6 +632,11 @@ describe("TanStack Store state surfaces", () => {
     expect([...restackedTopValues.values]).toEqual([13, 16]);
     expect([...restackedTopBaselines.values]).toEqual([2, 3]);
     expect(hiddenInput.axisDomains.value.domain).toEqual([0, 16]);
+
+    // The range of the sums did not change.
+    const { events } = await chart.batch((tx) => tx.selectSeries("top"));
+    expect(events).toMatchObject([{ type: "stateChanged", slice: "selection" }]);
+    expect((await chart.selectSeries("bottom")).events).toHaveLength(1);
   });
 
   test("renderer domains stay while rows are added and the view moves", async () => {
@@ -648,7 +653,8 @@ describe("TanStack Store state surfaces", () => {
     });
     await chart.setAxisDomain("timeAxis", [1, 1.5]);
     expect(temperature().domain).toEqual([9.5, 14.5]);
-    await chart.appendData({ time: [3], temperature: [30], pressure: [120] });
+    const { events } = await chart.appendData({ time: [3], temperature: [30], pressure: [120] });
+    expect(events).toEqual([{ type: "dataChanged", source: "data" }]);
     expect(temperature().domain).toEqual([9.5, 14.5]);
     // The renderer answers with the next picture.
     chart.setRendererAxisDomains({
