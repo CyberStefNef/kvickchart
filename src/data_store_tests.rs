@@ -3189,6 +3189,98 @@ fn oversized_source_selects_viewport_geometry_before_allocating_full_history_lod
 }
 
 #[test]
+fn stacked_and_horizontal_bars_take_their_share_of_the_distance_between_them() {
+    const WEEK: f64 = 7.0 * 86_400_000.0;
+    let start = 1_700_000_000_000.0;
+    let options = |horizontal: bool| NativeMarkOptions {
+        stack: Some("all".into()),
+        orientation: horizontal.then(|| "horizontal".into()),
+        ..Default::default()
+    };
+    let width = |layout: &NativePreparedLayout| layout.series[0].bar_band.unwrap()[1];
+    let weeks =
+        |numbers: &[f64]| -> Vec<f64> { numbers.iter().map(|week| start + week * WEEK).collect() };
+    let mut input = native_render_input();
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "week", weeks(&[0.0, 1.0, 3.0]));
+    input.series[0].x = "week".into();
+    input.series[0].mark = MarkKind::Bar;
+    input.series[0].options = Some(options(false));
+    set_fixed_axis_domain(&mut input, "timeAxis", [start - WEEK, start + 4.0 * WEEK]);
+    let layout = prepare_native_layout(&input, &store).unwrap();
+    let plot = layout.panes[0].rect[2];
+    let expected = plot / 5.0 * 0.8;
+    assert!((width(&layout) - expected).abs() < 1e-6);
+    // Bars that a view cuts at its edge still belong to it.
+    let row = layout.mark_data.as_ref().unwrap().series["temperature"].row(1);
+    let row = row.unwrap();
+    assert!((row.rect[2] - row.rect[0] - 0.8 * WEEK).abs() < 1e-3);
+
+    // The order of the rows does not matter, and the nearest neighbors count.
+    let mut mixed = native_render_data_store();
+    let mut other = input.clone();
+    add_column(&mut other, &mut mixed, "week", weeks(&[3.0, 0.0, 2.5]));
+    let layout = prepare_native_layout(&other, &mixed).unwrap();
+    assert!((width(&layout) - expected * 0.5).abs() < 1e-6);
+
+    // One bar alone has no neighbor to measure, and must still be seen.
+    let mut one = input.clone();
+    add_column(&mut one, &mut store, "week", weeks(&[0.0]));
+    set_length(&mut one, 1);
+    let layout = prepare_native_layout(&one, &store).unwrap();
+    assert_eq!(width(&layout), 18.0);
+    // The first neighbor changes also the bar that was there.
+    let arrived = weeks(&[1.0, 3.0]);
+    store.append_numeric("week".into(), arrived).unwrap();
+    let layout = prepare_native_layout_with_previous(&input, &store, Some(&layout)).unwrap();
+    assert!((width(&layout) - expected).abs() < 1e-6);
+
+    // Lying bars are as thick as the distance between their values on the y axis.
+    let mut lying = native_render_input();
+    let mut store = native_render_data_store();
+    add_column(&mut lying, &mut store, "place", vec![0.0, 10.0, 20.0]);
+    lying.series[0].x = "temperature".into();
+    lying.series[0].y = "place".into();
+    lying.series[0].mark = MarkKind::Bar;
+    lying.series[0].options = Some(options(true));
+    set_fixed_axis_domain(&mut lying, "temperatureAxis", [-10.0, 30.0]);
+    let layout = prepare_native_layout(&lying, &store).unwrap();
+    let plot = layout.panes[0].rect[3];
+    assert!((width(&layout) - plot / 4.0 * 0.8).abs() < 1e-6);
+}
+
+#[test]
+fn a_theme_gives_category_bars_their_width_and_baseline() {
+    let mut input = native_render_input();
+    let store = native_render_data_store();
+    input.axes[0].kind = crate::axis_ticks::AxisKind::Category;
+    input.axes[0].category_count = Some(3);
+    input.series[0].mark = MarkKind::Bar;
+    let read = |input: &NativeRenderInput, previous: Option<&NativePreparedLayout>| {
+        let layout = prepare_native_layout_with_previous(input, &store, previous).unwrap();
+        let data = &layout.mark_data.as_ref().unwrap().series["temperature"];
+        let rect = data.row(0).unwrap().rect;
+        let width = layout.series[0].bar_band.unwrap()[1];
+        (width, rect[1].min(rect[3]), layout)
+    };
+    let (_, bottom, layout) = read(&input, None);
+    assert_eq!(bottom, 0.0);
+    input.theme.marks.bar.width = Some(7.0);
+    input.theme.marks.bar.baseline = Some(-5.0);
+    let (width, bottom, layout) = read(&input, Some(&layout));
+    assert_eq!((width, bottom), (7.0, -5.0));
+    // What the series says goes first.
+    input.series[0].baseline = Some(-2.0);
+    input.series[0].options = Some(NativeMarkOptions {
+        width: Some(9.0),
+        baseline: Some(-2.0),
+        ..Default::default()
+    });
+    let (width, bottom, _) = read(&input, Some(&layout));
+    assert_eq!((width, bottom), (9.0, -2.0));
+}
+
+#[test]
 fn native_category_bars_group_stack_and_reuse_preparation() {
     let mut input = native_render_input();
     input.axes[0].kind = AxisKind::Category;
