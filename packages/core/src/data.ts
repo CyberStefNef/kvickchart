@@ -846,7 +846,7 @@ function prepareNullableNumericChunk(
   return {
     length,
     presence,
-    values: values instanceof Float64Array ? values : Float64Array.from(values),
+    values: values instanceof Float64Array ? values : Float64Array.from(values, (value) => value ?? Number.NaN),
   };
 }
 
@@ -1662,6 +1662,7 @@ function reconcileNormalizedField(
   if (
     previous.kind === "nullableNumeric" &&
     next.kind === "nullableNumeric" &&
+    previous.transferOwnership === next.transferOwnership &&
     previous.chunks.length === next.chunks.length &&
     previous.chunks.every((chunk, index) => {
       const nextChunk = next.chunks[index];

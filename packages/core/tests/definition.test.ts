@@ -25,7 +25,7 @@ import {
   validateChartData,
   validateChartDefinition,
 } from "../src";
-import { appendNormalizedChartFields } from "../src/data";
+import { appendNormalizedChartFields, reconcileNormalizedChartData } from "../src/data";
 
 type Row = {
   time: number;
@@ -790,6 +790,33 @@ describe("chart data normalization", () => {
       length: 4,
       domain: [10, 40],
     });
+  });
+
+  test("keeps a missing value in a packed chunk missing", () => {
+    const chunk = { length: 3, presence: "all" as const, values: [5, null, undefined] };
+    const builder = createNullableNumericFieldBuilder();
+    builder.append(chunk);
+    for (const temperature of [nullableNumericField([chunk]), builder.finish()]) {
+      const data = normalizeChartData({ data: { time: [1, 2, 3], temperature, pressure: [1, 2, 3] }, definition: chartDef });
+      expect(data.fields.get("temperature")).toMatchObject({
+        domain: [5, 5],
+        values: new Float64Array([5, Number.NaN, Number.NaN]),
+      });
+    }
+  });
+
+  test("a packed column follows a change of transferOwnership", () => {
+    const chunks = [{ length: 1, presence: "all" as const, values: new Float64Array([1]) }];
+    const normalized = (transferOwnership: boolean) =>
+      normalizeChartData({
+        data: { time: [1], temperature: nullableNumericField(chunks, { transferOwnership }), pressure: [1] },
+        definition: chartDef,
+      });
+    for (const next of [true, false]) {
+      expect(reconcileNormalizedChartData(normalized(!next), normalized(next)).fields.get("temperature")).toMatchObject({
+        transferOwnership: next,
+      });
+    }
   });
 
   test("rejected nullable chunks leave the builder domain unchanged", () => {
