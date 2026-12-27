@@ -5,7 +5,7 @@ import {mkdir, mkdtemp, readFile, readdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {pathToFileURL} from 'node:url';
-import {chromium} from '@playwright/test';
+import {chromium, expect} from '@playwright/test';
 import {charts} from './charts.mjs';
 import {connect, UI} from './client.mjs';
 
@@ -61,6 +61,13 @@ try {
     assert.match(text(result), message);
   }
 
+  // The schema that models see and the options that the chart accepts are two lists.
+  const {properties} = tools[0].inputSchema;
+  for (const [chart, options] of [[{...charts.line, wrong: 1}, properties], [{...charts.line, series: [{y: 'north', wrong: 1}]}, properties.series.items.properties]]) {
+    const accepted = text(await app.call('show_chart', chart)).split('Use: ')[1].split(', ');
+    assert.deepEqual(accepted.sort(), Object.keys(options).sort());
+  }
+
   // Text in the data must stay text in every output.
   const hostile = {title: '</script><img src=x onerror=alert(1)>', data: {name: ['<b>&"', '</script><script>alert(1)</script>'], n: [1, 2]}, x: 'name', series: [{type: 'pie', y: 'n'}]};
   const files = {};
@@ -107,7 +114,7 @@ try {
         else if (data.method === 'ui/request-display-mode') {
           Object.assign(frame.style, {position: 'fixed', inset: '0', width: '100vw', height: '100vh'});
           window.tell({id: data.id, result: {mode: data.params.mode}});
-        } else if (data.method === 'tools/call') window.tell({id: data.id, result: await window.callServer(data.params.name, data.params.arguments)});
+        } else if (data.method === 'tools/call') window.tell({id: data.id, ...window.broken ? {error: {code: -32000, message: 'Busy'}} : {result: await window.callServer(data.params.name, data.params.arguments)}});
       }));
       frame.src = '/app';
     }, {theme, serverTools});
@@ -158,6 +165,13 @@ try {
     assert.equal(await picture.frame.locator('#chart > svg').getAttribute('width'), '692', 'The picture must fill the frame');
     assert(!await overlap(picture.frame, '#expand', '#chart > svg text'), 'The full-screen button must not cover the title');
     if (theme === 'light') {
+      const background = color => picture.tab.evaluate(color => window.tell({method: 'ui/notifications/host-context-changed', params: {styles: {variables: {'--color-background-primary': color}}}}), color);
+      await picture.tab.evaluate(() => {window.broken = true;});
+      await background('#ffffff');
+      await picture.frame.getByText('could not be drawn: Busy').waitFor();
+      await picture.tab.evaluate(() => {window.broken = false;});
+      await background('#fdfcf8');
+      await picture.frame.locator('svg > rect[fill="#fdfcf8"]').waitFor({timeout: 10_000});
       // Narrower and dark: the picture is drawn again to fit.
       await picture.tab.evaluate(() => {document.querySelector('iframe').style.width = '420px'; window.tell({method: 'ui/notifications/host-context-changed', params: {theme: 'dark', styles: {variables: {'--color-background-primary': '#101010'}}}});});
       await picture.frame.locator('svg[width="412"] > rect[fill="#101010"]').waitFor({timeout: 10_000});
@@ -166,17 +180,14 @@ try {
   const full = await host(strict);
   await full.show(charts.bar);
   const button = full.frame.getByRole('button', {name: 'Open full screen'});
-  const fades = opacity => full.frame.locator('#expand').evaluate(async (element, opacity) => {
-    for (let i = 0; i < 40 && getComputedStyle(element).opacity !== opacity; i++) await new Promise(done => setTimeout(done, 50));
-    return getComputedStyle(element).opacity === opacity;
-  }, opacity);
+  const expand = full.frame.locator('#expand');
   await full.tab.mouse.move(0, 0);
-  assert(await fades('0'), 'The full-screen button is hidden until hover');
+  await expect(expand, 'The full-screen button is hidden until hover').toHaveCSS('opacity', '0');
   await full.tab.keyboard.press('Tab');
-  assert(await fades('1'), 'Keyboard focus shows the full-screen button');
+  await expect(expand, 'Keyboard focus shows the full-screen button').toHaveCSS('opacity', '1');
   await full.tab.evaluate(() => document.querySelector('iframe').blur());
   await full.frame.locator('#chart').hover();
-  assert(await fades('1'), 'Hover shows the full-screen button');
+  await expect(expand, 'Hover shows the full-screen button').toHaveCSS('opacity', '1');
   await full.tab.screenshot({path: join(shots, 'picture-hover.png')});
   await button.click();
   await full.frame.locator('#chart > svg[height="572"]').waitFor({timeout: 10_000});
