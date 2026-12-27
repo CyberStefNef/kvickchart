@@ -1,6 +1,6 @@
 {
-  "pythonVersion": "0.6.0",
-  "adapterVersion": "0.6.0",
+  "pythonVersion": "0.6.1",
+  "adapterVersion": "0.6.1",
   "protocol": 1,
   "chartVersion": 2,
   "viewerApi": 1,
