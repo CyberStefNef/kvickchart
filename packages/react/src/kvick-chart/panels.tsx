@@ -78,8 +78,6 @@ export function KvickChartDataTable({ unavailable, onClose }: {
   const fields = all.slice(columnStart, columnStart + tableColumns);
   const fieldRange = `${columnStart + 1}–${columnStart + fields.length} of ${all.length}`;
 
-  useEffect(() => { setPage(0); }, [data?.revision]);
-
   return (
     <Panel
       data-slot="kvick-chart-data-table"
