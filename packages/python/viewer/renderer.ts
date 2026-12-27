@@ -65,7 +65,7 @@ export function mount(element: HTMLElement, payload: Payload) {
     const canvas = node('canvas',figure,{position:'absolute',inset:'0',width:'100%',height:'100%',outlineOffset:'-2px',touchAction:'pan-y'});
     if (payload.interaction?.dragPanMode==='xy') canvas.style.touchAction='none';
     canvas.tabIndex = 0;canvas.setAttribute('role','application');canvas.setAttribute('aria-label',payload.title || 'KvickChart');
-    canvas.setAttribute('aria-description','Press Enter to explore. Arrow keys inspect data; plus and minus zoom; Control and arrows pan; Home resets; Escape exits. Drag to pan, Shift-drag to zoom a rectangle, double-click to reset.');
+    canvas.setAttribute('aria-description','Press Enter to explore. Arrow keys inspect data; P pins the reading; plus and minus zoom; Control and arrows pan; Home resets; Escape exits. Drag to pan, Shift-drag to zoom a rectangle, double-click to reset.');
     if (payload.title) node('div',figure,{position:'absolute',left:'16px',top:'6px',fontSize:'14px',zIndex:'3'},payload.title);
     const legend = showLegend ? node('div',figure,{position:'absolute',top:payload.title?'32px':'4px',left:'16px',right:'16px',height:'26px',overflow:'auto',display:'flex',gap:'12px',zIndex:'2'}) : undefined;
     legend?.setAttribute('aria-label','Chart legend');if(legend) legend.className='kvick-legend';

@@ -25,7 +25,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     return lane?{axisId:lane.dataset.axisId!,paneId:lane.dataset.paneId!}:undefined;
   };
   const accepted=(event:Event)=>event.target===canvas||Boolean(target(event));
-  function hideHover() {hoverRevision++;current={active:false};showHover(current);}
+  function hideHover() {hoverRevision++;pinned=false;current={active:false};showHover(current);}
   async function proposal(request:RendererAxisDomainProposalRequest,source:ChangeSource) {
     if (!isReady()) return;
     hideHover();
@@ -72,7 +72,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     enqueue('hover',async()=>{
       if (!isReady()||pinned||revision!==hoverRevision) return;
       const result=await renderer.pick({...p,mode:interaction.hoverMode ?? 'auto'});
-      if (!isReady()||revision!==hoverRevision) return;
+      if (!isReady()||pinned||revision!==hoverRevision) return;
       if (result.status==='error') throw new Error(result.error.message);
       current=result.value;showHover(current);
     });
@@ -127,7 +127,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   },{signal});
   canvas.addEventListener('keydown',event=>{
     if (event.key==='Enter') {exploring=true;canvas.dataset.exploring='true';event.preventDefault();return;}
-    if (event.key==='Escape') {generation++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;pinned=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
+    if (event.key==='Escape') {generation++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
     if (!exploring) return;
     const rect=chart.resolvedAtoms.renderInput!.get()?.plotRects[0];
     if (!rect) return;
@@ -135,7 +135,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     const key=event.key;
     if (['=','+','-','_'].includes(key)) {event.preventDefault();zoom(key==='-'||key==='_'?120:-120,center,event.shiftKey?'xy':'x');}
     else if (key==='Home'&&!event.ctrlKey) {event.preventDefault();queueProposal('reset',{type:'reset',...center,mode:'xy'},'keyboard');}
-    else if (key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned;}
+    else if (key.toLowerCase()==='p') {event.preventDefault();pinned=!pinned&&current.active;}
     else if ((event.ctrlKey||event.metaKey)&&key.startsWith('Arrow')) {
       event.preventDefault();const dx=key==='ArrowLeft'?48:key==='ArrowRight'?-48:0,dy=key==='ArrowUp'?48:key==='ArrowDown'?-48:0;
       queueProposal('pan',{type:'pan',interactionId:performance.now(),startX:center.x,startY:center.y,x:center.x+dx,y:center.y+dy,mode:event.shiftKey?'xy':dx?'x':'y'},'keyboard');

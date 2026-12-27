@@ -103,10 +103,15 @@ try{
  await canvas.press('ArrowRight');
  await chart.getByRole('tooltip').waitFor({state:'visible'});
  assert.match(await chart.getByRole('tooltip').innerText(),/Signal|Samples/);
+ // A pin ends when its reading disappears, so the pointer can inspect again.
+ const bounds=await canvas.boundingBox();
+ await canvas.press('p');await canvas.press('Equal');
+ await chart.getByRole('tooltip').waitFor({state:'hidden'});
+ await page.mouse.move(bounds.x+bounds.width/2,bounds.y+bounds.height/2);
+ await chart.getByRole('tooltip').waitFor({state:'visible'});
  await canvas.press('Escape');
  assert.equal(await canvas.getAttribute('data-exploring'),'false');
  await chart.getByRole('tooltip').waitFor({state:'hidden'});
- const bounds=await canvas.boundingBox();
  before=await settled(canvas);
  await page.mouse.move(bounds.x+350,bounds.y+200);await page.mouse.down();
  await page.mouse.move(bounds.x+440,bounds.y+200,{steps:8});await page.mouse.up();
