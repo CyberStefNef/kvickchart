@@ -571,6 +571,7 @@ function Demo() {
       const result = await chart.batch((tx) => {
         if (pressurePaneActive) {
           tx.setSeriesPane("pressure", "main");
+          if (pressureBarsActive) tx.setSeriesPane("pressureBars", "main");
           tx.setPaneYAxes("main", ["temperatureAxis", "pressureAxis", "powerAxis"]);
           tx.removePane("pressurePane");
           return;
@@ -583,6 +584,7 @@ function Demo() {
           yAxes: ["pressureAxis"],
         });
         tx.setSeriesPane("pressure", "pressurePane");
+        if (pressureBarsActive) tx.setSeriesPane("pressureBars", "pressurePane");
         tx.setPaneYAxes("main", ["temperatureAxis", "powerAxis"]);
       }, "api");
       if (result.status === "applied") {

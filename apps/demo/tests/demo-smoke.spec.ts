@@ -183,6 +183,25 @@ test("changes the data of one series without touching the others", async ({ page
   expect(after.pressure).toBe(before.pressure);
 });
 
+test("moves the pressure bars together with the pressure line", async ({ page }) => {
+  await page.goto("/");
+  await expectRendererReady(page);
+  await page.getByRole("tab", { name: "Layout" }).click();
+  const click = async (button: string, command: string) => {
+    await page.getByRole("button", { name: button, exact: true }).click();
+    await expect(page.getByText(`${command}: applied`)).toBeVisible();
+  };
+  await click("Pressure bars", "Add pressure bars");
+  await click("Split pressure", "Split pressure pane");
+  await click("Merge pressure", "Merge pressure pane");
+  await click("Pressure bars", "Remove pressure bars");
+  await click("Split pressure", "Split pressure pane");
+  await click("Pressure bars", "Add pressure bars");
+  await click("Merge pressure", "Merge pressure pane");
+  await expect(page.locator("[data-demo-pane-id]")).toHaveCount(1);
+  await expectRendererReady(page);
+});
+
 test("can hide axes that have no visible series contributors", async ({ page }) => {
   await page.goto("/");
   await expectRendererReady(page);
