@@ -3894,9 +3894,10 @@ function selectSeriesAtPoint(
       }
       const item = result.value.active ? result.value.items[0] : undefined;
       if (!item) {
-        if (!additive && !toggle && chart.clearSelection) {
-          void chart.clearSelection("selection");
-          announce("Selection cleared");
+        if (!additive && !toggle) {
+          void chart.clearSelection?.("selection").then(({ status }) => {
+            if (status === "applied") announce("Selection cleared");
+          });
         }
         return;
       }
@@ -3904,21 +3905,17 @@ function selectSeriesAtPoint(
         toggleSelectedSeries(chart, item.seriesId, "selection", announce);
         return;
       }
-      if (additive) {
-        if (chart.selectSeries) {
-          void chart.selectSeries(item.seriesId, "selection");
-          announce(`Added ${keyboardSeriesLabel(undefined, item.seriesId)} to selection`);
-        }
-        return;
-      }
-      void chart
-        .batch((tx) => {
-          tx.clearSelection?.();
-          tx.selectSeries?.(item.seriesId);
-        }, "selection")
-        .then(() => {
-          announce(`Selected ${keyboardSeriesLabel(undefined, item.seriesId)}`);
-        });
+      const label = keyboardSeriesLabel(chart.resolvedStore.state.renderInput, item.seriesId);
+      const selection = additive
+        ? chart.selectSeries?.(item.seriesId, "selection")
+        : chart.batch((tx) => {
+            tx.clearSelection?.();
+            tx.selectSeries?.(item.seriesId);
+          }, "selection");
+      void selection?.then(({ status }) => {
+        // Without the selection feature, a click selects nothing.
+        if (status === "applied") announce(additive ? `Added ${label} to selection` : `Selected ${label}`);
+      });
     });
 }
 
@@ -3931,13 +3928,9 @@ function toggleSelectedSeries(
   const selection = chart.store.state.selection as SelectionState | undefined;
   const selected = selection?.series.includes(seriesId) ?? false;
   const label = keyboardSeriesLabel(chart.resolvedStore.state.renderInput, seriesId);
-  if (selected && chart.deselectSeries) {
-    void chart.deselectSeries(seriesId, source);
-    announce(`Deselected ${label}`);
-  } else if (chart.selectSeries) {
-    void chart.selectSeries(seriesId, source);
-    announce(`Selected ${label}`);
-  }
+  const change = selected ? chart.deselectSeries?.(seriesId, source) : chart.selectSeries?.(seriesId, source);
+  void change?.then(({ status }) =>
+    announce(status === "applied" ? `${selected ? "Deselected" : "Selected"} ${label}` : "Series selection is not available"));
 }
 
 function axisTargetMode(
