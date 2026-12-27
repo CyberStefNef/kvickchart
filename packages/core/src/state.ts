@@ -154,16 +154,14 @@ export type ResolvedLayoutDiagnostic =
     };
 
 type BatchStatePatches = {
-  readonly axisDomains?: Record<string, AxisDomainState>;
-  readonly fitAxisDomains?: readonly string[];
-  readonly seriesVisibility?: Record<string, boolean>;
-  readonly featureState?: readonly FeatureStatePatch[];
-  readonly clearSelection?: boolean;
-  readonly selectSeries?: readonly string[];
-  readonly deselectSeries?: readonly string[];
-  readonly addSelectionIntervals?: readonly SelectionInterval[];
-  readonly removeSelectionIntervals?: readonly string[];
+  /** The last command for each axis. A fit needs the final data and visibility. */
+  axisDomains?: Record<string, AxisDomainState | "fit">;
+  seriesVisibility?: Record<string, boolean>;
+  featureState?: FeatureStatePatch[];
+  selection?: SelectionEdit[];
 };
+
+type SelectionEdit = (state: SelectionState) => SelectionState;
 
 type FeatureStatePatch = {
   readonly key: string;
@@ -2357,17 +2355,11 @@ async function runBatch<Row>(
   let nextDefinition = context.currentDefinition;
   /** The first command that was blocked or failed. Later ones do nothing. */
   let stopped: CommandResult | undefined;
-  const statePatches: {
-    axisDomains?: Record<string, AxisDomainState>;
-    fitAxisDomains?: string[];
-    seriesVisibility?: Record<string, boolean>;
-    featureState?: FeatureStatePatch[];
-    clearSelection?: boolean;
-    selectSeries?: string[];
-    deselectSeries?: string[];
-    addSelectionIntervals?: SelectionInterval[];
-    removeSelectionIntervals?: string[];
-  } = {};
+  const statePatches: BatchStatePatches = {};
+  const editSelection = (change: SelectionEdit) => {
+    statePatches.selection ??= [];
+    statePatches.selection.push(change);
+  };
 
   const edit = (name: string, change: DefinitionEdit<Row>) => {
     if (stopped) return;
@@ -2419,11 +2411,9 @@ async function runBatch<Row>(
     setSeriesXAxis: (seriesId, xAxisId) => edit("setSeriesXAxis", definitionEdits.setSeriesXAxis(seriesId, xAxisId)),
     setSeriesYAxis: (seriesId, yAxisId) => edit("setSeriesYAxis", definitionEdits.setSeriesYAxis(seriesId, yAxisId)),
     moveSeriesBefore: (seriesId, beforeSeriesId) =>
-      edit("moveSeriesBefore", (definition) =>
-        seriesId === beforeSeriesId ? definition : definitionEdits.moveSeriesBefore<Row>(seriesId, beforeSeriesId)(definition)),
+      edit("moveSeriesBefore", definitionEdits.moveSeriesBefore(seriesId, beforeSeriesId)),
     moveSeriesAfter: (seriesId, afterSeriesId) =>
-      edit("moveSeriesAfter", (definition) =>
-        seriesId === afterSeriesId ? definition : definitionEdits.moveSeriesAfter<Row>(seriesId, afterSeriesId)(definition)),
+      edit("moveSeriesAfter", definitionEdits.moveSeriesAfter(seriesId, afterSeriesId)),
     setAxisDomain: (axisId, domain) =>
       patch("setAxisDomain", "axisDomains", () => {
         const axis = nextDefinition.axes.find(({ id }) => id === axisId);
@@ -2445,8 +2435,8 @@ async function runBatch<Row>(
       patch("fitAxisDomain", "axisDomains", () => {
         const error = unusableAxis(nextDefinition, axisId);
         if (error) return error;
-        statePatches.fitAxisDomains ??= [];
-        statePatches.fitAxisDomains.push(axisId);
+        statePatches.axisDomains ??= {};
+        statePatches.axisDomains[axisId] = "fit";
       }),
     setSeriesVisible: (seriesId, visible) =>
       patch("setSeriesVisible", "seriesVisibility", () => {
@@ -2459,43 +2449,35 @@ async function runBatch<Row>(
       patch("selectSeries", "selection", () => {
         const error = missingSeries(nextDefinition, seriesId);
         if (error) return error;
-        statePatches.selectSeries ??= [];
-        statePatches.selectSeries.push(seriesId);
+        editSelection(selectionEdits.selectSeries(seriesId));
       }),
     deselectSeries: (seriesId) =>
       patch("deselectSeries", "selection", () => {
         const error = missingSeries(nextDefinition, seriesId);
         if (error) return error;
-        statePatches.deselectSeries ??= [];
-        statePatches.deselectSeries.push(seriesId);
+        editSelection(selectionEdits.deselectSeries(seriesId));
       }),
     addSelectionInterval: (interval) =>
       patch("addSelectionInterval", "selection", () => {
-        const current = readSelectionState(context.chart) ?? defaultSelection();
         const normalized = normalizeSelectionIntervalInput(
           nextDefinition,
           interval,
           () =>
-            nextGeneratedSelectionId(context.generateSelectionId, {
-              ...current,
-              intervals: [
-                ...current.intervals,
-                ...(statePatches.addSelectionIntervals ?? []),
-              ],
-            }),
+            nextGeneratedSelectionId(
+              context.generateSelectionId,
+              editedSelection(readSelectionState(context.chart) ?? defaultSelection(), statePatches.selection),
+            ),
         );
         if ("error" in normalized) return normalized.error;
-        statePatches.addSelectionIntervals ??= [];
-        statePatches.addSelectionIntervals.push(normalized.interval);
+        editSelection(selectionEdits.addInterval(normalized.interval));
       }),
     removeSelectionInterval: (selectionId) =>
       patch("removeSelectionInterval", "selection", () => {
-        statePatches.removeSelectionIntervals ??= [];
-        statePatches.removeSelectionIntervals.push(selectionId);
+        editSelection(selectionEdits.removeInterval(selectionId));
       }),
     clearSelection: () =>
       patch("clearSelection", "selection", () => {
-        statePatches.clearSelection = true;
+        editSelection(defaultSelection);
       }),
   };
 
@@ -2709,25 +2691,16 @@ function applyBatchStatePatches<Row>(
     reconciledState.seriesVisibility = nextSeriesVisibility;
   }
 
-  if (patches.axisDomains || patches.fitAxisDomains) {
+  if (patches.axisDomains) {
     const current = reconciledState.axisDomains ?? defaultAxisDomains(model);
     const next: Record<string, AxisDomainState> = { ...current };
-    const changed: string[] = [];
-    const addChanged = (axisId: string) => {
-      if (!changed.includes(axisId)) {
-        changed.push(axisId);
-      }
-    };
-    for (const [axisId, value] of Object.entries(patches.axisDomains ?? {})) {
+    for (const [axisId, value] of Object.entries(patches.axisDomains)) {
       if (!model.axesById.has(axisId)) {
         return { status: "failed", error: { code: "missing_axis", axisId } };
       }
-      next[axisId] = value;
-      addChanged(axisId);
-    }
-    for (const axisId of patches.fitAxisDomains ?? []) {
-      if (!model.axesById.has(axisId)) {
-        return { status: "failed", error: { code: "missing_axis", axisId } };
+      if (value !== "fit") {
+        next[axisId] = value;
+        continue;
       }
       const domain = fittedAxisDomain(
         chart,
@@ -2740,18 +2713,15 @@ function applyBatchStatePatches<Row>(
         return { status: "failed", error: domain };
       }
       next[axisId] = { source: "fixed", domain };
-      addChanged(axisId);
     }
     reconciledState.axisDomains = next;
-    if (changed.length > 0) {
-      events.push({
-        type: "stateChanged",
-        slice: "axisDomains",
-        changed,
-        owner: chart.externalAtoms.axisDomains ? "external" : "internal",
-        source,
-      });
-    }
+    events.push({
+      type: "stateChanged",
+      slice: "axisDomains",
+      changed: Object.keys(patches.axisDomains),
+      owner: chart.externalAtoms.axisDomains ? "external" : "internal",
+      source,
+    });
   }
 
   if (seriesVisibilityChanged.length > 0) {
@@ -2764,20 +2734,11 @@ function applyBatchStatePatches<Row>(
     });
   }
 
-  if (
-    patches.clearSelection ||
-    patches.selectSeries ||
-    patches.deselectSeries ||
-    patches.addSelectionIntervals ||
-    patches.removeSelectionIntervals
-  ) {
-    const current = patches.clearSelection
-      ? defaultSelection()
-      : isSelectionState(reconciledState.selection)
-        ? reconciledState.selection
-        : defaultSelection();
-    const next = applySelectionPatch(current, patches);
-    const normalized = normalizeSelectionState(model, next);
+  if (patches.selection) {
+    const current = isSelectionState(reconciledState.selection)
+      ? reconciledState.selection
+      : defaultSelection();
+    const normalized = normalizeSelectionState(model, editedSelection(current, patches.selection));
     if (normalized.errors[0]) {
       return { status: "failed", error: normalized.errors[0] };
     }
@@ -2834,31 +2795,28 @@ function applyBatchStatePatches<Row>(
   return { status: "applied", events };
 }
 
-function applySelectionPatch(
-  current: SelectionState,
-  patches: BatchStatePatches,
-): SelectionState {
-  const selectedSeries = new Set(current.series);
-  for (const seriesId of patches.selectSeries ?? []) {
-    selectedSeries.add(seriesId);
-  }
-  for (const seriesId of patches.deselectSeries ?? []) {
-    selectedSeries.delete(seriesId);
-  }
+/** The selection edits of both the single commands and the batches. */
+const selectionEdits = {
+  selectSeries: (seriesId: string): SelectionEdit => (state) => ({
+    ...state,
+    series: state.series.includes(seriesId) ? state.series : [...state.series, seriesId],
+  }),
+  deselectSeries: (seriesId: string): SelectionEdit => (state) => ({
+    ...state,
+    series: state.series.filter((id) => id !== seriesId),
+  }),
+  addInterval: (interval: SelectionInterval): SelectionEdit => (state) => ({
+    ...state,
+    intervals: [...state.intervals, interval],
+  }),
+  removeInterval: (selectionId: string): SelectionEdit => (state) => ({
+    ...state,
+    intervals: state.intervals.filter((interval) => interval.id !== selectionId),
+  }),
+};
 
-  let intervals = [
-    ...current.intervals,
-    ...(patches.addSelectionIntervals ?? []),
-  ];
-  const removeIds = new Set(patches.removeSelectionIntervals ?? []);
-  if (removeIds.size > 0) {
-    intervals = intervals.filter((interval) => !removeIds.has(interval.id));
-  }
-
-  return {
-    series: [...selectedSeries],
-    intervals,
-  };
+function editedSelection(state: SelectionState, edits: readonly SelectionEdit[] = []): SelectionState {
+  return edits.reduce((current, edit) => edit(current), state);
 }
 
 function definitionChangedEvent<Row>(
@@ -3871,12 +3829,7 @@ async function selectSeries<Row>(
     "selection",
     ["selection"],
     source,
-    (state) => ({
-      ...state,
-      series: state.series.includes(seriesId)
-        ? state.series
-        : [...state.series, seriesId],
-    }),
+    selectionEdits.selectSeries(seriesId),
   );
 }
 
@@ -3897,10 +3850,7 @@ async function deselectSeries<Row>(
     "selection",
     ["selection"],
     source,
-    (state) => ({
-      ...state,
-      series: state.series.filter((id) => id !== seriesId),
-    }),
+    selectionEdits.deselectSeries(seriesId),
   );
 }
 
@@ -3933,10 +3883,7 @@ async function addSelectionInterval<Row>(
     "selection",
     ["selection"],
     source,
-    (state) => ({
-      ...state,
-      intervals: [...state.intervals, normalized.interval],
-    }),
+    selectionEdits.addInterval(normalized.interval),
   );
 }
 
@@ -3950,12 +3897,7 @@ async function removeSelectionInterval<Row>(
     "selection",
     ["selection"],
     source,
-    (state) => ({
-      ...state,
-      intervals: state.intervals.filter(
-        (interval) => interval.id !== selectionId,
-      ),
-    }),
+    selectionEdits.removeInterval(selectionId),
   );
 }
 
@@ -3963,9 +3905,7 @@ async function clearSelection<Row>(
   chart: AnyKvickChartCoreInstance<Row>,
   source: ChangeSource,
 ): Promise<CommandResult> {
-  return writeStateSlice(chart, "selection", ["selection"], source, () =>
-    defaultSelection(),
-  );
+  return writeStateSlice(chart, "selection", ["selection"], source, defaultSelection);
 }
 
 function writeStateSlice<Row, Key extends keyof KvickChartState>(

@@ -2808,6 +2808,46 @@ describe("TanStack Store state surfaces", () => {
     expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
   });
 
+  test("a batch applies its commands in the order of the calls", async () => {
+    const chart = createKvickChartCore({ definition: chartDef, data: rows });
+    const window = (max: number) => ({ id: "window", axisId: "timeAxis" as const, domain: [0, max] as const });
+    await chart.addSelectionInterval(window(1));
+
+    const result = await chart.batch((tx) => {
+      tx.removeSelectionInterval("window");
+      tx.addSelectionInterval(window(2));
+      tx.deselectSeries("pressure");
+      tx.selectSeries("pressure");
+      tx.fitAxisDomain("temperatureAxis");
+      tx.setAxisDomain("temperatureAxis", [0, 50]);
+      tx.fitAxisDomain("pressureAxis");
+      tx.followAxisData("pressureAxis");
+    });
+
+    expect(result.status).toBe("applied");
+    expect(chart.store.state.selection).toMatchObject({ series: ["pressure"], intervals: [window(2)] });
+    expect(chart.store.state.axisDomains).toMatchObject({
+      temperatureAxis: { source: "fixed", domain: [0, 50] },
+      pressureAxis: { source: "data" },
+    });
+
+    await chart.batch((tx) => {
+      tx.selectSeries("temperature");
+      tx.clearSelection();
+    });
+    expect(chart.store.state.selection).toEqual({ series: [], intervals: [] });
+  });
+
+  test("a missing series cannot be moved next to itself", async () => {
+    const chart = createKvickChartCore({ definitionAtom: createAtom<ChartDefinitionInput<Row>>(chartDef), data: rows });
+    const missing = { status: "failed", error: { code: "missing_series", seriesId: "none" } };
+    for (const move of ["moveSeriesBefore", "moveSeriesAfter"] as const) {
+      expect(await chart[move]("none", "none")).toMatchObject(missing);
+      expect(await chart.batch((tx) => tx[move]("none", "none"))).toMatchObject(missing);
+      expect(await chart.batch((tx) => tx[move]("pressure", "pressure"))).toMatchObject({ status: "applied" });
+    }
+  });
+
   test("rejects duplicate initialState and external atom ownership", () => {
     const axisDomainsAtom = createAtom<Record<string, AxisDomainState>>({
       timeAxis: { source: "data" },
