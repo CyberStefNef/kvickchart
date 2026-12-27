@@ -88,6 +88,7 @@ class NumPyTests(unittest.TestCase):
         self.assertEqual(numeric(kc.plot(structured, x='time', y='value'), 'value'), [2, 4])
         chart = chart_fixture(np.array([[1.,2.],[3.,4.]]),column_names=['t','v'],x='t',y='v')
         self.assertEqual(numeric(chart, 'v'), [2, 4])
+        self.assertEqual(numeric(chart.set_data(np.array([[5.,6.],[7.,8.]])), 'v'), [6, 8])
         class ArrayLike:
             def __array__(self, dtype=None, copy=None):
                 return np.array([1., 2., 3.], dtype=dtype)

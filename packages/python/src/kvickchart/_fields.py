@@ -86,6 +86,7 @@ class Source(Generic[S]):
         self._store = data if isinstance(data, _spec.ColumnStore) else _spec.columns(data, column_names)
         self._owner = _owner if _owner is not None else object()
         self._schema = schema
+        self._column_names = column_names
         self._declared = {}
         if schema is None:
             self._columns = DynamicColumns(self)
@@ -148,7 +149,7 @@ class Source(Generic[S]):
         return result
 
     def with_data(self, data) -> Source[S]:
-        return Source(data, self._schema, _owner=self._owner)
+        return Source(data, self._schema, column_names=self._column_names, _owner=self._owner)
 
 
 def define_source(data, *, schema=None, column_names=None):
