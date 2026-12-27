@@ -70,6 +70,10 @@ export default defineConfig({
     {
       name: "firefox",
       testMatch: "demo-compat.spec.ts",
+      // The next Playwright run empties the shared folder, and a failure here would lose its trace.
+      outputDir: "./test-results/firefox",
+      // Windows on one display cover each other and take the pointer away.
+      ...(headedCompat ? { workers: 1 } : {}),
       use: {
         ...devices["Desktop Firefox"],
         headless: !headedCompat,
