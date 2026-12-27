@@ -31,13 +31,15 @@ export function measure(): Float32Array {
 }
 
 export const BANDS = 5;
+/** Length of the forecast, as a share of the measured time. */
+export const FORECAST = 0.62;
 export type Forecast = { readonly later: Float64Array; readonly edges: readonly Float64Array[] };
 
 /** Edges of the forecast bands, from the lowest to the highest: low 0, high 0, low 1, high 1, … */
 export function forecast(from: number): Forecast {
   const steps = 48;
   const reach = END - START;
-  const later = Float64Array.from({ length: steps + 1 }, (_, i) => END + (i / steps) * reach * 0.62);
+  const later = Float64Array.from({ length: steps + 1 }, (_, i) => END + (i / steps) * reach * FORECAST);
   const edges = Array.from({ length: BANDS * 2 }, () => new Float64Array(steps + 1));
   for (let step = 0; step <= steps; step += 1) {
     const t = step / steps;

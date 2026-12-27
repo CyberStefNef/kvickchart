@@ -6,7 +6,7 @@ import { iconSvg, mark } from "./brand.ts";
 import { codeThemes } from "./code-theme.ts";
 import { homeBody } from "./home.ts";
 import {
-  agentGuide, expandBlocks, headingId, namedExamples, plainMarkdown, readApiPages, readBlocks, readGuides, root,
+  agentGuide, expandBlocks, headingIds, namedExamples, plainMarkdown, readApiPages, readBlocks, readGuides, root,
   sectionsOf, siteUrl,
   type Page,
 } from "./markdown.ts";
@@ -109,7 +109,7 @@ ${markdown ? `<link rel="alternate" type="text/markdown" href="${base}${path}ind
 <a href="#content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[60] focus:rounded-md focus:bg-foreground focus:px-3 focus:py-1.5 focus:text-sm focus:font-medium focus:text-surface">Skip to content</a>
 <header class="sticky top-0 z-50 h-14 border-b border-foreground/10 bg-hero">
 <div class="mx-auto flex h-full max-w-7xl items-center gap-4 px-4 sm:gap-6 sm:px-6 lg:px-8">
-<a href="${base}" class="inline-flex items-center gap-2 font-display text-xl font-bold tracking-[-0.035em] text-foreground">${mark("small", "size-7 shrink-0")}<span class="hidden min-[360px]:inline">KvickChart</span></a>
+<a href="${base}" class="inline-flex items-center gap-2 font-display text-xl font-bold tracking-[-0.035em] text-foreground">${mark("size-7 shrink-0")}<span class="hidden min-[360px]:inline">KvickChart</span></a>
 <nav aria-label="Main" class="flex items-center gap-4 text-sm sm:gap-5">
 <a href="${base}docs/" class="${path.startsWith("docs/") && !path.startsWith("docs/charts/") && !path.startsWith("docs/api/") ? "font-medium text-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}">Docs</a>
 <a href="${base}docs/charts/" class="${activeNav("docs/charts/")}">Charts</a>
@@ -149,12 +149,14 @@ export async function generatePages(base: string): Promise<string[]> {
     themes: [codeThemes.light, codeThemes.dark],
   });
   const shiki = await highlighter;
-  const highlight = (code: string, lang: string) =>
-    shiki.codeToHtml(code.replace(/\n$/, ""), {
+  const codeBox = (label: string, code: string, lang: string) => {
+    const html = shiki.codeToHtml(code.replace(/\n$/, ""), {
       lang: lang || "text",
       themes: { light: "kvick-light", dark: "kvick-dark" },
       defaultColor: false,
     });
+    return `<div class="code overflow-hidden rounded-lg border border-border bg-muted [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:font-mono [&_pre]:text-[13px] [&_pre]:leading-relaxed"><div class="code-bar">${label}</div>${html}</div>`;
+  };
 
   // Pages that were renamed or deleted must not stay behind in "public/docs".
   for (const directory of ["pages", "examples", "public/docs"]) rmSync(resolve(generated, directory), { recursive: true, force: true });
@@ -180,14 +182,11 @@ export async function generatePages(base: string): Promise<string[]> {
   };
 
   for (const page of pages) {
-    const ids = new Map<string, number>();
+    const nextId = headingIds();
     const markdown = new Marked({
       renderer: {
         heading({ tokens, depth, text }) {
-          const slug = headingId(text.replaceAll("`", ""));
-          const count = ids.get(slug) ?? 0;
-          ids.set(slug, count + 1);
-          const id = count ? `${slug}-${count}` : slug;
+          const id = nextId(text);
           const styles = depth === 2
             ? "mt-16 font-display text-2xl font-bold leading-snug tracking-[-0.025em] text-foreground first:mt-0"
             : depth === 3
@@ -228,8 +227,7 @@ export async function generatePages(base: string): Promise<string[]> {
         code({ text, lang = "" }) {
           const [language, file, ...flags] = lang.split(" ");
           const label = file ?? { bash: "Terminal", python: "Python", ts: "TypeScript", js: "JavaScript", css: "CSS" }[language] ?? "";
-          const box = (code: string) =>
-            `<div class="code overflow-hidden rounded-lg border border-border bg-muted [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:font-mono [&_pre]:text-[13px] [&_pre]:leading-relaxed"><div class="code-bar">${label}</div>${highlight(code, language)}</div>`;
+          const box = (code: string) => codeBox(label, code, language);
           if (!flags.includes("live")) return `<div class="mt-4 max-w-3xl">${box(text)}</div>\n`;
 
           // A finished chart follows the page and brings its own padding. Bare parts do neither.
@@ -303,7 +301,7 @@ ${next ? `<a href="${base}${next.path}" class="font-semibold text-link underline
     path: "",
     base,
     entry: "home",
-    body: homeBody({ base, repository, highlight, charts: sectionsOf(guides[1]) }),
+    body: homeBody({ base, repository, codeBox, charts: sectionsOf(guides[1]) }),
   }));
   writePage("404.html", documentShell({
     title: "Page not found — KvickChart",
@@ -323,7 +321,7 @@ ${next ? `<a href="${base}${next.path}" class="font-semibold text-link underline
 `);
   }
 
-  write(publicDir, "favicon.svg", iconSvg("small"));
+  write(publicDir, "favicon.svg", iconSvg);
   copyFileSync(resolve(root, "docs/images/social.png"), resolve(publicDir, "social.png"));
   write(publicDir, "search.json", JSON.stringify(pages.flatMap((page) => [
     { page: page.title, title: page.title, url: page.path, text: page.description },

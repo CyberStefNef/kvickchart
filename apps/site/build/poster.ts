@@ -1,4 +1,4 @@
-import { BANDS, POINTS, forecast, measure } from "../src/home/signal.ts";
+import { BANDS, FORECAST, POINTS, forecast, measure } from "../src/home/signal.ts";
 
 /** A still of the homepage chart, so that its shape is there before any code loads. */
 const COLUMNS = 480;
@@ -6,8 +6,8 @@ const COLUMNS = 480;
 export function posterSvg(): string {
   const values = measure();
   const { later, edges } = forecast(values[POINTS - 1]);
-  // Both parts share one time axis: the forecast adds 62% to the measured time.
-  const total = 1.62;
+  // Both parts share one time axis.
+  const total = 1 + FORECAST;
   const tops: number[] = [];
   const bottoms: number[] = [];
   for (let column = 0; column < COLUMNS; column += 1) {
@@ -26,7 +26,7 @@ export function posterSvg(): string {
   const y = (value: number) => (((highest + padding - value) / (highest - lowest + 2 * padding)) * 100).toFixed(2);
   const outline = (upper: readonly string[], lower: readonly string[]) => `M${upper.join("L")}L${[...lower].reverse().join("L")}Z`;
   const measuredX = (column: number) => (((column + 0.5) / COLUMNS / total) * 100).toFixed(2);
-  const laterX = (step: number) => (((1 + (0.62 * step) / (later.length - 1)) / total) * 100).toFixed(2);
+  const laterX = (step: number) => (((1 + (FORECAST * step) / (later.length - 1)) / total) * 100).toFixed(2);
   const row = (all: Float64Array) => Array.from(all, (value, step) => `${laterX(step)} ${y(value)}`);
 
   const fan = Array.from({ length: BANDS }, (_, band) => outline(row(edges[band * 2 + 1]), row(edges[band * 2]))).join("");

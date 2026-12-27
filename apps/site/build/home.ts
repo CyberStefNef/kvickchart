@@ -53,20 +53,18 @@ chart.save("chart.png")  # needs no browser`;
 
 let poster: string | undefined;
 
-export function homeBody({ base, repository, charts, highlight }: {
+export function homeBody({ base, repository, charts, codeBox }: {
   base: string;
   repository: string;
   charts: readonly Section[];
-  highlight: (code: string, lang: string) => string;
+  codeBox: (label: string, code: string, lang: string) => string;
 }): string {
   const kinds = charts.filter((section) => section.level === 2);
   const heading = "font-display text-3xl font-bold tracking-[-0.03em] sm:text-4xl";
-  const box = (label: string, text: string, lang: string) =>
-    `<div class="code overflow-hidden rounded-lg border border-border bg-muted [&_pre]:overflow-x-auto [&_pre]:p-4 [&_pre]:font-mono [&_pre]:text-[13px] [&_pre]:leading-relaxed"><div class="code-bar">${label}</div>${highlight(text, lang)}</div>`;
   const code = (label: string, install: string, file: string, text: string, lang: string) => `<div class="min-w-0">
 <h3 class="font-display text-xl font-semibold">${label}</h3>
-<div class="install mt-4">${box("Terminal", install, "bash")}</div>
-<div class="mt-3">${box(file, text, lang)}</div>
+<div class="install mt-4">${codeBox("Terminal", install, "bash")}</div>
+<div class="mt-3">${codeBox(file, text, lang)}</div>
 </div>`;
 
   return `<main id="content">
@@ -113,7 +111,7 @@ ${chartThumbnail(section.id)}
 
 <footer class="border-t border-border">
 <div class="mx-auto flex max-w-7xl flex-wrap items-center gap-x-6 gap-y-3 px-4 py-8 text-sm text-muted-foreground sm:px-6 lg:px-8">
-${mark("small", "size-6 text-foreground")}
+${mark("size-6 text-foreground")}
 <span>MIT license. Alpha: details may still change.</span>
 <nav aria-label="Footer" class="flex flex-wrap gap-5 sm:ml-auto">
 <a href="${base}docs/" class="transition-colors hover:text-foreground">Docs</a>

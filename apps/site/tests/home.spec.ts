@@ -37,7 +37,7 @@ test("the homepage draws its live chart, which can be zoomed, dragged, and read"
   await page.mouse.up();
   await expect(axis).not.toHaveText(before);
   await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.4);
-  await expect(chart.locator('[data-slot="chart-tooltip"], [role="tooltip"]').first()).toContainText(/\d\d:\d\d:\d\d/);
+  await expect(chart.getByRole("tooltip")).toContainText(/\d\d:\d\d:\d\d/);
 
   await chart.getByRole("button", { name: "Reset" }).click();
   await expect(inView).toHaveText(`${formatCount(POINTS)} points in view`);

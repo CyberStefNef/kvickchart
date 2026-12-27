@@ -11,7 +11,7 @@ const blockProps: Record<string, { url?: string; seriesCount?: number }> = {
   signals: { seriesCount: 623 },
 };
 
-/** Browsers drop WebGL contexts when a page holds too many, so far-away charts are removed. */
+/** Browsers drop WebGL contexts when a page holds too many, so the ones that were drawn first are removed. */
 const mostMounted = 8;
 
 async function load(element: HTMLElement): Promise<ChartComponent> {
@@ -40,7 +40,7 @@ export function startLiveCharts(): void {
   const mounted = new Map<HTMLElement, Root>();
   const near = new Set<HTMLElement>();
 
-  function removeFarthest() {
+  function removeOldest() {
     for (const [element, root] of mounted) {
       if (mounted.size <= mostMounted) return;
       if (near.has(element)) continue;
@@ -55,7 +55,7 @@ export function startLiveCharts(): void {
     const root = createRoot(element);
     mounted.set(element, root);
     root.render(<LiveChart chart={chart} element={element} />);
-    removeFarthest();
+    removeOldest();
   }
   const observer = new IntersectionObserver((entries) => {
     for (const entry of entries) {

@@ -135,26 +135,34 @@ export function expandBlocks(body: string, blocks: readonly Block[], render: (bl
 }
 
 /** Heading IDs match the ones GitHub makes, so links work in both places. */
-export function headingId(text: string): string {
-  return text.toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+function headingId(text: string): string {
+  return text.replaceAll("`", "").toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s/g, "-");
+}
+
+/** Numbers the headings of one page that have the same text. */
+export function headingIds(): (text: string) => string {
+  const seen = new Map<string, number>();
+  return (text) => {
+    const id = headingId(text);
+    const count = seen.get(id) ?? 0;
+    seen.set(id, count + 1);
+    return count ? `${id}-${count}` : id;
+  };
 }
 
 export type Section = { readonly level: number; readonly id: string; readonly title: string; readonly text: string };
 
 /** Splits a page into its headings, for navigation, link checks, and search. */
 export function sectionsOf(page: Page): Section[] {
-  const seen = new Map<string, number>();
+  const nextId = headingIds();
   const parts: { level: number; id: string; title: string; text: string }[] = [];
   let fenced = false;
   for (const line of page.body.split("\n")) {
     if (line.startsWith("```")) fenced = !fenced;
-    const heading = fenced ? null : /^(#{2,4}) (.+)$/.exec(line);
+    const heading = fenced ? null : /^(#{1,6}) (.+)$/.exec(line);
     if (heading) {
       const title = heading[2].replaceAll("`", "");
-      const base = headingId(title);
-      const count = seen.get(base) ?? 0;
-      seen.set(base, count + 1);
-      parts.push({ level: heading[1].length, id: count ? `${base}-${count}` : base, title, text: "" });
+      parts.push({ level: heading[1].length, id: nextId(title), title, text: "" });
     } else if (!fenced && !line.startsWith("```")) {
       const text = line.replace(/<!--.*?-->/g, "").replace(/\]\([^)]*\)/g, "").replace(/[`*|[\]]|---/g, "").trim();
       const part = parts.at(-1);

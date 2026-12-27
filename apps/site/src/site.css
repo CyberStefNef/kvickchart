@@ -1,6 +1,5 @@
 @import "tailwindcss" source(none);
 @import "@fontsource-variable/familjen-grotesk";
-@import "@fontsource-variable/familjen-grotesk/wght-italic.css";
 @import "@fontsource-variable/spline-sans-mono";
 
 @source "../build";
@@ -25,18 +24,8 @@
   --panel-foreground: #f6e6b9;
   --brand: #a5301f;
   --brand-foreground: #ffffff;
-  --brand-soft: #f6e6b9;
   --ring: #0a5f77;
   --link: #0a5f77;
-  --card: var(--surface);
-  --card-foreground: var(--foreground);
-  --popover: var(--surface);
-  --popover-foreground: var(--foreground);
-  --primary: var(--foreground);
-  --primary-foreground: var(--surface);
-  --accent: var(--muted);
-  --accent-foreground: var(--foreground);
-  --destructive: #b3261e;
   --radius: 0.375rem;
   --chart-grid: #ddd5c0;
   --c-1: #0a5c78;
@@ -60,10 +49,8 @@
   --panel-foreground: #17324d;
   --brand: #f0806d;
   --brand-foreground: #0d1b26;
-  --brand-soft: #21384b;
   --ring: #6fc6de;
   --link: #6fc6de;
-  --destructive: #ff9a86;
   --chart-grid: #33495a;
   --c-1: #3b93b4;
   --c-2: #dd604a;
@@ -79,30 +66,18 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-surface: var(--surface);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-popover: var(--popover);
-  --color-popover-foreground: var(--popover-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
   --color-hero: var(--hero);
   --color-panel: var(--panel);
   --color-panel-foreground: var(--panel-foreground);
   --color-brand: var(--brand);
   --color-brand-foreground: var(--brand-foreground);
-  --color-brand-soft: var(--brand-soft);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-ring: var(--ring);
   --color-link: var(--link);
-  --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 2px);
   --radius-2xl: calc(var(--radius) + 2px);
 }
 
