@@ -37,9 +37,13 @@ export function useChartAxisDomain({ chart, axisId, domain, onDomainChange, lock
   const reported = useRef<{ readonly domain: Domain | undefined }>(undefined);
   const [resets, setResets] = useState(0);
   const restored = useRef(false);
+  const reporter = useRef(chart);
   useLayoutEffect(() => {
     const before = controlled.current;
     controlled.current = domain;
+    // Another chart has not made the last gesture, and still has to go to the range.
+    if (reporter.current !== chart) reported.current = undefined;
+    reporter.current = chart;
     // A parent can acknowledge an earlier frame after the pointer has advanced.
     // That acknowledgement must not roll the originating chart backwards.
     if (reported.current && same(domain, reported.current.domain) && !restored.current) return;
@@ -78,8 +82,14 @@ export function useChartAxisDomain({ chart, axisId, domain, onDomainChange, lock
       const next = read(domains);
       if (same(next, previous)) return;
       previous = next;
-      // A peer's controlled update is an acknowledgement, not another gesture.
-      if (same(next, controlled.current)) return;
+      // A peer's controlled update is an acknowledgement, not another gesture. It also replaces a move
+      // that waits for its frame. A reader who returns to where the parent still is reports that.
+      const last = reported.current;
+      if (same(next, controlled.current) && (!last || restored.current || same(next, last.domain))) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        return;
+      }
       if (locked && controlled.current) {
         void chart.setAxisDomain(axisId, controlled.current);
         return;
