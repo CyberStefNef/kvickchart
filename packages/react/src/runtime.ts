@@ -177,11 +177,10 @@ export function useKvickChart<
   useEffect(() => {
     if (
       shouldRunDevelopmentDiagnostics() &&
-      initialState !== initialStateRef.current
+      !sameValue(initialState, initialStateRef.current)
     ) {
-      console.warn(
-        "KvickChart initialState is creation-time only; later identity changes are ignored.",
-      );
+      initialStateRef.current = initialState;
+      console.warn("KvickChart initialState is creation-time only; later changes are ignored.");
     }
   }, [initialState]);
 
