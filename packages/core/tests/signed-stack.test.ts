@@ -105,11 +105,14 @@ test("appended rows extend a stack to the same values as stacking everything", (
     }
     expect(restarts).toBeLessThanOrEqual(6);
     // A time before the last one needs a new order.
-    const late = { ...row(0.5) };
-    data = appendNormalizedChartFields({ data, definition: input, fields: { time: [late.time], a: [1], b: [1], c: [1] } });
-    const x = resolveStackedChartData(definition, data, {});
-    const field = x.data.fields.get(x.definition.series[0]!.x)!;
-    expect(field.kind === "numeric" && field.values[1]).toBe(0.5);
+    const late = row(0.5);
+    data = appendNormalizedChartFields({
+      data, definition: input, fields: { time: [late.time], a: [late.a], b: [late.b], c: [late.c] },
+    });
+    const sorted = [...rows, late].sort((first, second) => first.time - second.time);
+    expect(edges(resolveStackedChartData(definition, data, {}))).toEqual(
+      edges(resolveStackedChartData({ ...definition }, normalizeChartData({ definition: input, data: sorted }), {})),
+    );
   }
 });
 
