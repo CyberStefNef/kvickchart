@@ -29,7 +29,20 @@ The MCP server and the editor extensions get the version but are
 
 A version without a suffix goes to npm's `latest` tag, one such as `0.6.0-alpha.1` to
 `alpha`. KvickChart uses plain versions, because pip ignores prereleases by default and
-PyPI spells them differently. Before 1.0, a breaking change raises the middle number.
+PyPI spells them differently. Before 1.0, a feature (`feat`) or a breaking change raises
+the middle number, and everything else the last one.
+
+The release notes come from the titles of the merged pull requests. If one title is not
+enough, add this to the description of that pull request, also after the merge, and run the
+Release workflow:
+
+```text
+BEGIN_COMMIT_OVERRIDE
+feat: the first change
+
+fix(python): the second change
+END_COMMIT_OVERRIDE
+```
 
 ## Validation and publication
 
@@ -63,19 +76,12 @@ Use GitHub Actions as the Pages build source, and set the repository homepage to
 documentation URL above. The `npm` environment accepts only the `main` branch and the
 `pypi` environment only `v*` tags.
 
-Install the private `KvickChart Releases` GitHub App on this repository only,
-with Contents, Issues, and Pull requests read/write access. Store its App ID in
-the Actions variable `RELEASE_APP_ID` and its PEM private key in the Actions
-secret `RELEASE_APP_PRIVATE_KEY`. Disable webhooks and user authorization for
-this App. The workflow generates a short-lived installation token for each run
-and revokes it when the job finishes. App-created release pull requests trigger
-CI checks without a personal access token to renew.
-
-The App private key has no scheduled expiration. If it is revoked or replaced,
-update `RELEASE_APP_PRIVATE_KEY` before removing the old key. Test authentication
-by manually running the Release workflow with both recovery inputs empty; it
-should create or update the release pull request. Review that pull request
-before merging to publish packages and deploy documentation.
+No secret is needed. The Release workflow uses the token that GitHub gives each run, so
+**Settings → Actions → General → Allow GitHub Actions to create and approve pull requests**
+must be on. What such a token creates starts no other workflow by itself. The workflow
+therefore starts the checks of the release pull request and, after the merge, the Python
+release. Run it by hand with both recovery inputs empty to create or update the release
+pull request.
 
 Each npm package must trust `release.yml` in
 `CyberStefNef/kvickchart`, environment `npm`, for OIDC publication. No persistent
