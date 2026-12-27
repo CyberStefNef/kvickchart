@@ -381,6 +381,7 @@ test("a stream that arrives faster than it is stored lets the worker answer in b
   let answered = 0;
   const source = {
     write: () => {
+      if (writes === 0) port2.postMessage(undefined);
       const until = performance.now() + 2;
       while (performance.now() < until);
       return ++writes;
@@ -401,7 +402,7 @@ test("a stream that arrives faster than it is stored lets the worker answer in b
   }))));
   await readWasmStream(
     { id: "fast", url: "https://fixture.test" },
-    () => { port2.postMessage(undefined); return source as any; },
+    () => source as any,
     () => {},
     () => {},
   );
