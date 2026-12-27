@@ -1378,6 +1378,31 @@ fn native_prepared_scene_routes_color_overrides_through_the_gpu_palette() {
 }
 
 #[test]
+fn native_series_keep_their_palette_color_while_others_are_hidden() {
+    let mut input = native_render_input();
+    input.theme.palette = vec![[1.0, 0.0, 0.0, 1.0], [0.0, 1.0, 0.0, 1.0]];
+    input.series[0].color = None;
+    let mut second = input.series[0].clone();
+    second.id = "second".into();
+    input.series.push(second);
+    input.series_visibility.insert("second".into(), true);
+    let store = native_render_data_store();
+    let shown = prepare_native_layout(&input, &store).unwrap();
+
+    input.series[0].visible = false;
+    input.series_visibility.insert("temperature".into(), false);
+    let hidden = prepare_native_layout_with_previous(&input, &store, Some(&shown)).unwrap();
+    let metrics = RenderMetrics::new(800, 400, 1.0);
+    let scene = native_prepared_scene(&hidden, &store, metrics).unwrap();
+
+    let segments = resident_test_segments(&scene);
+    assert!(!segments.is_empty());
+    for segment in segments {
+        assert_eq!(segment.color, [0.0, 1.0, 0.0, 1.0]);
+    }
+}
+
+#[test]
 fn native_series_styles_inherit_from_theme_and_allow_explicit_overrides() {
     let mut input = native_render_input();
     input.theme.palette = vec![[0.9, 0.1, 0.1, 1.0]];

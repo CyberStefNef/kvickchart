@@ -708,6 +708,7 @@ pub(super) fn native_scene_layout_unchanged(
 /// Whether two series would draw the same rows in the same way.
 fn native_series_look_same(a: &NativePreparedSeries, b: &NativePreparedSeries) -> bool {
     a.series_id == b.series_id
+        && a.palette_index == b.palette_index
         && a.pane_id == b.pane_id
         && a.mark == b.mark
         && a.x_axis_id == b.x_axis_id
@@ -1691,7 +1692,6 @@ fn native_append_series_scene(
                 pane,
                 metrics,
                 marker_instances,
-                series_index,
             );
         }
         if series_line_start < line_segments.len() {
@@ -4779,7 +4779,7 @@ pub(super) fn native_series_channel_color(
     fallback_alpha: f32,
 ) -> Color {
     let color = resolved.unwrap_or_else(|| {
-        let mut color = theme.palette_color(series_index);
+        let mut color = theme.palette_color(series.palette_index);
         color[3] = (color[3] * series.opacity.unwrap_or(1.0) * fallback_alpha).clamp(0.0, 1.0);
         color
     });

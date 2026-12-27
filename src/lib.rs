@@ -436,6 +436,8 @@ struct NativePreparedScale {
 
 #[derive(Clone, Debug)]
 struct NativePreparedSeries {
+    /// The place among all series, also hidden ones. It decides the color of a series without one.
+    palette_index: usize,
     point_styles: Arc<Vec<NativePointStyle>>,
     series_id: String,
     pane_id: String,
