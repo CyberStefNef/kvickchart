@@ -1276,15 +1276,6 @@ function buildDynamicCommandMap(
   return commands;
 }
 
-function validateNormalizedFeatureState(
-  feature: AnyChartFeature,
-  ctx: ChartFeatureContext,
-  state: unknown,
-  ownership: "internal" | "external",
-): readonly ChartValidationError[] {
-  return feature.validateState?.(ctx, state, ownership) ?? [];
-}
-
 /** Normalizes feature state without constructing a core and returns all validation errors. */
 export function reconcileKvickChartState<Row>(
   options: ReconcileKvickChartStateOptions<Row>,
@@ -1315,15 +1306,10 @@ export function reconcileKvickChartState<Row>(
       source[feature.key],
       "internal",
     );
-    state[feature.key] = normalized.state as never;
-    errors.push(...normalized.errors);
+    state[feature.key] = normalized.state;
     errors.push(
-      ...validateNormalizedFeatureState(
-        feature,
-        ctx,
-        normalized.state,
-        "internal",
-      ),
+      ...normalized.errors,
+      ...(feature.validateState?.(ctx, normalized.state, "internal") ?? []),
     );
   }
 
@@ -1411,16 +1397,11 @@ export function createKvickChartCore<
       : configuredInitialState?.[key];
     const ownership = externalAtom ? "external" : "internal";
     const normalized = feature.normalizeState(ctx, inputState, ownership);
-    errors.push(...normalized.errors);
     errors.push(
-      ...validateNormalizedFeatureState(
-        feature,
-        ctx,
-        normalized.state,
-        ownership,
-      ),
+      ...normalized.errors,
+      ...(feature.validateState?.(ctx, normalized.state, ownership) ?? []),
     );
-    initialState[key] = normalized.state as never;
+    initialState[key] = normalized.state;
     baseAtoms[key] = createAtom(normalized.state);
     atoms[key] = createAtom(() => {
       externalAtomsRevisionAtom.get();
@@ -2956,29 +2937,20 @@ function applyBatchStatePatches<Row>(
       } catch (error) {
         return { status: "failed", error: validationErrorFromException(error) };
       }
-      const normalized = feature.normalizeState(
-        ctx,
-        nextState,
-        chart.externalAtoms[patch.key] ? "external" : "internal",
-      );
-      if (normalized.errors[0]) {
-        return { status: "failed", error: normalized.errors[0] };
-      }
-      const validationError = validateNormalizedFeatureState(
-        feature,
-        ctx,
-        normalized.state,
-        chart.externalAtoms[patch.key] ? "external" : "internal",
-      )[0];
-      if (validationError) {
-        return { status: "failed", error: validationError };
+      const owner = chart.externalAtoms[patch.key] ? "external" : "internal";
+      const normalized = feature.normalizeState(ctx, nextState, owner);
+      const error =
+        normalized.errors[0] ??
+        feature.validateState?.(ctx, normalized.state, owner)?.[0];
+      if (error) {
+        return { status: "failed", error };
       }
       reconciledState[patch.key] = normalized.state;
       events.push({
         type: "stateChanged",
         slice: patch.key,
-        changed: patch.changed.length > 0 ? patch.changed : [patch.key],
-        owner: chart.externalAtoms[patch.key] ? "external" : "internal",
+        changed: patch.changed,
+        owner,
         source,
       });
     }
@@ -3442,58 +3414,23 @@ function reconcileFeatureStates<Row>(
     const key = feature.key;
     const current = (chart.externalAtoms[key] ?? chart.baseAtoms[key])?.get();
     const ownership = chart.externalAtoms[key] ? "external" : "internal";
+    // Ids that the new definition no longer has are expected here, so for the
+    // stock slices only the state counts and not the errors.
     if (key === "axisDomains") {
-      reconciled.axisDomains = reconcileAxisDomainsState(nextModel, current);
-      addSummary(key, axisDomainsReconciliationSummary(nextModel, current));
-      errors.push(
-        ...validateNormalizedFeatureState(
-          feature,
-          ctx,
-          reconciled.axisDomains,
-          ownership,
-        ),
-      );
+      reconciled[key] = normalizeAxisDomainsState(nextModel, current, ownership).state;
+      addSummary(key, keyedStateReconciliationSummary(current, nextModel.axisOrder));
     } else if (key === "seriesVisibility") {
-      reconciled.seriesVisibility = reconcileSeriesVisibilityState(
-        nextModel,
-        current,
-      );
-      addSummary(
-        key,
-        seriesVisibilityReconciliationSummary(nextModel, current),
-      );
-      errors.push(
-        ...validateNormalizedFeatureState(
-          feature,
-          ctx,
-          reconciled.seriesVisibility,
-          ownership,
-        ),
-      );
+      reconciled[key] = normalizeSeriesVisibilityState(nextModel, current, ownership).state;
+      addSummary(key, keyedStateReconciliationSummary(current, nextModel.seriesOrder));
     } else if (key === "selection") {
-      reconciled.selection = reconcileSelectionState(nextModel, current);
+      reconciled[key] = normalizeSelectionState(nextModel, current).state;
       addSummary(key, selectionReconciliationSummary(nextModel, current));
-      errors.push(
-        ...validateNormalizedFeatureState(
-          feature,
-          ctx,
-          reconciled.selection,
-          ownership,
-        ),
-      );
     } else {
       const normalized = feature.normalizeState(ctx, current, ownership);
       reconciled[key] = normalized.state;
       errors.push(...normalized.errors);
-      errors.push(
-        ...validateNormalizedFeatureState(
-          feature,
-          ctx,
-          normalized.state,
-          ownership,
-        ),
-      );
     }
+    errors.push(...(feature.validateState?.(ctx, reconciled[key], ownership) ?? []));
   }
   return {
     state: reconciled,
@@ -3512,25 +3449,6 @@ type ReconciledSliceSummary = {
   readonly preserved: string[];
 };
 
-function axisDomainsReconciliationSummary(
-  model: CoreChartModel,
-  state: unknown,
-): ReconciledSliceSummary {
-  const source = isRecord(state) ? state : {};
-  return keyedStateReconciliationSummary(Object.keys(source), model.axisOrder);
-}
-
-function seriesVisibilityReconciliationSummary(
-  model: CoreChartModel,
-  state: unknown,
-): ReconciledSliceSummary {
-  const source = isRecord(state) ? state : {};
-  return keyedStateReconciliationSummary(
-    Object.keys(source),
-    model.seriesOrder,
-  );
-}
-
 function selectionReconciliationSummary(
   model: CoreChartModel,
   state: unknown,
@@ -3538,53 +3456,32 @@ function selectionReconciliationSummary(
   if (!isRecord(state)) {
     return { added: [], removed: [], preserved: [] };
   }
-  const selectedSeries = Array.isArray(state.series)
-    ? state.series.map((seriesId) => String(seriesId))
+  const seriesIds = Array.isArray(state.series) ? state.series.map(String) : [];
+  const intervals = Array.isArray(state.intervals)
+    ? state.intervals.filter(isRecord)
     : [];
-  const intervals = Array.isArray(state.intervals) ? state.intervals : [];
-  const intervalIds: string[] = [];
-  const validIntervalIds = new Set<string>();
-  const selectedIds = new Set(selectedSeries);
-  const validSelectionIds = new Set<string>();
-
-  for (const seriesId of selectedSeries) {
-    if (model.seriesById.has(seriesId)) {
-      validSelectionIds.add(seriesId);
-    }
-  }
-  for (const interval of intervals) {
-    if (!isRecord(interval)) {
-      continue;
-    }
-    const id = String(interval.id);
-    const axisId = String(interval.axisId);
-    intervalIds.push(id);
-    if (model.axesById.has(axisId)) {
-      validIntervalIds.add(id);
-      validSelectionIds.add(id);
-    }
-  }
-
+  const intervalIds = (axisExists: boolean) =>
+    intervals
+      .filter((interval) => model.axesById.has(String(interval.axisId)) === axisExists)
+      .map((interval) => String(interval.id));
   return {
     added: [],
     removed: [
-      ...selectedSeries.filter((seriesId) => !model.seriesById.has(seriesId)),
-      ...intervalIds.filter((id) => !validIntervalIds.has(id)),
+      ...seriesIds.filter((seriesId) => !model.seriesById.has(seriesId)),
+      ...intervalIds(false),
     ],
     preserved: [
-      ...selectedSeries.filter(
-        (seriesId) =>
-          selectedIds.has(seriesId) && validSelectionIds.has(seriesId),
-      ),
-      ...intervalIds.filter((id) => validSelectionIds.has(id)),
+      ...seriesIds.filter((seriesId) => model.seriesById.has(seriesId)),
+      ...intervalIds(true),
     ],
   };
 }
 
 function keyedStateReconciliationSummary(
-  currentIds: readonly string[],
+  state: unknown,
   nextIds: readonly string[],
 ): ReconciledSliceSummary {
+  const currentIds = isRecord(state) ? Object.keys(state) : [];
   const current = new Set(currentIds);
   const next = new Set(nextIds);
   return {
@@ -3592,52 +3489,6 @@ function keyedStateReconciliationSummary(
     removed: currentIds.filter((id) => !next.has(id)),
     preserved: nextIds.filter((id) => current.has(id)),
   };
-}
-
-function reconcileAxisDomainsState(
-  model: CoreChartModel,
-  state: unknown,
-): Record<string, AxisDomainState> {
-  const source = isRecord(state) ? state : {};
-  const next: Record<string, AxisDomainState> = {};
-  for (const axisId of model.axisOrder) {
-    const errors: ChartValidationError[] = [];
-    const normalized =
-      source[axisId] === undefined
-        ? undefined
-        : normalizeAxisDomainValue(
-            axisId,
-            source[axisId],
-            errors,
-            model.axesById.get(axisId)?.scale.type,
-          );
-    next[axisId] = normalized ?? { source: "data" };
-  }
-  return next;
-}
-
-function reconcileSeriesVisibilityState(
-  model: CoreChartModel,
-  state: unknown,
-): SeriesVisibilityState {
-  const source = isRecord(state) ? state : {};
-  const next: Record<string, boolean> = {};
-  for (const seriesId of model.seriesOrder) {
-    next[seriesId] =
-      source[seriesId] === undefined ? true : Boolean(source[seriesId]);
-  }
-  return next;
-}
-
-function reconcileSelectionState(
-  model: CoreChartModel,
-  state: unknown,
-): SelectionState {
-  if (!isRecord(state)) {
-    return defaultSelection();
-  }
-  const normalized = normalizeSelectionState(model, state);
-  return normalized.state;
 }
 
 function validationErrorFromException(error: unknown): ChartValidationError {
