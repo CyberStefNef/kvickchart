@@ -1,10 +1,14 @@
 import type { KvickChartRuntimeStatus } from "@kvickchart/core";
 
+declare const process: { readonly env: { readonly NODE_ENV?: string } };
+
+/** Bundlers replace exactly the text `process.env.NODE_ENV`. A page without a bundler has no `process`. */
 export function shouldRunDevelopmentDiagnostics(): boolean {
-  const maybeProcess = (globalThis as {
-    readonly process?: { readonly env?: { readonly NODE_ENV?: string } };
-  }).process;
-  return maybeProcess?.env?.NODE_ENV !== "production";
+  try {
+    return process.env.NODE_ENV !== "production";
+  } catch {
+    return false;
+  }
 }
 
 export function clearStatusError(
