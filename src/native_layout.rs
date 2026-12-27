@@ -162,7 +162,6 @@ pub(super) fn prepare_native_layout_with_previous(
         .collect();
     let mut prepared_panes = Vec::new();
     let mut prepared_scales = Vec::new();
-    let mut scale_keys = HashSet::new();
 
     for rect in &input.plot_rects {
         let pane = panes_by_id.get(rect.pane_id.as_str()).ok_or_else(|| {
@@ -176,70 +175,42 @@ pub(super) fn prepare_native_layout_with_previous(
             rect: [rect.x, rect.y, rect.width, rect.height],
         });
 
-        for axis_id in &pane.x_axes {
-            let axis = axes_by_id.get(axis_id.as_str()).ok_or_else(|| {
-                KvickError::message(format!(
-                    "Native render input pane {} references unknown axis {axis_id}",
-                    pane.id
-                ))
-            })?;
-            let domain = input.axis_domains.get(axis_id).ok_or_else(|| {
-                KvickError::message(format!(
-                    "Native render input is missing a resolved domain for axis {axis_id}",
-                ))
-            })?;
-            prepared_scales.push(NativePreparedScale {
-                constrain_to_data: axis.constrain_to_data,
-                reset_domain: axis.reset_domain,
-                category_count: axis.category_count,
-                pane_id: rect.pane_id.clone(),
-                axis_id: axis_id.clone(),
-                dimension: "x".to_string(),
-                kind: axis.kind,
-                side: axis.side.clone(),
-                tick_count: axis.tick_count,
-                tick_values: axis.tick_values.clone(),
-                zero_line: axis.zero_line,
-                scale: axis.scale,
-                time_zone: axis.time_zone.as_deref().map(Arc::from),
-                domain: domain.domain,
-                range: [rect.x, rect.x + rect.width],
-                orthogonal_range: [rect.y + rect.height, rect.y],
-            });
-            scale_keys.insert((rect.pane_id.as_str(), axis_id.as_str()));
-        }
-
-        for axis_id in &pane.y_axes {
-            let axis = axes_by_id.get(axis_id.as_str()).ok_or_else(|| {
-                KvickError::message(format!(
-                    "Native render input pane {} references unknown axis {axis_id}",
-                    pane.id
-                ))
-            })?;
-            let domain = input.axis_domains.get(axis_id).ok_or_else(|| {
-                KvickError::message(format!(
-                    "Native render input is missing a resolved domain for axis {axis_id}",
-                ))
-            })?;
-            prepared_scales.push(NativePreparedScale {
-                constrain_to_data: axis.constrain_to_data,
-                reset_domain: axis.reset_domain,
-                category_count: axis.category_count,
-                pane_id: rect.pane_id.clone(),
-                axis_id: axis_id.clone(),
-                dimension: "y".to_string(),
-                kind: axis.kind,
-                side: axis.side.clone(),
-                tick_count: axis.tick_count,
-                tick_values: axis.tick_values.clone(),
-                zero_line: axis.zero_line,
-                scale: axis.scale,
-                time_zone: axis.time_zone.as_deref().map(Arc::from),
-                domain: domain.domain,
-                range: [rect.y + rect.height, rect.y],
-                orthogonal_range: [rect.x, rect.x + rect.width],
-            });
-            scale_keys.insert((rect.pane_id.as_str(), axis_id.as_str()));
+        let x = [rect.x, rect.x + rect.width];
+        let y = [rect.y + rect.height, rect.y];
+        for (dimension, axes, range, orthogonal_range) in
+            [("x", &pane.x_axes, x, y), ("y", &pane.y_axes, y, x)]
+        {
+            for axis_id in axes {
+                let axis = axes_by_id.get(axis_id.as_str()).ok_or_else(|| {
+                    KvickError::message(format!(
+                        "Native render input pane {} references unknown axis {axis_id}",
+                        pane.id
+                    ))
+                })?;
+                let domain = input.axis_domains.get(axis_id).ok_or_else(|| {
+                    KvickError::message(format!(
+                        "Native render input is missing a resolved domain for axis {axis_id}",
+                    ))
+                })?;
+                prepared_scales.push(NativePreparedScale {
+                    constrain_to_data: axis.constrain_to_data,
+                    reset_domain: axis.reset_domain,
+                    category_count: axis.category_count,
+                    pane_id: rect.pane_id.clone(),
+                    axis_id: axis_id.clone(),
+                    dimension: dimension.to_string(),
+                    kind: axis.kind,
+                    side: axis.side.clone(),
+                    tick_count: axis.tick_count,
+                    tick_values: axis.tick_values.clone(),
+                    zero_line: axis.zero_line,
+                    scale: axis.scale,
+                    time_zone: axis.time_zone.as_deref().map(Arc::from),
+                    domain: domain.domain,
+                    range,
+                    orthogonal_range,
+                });
+            }
         }
     }
 
@@ -266,32 +237,25 @@ pub(super) fn prepare_native_layout_with_previous(
         if !measured_panes.contains(series.pane.as_str()) {
             continue;
         }
-        if !scale_keys.contains(&(series.pane.as_str(), series.x_axis.as_str())) {
-            return Err(KvickError::message(format!(
-                "Native render input series {} is missing prepared x scale {} in pane {}",
-                series.id, series.x_axis, series.pane
-            )));
-        }
-        if !scale_keys.contains(&(series.pane.as_str(), series.y_axis.as_str())) {
-            return Err(KvickError::message(format!(
-                "Native render input series {} is missing prepared y scale {} in pane {}",
-                series.id, series.y_axis, series.pane
-            )));
-        }
+        let scale_index = |dimension: &str, axis_id: &str| {
+            prepared_scales
+                .iter()
+                .position(|scale| scale.pane_id == series.pane && scale.axis_id == axis_id)
+                .ok_or_else(|| {
+                    KvickError::message(format!(
+                        "Native render input series {} is missing prepared {dimension} scale {axis_id} in pane {}",
+                        series.id, series.pane
+                    ))
+                })
+        };
+        let x_scale_index = scale_index("x", &series.x_axis)?;
+        let y_scale_index = scale_index("y", &series.y_axis)?;
         let x_revision = data_store
             .column_revision(&series.x)
             .ok_or_else(|| KvickError::message(format!("Column {} is not registered", series.x)))?;
         let y_revision = data_store
             .column_revision(&series.y)
             .ok_or_else(|| KvickError::message(format!("Column {} is not registered", series.y)))?;
-        let x_scale_index = prepared_scales
-            .iter()
-            .position(|scale| scale.pane_id == series.pane && scale.axis_id == series.x_axis)
-            .expect("validated series should have a prepared x scale");
-        let y_scale_index = prepared_scales
-            .iter()
-            .position(|scale| scale.pane_id == series.pane && scale.axis_id == series.y_axis)
-            .expect("validated series should have a prepared y scale");
         let x_column = data_store
             .columns
             .get(&series.x)
@@ -318,10 +282,10 @@ pub(super) fn prepare_native_layout_with_previous(
             .filter(|(previous, _)| previous.line_gaps == line_gaps);
         let previous_x_scale = previous.map(|(_, scale)| scale);
         let previous = previous.map(|(previous, _)| previous);
-        let mut data_meta = if let Some(mark) = mark_data
+        let mark = mark_data
             .as_ref()
-            .and_then(|data| data.series.get(&series.id))
-        {
+            .and_then(|data| data.series.get(&series.id));
+        let mut data_meta = if let Some(mark) = mark {
             NativeSeriesDataMeta {
                 bounds: mark.bounds,
                 x_direction: mark
@@ -335,23 +299,12 @@ pub(super) fn prepare_native_layout_with_previous(
         } else {
             previous
                 .and_then(|previous| {
-                    native_reusable_series_data_meta(
+                    native_previous_series_data_meta(
                         previous,
+                        data_store,
                         series,
-                        series.length,
-                        x_revision,
-                        y_revision,
+                        [x_revision, y_revision],
                     )
-                })
-                .or_else(|| {
-                    previous.and_then(|previous| {
-                        native_appended_series_data_meta(
-                            previous,
-                            data_store,
-                            series,
-                            series.length,
-                        )
-                    })
                 })
                 .unwrap_or_else(|| {
                     data_store.series_data_meta(
@@ -364,13 +317,10 @@ pub(super) fn prepare_native_layout_with_previous(
                 })?
         };
         let x_scale = prepared_scales[x_scale_index].scale;
-        let prepared = mark_data
-            .as_ref()
-            .and_then(|data| data.series.get(&series.id));
         let x_step = match series.mark {
-            MarkKind::Bar => prepared.is_none(),
+            MarkKind::Bar => mark.is_none(),
             MarkKind::Candlestick | MarkKind::Ohlc => {
-                prepared.is_some_and(|data| data.options.width.is_none())
+                mark.is_some_and(|mark| mark.options.width.is_none())
             }
             _ => false,
         }
@@ -441,10 +391,7 @@ pub(super) fn prepare_native_layout_with_previous(
             bounds.y_max = bounds.y_max.max(baseline);
             data_meta.bounds = Some(bounds);
         }
-        if let Some(mark) = mark_data
-            .as_ref()
-            .and_then(|data| data.series.get(&series.id))
-        {
+        if let Some(mark) = mark {
             data_meta.bounds = mark.bounds;
         }
         data_meta.bounds = data_meta.bounds.and_then(|bounds| {
@@ -454,9 +401,7 @@ pub(super) fn prepare_native_layout_with_previous(
                     prepared_scales[x_scale_index].scale.kind,
                     prepared_scales[y_scale_index].scale.kind,
                 ],
-                mark_data
-                    .as_ref()
-                    .and_then(|data| data.series.get(&series.id)),
+                mark,
                 || {
                     data_store.lowest_positive_value(
                         &series.x,
@@ -692,49 +637,16 @@ pub(super) fn prepare_native_layout_with_previous(
     Ok(layout)
 }
 
-pub(super) fn native_reusable_series_data_meta(
-    previous: &NativePreparedSeries,
-    series: &NativeRenderSeries,
-    length: usize,
-    x_revision: u64,
-    y_revision: u64,
-) -> Option<KvickResult<NativeSeriesDataMeta>> {
-    Some(previous)
-        .filter(|previous| {
-            previous.series_id == series.id
-                && previous.x_field_id == series.x
-                && previous.y_field_id == series.y
-                && previous.mark == series.mark
-                && previous.length == length
-                && previous.x_revision == x_revision
-                && previous.y_revision == y_revision
-        })
-        .map(|previous| {
-            Ok(NativeSeriesDataMeta {
-                bounds: previous.data_bounds,
-                x_direction: previous.x_direction,
-                x_pick_index: previous.x_pick_index.clone(),
-                line_envelope: previous.line_envelope.clone(),
-                finite_runs: previous.finite_runs.clone(),
-            })
-        })
-}
-
-pub(super) fn native_appended_series_data_meta(
+/// What is known of a series whose rows are the same as before, or only had others added.
+fn native_previous_series_data_meta(
     previous: &NativePreparedSeries,
     data_store: &DataStore,
     series: &NativeRenderSeries,
-    length: usize,
+    revisions: [u64; 2],
 ) -> Option<KvickResult<NativeSeriesDataMeta>> {
-    let previous = Some(previous).filter(|previous| {
-        previous.series_id == series.id
-            && previous.x_field_id == series.x
-            && previous.y_field_id == series.y
-            && previous.mark == series.mark
-            && length >= previous.length
-    })?;
-    if !data_store.keeps_values_of(&series.x, previous.x_revision, previous.length)
-        || !data_store.keeps_values_of(&series.y, previous.y_revision, previous.length)
+    if previous.x_field_id != series.x
+        || previous.y_field_id != series.y
+        || previous.mark != series.mark
     {
         return None;
     }
@@ -745,13 +657,21 @@ pub(super) fn native_appended_series_data_meta(
         line_envelope: previous.line_envelope.clone(),
         finite_runs: previous.finite_runs.clone(),
     };
-    Some(data_store.series_data_meta_appended(
-        [&series.x, &series.y],
-        &meta,
-        [previous.length, length],
-        SeriesIndexes::of(series.mark),
-        previous.line_gaps,
-    ))
+    if previous.length == series.length && [previous.x_revision, previous.y_revision] == revisions {
+        return Some(Ok(meta));
+    }
+    let extended = series.length >= previous.length
+        && data_store.keeps_values_of(&series.x, previous.x_revision, previous.length)
+        && data_store.keeps_values_of(&series.y, previous.y_revision, previous.length);
+    extended.then(|| {
+        data_store.series_data_meta_appended(
+            [&series.x, &series.y],
+            &meta,
+            [previous.length, series.length],
+            SeriesIndexes::of(series.mark),
+            previous.line_gaps,
+        )
+    })
 }
 
 /// See `NativePreparedSeries::extended_since`.
@@ -980,15 +900,16 @@ pub(super) fn native_axis_domain_proposal(
         *pan_cache = None;
     }
 
-    let mut proposal = match request {
-        NativeAxisDomainProposalRequest::Reset { .. } => native_active_domain_proposal(
-            &hovered_pane.pane_id,
-            native_axis_domain_proposal_targets(
-                layout,
-                &hovered_pane.pane_id,
-                mode,
-                request.target().map(|target| target.axis_id.as_str()),
-            )
+    let axis_id = request.target().map(|target| target.axis_id.as_str());
+    let targets =
+        || native_axis_domain_proposal_targets(layout, &hovered_pane.pane_id, mode, axis_id);
+    let fixed = |axis: NativeAxisDomainProposalTarget, domain| NativeAxisDomainProposalAxis {
+        axis_id: axis.axis_id,
+        dimension: axis.dimension,
+        next: NativeAxisDomainProposalNext::Fixed { domain },
+    };
+    let axes = match request {
+        NativeAxisDomainProposalRequest::Reset { .. } => targets()
             .into_iter()
             .map(|axis| {
                 let next = layout
@@ -1006,7 +927,6 @@ pub(super) fn native_axis_domain_proposal(
                 }
             })
             .collect(),
-        ),
         NativeAxisDomainProposalRequest::Wheel {
             basis,
             x,
@@ -1018,14 +938,7 @@ pub(super) fn native_axis_domain_proposal(
             let Some(scale) = native_wheel_zoom_scale(*delta_y, *delta_mode) else {
                 return NativeAxisDomainProposalResult::inactive();
             };
-            native_active_domain_proposal(
-                &hovered_pane.pane_id,
-                native_axis_domain_proposal_targets(
-                    layout,
-                    &hovered_pane.pane_id,
-                    mode,
-                    request.target().map(|target| target.axis_id.as_str()),
-                )
+            targets()
                 .into_iter()
                 .filter_map(|mut axis| {
                     let domain = *basis.get(&axis.axis_id)?;
@@ -1035,14 +948,9 @@ pub(super) fn native_axis_domain_proposal(
                     axis.domain = domain;
                     let anchor = native_axis_anchor(&axis, *x, *y);
                     let domain = native_scaled_zoomed_domain(&axis, anchor, scale);
-                    Some(NativeAxisDomainProposalAxis {
-                        axis_id: axis.axis_id,
-                        dimension: axis.dimension,
-                        next: NativeAxisDomainProposalNext::Fixed { domain },
-                    })
+                    Some(fixed(axis, domain))
                 })
-                .collect(),
-            )
+                .collect()
         }
         NativeAxisDomainProposalRequest::Pan {
             interaction_id,
@@ -1057,29 +965,21 @@ pub(super) fn native_axis_domain_proposal(
             if !dx.is_finite() || !dy.is_finite() {
                 return NativeAxisDomainProposalResult::inactive();
             }
-            let basis = native_pan_proposal_basis(
+            native_pan_proposal_basis(
                 layout,
                 pan_cache,
                 &hovered_pane.pane_id,
                 mode,
-                request.target().map(|target| target.axis_id.as_str()),
+                axis_id,
                 interaction_id.as_ref(),
                 [*start_x, *start_y],
-            );
-            native_active_domain_proposal(
-                &hovered_pane.pane_id,
-                basis
-                    .into_iter()
-                    .map(|axis| {
-                        let domain = native_scaled_panned_domain(&axis, dx, dy);
-                        NativeAxisDomainProposalAxis {
-                            axis_id: axis.axis_id,
-                            dimension: axis.dimension,
-                            next: NativeAxisDomainProposalNext::Fixed { domain },
-                        }
-                    })
-                    .collect(),
             )
+            .into_iter()
+            .map(|axis| {
+                let domain = native_scaled_panned_domain(&axis, dx, dy);
+                fixed(axis, domain)
+            })
+            .collect()
         }
         NativeAxisDomainProposalRequest::Pinch {
             interaction_id,
@@ -1097,45 +997,36 @@ pub(super) fn native_axis_domain_proposal(
             {
                 return NativeAxisDomainProposalResult::inactive();
             }
-            let basis = native_pan_proposal_basis(
+            native_pan_proposal_basis(
                 layout,
                 pan_cache,
                 &hovered_pane.pane_id,
                 mode,
-                request.target().map(|target| target.axis_id.as_str()),
+                axis_id,
                 Some(interaction_id),
                 [*start_x, *start_y],
-            );
-            native_active_domain_proposal(
-                &hovered_pane.pane_id,
-                basis
-                    .into_iter()
-                    .map(|axis| {
-                        // Invert the original scale at the pixels that now occupy its
-                        // endpoints. This preserves the datum under the moving midpoint,
-                        // including logarithmic and reversed axes.
-                        let source = |pixel: f64| {
-                            if axis.dimension == "x" {
-                                native_axis_anchor(&axis, start_x + (pixel - x) * scale, *start_y)
-                            } else {
-                                native_axis_anchor(&axis, *start_x, start_y + (pixel - y) * scale)
-                            }
-                        };
-                        let domain = if axis.scale.reverse {
-                            [source(axis.range[1]), source(axis.range[0])]
-                        } else {
-                            [source(axis.range[0]), source(axis.range[1])]
-                        };
-                        NativeAxisDomainProposalAxis {
-                            axis_id: axis.axis_id,
-                            dimension: axis.dimension,
-                            next: NativeAxisDomainProposalNext::Fixed {
-                                domain: native_stable_interaction_domain(domain, axis.domain),
-                            },
-                        }
-                    })
-                    .collect(),
             )
+            .into_iter()
+            .map(|axis| {
+                // Invert the original scale at the pixels that now occupy its
+                // endpoints. This preserves the datum under the moving midpoint,
+                // including logarithmic and reversed axes.
+                let source = |pixel: f64| {
+                    if axis.dimension == "x" {
+                        native_axis_anchor(&axis, start_x + (pixel - x) * scale, *start_y)
+                    } else {
+                        native_axis_anchor(&axis, *start_x, start_y + (pixel - y) * scale)
+                    }
+                };
+                let domain = if axis.scale.reverse {
+                    [source(axis.range[1]), source(axis.range[0])]
+                } else {
+                    [source(axis.range[0]), source(axis.range[1])]
+                };
+                let domain = native_stable_interaction_domain(domain, axis.domain);
+                fixed(axis, domain)
+            })
+            .collect()
         }
         NativeAxisDomainProposalRequest::Select {
             start_x,
@@ -1143,28 +1034,17 @@ pub(super) fn native_axis_domain_proposal(
             x,
             y,
             ..
-        } => native_active_domain_proposal(
-            &hovered_pane.pane_id,
-            native_axis_domain_proposal_targets(
-                layout,
-                &hovered_pane.pane_id,
-                mode,
-                request.target().map(|target| target.axis_id.as_str()),
-            )
+        } => targets()
             .into_iter()
             .filter_map(|axis| {
                 let start = native_axis_anchor(&axis, *start_x, *start_y);
                 let end = native_axis_anchor(&axis, *x, *y);
                 let domain = [start.min(end), start.max(end)];
-                native_valid_domain(domain).then_some(NativeAxisDomainProposalAxis {
-                    axis_id: axis.axis_id,
-                    dimension: axis.dimension,
-                    next: NativeAxisDomainProposalNext::Fixed { domain },
-                })
+                native_valid_domain(domain).then(|| fixed(axis, domain))
             })
             .collect(),
-        ),
     };
+    let mut proposal = native_active_domain_proposal(&hovered_pane.pane_id, axes);
     // Bound the proposal before the resident preview can present it.
     for axis in &mut proposal.axes {
         let NativeAxisDomainProposalNext::Fixed { domain } = &mut axis.next else {
@@ -1468,7 +1348,7 @@ pub(super) fn native_stable_interaction_domain(domain: [f64; 2], fallback: [f64;
 
 pub(super) fn native_minimum_interaction_domain_span(domain: [f64; 2]) -> f64 {
     let magnitude = domain[0].abs().max(domain[1].abs()).max(1.0);
-    (magnitude * f64::EPSILON * 1024.0).max(f64::EPSILON * 1024.0)
+    magnitude * f64::EPSILON * 1024.0
 }
 
 pub(super) fn commit_native_axis_domains(
