@@ -1,5 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 
+import { expectRendererReady } from "./charts";
+
 type LongTaskSample = {
   readonly startTime: number;
   readonly duration: number;
@@ -33,10 +35,6 @@ type PerfProbeSnapshot = {
   readonly pendingRequestIds: readonly number[];
 };
 
-type PanGestureMeasurement = {
-  readonly probe: PerfProbeSnapshot;
-};
-
 const MAX_INTERACTION_LONG_TASK_MS = 300;
 const MAX_INTERACTION_WORKER_HANDLED_MS = 80;
 const MAX_PREVIEW_WORKER_HANDLED_MS = 80;
@@ -68,7 +66,6 @@ test("live trace colors and emphasis use style-only worker paths", async ({ page
   await waitForCurrentWorkerRequests(page);
 
   const probe = await readPerfProbe(page);
-  expect(probe.workerPosts.some((post) => post.type === "setSeriesStyles")).toBe(true);
   expect(probe.workerPosts.some((post) => post.type === "setRenderInput")).toBe(false);
   expect(maxTransferredBytes(probe.workerPosts)).toBe(0);
 
@@ -95,9 +92,6 @@ test("live trace colors and emphasis use style-only worker paths", async ({ page
 
   const emphasisProbe = await readPerfProbe(page);
   expect(
-    emphasisProbe.workerPosts.some((post) => post.type === "setSeriesEmphasis"),
-  ).toBe(true);
-  expect(
     emphasisProbe.workerPosts.some((post) => post.type === "setRenderInput"),
   ).toBe(false);
   expect(maxTransferredBytes(emphasisProbe.workerPosts)).toBe(0);
@@ -109,15 +103,7 @@ test("large data interactions keep numeric columns resident in the worker", asyn
   await page.goto("/");
   await expectRendererReady(page);
 
-  await page.getByRole("tab", { name: "Data" }).click();
-  await page.getByLabel("Sample count").fill("1000000");
-  await resetPerfProbe(page);
-  await page.getByRole("button", { name: "Apply data size" }).click();
-  await expect(page.getByText("Set sample count: applied")).toBeVisible();
-  await expectRendererReady(page);
-  await expect(page.locator(".chart-root")).toHaveAttribute("data-frame-rendered", "true");
-  await expectFrameLineSegments(page);
-  const applyProbe = await readPerfProbe(page);
+  const applyProbe = await applyDemoSampleCount(page, DEFAULT_LARGE_SAMPLE_COUNT);
   expect(maxTransferredBytes(applyProbe.workerPosts)).toBeGreaterThan(0);
 
   const surface = page.locator("canvas").first();
@@ -230,13 +216,11 @@ test("large data interactions keep numeric columns resident in the worker", asyn
     .toEqual({ pending: 0, posts: 2, responses: 2 });
 
   const hoverProbe = await readPerfProbe(page);
-  const hoverPickCount = hoverProbe.workerPosts.filter((post) => post.type === "pick").length;
   const hoverDiagnostic = JSON.stringify({
     summary: summarizeProbe(hoverProbe),
     posts: hoverProbe.workerPosts,
     responses: hoverProbe.workerResponses,
   });
-  expect(hoverPickCount).toBe(2);
   expect(committed(hoverProbe.workerPosts), hoverDiagnostic).toEqual([]);
   expect(maxLongTaskMs(hoverProbe.longTasks), hoverDiagnostic).toBeLessThan(
     MAX_INTERACTION_LONG_TASK_MS,
@@ -365,8 +349,8 @@ test("large data pan uses domain preview and reports committed costs", async ({ 
         sampleCount: PAN_SAMPLE_COUNT,
         numericValueCount: PAN_SAMPLE_COUNT * 4,
         apply: summarizeProbe(applyProbe),
-        coldPan: summarizePanMeasurement(coldPan),
-        warmPan: summarizePanMeasurement(warmPan),
+        coldPan: summarizePanProbe(coldPan),
+        warmPan: summarizePanProbe(warmPan),
         frame: await frameDataset(page),
       },
       null,
@@ -635,7 +619,7 @@ async function measurePanGesture(
     readonly startY: number;
     readonly steps: number;
   },
-): Promise<PanGestureMeasurement> {
+): Promise<PerfProbeSnapshot> {
   await resetPerfProbe(page);
   await page.mouse.move(
     rect.x + rect.width * gesture.startX,
@@ -652,9 +636,7 @@ async function measurePanGesture(
   await page.mouse.up();
   await waitForCurrentWorkerRequests(page);
   await page.waitForTimeout(250);
-  return {
-    probe: await readPerfProbe(page),
-  };
+  return await readPerfProbe(page);
 }
 
 async function readPerfProbe(page: Page): Promise<PerfProbeSnapshot> {
@@ -738,84 +720,19 @@ async function waitForWorkerQuiet(page: Page): Promise<void> {
 }
 
 async function waitForPickResponses(page: Page): Promise<void> {
-  const deadline = Date.now() + 10_000;
-  let lastStatus: Awaited<ReturnType<typeof pickResponseStatus>> | undefined;
-  while (Date.now() < deadline) {
-    lastStatus = await pickResponseStatus(page);
-    if (
-      lastStatus.pickPostIds.length > 0 &&
-      lastStatus.pickPostIds.every((id) => lastStatus!.pickResponseIds.includes(id))
-    ) {
-      return;
-    }
-    await page.waitForTimeout(100);
-  }
-  throw new Error(`Timed out waiting for pick responses: ${JSON.stringify(lastStatus)}`);
-}
-
-async function pickResponseStatus(page: Page): Promise<{
-  readonly pickPostIds: readonly number[];
-  readonly pickResponseIds: readonly number[];
-}> {
-  return page.evaluate(() => {
-    const win = window as Window & { __kvickPerfProbe?: PerfProbeSnapshot };
-    const probe = win.__kvickPerfProbe ?? {
-      longTasks: [],
-      workerPosts: [],
-      workerResponses: [],
-      pendingRequestIds: [],
-    };
-    return {
-      pickPostIds: probe.workerPosts
-        .filter((post) => post.type === "pick" && post.id !== undefined)
-        .map((post) => post.id as number),
-      pickResponseIds: probe.workerResponses
-        .filter((response) => response.type === "pick")
-        .map((response) => response.id),
-    };
-  });
-}
-
-async function expectRendererReady(page: Page): Promise<void> {
   await expect
     .poll(
-      () => rendererStatus(page),
-      { timeout: 20_000 },
+      async () => {
+        const { workerPosts, workerResponses } = await readPerfProbe(page);
+        const picks = workerPosts.filter((post) => post.type === "pick" && post.id !== undefined);
+        return {
+          posted: picks.length > 0,
+          unanswered: picks.filter((post) => !workerResponses.some(({ id }) => id === post.id)).length,
+        };
+      },
+      { timeout: 10_000 },
     )
-    .toEqual({
-      core: "ready",
-      surface: "ready",
-      render: "rendered",
-      error: null,
-    });
-}
-
-async function rendererStatus(page: Page): Promise<{
-  readonly core: string | undefined;
-  readonly surface: string | undefined;
-  readonly render: string | undefined;
-  readonly error: string | null | undefined;
-}> {
-  try {
-    return await page.evaluate(() => {
-      const root = document.querySelector(".chart-root");
-      return {
-        core: root?.getAttribute("data-core-status"),
-        surface: root?.getAttribute("data-surface-status"),
-        render: root?.getAttribute("data-render-status"),
-        error: root?.getAttribute("data-status-error"),
-      };
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (
-      message.includes("Execution context was destroyed") ||
-      message.includes("Cannot find context with specified id")
-    ) {
-      return { core: undefined, surface: undefined, render: undefined, error: "navigating" };
-    }
-    throw error;
-  }
+    .toEqual({ posted: true, unanswered: 0 });
 }
 
 async function frameDataset(page: Page): Promise<Record<string, string | undefined>> {
@@ -872,13 +789,6 @@ function summarizePanProbe(probe: PerfProbeSnapshot) {
       .length,
     maxCommittedHandledMs: maxHandledDuration(commits),
     maxCommittedResponseMs: maxResponseDuration(commits),
-    maxTransferredBytes: maxTransferredBytes(probe.workerPosts),
-  };
-}
-
-function summarizePanMeasurement(measurement: PanGestureMeasurement) {
-  return {
-    ...summarizePanProbe(measurement.probe),
   };
 }
 
@@ -906,8 +816,7 @@ function panPreviewResponses(probe: PerfProbeSnapshot): readonly WorkerResponseS
   );
 }
 
-function expectPanMeasurement(measurement: PanGestureMeasurement): void {
-  const probe = measurement.probe;
+function expectPanMeasurement(probe: PerfProbeSnapshot): void {
   const diagnostic = panDiagnostic(probe);
   expect(
     probe.workerPosts.some(

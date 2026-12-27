@@ -1,27 +1,6 @@
-import { expect, test, type Locator } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+import { firstPoint } from "../../../scripts/first-point.ts";
 import { openBlock } from "./charts.ts";
-
-/** Reads the first data point from the mounted chart, so a tap can land on it. */
-async function firstPoint(chart: Locator): Promise<{ x: number; y: number }> {
-  return chart.evaluate(async (element) => {
-    const key = Object.keys(element).find((key) => key.startsWith("__reactFiber$"))!;
-    let fiber = (element as any)[key];
-    while (fiber && !fiber.memoizedProps?.chart?.renderer) fiber = fiber.return;
-    if (!fiber) throw new Error("Mounted chart instance not found");
-    const { renderer, resolvedStore } = fiber.memoizedProps.chart;
-    let result = await renderer.navigatePick({ direction: "first" });
-    for (let attempt = 0; attempt < 32 && result.status === "ok" && result.value.active; attempt++) {
-      const { canvasX: x, canvasY: y, paneId, items: [item] } = result.value;
-      const plot = resolvedStore.state.renderInput.plotRects.find((rect: any) => rect.paneId === paneId);
-      const inside = x > plot.x + 4 && x < plot.x + plot.width - 4 && y > plot.y + 4 && y < plot.y + plot.height - 4;
-      if (inside) return { x, y };
-      result = await renderer.navigatePick({
-        direction: "next-x", current: { seriesId: item.seriesId, index: item.index }, step: 1,
-      });
-    }
-    throw new Error("No data point inside the plot");
-  });
-}
 
 test.beforeEach(async ({ page }) => {
   await page.goto("/docs/charts/");

@@ -1,14 +1,8 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
 import { colorToHex } from "@kvickchart/core";
 import { exampleTheme } from "../src/marks/theme";
-
-async function markFor(page: Page, kind: string) {
-  const section = page.locator(`[data-mark="${kind}"]`);
-  await section.scrollIntoViewIfNeeded();
-  const chart = section.locator('[data-slot="kvick-chart"]');
-  await expect(chart).toHaveAttribute("data-render-status", "rendered");
-  return { section, chart };
-}
+import { collectErrors, markFor } from "./charts";
+import { pictureOf } from "./pictures";
 
 test("native translucent fills match CSS compositing on light and dark backgrounds", async ({ page }) => {
   test.setTimeout(60_000);
@@ -32,26 +26,19 @@ test("native translucent fills match CSS compositing on light and dark backgroun
         context.fillRect(0, 0, 1, 1);
         return [...context.getImageData(0, 0, 1, 1).data.slice(0, 3)];
       }, colorToHex(exampleTheme(mode).background!));
-        const expected = rgb.map((channel, i) => Math.round(channel * alpha + background[i] * (1 - alpha)));
-        // The worker's rendered acknowledgement can precede browser composition.
-        await expect(async () => {
-          const png = (await chart.screenshot({ path: test.info().outputPath(`${mode}-${kind}.png`) })).toString("base64");
-          const matchingPixels = await page.evaluate(async ({ png, expected }) => {
-            const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-            const canvas = document.createElement("canvas");
-            canvas.width = bitmap.width; canvas.height = bitmap.height;
-            const context = canvas.getContext("2d")!;
-            context.drawImage(bitmap, 0, 0);
-            const pixels = context.getImageData(0, 0, canvas.width, canvas.height).data;
-            bitmap.close();
-            let matches = 0;
-            for (let i = 0; i < pixels.length; i += 4) {
-              if (expected.every((channel, c) => Math.abs(pixels[i + c] - channel) <= 1)) matches++;
-            }
-            return matches;
-          }, { png, expected });
-          expect(matchingPixels, `${mode} ${kind}: expected CSS fill ${expected}`).toBeGreaterThan(100);
-        }).toPass({ timeout: 10_000, intervals: [100, 250, 500] });
+      const expected = rgb.map((channel, i) => Math.round(channel * alpha + background[i] * (1 - alpha)));
+      // The worker's rendered acknowledgement can precede browser composition.
+      await expect(async () => {
+        const picture = await pictureOf(chart, test.info().outputPath(`${mode}-${kind}.png`));
+        const matchingPixels = await picture.evaluate(({ data }, expected) => {
+          let matches = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            if (expected.every((channel, c) => Math.abs(data[i + c] - channel) <= 1)) matches++;
+          }
+          return matches;
+        }, expected);
+        expect(matchingPixels, `${mode} ${kind}: expected CSS fill ${expected}`).toBeGreaterThan(100);
+      }).toPass({ timeout: 10_000, intervals: [100, 250, 500] });
     }
   }
 });
@@ -94,36 +81,29 @@ test("grouped bars keep the configured inner gap", async ({ page }) => {
     const { section, chart } = await markFor(page, kind);
     for (const gap of [4, 12, 0]) {
       await section.getByRole("slider", { name: "Bar gap" }).fill(String(gap));
-        await expect(async () => {
-          const png = (await chart.screenshot()).toString("base64");
-          const gaps = await page.evaluate(async ({ png, horizontal }) => {
-            const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-            const canvas = document.createElement("canvas");
-            canvas.width = bitmap.width; canvas.height = bitmap.height;
-            const context = canvas.getContext("2d")!;
-            context.drawImage(bitmap, 0, 0); bitmap.close();
-            const { data } = context.getImageData(0, 0, canvas.width, canvas.height);
-            let best: Array<{ start: number; end: number; color: number }> = [];
-            let bestSize = 0;
-            const along = horizontal ? canvas.height : canvas.width;
-            const across = horizontal ? canvas.width : canvas.height;
-            for (let row = 0; row < across; row++) {
-              const runs: typeof best = [];
-              for (let column = 0; column < along; column++) {
-                const index = (horizontal ? column * canvas.width + row : row * canvas.width + column) * 4;
-                const color = [[37, 99, 235], [96, 165, 250]].findIndex(rgb => rgb.every((v, c) => Math.abs(data[index + c] - v) <= 2));
-                if (color < 0) continue;
-                const last = runs.at(-1);
-                if (last && last.end === column && last.color === color) last.end++;
-                else runs.push({ start: column, end: column + 1, color });
-              }
-              const size = runs.reduce((sum, run) => sum + run.end - run.start, 0);
-              if (runs.length === 8 && size > bestSize) { best = runs; bestSize = size; }
+      await expect(async () => {
+        const gaps = await (await pictureOf(chart)).evaluate(({ data, width, height }, horizontal) => {
+          let best: Array<{ start: number; end: number; color: number }> = [];
+          let bestSize = 0;
+          const along = horizontal ? height : width;
+          const across = horizontal ? width : height;
+          for (let row = 0; row < across; row++) {
+            const runs: typeof best = [];
+            for (let column = 0; column < along; column++) {
+              const index = (horizontal ? column * width + row : row * width + column) * 4;
+              const color = [[37, 99, 235], [96, 165, 250]].findIndex(rgb => rgb.every((v, c) => Math.abs(data[index + c] - v) <= 2));
+              if (color < 0) continue;
+              const last = runs.at(-1);
+              if (last && last.end === column && last.color === color) last.end++;
+              else runs.push({ start: column, end: column + 1, color });
             }
-            return [0, 2, 4, 6].map(index => best[index + 1]?.start - best[index]?.end);
-          }, { png, horizontal: kind === "horizontal" });
-          for (const measured of gaps) expect(Math.abs(measured - gap)).toBeLessThanOrEqual(1);
-        }).toPass({ timeout: 10_000 });
+            const size = runs.reduce((sum, run) => sum + run.end - run.start, 0);
+            if (runs.length === 8 && size > bestSize) { best = runs; bestSize = size; }
+          }
+          return [0, 2, 4, 6].map(index => best[index + 1]?.start - best[index]?.end);
+        }, kind === "horizontal");
+        for (const measured of gaps) expect(Math.abs(measured - gap)).toBeLessThanOrEqual(1);
+      }).toPass({ timeout: 10_000 });
     }
     await section.getByRole("slider", { name: "Bar gap" }).fill("4");
     await section.screenshot({ path: test.info().outputPath(`${kind}-spacing.png`) });
@@ -152,10 +132,7 @@ for (const kind of ["radar", "radial"]) {
       };
     });
     await page.goto("/marks");
-    const pair = page.locator(`[data-mark="${kind}"]`);
-    await pair.scrollIntoViewIfNeeded();
-    const native = pair.locator('[data-slot="kvick-chart"]');
-    await expect(native).toHaveAttribute("data-render-status", "rendered");
+    const { section: pair, chart: native } = await markFor(page, kind);
     const plot = await native.locator("[data-example-plot]").boundingBox();
     expect(plot).not.toBeNull();
     const { x, y, width, height } = plot!;
@@ -188,11 +165,9 @@ test.describe("high-DPI radar", () => {
   test("radar uses device resolution while line keeps its performance default", async ({ page }) => {
     await page.goto("/marks");
     for (const [kind, ratio] of [["line", 1], ["radar", 2]] as const) {
-      const pair = page.locator(`[data-mark="${kind}"]`);
-      await pair.scrollIntoViewIfNeeded();
-      await expect(pair.locator('[data-slot="kvick-chart"]')).toHaveAttribute("data-render-status", "rendered");
+      const { chart } = await markFor(page, kind);
       await expect(async () => {
-        const size = await pair.locator("canvas").evaluate(canvas => ({ width: canvas.width, cssWidth: canvas.getBoundingClientRect().width }));
+        const size = await chart.locator("canvas").evaluate(canvas => ({ width: canvas.width, cssWidth: canvas.getBoundingClientRect().width }));
         expect(size.width).toBe(Math.floor(size.cssWidth) * ratio);
       }).toPass({ timeout: 10_000 });
     }
@@ -203,10 +178,7 @@ test.describe("radar at a fractional pixel ratio", () => {
   test.use({ deviceScaleFactor: 1.25 });
   test("rendered vertex stays aligned with its CSS hover position", async ({ page }) => {
     await page.goto("/marks");
-    const pair = page.locator('[data-mark="radar"]');
-    await pair.scrollIntoViewIfNeeded();
-    const native = pair.locator('[data-slot="kvick-chart"]');
-    await expect(native).toHaveAttribute("data-render-status", "rendered");
+    const { section: pair, chart: native } = await markFor(page, "radar");
     const canvas = native.locator("canvas");
     const rect = (await canvas.boundingBox())!;
     const plot = (await native.locator("[data-example-plot]").boundingBox())!;
@@ -214,17 +186,17 @@ test.describe("radar at a fractional pixel ratio", () => {
     const y = plot.y + plot.height / 2 - (Math.min(plot.width, plot.height) / 2 - 2) * 0.8 * 12 / 40;
     // Inspect the rendered bitmap, independently of the native picking coordinates.
     await expect(async () => {
-      const png = (await canvas.screenshot()).toString("base64");
-      const count = await page.evaluate(async ({ png, px, py, width, height }) => {
-        const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: "image/png" }));
-        const c = document.createElement("canvas"); c.width = bitmap.width; c.height = bitmap.height;
-        const ctx = c.getContext("2d")!; ctx.drawImage(bitmap, 0, 0); bitmap.close();
-        const tx = Math.round(px / width * c.width), ty = Math.round(py / height * c.height);
-        const data = ctx.getImageData(tx - 2, ty - 2, 5, 5).data;
+      const count = await (await pictureOf(canvas)).evaluate(({ data, width, height }, at) => {
+        const tx = Math.round(at.x * width), ty = Math.round(at.y * height);
         let count = 0;
-        for (let i = 0; i < data.length; i += 4) if (Math.abs(data[i] - 37) < 12 && Math.abs(data[i + 1] - 99) < 12 && Math.abs(data[i + 2] - 235) < 12) count++;
+        for (let row = ty - 2; row <= ty + 2; row++) {
+          for (let column = tx - 2; column <= tx + 2; column++) {
+            const i = (row * width + column) * 4;
+            if (Math.abs(data[i] - 37) < 12 && Math.abs(data[i + 1] - 99) < 12 && Math.abs(data[i + 2] - 235) < 12) count++;
+          }
+        }
         return count;
-      }, { png, px: x - rect.x, py: y - rect.y, width: rect.width, height: rect.height });
+      }, { x: (x - rect.x) / rect.width, y: (y - rect.y) / rect.height });
       expect(count).toBeGreaterThan(1);
     }).toPass({ timeout: 10_000 });
     await page.mouse.move(x, y);
@@ -236,10 +208,7 @@ test.describe("radar at a fractional pixel ratio", () => {
 
 test("radar dots stay filled on hover and refresh resolution when the pixel ratio changes", async ({ page }) => {
   await page.goto("/marks");
-  const pair = page.locator('[data-mark="radar"]');
-  await pair.scrollIntoViewIfNeeded();
-  const native = pair.locator('[data-slot="kvick-chart"]');
-  await expect(native).toHaveAttribute("data-render-status", "rendered");
+  const { section: pair, chart: native } = await markFor(page, "radar");
   const plot = (await native.locator('[data-example-plot]').boundingBox())!;
   const x = plot.x + plot.width / 2;
   const y = plot.y + plot.height / 2 - (Math.min(plot.width, plot.height) / 2 - 2) * 0.8 * 0.3;
@@ -272,8 +241,7 @@ test("native chart families render and expose keyboard inspection", async ({
   page,
 }) => {
   test.setTimeout(90_000);
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
   await page.goto("/marks?switch=1");
   const example = page.locator('[data-mark="switch"]');
   const chart = example.locator('[data-slot="kvick-chart"]');
@@ -312,21 +280,11 @@ test("native examples keep dark backgrounds, visible legends, and compact mobile
   const example = page.locator('[data-mark="switch"]');
   const chart = example.locator('[data-slot="kvick-chart"]');
   await expect(chart).toHaveAttribute("data-render-status", "rendered");
-  const png = await chart.screenshot();
-  const background = await page.evaluate(async (png) => {
-    const bitmap = await createImageBitmap(
-      await (await fetch(`data:image/png;base64,${png}`)).blob(),
-    );
-    const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    const context = canvas.getContext("2d")!;
-    context.drawImage(bitmap, 0, 0);
-    const pixel = [...context.getImageData(10, 10, 1, 1).data];
-    bitmap.close();
-    return pixel;
-  }, png.toString("base64"));
-  expect(Math.max(...background.slice(0, 3))).toBeLessThan(60);
+  const background = await (await pictureOf(chart)).evaluate(({ data, width }) => {
+    const corner = (10 * width + 10) * 4;
+    return [...data.subarray(corner, corner + 3)];
+  });
+  expect(Math.max(...background)).toBeLessThan(60);
 
   await example.getByRole("combobox").selectOption("donut");
   const swatch = chart
@@ -374,52 +332,48 @@ test("pie shared edges stay collinear and chart switches clear outside the plot"
     await expect(chart).toHaveAttribute("data-kind", "pie");
     await expect(chart).toHaveAttribute("data-render-status", "rendered");
     await chart.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(500);
-    const frame = await chart.evaluate((root) => {
-      const r = root.getBoundingClientRect();
-      const p = root.querySelector("[data-example-plot]")!.getBoundingClientRect();
-      const c = root.querySelector("canvas")!.getBoundingClientRect();
-      return {
-        cx: p.x - r.x + p.width / 2 + c.x - r.x + r.x - Math.floor(r.x),
-        cy: p.y - r.y + p.height / 2 + c.y - r.y + r.y - Math.floor(r.y),
-        bottom: p.bottom - r.top,
-      };
-    });
-    const png = (await chart.screenshot({ path: test.info().outputPath(`pie-boundary-${width}.png`) })).toString("base64");
-    const result = await page.evaluate(async ({ png, frame }) => {
-      const bitmap = await createImageBitmap(await (await fetch(`data:image/png;base64,${png}`)).blob());
-      const canvas = document.createElement("canvas");
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext("2d")!;
-      ctx.drawImage(bitmap, 0, 0);
-      bitmap.close();
-      const colors = [[37, 99, 235], [96, 165, 250], [147, 197, 253], [30, 58, 138]];
-      const angle = -Math.PI / 2 + 12 / 84 * 2 * Math.PI;
-      const mismatches: number[][] = [];
-      // The two halves of this boundary must lie on one diameter, even close
-      // to the junction. Test both sides against the actual raster colors.
-      for (const along of [-32, -16, -8, -4, 4, 8, 16, 32]) {
-        for (const side of [-1, 1]) {
-          const x = Math.floor(frame.cx + along * Math.cos(angle) - side * 1.5 * Math.sin(angle));
-          const y = Math.floor(frame.cy + along * Math.sin(angle) + side * 1.5 * Math.cos(angle));
-          const pixel = ctx.getImageData(x, y, 1, 1).data;
-          const distances = colors.map((color) => color.reduce((sum, channel, i) => sum + (channel - pixel[i]) ** 2, 0));
-          const actual = distances.indexOf(Math.min(...distances));
-          const expected = along > 0 ? (side > 0 ? 1 : 0) : (side > 0 ? 2 : 3);
-          if (actual !== expected) mismatches.push([x, y, actual, expected]);
+    await expect(async () => {
+      const frame = await chart.evaluate((root) => {
+        const r = root.getBoundingClientRect();
+        const p = root.querySelector("[data-example-plot]")!.getBoundingClientRect();
+        const c = root.querySelector("canvas")!.getBoundingClientRect();
+        return {
+          cx: p.x - r.x + p.width / 2 + c.x - r.x + r.x - Math.floor(r.x),
+          cy: p.y - r.y + p.height / 2 + c.y - r.y + r.y - Math.floor(r.y),
+          bottom: p.bottom - r.top,
+        };
+      });
+      const picture = await pictureOf(chart, test.info().outputPath(`pie-boundary-${width}.png`));
+      const result = await picture.evaluate(({ data, width }, frame) => {
+        const colors = [[37, 99, 235], [96, 165, 250], [147, 197, 253], [30, 58, 138]];
+        const angle = -Math.PI / 2 + 12 / 84 * 2 * Math.PI;
+        const mismatches: number[][] = [];
+        // The two halves of this boundary must lie on one diameter, even close
+        // to the junction. Test both sides against the actual raster colors.
+        for (const along of [-32, -16, -8, -4, 4, 8, 16, 32]) {
+          for (const side of [-1, 1]) {
+            const x = Math.floor(frame.cx + along * Math.cos(angle) - side * 1.5 * Math.sin(angle));
+            const y = Math.floor(frame.cy + along * Math.sin(angle) + side * 1.5 * Math.cos(angle));
+            const pixel = data.subarray((y * width + x) * 4);
+            const distances = colors.map((color) => color.reduce((sum, channel, i) => sum + (channel - pixel[i]) ** 2, 0));
+            const actual = distances.indexOf(Math.min(...distances));
+            const expected = along > 0 ? (side > 0 ? 1 : 0) : (side > 0 ? 2 : 3);
+            if (actual !== expected) mismatches.push([x, y, actual, expected]);
+          }
         }
-      }
-      // A WebGL multisample resolve must clear the old bar pixels outside the
-      // new pane too. This band lies above the DOM legend and footer.
-      const band = ctx.getImageData(8, Math.ceil(frame.bottom) + 2, canvas.width - 16, 6).data;
-      let saturated = 0;
-      for (let i = 0; i < band.length; i += 4) {
-        if (Math.max(band[i], band[i + 1], band[i + 2]) - Math.min(band[i], band[i + 1], band[i + 2]) > 30) saturated++;
-      }
-      return { mismatches, saturated };
-    }, { png, frame });
-    expect(result.mismatches).toEqual([]);
-    expect(result.saturated).toBe(0);
+        // A WebGL multisample resolve must clear the old bar pixels outside the
+        // new pane too. This band lies above the DOM legend and footer.
+        let saturated = 0;
+        const top = Math.ceil(frame.bottom) + 2;
+        for (let y = top; y < top + 6; y++) {
+          for (let x = 8; x < width - 8; x++) {
+            const [red, green, blue] = data.subarray((y * width + x) * 4);
+            if (Math.max(red, green, blue) - Math.min(red, green, blue) > 30) saturated++;
+          }
+        }
+        return { mismatches, saturated };
+      }, frame);
+      expect(result).toEqual({ mismatches: [], saturated: 0 });
+    }).toPass({ timeout: 10_000 });
   }
 });

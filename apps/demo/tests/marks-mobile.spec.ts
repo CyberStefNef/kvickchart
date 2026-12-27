@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { firstPoint, mountedChart } from "../../../scripts/first-point";
+import { collectErrors, markFor } from "./charts";
 
 const kinds = [
   "line",
@@ -20,54 +22,11 @@ const kinds = [
   "errorbar",
 ];
 
-/** Same test-only mounted-instance access used by marks-hover.spec.ts. */
-async function chartSnapshot(root: Locator, pick = false) {
-  return root.evaluate(async (element, pick) => {
-    const key = Object.keys(element).find((key) => key.startsWith("__reactFiber$"))!;
-    let fiber = (element as any)[key];
-    while (fiber && !fiber.memoizedProps?.chart?.renderer) fiber = fiber.return;
-    if (!fiber) throw new Error("Mounted chart instance not found");
-    const chart = fiber.memoizedProps.chart;
-    let result = pick ? await chart.renderer.navigatePick({ direction: "first" }) : undefined;
-    for (
-      let attempt = 0;
-      attempt < 32 && result?.status === "ok" && result.value.active;
-      attempt++
-    ) {
-      const plot = chart.resolvedStore.state.renderInput.plotRects.find(
-        (plot: any) => plot.paneId === result.value.paneId,
-      );
-      if (
-        result.value.canvasX > plot.x + 4 &&
-        result.value.canvasX < plot.x + plot.width - 4 &&
-        result.value.canvasY > plot.y + 4 &&
-        result.value.canvasY < plot.y + plot.height - 4
-      )
-        break;
-      const item = result.value.items[0];
-      result = await chart.renderer.navigatePick({
-        direction: "next-x",
-        current: { seriesId: item.seriesId, index: item.index },
-        step: 1,
-      });
-    }
-    return {
-      domains: Object.fromEntries(
-        Object.entries(chart.resolvedStore.state.axisDomains).map(([id, value]) => [
-          id,
-          (value as any).domain,
-        ]),
-      ),
-      selection: chart.atoms.selection.get(),
-      xAxisId: chart.resolvedStore.state.renderInput.definition.axes.find(
-        (axis: any) => axis.dimension === "x",
-      ).id,
-      point:
-        result?.status === "ok" && result.value.active
-          ? { x: result.value.canvasX, y: result.value.canvasY, mark: result.value.items[0].mark }
-          : null,
-    };
-  }, pick);
+async function xDomain(chart: Locator): Promise<readonly [number, number]> {
+  return (await mountedChart(chart)).evaluate(({ resolvedStore: { state } }) => {
+    const axis = state.renderInput.definition.axes.find((axis: any) => axis.dimension === "x");
+    return state.axisDomains[axis.id].domain;
+  });
 }
 
 async function trustedGesture(page: Page, points: { x: number; y: number }[][]) {
@@ -85,28 +44,18 @@ async function trustedGesture(page: Page, points: { x: number; y: number }[][]) 
   }
 }
 
-async function chartFor(page: Page, kind: string) {
-  const section = page.locator(`[data-mark="${kind}"]`);
-  await section.scrollIntoViewIfNeeded();
-  const root = section.locator('[data-slot="kvick-chart"]');
-  await expect(root).toHaveAttribute("data-render-status", "rendered");
-  return root;
-}
-
 // Chromium sends real touch input, rather than resizing desktop mouse tests.
 test("every chart family renders, accepts tap inspection, and keeps its reading inside the mobile frame", async ({
   page,
 }, info) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
   await page.goto("/marks");
   for (const kind of kinds) {
     try {
-      const root = await chartFor(page, kind);
-      const state = await chartSnapshot(root, true);
-      expect(state.point, `${kind}: native inspection coordinate`).not.toBeNull();
+      const { chart: root } = await markFor(page, kind);
+      const point = await firstPoint(root);
       const canvas = (await root.locator("canvas").boundingBox())!;
-      await page.touchscreen.tap(canvas.x + state.point!.x, canvas.y + state.point!.y);
+      await page.touchscreen.tap(canvas.x + point.x, canvas.y + point.y);
       const tooltip = root.getByRole("group", { name: "Pinned chart reading" });
       await expect(tooltip, `${kind}: trusted tap pins inspection`).toBeVisible({ timeout: 3000 });
       const layout = await root.evaluate((element) => {
@@ -138,7 +87,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
       await tooltip.getByRole("button", { name: "Unpin chart reading" }).tap();
       await expect(tooltip).toHaveCount(0);
       if (!["pie", "donut", "radar", "radial"].includes(kind)) {
-        const before = await chartSnapshot(root);
+        const span = ([start, end]: readonly [number, number]) => end - start;
+        const before = span(await xDomain(root));
         const plot = (await root.locator("[data-example-plot]").boundingBox())!;
         const center = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };
         const distance = Math.min(20, plot.width / 8);
@@ -152,11 +102,9 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
             { x: center.x + distance * 1.5 + 8, y: center.y },
           ],
         ]);
-        const firstAxis = before.xAxisId;
-        const span = (domain: any) => domain[1] - domain[0];
         await expect
-          .poll(async () => span((await chartSnapshot(root)).domains[firstAxis]), { timeout: 3000 })
-          .toBeCloseTo(span(before.domains[firstAxis]) / 1.5, 1);
+          .poll(async () => span(await xDomain(root)), { timeout: 3000 })
+          .toBeCloseTo(before / 1.5, 1);
       }
     } catch (error) {
       expect.soft(false, `${kind}: ${String(error)}`).toBe(true);

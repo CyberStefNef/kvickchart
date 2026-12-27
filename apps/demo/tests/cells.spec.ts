@@ -12,7 +12,7 @@ test("a heatmap looks the same from a texture as cell by cell", async ({ page })
     await page.mouse.move(0, 0);
     // The cell beside the others, and the edges of cells that end in the middle of a pixel.
     await expect(async () => {
-      const { differ, colored } = await difference(page, charts);
+      const { differ, colored } = await difference(charts);
       expect(colored).toBeGreaterThan(0.3);
       expect(differ).toBeLessThan(0.02);
     }).toPass({ timeout: 10_000, intervals: [100, 250, 500] });

@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 
+import { collectErrors } from "./charts";
 import { difference } from "./pictures";
 
 // Both charts fit in the window, and there is room for the mouse beside them.
@@ -15,8 +16,7 @@ const kinds = [
 for (const { kind, rows } of kinds) {
   test(`a chart of ${kind} that got its rows in pieces looks like one that got all at once`, async ({ page }) => {
     test.setTimeout(90_000);
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
+    const errors = collectErrors(page);
     await page.goto(`/growing?kind=${kind}`);
     const charts = ["In pieces", "At once"].map((name) =>
       page.locator('[data-slot="kvick-chart"]').filter({ has: page.getByLabel(name) }),
@@ -30,7 +30,7 @@ for (const { kind, rows } of kinds) {
       await page.mouse.move(1150, 450);
       // A view that moved gets all of its detail once it rests.
       await expect(async () => {
-        const { differ, colored } = await difference(page, charts);
+        const { differ, colored } = await difference(charts);
         expect(colored, view).toBeGreaterThan(0.05);
         expect(differ, view).toBeLessThan(0.001);
       }).toPass({ timeout: 20_000, intervals: [250, 500, 1000] });
@@ -60,8 +60,7 @@ for (const { kind, rows } of kinds) {
 
 test("charts on one page grow together, and new ones can take their place", async ({ page }) => {
   test.setTimeout(180_000);
-  const problems: string[] = [];
-  page.on("pageerror", (error) => problems.push(error.message));
+  const problems = collectErrors(page);
   page.on("console", (message) => {
     if (/WebGL|context/i.test(message.text())) problems.push(message.text());
   });
@@ -83,7 +82,7 @@ test("charts on one page grow together, and new ones can take their place", asyn
       await expect(page.locator("[data-rows]").nth(index)).toHaveAttribute("data-rows", String(kinds[index]!.rows), { timeout: 60_000 });
       await expect(chart).toHaveAttribute("data-render-status", "rendered");
       await expect(async () => {
-        expect((await difference(page, [chart, chart])).colored, kinds[index]!.kind).toBeGreaterThan(0.05);
+        expect((await difference([chart, chart])).colored, kinds[index]!.kind).toBeGreaterThan(0.05);
       }).toPass({ timeout: 20_000 });
     }
   }

@@ -1,17 +1,11 @@
-import { expect, test, type Page } from "@playwright/test";
-
-async function chartFor(page: Page, kind: string) {
-  const pair = page.locator(`[data-mark="${kind}"]`);
-  await pair.scrollIntoViewIfNeeded();
-  const chart = pair.locator('[data-slot="kvick-chart"]');
-  await expect(chart).toHaveAttribute("data-render-status", "rendered");
-  return chart;
-}
+import { expect, test } from "@playwright/test";
+import { mountedChart } from "../../../scripts/first-point";
+import { markFor } from "./charts";
 
 test("categorical hover shares readings and horizontal bars use category labels", async ({ page }) => {
   await page.goto("/marks");
   for (const kind of ["grouped", "stacked", "percent", "horizontal"]) {
-    const chart = await chartFor(page, kind);
+    const { chart } = await markFor(page, kind);
     const plot = (await chart.locator('[data-example-plot]').boundingBox())!;
     await page.mouse.move(plot.x + plot.width * (kind === "horizontal" ? 0.8 : 0.125), plot.y + plot.height * (kind === "horizontal" ? 0.125 : 0.15));
     const tooltip = chart.getByRole("tooltip");
@@ -26,7 +20,7 @@ test("categorical hover shares readings and horizontal bars use category labels"
 
 test("line markers stay on data without default guides while tooltip follows pointer", async ({ page }) => {
   await page.goto("/marks");
-  const chart = await chartFor(page, "line");
+  const { chart } = await markFor(page, "line");
   const plot = (await chart.locator('[data-example-plot]').boundingBox())!;
   await page.mouse.move(plot.x + plot.width * 0.25, plot.y + plot.height * 0.6);
   const tooltip = chart.getByRole("tooltip");
@@ -53,11 +47,11 @@ test("line markers stay on data without default guides while tooltip follows poi
 
 test("scatter needs a nearby point and heatmap includes both coordinates", async ({ page }) => {
   await page.goto("/marks");
-  const scatter = await chartFor(page, "scatter");
+  const { chart: scatter } = await markFor(page, "scatter");
   const plot = (await scatter.locator('[data-example-plot]').boundingBox())!;
   await page.mouse.move(plot.x + plot.width * 0.5, plot.y + 5);
   await expect(scatter.getByRole("tooltip")).toHaveCount(0);
-  const heatmap = await chartFor(page, "heatmap");
+  const { chart: heatmap } = await markFor(page, "heatmap");
   const cells = (await heatmap.locator('[data-example-plot]').boundingBox())!;
   await page.mouse.move(cells.x + cells.width * 0.25, cells.y + cells.height * 0.75);
   await expect(heatmap.getByRole("tooltip")).toContainText("Mon · Morning");
@@ -69,7 +63,7 @@ test("scatter needs a nearby point and heatmap includes both coordinates", async
 test("pinned inspection remains usable on a narrow chart", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/marks");
-  const chart = await chartFor(page, "candlestick");
+  const { chart } = await markFor(page, "candlestick");
   await chart.locator('canvas').focus();
   await page.keyboard.press("Enter");
   await expect(chart.getByRole("tooltip")).toBeVisible();
@@ -89,7 +83,7 @@ test("pinned inspection remains usable on a narrow chart", async ({ page }) => {
 test("pointer presentation stays responsive while a data pick is pending", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/marks");
-  const chart = await chartFor(page, "line");
+  const { chart } = await markFor(page, "line");
   const plot = (await chart.locator('[data-example-plot]').boundingBox())!;
   await page.mouse.move(plot.x + plot.width * 0.25, plot.y + plot.height * 0.6);
   const tooltip = chart.getByRole("tooltip");
@@ -102,12 +96,7 @@ test("pointer presentation stays responsive while a data pick is pending", async
 
   // Test-only access to the mounted instance: stall the asynchronous renderer
   // boundary without adding a production debug API or changing native picking.
-  await chart.evaluate(element => {
-    const key = Object.keys(element).find(key => key.startsWith("__reactFiber$"))!;
-    let fiber = (element as any)[key];
-    while (fiber && !fiber.memoizedProps?.chart?.renderer) fiber = fiber.return;
-    if (!fiber) throw new Error("Mounted chart instance not found");
-    const renderer = fiber.memoizedProps.chart.renderer;
+  await (await mountedChart(chart)).evaluate(({ renderer }) => {
     const original = renderer.pick;
     let calls = 0;
     const pending: Array<() => void> = [];
@@ -140,7 +129,7 @@ test("pointer presentation stays responsive while a data pick is pending", async
 
 test("mouse cursors follow plot capability and pan lifecycle", async ({ page }) => {
   await page.goto("/marks");
-  const chart = await chartFor(page, "line");
+  const { chart } = await markFor(page, "line");
   const canvas = chart.locator("canvas");
   const plot = (await chart.locator("[data-example-plot]").boundingBox())!;
   const bounds = (await canvas.boundingBox())!;
@@ -162,7 +151,7 @@ test("mouse cursors follow plot capability and pan lifecycle", async ({ page }) 
   await expect(canvas).toHaveCSS("cursor", "default");
   await page.mouse.up();
 
-  const pie = await chartFor(page, "pie");
+  const { chart: pie } = await markFor(page, "pie");
   const circle = (await pie.locator("[data-example-plot]").boundingBox())!;
   await page.mouse.move(circle.x + circle.width / 2, circle.y + circle.height / 2);
   await expect(pie.locator("canvas")).toHaveCSS("cursor", "default");
@@ -170,7 +159,7 @@ test("mouse cursors follow plot capability and pan lifecycle", async ({ page }) 
 
 test("region tools use crosshairs only over the plot", async ({ page }) => {
   await page.goto("/marks");
-  const chart = await chartFor(page, "line");
+  const { chart } = await markFor(page, "line");
   const canvas = chart.locator("canvas");
   const plot = (await chart.locator("[data-example-plot]").boundingBox())!;
   // Exercise the public tool actions through the mounted provider.
@@ -199,7 +188,7 @@ test("region tools use crosshairs only over the plot", async ({ page }) => {
 test("charts use an arrow at rest and retain panning", async ({ page }) => {
   await page.goto("/marks");
   for (const kind of ["line", "grouped", "pie"]) {
-    const chart = await chartFor(page, kind);
+    const { chart } = await markFor(page, kind);
     const canvas = chart.locator("canvas");
     const plot = (await chart.locator("[data-example-plot]").boundingBox())!;
     await page.mouse.move(plot.x + plot.width * 0.4, plot.y + plot.height * 0.4);
@@ -214,7 +203,7 @@ test("charts use an arrow at rest and retain panning", async ({ page }) => {
 
 test("tooltip appears in place on first entry and re-entry without flying from a corner", async ({ page }) => {
   await page.goto("/marks");
-  const chart = await chartFor(page, "line");
+  const { chart } = await markFor(page, "line");
   const plot = (await chart.locator("[data-example-plot]").boundingBox())!;
   for (let entry = 0; entry < 2; entry++) {
     await page.mouse.move(0, 0);

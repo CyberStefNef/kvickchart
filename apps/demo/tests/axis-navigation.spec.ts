@@ -1,5 +1,7 @@
 import { expect, test, type Locator } from "@playwright/test";
 
+import { collectErrors } from "./charts";
+
 async function ticks(lane: Locator) {
   return lane.locator(".kvick-axis-tick").evaluateAll((elements) =>
     elements.map((element) => {
@@ -16,8 +18,7 @@ async function ticks(lane: Locator) {
 test("native axis lanes pan independently, retain capture and reset without application handlers", async ({
   page,
 }) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = collectErrors(page);
   await page.goto("/");
   const root = page.locator(".chart-root");
   await expect(root).toHaveAttribute("data-render-status", "rendered");
@@ -45,7 +46,6 @@ test("native axis lanes pan independently, retain capture and reset without appl
     await expect.poll(() => ticks(right)).not.toEqual(rightBefore);
     expect(await ticks(left)).toEqual(leftBefore);
     expect(await ticks(time)).toEqual(timeBefore);
-    await page.screenshot({ path: "../../output/axis-navigation/dragging.png" });
     await page.mouse.move(x, y, { steps: 5 });
     await expect.poll(() => ticks(right)).toEqual(rightBefore);
   } finally {
