@@ -806,17 +806,11 @@ impl NativeChart {
         }) {
             return Err("Axis text requires invalid or excessive margins".into());
         }
-        let next: HashMap<_, _> = margins.iter().cloned().collect();
-        if self.text_margins != next {
-            self.text_margins = next;
-            self.layout = None;
-        }
+        self.text_margins = margins.iter().cloned().collect();
         Ok(())
     }
 
-    /// Update presentation-owned layout after CSS reflow, preserving the data,
-    /// visibility and navigation state (e.g. when a bottom legend wraps).
-    /// Use the renderer's fallback palette for presentation UI as well as marks.
+    /// The color of a series that neither it nor the theme gives one.
     pub fn default_series_color(index: usize) -> [f32; 4] {
         crate::chart::ThemeSpec::default().palette_color(index)
     }
@@ -826,11 +820,10 @@ impl NativeChart {
         self.metadata["definition"]["theme"] = definition["theme"].clone();
     }
 
+    /// Update presentation-owned layout after CSS reflow, preserving the data,
+    /// visibility and navigation state (e.g. when a bottom legend wraps).
     pub fn set_presentation_layout(&mut self, layout: &Value) {
-        if self.metadata["layout"] != *layout {
-            self.metadata["layout"] = layout.clone();
-            self.layout = None;
-        }
+        self.metadata["layout"] = layout.clone();
     }
 
     /// Typed geometry and axis labels for native presentation backends, without SVG.
