@@ -1486,11 +1486,33 @@ export function createKvickChartCore<
   let currentOnChartEvent = options.onChartEvent;
   let currentOnHoverChange = options.onHoverChange;
   let instance: KvickChartCoreInstance<Row, any, any, any>;
+  const currentContext = (): CommitContext<Row> => ({
+    chart: instance,
+    currentDefinition,
+    rawData,
+    dataAtom,
+    definitionAtom: definitionSource.atom,
+    modelAtom,
+    features,
+    generateSelectionId: () => {
+      selectionIdCounter += 1;
+      return `selection-${selectionIdCounter}`;
+    },
+    onCommit: (definition, data) => {
+      currentDefinition = definition;
+      rawData = data;
+    },
+  });
   /** Commands start from a definitionAtom value that was set outside the chart. */
-  const syncedDefinition = () => {
+  const syncedContext = () => {
     if (definitionSource.atom.get() !== currentDefinition) void instance.setOptions({});
-    return currentDefinition;
+    return currentContext();
   };
+  const editDefinition = (
+    command: string,
+    source: ChangeSource,
+    edit: DefinitionEdit<Row>,
+  ) => commitDefinitionEdit(syncedContext(), command, source, edit);
   instance = {
     get model() {
       return modelAtom.get();
@@ -1638,15 +1660,8 @@ export function createKvickChartCore<
         typeof nextOptionsOrUpdater === "function"
           ? nextOptionsOrUpdater(currentOptions)
           : nextOptionsOrUpdater;
-      return updateChartOptions({
-        chart: instance,
-        currentDefinition,
-        definitionAtom: definitionSource.atom,
-        dataAtom,
-        features,
-        modelAtom,
+      return updateChartOptions(currentContext(), {
         nextOptions,
-        rawData,
         source,
         setExternalAtoms: (nextAtoms) => {
           currentExternalAtoms = nextAtoms as AnyAtomMap;
@@ -1658,109 +1673,35 @@ export function createKvickChartCore<
         setOnHoverChange: (handler) => {
           currentOnHoverChange = handler;
         },
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
       });
     },
     setData: (data, source = "data") =>
-      setChartData({
-        chart: instance,
-        command: "setData",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        nextRawData: data,
-        rawData,
-        source,
-        onCommit: (definition, committedData) => {
-          currentDefinition = definition;
-          rawData = committedData;
-        },
-      }),
+      setChartData(syncedContext(), { command: "setData", nextRawData: data, source }),
     replaceFieldData: (field, data, source = "data") =>
-      replaceFieldData({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        data,
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        field,
-        modelAtom,
-        rawData,
-        source,
-        onCommit: (definition, committedData) => {
-          currentDefinition = definition;
-          rawData = committedData;
-        },
-      }),
+      replaceFieldData(syncedContext(), field, data, source),
     appendFieldData: (field, data, source = "data") =>
-      appendChartData({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        data: { [field]: data } as AppendDataInput<Row>,
+      appendChartData(syncedContext(), {
         command: "appendFieldData",
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
+        data: { [field]: data } as AppendDataInput<Row>,
         source,
-        onCommit: (definition, committedData) => {
-          currentDefinition = definition;
-          rawData = committedData;
-        },
       }),
     appendData: (data, options = {}) =>
-      appendChartData({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        data,
+      appendChartData(syncedContext(), {
         command: "appendData",
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
+        data,
         ...(typeof options === "string" ? { source: options } : { source: "data", ...options }),
-        onCommit: (definition, committedData) => {
-          currentDefinition = definition;
-          rawData = committedData;
-        },
       }),
     batch: (callback, source = "api") =>
-      runBatch({
-        command: "batch",
-        callback,
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        source,
-        generateSelectionId: () => {
-          selectionIdCounter += 1;
-          return `selection-${selectionIdCounter}`;
-        },
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      runBatch(syncedContext(), "batch", callback, source),
     dispatchCommand: (command, payload, source = "api") => {
       const handler = dynamicCommands.get(command);
       if (!handler) {
         return Promise.resolve(blockedCommandNotRegistered(command, source));
       }
-      return runBatch({
+      return runBatch(
+        syncedContext(),
         command,
-        callback: (tx) =>
+        (tx) =>
           handler({
             chart: instance as unknown as KvickChartCoreInstance<any>,
             command,
@@ -1768,295 +1709,41 @@ export function createKvickChartCore<
             source,
             tx: tx as unknown as KvickChartBatchTransaction<any>,
           }),
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
         source,
-        generateSelectionId: () => {
-          selectionIdCounter += 1;
-          return `selection-${selectionIdCounter}`;
-        },
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      });
+      );
     },
     addAxis: (axisId, axis, source = "api") =>
-      commitDefinitionEdit({
-        chart: instance,
-        command: "addAxis",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        source,
-        buildDefinition: (definition) =>
-          addAxisDefinition(definition, axisId, axis),
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("addAxis", source, definitionEdits.addAxis(axisId, axis)),
     addPane: (paneId, pane, source = "api") =>
-      commitDefinitionEdit({
-        chart: instance,
-        command: "addPane",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        source,
-        buildDefinition: (definition) =>
-          addPaneDefinition(definition, paneId, pane),
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("addPane", source, definitionEdits.addPane(paneId, pane)),
     addSeries: (seriesId, series, source = "api") =>
-      commitDefinitionEdit({
-        chart: instance,
-        command: "addSeries",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        source,
-        buildDefinition: (definition) =>
-          addSeriesDefinition(definition, seriesId, series),
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("addSeries", source, definitionEdits.addSeries(seriesId, series)),
     removeAxis: (axisId, source = "api") =>
-      removeAxis({
-        axisId,
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("removeAxis", source, (definition) =>
+        referencedAxisError(instance.model, axisId) ?? definitionEdits.removeAxis<Row>(axisId)(definition)),
     removePane: (paneId, source = "api") =>
-      removePane({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        paneId,
-        rawData,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("removePane", source, (definition) =>
+        referencedPaneError(instance.model, paneId) ?? definitionEdits.removePane<Row>(paneId)(definition)),
     removeSeries: (seriesId, source = "api") =>
-      removeSeries({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("removeSeries", source, definitionEdits.removeSeries(seriesId)),
     setPaneXAxes: (paneId, axisIds, source = "api") =>
-      setPaneAxes({
-        axisIds,
-        chart: instance,
-        command: "setPaneXAxes",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "x",
-        features,
-        modelAtom,
-        paneId,
-        rawData,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setPaneXAxes", source, definitionEdits.setPaneXAxes(paneId, axisIds)),
     setPaneYAxes: (paneId, axisIds, source = "api") =>
-      setPaneAxes({
-        axisIds,
-        chart: instance,
-        command: "setPaneYAxes",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "y",
-        features,
-        modelAtom,
-        paneId,
-        rawData,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setPaneYAxes", source, definitionEdits.setPaneYAxes(paneId, axisIds)),
     setSeriesPane: (seriesId, paneId, source = "api") =>
-      setSeriesPane({
-        chart: instance,
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        paneId,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setSeriesPane", source, definitionEdits.setSeriesPane(seriesId, paneId)),
     setSeriesX: (seriesId, field, source = "api") =>
-      setSeriesField({
-        chart: instance,
-        command: "setSeriesX",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "x",
-        features,
-        field,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setSeriesX", source, definitionEdits.setSeriesX(seriesId, field)),
     setSeriesY: (seriesId, field, source = "api") =>
-      setSeriesField({
-        chart: instance,
-        command: "setSeriesY",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "y",
-        features,
-        field,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setSeriesY", source, definitionEdits.setSeriesY(seriesId, field)),
     setSeriesXAxis: (seriesId, xAxisId, source = "api") =>
-      setSeriesAxis({
-        axisId: xAxisId,
-        chart: instance,
-        command: "setSeriesXAxis",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "x",
-        features,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setSeriesXAxis", source, definitionEdits.setSeriesXAxis(seriesId, xAxisId)),
     setSeriesYAxis: (seriesId, yAxisId, source = "api") =>
-      setSeriesAxis({
-        axisId: yAxisId,
-        chart: instance,
-        command: "setSeriesYAxis",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        dimension: "y",
-        features,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("setSeriesYAxis", source, definitionEdits.setSeriesYAxis(seriesId, yAxisId)),
     moveSeriesBefore: (seriesId, beforeSeriesId, source = "api") =>
-      moveSeries({
-        chart: instance,
-        command: "moveSeriesBefore",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        targetSeriesId: beforeSeriesId,
-        placement: "before",
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("moveSeriesBefore", source, definitionEdits.moveSeriesBefore(seriesId, beforeSeriesId)),
     moveSeriesAfter: (seriesId, afterSeriesId, source = "api") =>
-      moveSeries({
-        chart: instance,
-        command: "moveSeriesAfter",
-        currentDefinition: syncedDefinition(),
-        dataAtom,
-        definitionAtom: definitionSource.atom,
-        features,
-        modelAtom,
-        rawData,
-        seriesId,
-        source,
-        targetSeriesId: afterSeriesId,
-        placement: "after",
-        onCommit: (definition, data) => {
-          currentDefinition = definition;
-          rawData = data;
-        },
-      }),
+      editDefinition("moveSeriesAfter", source, definitionEdits.moveSeriesAfter(seriesId, afterSeriesId)),
     setPlotRects: (plotRects, source = "api") => {
       const previousLayout = resolvePlotLayout(
         instance.model,
@@ -2105,15 +1792,7 @@ export function createKvickChartCore<
     deselectSeries: (seriesId, source = "api") =>
       deselectSeries(instance, seriesId, source),
     addSelectionInterval: (interval, source = "api") =>
-      addSelectionInterval(
-        instance,
-        interval,
-        () => {
-          selectionIdCounter += 1;
-          return `selection-${selectionIdCounter}`;
-        },
-        source,
-      ),
+      addSelectionInterval(currentContext(), interval, source),
     removeSelectionInterval: (selectionId, source = "api") =>
       removeSelectionInterval(instance, selectionId, source),
     clearSelection: (source = "api") => clearSelection(instance, source),
@@ -2575,58 +2254,67 @@ function createDefinitionSource<
   return { atom: createAtom(options.definition), ownership: "readonly" };
 }
 
-async function updateChartOptions<Row>(params: {
-  readonly chart: KvickChartCoreInstance<Row, any, any>;
+/** What every command needs to change the chart. */
+type CommitContext<Row> = {
+  readonly chart: AnyKvickChartCoreInstance<Row>;
   readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly nextOptions: KvickChartCoreSetOptions<Row, any, any>;
   readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly setExternalAtoms: (atoms: AnyAtomMap) => void;
-  readonly setOnChartEvent: (handler: ChartEventHandler | undefined) => void;
-  readonly setOnHoverChange: (
-    handler: ChartHoverChangeHandler | undefined,
-  ) => void;
+  readonly dataAtom: Atom<NormalizedChartData>;
+  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
+  readonly modelAtom: Atom<CoreChartModel>;
+  readonly features: readonly AnyChartFeature[];
+  readonly generateSelectionId: () => string;
   readonly onCommit: (
     definition: ChartDefinitionInput<Row>,
     data: ChartData<Row> | undefined,
   ) => void;
-}): Promise<CommandResult> {
-  const stableOptionsError = validateStableUpdateOptions(params);
+};
+
+async function updateChartOptions<Row>(
+  context: CommitContext<Row>,
+  params: {
+    readonly nextOptions: KvickChartCoreSetOptions<Row, any, any>;
+    readonly source: ChangeSource;
+    readonly setExternalAtoms: (atoms: AnyAtomMap) => void;
+    readonly setOnChartEvent: (handler: ChartEventHandler | undefined) => void;
+    readonly setOnHoverChange: (
+      handler: ChartHoverChangeHandler | undefined,
+    ) => void;
+  },
+): Promise<CommandResult> {
+  const { chart } = context;
+  const stableOptionsError = validateStableUpdateOptions(context, params.nextOptions);
   if (stableOptionsError) {
     return failed("setOptions", stableOptionsError, params.source);
   }
 
   const nextDefinition =
-    params.chart.definitionOwnership === "atom"
-      ? params.definitionAtom.get()
-      : (params.nextOptions.definition ?? params.currentDefinition);
+    chart.definitionOwnership === "atom"
+      ? context.definitionAtom.get()
+      : (params.nextOptions.definition ?? context.currentDefinition);
   const nextRawData = hasOwn(params.nextOptions, "data")
     ? params.nextOptions.data
-    : params.rawData;
+    : context.rawData;
   const nextExternalAtoms = hasOwn(params.nextOptions, "atoms")
     ? (params.nextOptions.atoms ?? {})
-    : params.chart.externalAtoms;
+    : chart.externalAtoms;
   const onChartEventChanged = hasOwn(params.nextOptions, "onChartEvent");
   const nextOnChartEvent = onChartEventChanged
     ? params.nextOptions.onChartEvent
-    : params.chart.onChartEvent;
+    : chart.onChartEvent;
   const onHoverChangeChanged = hasOwn(params.nextOptions, "onHoverChange");
   const nextOnHoverChange = onHoverChangeChanged
     ? params.nextOptions.onHoverChange
-    : params.chart.onHoverChange;
+    : chart.onHoverChange;
   const externalAtomsChanged = !sameExternalAtoms(
-    params.chart.externalAtoms,
+    chart.externalAtoms,
     nextExternalAtoms,
-    params.chart.registeredFeatureKeys,
+    chart.registeredFeatureKeys,
   );
 
   if (
-    nextDefinition === params.currentDefinition &&
-    nextRawData === params.rawData &&
+    nextDefinition === context.currentDefinition &&
+    nextRawData === context.rawData &&
     !externalAtomsChanged
   ) {
     if (onChartEventChanged) {
@@ -2638,18 +2326,11 @@ async function updateChartOptions<Row>(params: {
     return { status: "applied", events: [] };
   }
 
-  return commitChartUpdate({
-    chart: params.chart,
+  return commitChartUpdate(context, {
     command: "setOptions",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
     nextDefinition,
     nextExternalAtoms,
     nextRawData,
-    rawData: params.rawData,
     source: params.source,
     setExternalAtoms: externalAtomsChanged
       ? params.setExternalAtoms
@@ -2659,144 +2340,76 @@ async function updateChartOptions<Row>(params: {
       ? params.setOnHoverChange
       : undefined,
     validateExternalAtoms: externalAtomsChanged,
-    writeDefinitionAtom:
-      params.chart.definitionOwnership === "readonly" &&
-      nextDefinition !== params.currentDefinition,
     eventHandler: nextOnChartEvent,
     hoverChangeHandler: nextOnHoverChange,
-    onCommit: params.onCommit,
   });
 }
 
-async function setChartData<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: string;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly nextRawData: ChartData<Row>;
-  readonly nextNormalizedData?: NormalizedChartData;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.nextRawData === params.rawData) {
+async function setChartData<Row>(
+  context: CommitContext<Row>,
+  params: {
+    readonly command: string;
+    readonly nextRawData: ChartData<Row>;
+    readonly nextNormalizedData?: NormalizedChartData;
+    readonly source: ChangeSource;
+  },
+): Promise<CommandResult> {
+  if (params.nextRawData === context.rawData) {
     return { status: "applied", events: [] };
   }
-
-  return commitChartUpdate({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    nextDefinition: params.currentDefinition,
-    nextRawData: params.nextRawData,
-    nextNormalizedData: params.nextNormalizedData,
-    rawData: params.rawData,
-    source: params.source,
-    writeDefinitionAtom: false,
-    onCommit: params.onCommit,
+  return commitChartUpdate(context, {
+    ...params,
+    nextDefinition: context.currentDefinition,
   });
 }
 
-async function replaceFieldData<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly data: ReplaceFieldDataInput;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly field: FieldKey<Row>;
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (!params.chart.data.fields.has(params.field)) {
-    return failed(
-      "replaceFieldData",
-      { code: "data_field_missing", field: params.field },
-      params.source,
-    );
+async function replaceFieldData<Row>(
+  context: CommitContext<Row>,
+  field: FieldKey<Row>,
+  data: ReplaceFieldDataInput,
+  source: ChangeSource,
+): Promise<CommandResult> {
+  if (!context.chart.data.fields.has(field)) {
+    return failed("replaceFieldData", { code: "data_field_missing", field }, source);
   }
-  const nextRawData = normalizedDataAsColumns(params.chart.data);
-  nextRawData[String(params.field)] = params.data;
-  return setChartData({
-    chart: params.chart,
+  const nextRawData = normalizedDataAsColumns(context.chart.data);
+  nextRawData[String(field)] = data;
+  return setChartData(context, {
     command: "replaceFieldData",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
     nextRawData: nextRawData as ColumnData<Row>,
-    rawData: params.rawData,
-    source: params.source,
-    onCommit: params.onCommit,
+    source,
   });
 }
 
-async function appendChartData<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly data: AppendDataInput<Row>;
-  readonly keepLast?: number;
-  readonly command: string;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
+async function appendChartData<Row>(
+  context: CommitContext<Row>,
+  params: {
+    readonly command: string;
+    readonly data: AppendDataInput<Row>;
+    readonly keepLast?: number;
+    readonly source: ChangeSource;
+  },
+): Promise<CommandResult> {
+  const { command, source } = params;
   let nextData: NormalizedChartData;
   try {
     nextData = appendNormalizedChartFields({
-      data: params.chart.data,
-      definition: params.currentDefinition,
+      data: context.chart.data,
+      definition: context.currentDefinition,
       fields: params.data,
     });
     if (params.keepLast !== undefined) nextData = keepLastValues(nextData, params.keepLast);
   } catch (error) {
-    return failed(
-      params.command,
-      validationErrorFromException(error),
-      params.source,
-    );
+    return failed(command, validationErrorFromException(error), source);
   }
-  if (nextData === params.chart.data) {
+  if (nextData === context.chart.data) {
     return { status: "applied", events: [] };
   }
-  const nextRawData = normalizedDataAsColumns(nextData);
-
-  return setChartData({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    nextRawData: nextRawData as ColumnData<Row>,
+  return setChartData(context, {
+    command,
+    nextRawData: normalizedDataAsColumns(nextData) as ColumnData<Row>,
     nextNormalizedData: nextData,
-    rawData: params.rawData,
-    source: params.source,
-    onCommit: params.onCommit,
+    source,
   });
 }
 
@@ -2830,70 +2443,119 @@ function normalizedFieldAsColumnInput(
   return chunkedNumericField(field.chunks);
 }
 
-async function commitDefinitionEdit<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: string;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly buildDefinition: (
-    definition: ChartDefinitionInput<Row>,
-  ) => ChartDefinitionInput<Row>;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition(params.command, params.source);
-  }
+/** Returns the next definition, or the reason why the edit is not possible. */
+type DefinitionEdit<Row> = (
+  definition: ChartDefinitionInput<Row>,
+) => ChartDefinitionInput<Row> | ChartValidationError;
 
-  const nextDefinition = params.buildDefinition(params.currentDefinition);
-  return commitChartUpdate({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
+/** The structural edits of both the single commands and the batches. */
+const definitionEdits = {
+  addAxis: <Row>(axisId: string, axis: AddAxisInput): DefinitionEdit<Row> =>
+    (definition) => addAxisDefinition(definition, axisId, axis),
+  addPane: <Row>(paneId: string, pane: AddPaneInput): DefinitionEdit<Row> =>
+    (definition) => addPaneDefinition(definition, paneId, pane),
+  addSeries: <Row>(seriesId: string, series: AddSeriesInput<Row>): DefinitionEdit<Row> =>
+    (definition) => addSeriesDefinition(definition, seriesId, series),
+  removeAxis: <Row>(axisId: string): DefinitionEdit<Row> =>
+    (definition) => unusableAxis(definition, axisId) ?? removeAxisDefinition(definition, axisId),
+  removePane: <Row>(paneId: string): DefinitionEdit<Row> =>
+    (definition) => missingPane(definition, paneId) ?? removePaneDefinition(definition, paneId),
+  removeSeries: <Row>(seriesId: string): DefinitionEdit<Row> =>
+    (definition) => missingSeries(definition, seriesId) ?? removeSeriesDefinition(definition, seriesId),
+  setPaneXAxes: <Row>(paneId: string, axisIds: readonly string[]): DefinitionEdit<Row> =>
+    (definition) => missingPane(definition, paneId) ?? setPaneXAxesDefinition(definition, paneId, axisIds),
+  setPaneYAxes: <Row>(paneId: string, axisIds: readonly string[]): DefinitionEdit<Row> =>
+    (definition) => missingPane(definition, paneId) ?? setPaneYAxesDefinition(definition, paneId, axisIds),
+  setSeriesPane: <Row>(seriesId: string, paneId: string): DefinitionEdit<Row> =>
+    (definition) =>
+      missingSeries(definition, seriesId) ??
+      missingPane(definition, paneId) ??
+      setSeriesPaneDefinition(definition, seriesId, paneId),
+  setSeriesX: <Row>(seriesId: string, field: FieldKey<Row>): DefinitionEdit<Row> =>
+    (definition) => missingSeries(definition, seriesId) ?? setSeriesXDefinition(definition, seriesId, field),
+  setSeriesY: <Row>(seriesId: string, field: FieldKey<Row>): DefinitionEdit<Row> =>
+    (definition) => missingSeries(definition, seriesId) ?? setSeriesYDefinition(definition, seriesId, field),
+  setSeriesXAxis: <Row>(seriesId: string, axisId: string): DefinitionEdit<Row> =>
+    (definition) =>
+      missingSeries(definition, seriesId) ??
+      unusableAxis(definition, axisId, "x") ??
+      setSeriesXAxisDefinition(definition, seriesId, axisId),
+  setSeriesYAxis: <Row>(seriesId: string, axisId: string): DefinitionEdit<Row> =>
+    (definition) =>
+      missingSeries(definition, seriesId) ??
+      unusableAxis(definition, axisId, "y") ??
+      setSeriesYAxisDefinition(definition, seriesId, axisId),
+  moveSeriesBefore: <Row>(seriesId: string, beforeSeriesId: string): DefinitionEdit<Row> =>
+    (definition) =>
+      missingSeries(definition, seriesId) ??
+      missingSeries(definition, beforeSeriesId) ??
+      moveSeriesBeforeDefinition(definition, seriesId, beforeSeriesId),
+  moveSeriesAfter: <Row>(seriesId: string, afterSeriesId: string): DefinitionEdit<Row> =>
+    (definition) =>
+      missingSeries(definition, seriesId) ??
+      missingSeries(definition, afterSeriesId) ??
+      moveSeriesAfterDefinition(definition, seriesId, afterSeriesId),
+};
+
+function unusableAxis(
+  definition: ChartDefinitionInput<any>,
+  axisId: string,
+  dimension?: "x" | "y",
+): ChartValidationError | undefined {
+  const axis = definition.axes.find(({ id }) => id === axisId);
+  if (!axis) return { code: "missing_axis", axisId };
+  return dimension && axis.dimension !== dimension
+    ? { code: "axis_dimension_mismatch", axisId, expected: dimension, actual: axis.dimension }
+    : undefined;
+}
+
+function missingPane(
+  definition: ChartDefinitionInput<any>,
+  paneId: string,
+): ChartValidationError | undefined {
+  return definition.panes.some(({ id }) => id === paneId) ? undefined : { code: "missing_pane", paneId };
+}
+
+function missingSeries(
+  definition: ChartDefinitionInput<any>,
+  seriesId: string,
+): ChartValidationError | undefined {
+  return definition.series.some(({ id }) => id === seriesId) ? undefined : { code: "missing_series", seriesId };
+}
+
+async function commitDefinitionEdit<Row>(
+  context: CommitContext<Row>,
+  command: string,
+  source: ChangeSource,
+  edit: DefinitionEdit<Row>,
+): Promise<CommandResult> {
+  if (context.chart.definitionOwnership !== "atom") {
+    return blockedReadonlyDefinition(command, source);
+  }
+  const nextDefinition = edit(context.currentDefinition);
+  if ("code" in nextDefinition) {
+    return failed(command, nextDefinition, source);
+  }
+  if (nextDefinition === context.currentDefinition) {
+    return { status: "applied", events: [] };
+  }
+  return commitChartUpdate(context, {
+    command,
     nextDefinition,
-    nextRawData: params.rawData,
-    rawData: params.rawData,
-    source: params.source,
-    writeDefinitionAtom: true,
-    onCommit: params.onCommit,
+    nextRawData: context.rawData,
+    source,
   });
 }
 
-async function runBatch<
-  Row,
-  Keys extends KvickChartFeatureKey = KvickChartFeatureKey,
-  State extends Record<string, unknown> = KvickChartFeatureState<Keys>,
->(params: {
-  readonly command: string;
-  readonly callback: (tx: KvickChartBatchTransaction<Row, Keys, State>) => void;
-  readonly chart: KvickChartCoreInstance<Row, Keys, State>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly generateSelectionId: () => string;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  let nextDefinition = params.currentDefinition;
-  let blocked: CommandResult | undefined;
-  let failure: CommandResult | undefined;
+async function runBatch<Row>(
+  context: CommitContext<Row>,
+  command: string,
+  callback: (tx: KvickChartBatchTransaction<Row, any, any>) => void,
+  source: ChangeSource,
+): Promise<CommandResult> {
+  let nextDefinition = context.currentDefinition;
+  /** The first command that was blocked or failed. Later ones do nothing. */
+  let stopped: CommandResult | undefined;
   const statePatches: {
     axisDomains?: Record<string, AxisDomainState>;
     fitAxisDomains?: string[];
@@ -2906,589 +2568,183 @@ async function runBatch<
     removeSelectionIntervals?: string[];
   } = {};
 
-  const setBlocked = (result: CommandResult) => {
-    blocked ??= result;
-  };
-  const setFailure = (result: CommandResult) => {
-    failure ??= result;
-  };
-  const canContinue = () => !blocked && !failure;
-  const requireDefinitionAtom = (command: string): boolean => {
-    if (params.chart.definitionOwnership === "atom") {
-      return true;
+  const edit = (name: string, change: DefinitionEdit<Row>) => {
+    if (stopped) return;
+    if (context.chart.definitionOwnership !== "atom") {
+      stopped = blockedReadonlyDefinition(name, source);
+      return;
     }
-    setBlocked(blockedReadonlyDefinition(command, params.source));
-    return false;
+    const next = change(nextDefinition);
+    if ("code" in next) stopped = failed(name, next, source);
+    else nextDefinition = next;
   };
-  const featureMap = new Map(
-    params.features.map((feature) => [feature.key, feature]),
-  );
-  const requireFeature = (slice: string): boolean => {
-    if (featureMap.has(slice)) {
-      return true;
+  const patch = (
+    name: string,
+    slice: string,
+    stage: () => ChartValidationError | undefined | void,
+  ) => {
+    if (stopped) return;
+    if (!context.features.some((feature) => feature.key === slice)) {
+      stopped = blockedFeatureNotRegistered(slice, source);
+      return;
     }
-    setBlocked(blockedFeatureNotRegistered(slice, params.source));
-    return false;
+    const error = stage();
+    if (error) stopped = failed(name, error, source);
   };
-  const draftAxis = (axisId: string) =>
-    nextDefinition.axes.find((axis) => axis.id === axisId);
-  const draftPane = (paneId: string) =>
-    nextDefinition.panes.find((pane) => pane.id === paneId);
-  const draftSeries = (seriesId: string) =>
-    nextDefinition.series.find((series) => series.id === seriesId);
 
-  const tx: KvickChartBatchTransaction<Row, Keys, State> = {
+  const tx: KvickChartBatchTransaction<Row, any, any> = {
     setFeatureState: (key, updater, changed = [String(key)]) => {
       const slice = String(key);
-      if (!canContinue() || !requireFeature(slice)) {
-        return;
-      }
-      statePatches.featureState ??= [];
-      statePatches.featureState.push({
-        key: slice,
-        updater: updater as (state: unknown) => unknown,
-        changed: changed.length > 0 ? [...changed] : [slice],
+      patch("setFeatureState", slice, () => {
+        statePatches.featureState ??= [];
+        statePatches.featureState.push({
+          key: slice,
+          updater: updater as (state: unknown) => unknown,
+          changed: changed.length > 0 ? [...changed] : [slice],
+        });
       });
     },
-    addAxis: (axisId, axis) => {
-      if (!canContinue() || !requireDefinitionAtom("addAxis")) {
-        return;
-      }
-      nextDefinition = addAxisDefinition(nextDefinition, axisId, axis);
-    },
-    addPane: (paneId, pane) => {
-      if (!canContinue() || !requireDefinitionAtom("addPane")) {
-        return;
-      }
-      nextDefinition = addPaneDefinition(nextDefinition, paneId, pane);
-    },
-    addSeries: (seriesId, series) => {
-      if (!canContinue() || !requireDefinitionAtom("addSeries")) {
-        return;
-      }
-      nextDefinition = addSeriesDefinition(nextDefinition, seriesId, series);
-    },
-    removeAxis: (axisId) => {
-      if (!canContinue() || !requireDefinitionAtom("removeAxis")) {
-        return;
-      }
-      if (!draftAxis(axisId)) {
-        setFailure(
-          failed("removeAxis", { code: "missing_axis", axisId }, params.source),
+    addAxis: (axisId, axis) => edit("addAxis", definitionEdits.addAxis(axisId, axis)),
+    addPane: (paneId, pane) => edit("addPane", definitionEdits.addPane(paneId, pane)),
+    addSeries: (seriesId, series) => edit("addSeries", definitionEdits.addSeries(seriesId, series)),
+    removeAxis: (axisId) => edit("removeAxis", definitionEdits.removeAxis(axisId)),
+    removePane: (paneId) => edit("removePane", definitionEdits.removePane(paneId)),
+    removeSeries: (seriesId) => edit("removeSeries", definitionEdits.removeSeries(seriesId)),
+    setPaneXAxes: (paneId, axisIds) => edit("setPaneXAxes", definitionEdits.setPaneXAxes(paneId, axisIds)),
+    setPaneYAxes: (paneId, axisIds) => edit("setPaneYAxes", definitionEdits.setPaneYAxes(paneId, axisIds)),
+    setSeriesPane: (seriesId, paneId) => edit("setSeriesPane", definitionEdits.setSeriesPane(seriesId, paneId)),
+    setSeriesX: (seriesId, field) => edit("setSeriesX", definitionEdits.setSeriesX(seriesId, field)),
+    setSeriesY: (seriesId, field) => edit("setSeriesY", definitionEdits.setSeriesY(seriesId, field)),
+    setSeriesXAxis: (seriesId, xAxisId) => edit("setSeriesXAxis", definitionEdits.setSeriesXAxis(seriesId, xAxisId)),
+    setSeriesYAxis: (seriesId, yAxisId) => edit("setSeriesYAxis", definitionEdits.setSeriesYAxis(seriesId, yAxisId)),
+    moveSeriesBefore: (seriesId, beforeSeriesId) =>
+      edit("moveSeriesBefore", (definition) =>
+        seriesId === beforeSeriesId ? definition : definitionEdits.moveSeriesBefore<Row>(seriesId, beforeSeriesId)(definition)),
+    moveSeriesAfter: (seriesId, afterSeriesId) =>
+      edit("moveSeriesAfter", (definition) =>
+        seriesId === afterSeriesId ? definition : definitionEdits.moveSeriesAfter<Row>(seriesId, afterSeriesId)(definition)),
+    setAxisDomain: (axisId, domain) =>
+      patch("setAxisDomain", "axisDomains", () => {
+        const axis = nextDefinition.axes.find(({ id }) => id === axisId);
+        const error = axis
+          ? validateAxisDomain(axisId, domain, axis.scale?.type)
+          : unusableAxis(nextDefinition, axisId);
+        if (error) return error;
+        statePatches.axisDomains ??= {};
+        statePatches.axisDomains[axisId] = { source: "fixed", domain };
+      }),
+    followAxisData: (axisId) =>
+      patch("followAxisData", "axisDomains", () => {
+        const error = unusableAxis(nextDefinition, axisId);
+        if (error) return error;
+        statePatches.axisDomains ??= {};
+        statePatches.axisDomains[axisId] = { source: "data" };
+      }),
+    fitAxisDomain: (axisId) =>
+      patch("fitAxisDomain", "axisDomains", () => {
+        const error = unusableAxis(nextDefinition, axisId);
+        if (error) return error;
+        statePatches.fitAxisDomains ??= [];
+        statePatches.fitAxisDomains.push(axisId);
+      }),
+    setSeriesVisible: (seriesId, visible) =>
+      patch("setSeriesVisible", "seriesVisibility", () => {
+        const error = missingSeries(nextDefinition, seriesId);
+        if (error) return error;
+        statePatches.seriesVisibility ??= {};
+        statePatches.seriesVisibility[seriesId] = visible;
+      }),
+    selectSeries: (seriesId) =>
+      patch("selectSeries", "selection", () => {
+        const error = missingSeries(nextDefinition, seriesId);
+        if (error) return error;
+        statePatches.selectSeries ??= [];
+        statePatches.selectSeries.push(seriesId);
+      }),
+    deselectSeries: (seriesId) =>
+      patch("deselectSeries", "selection", () => {
+        const error = missingSeries(nextDefinition, seriesId);
+        if (error) return error;
+        statePatches.deselectSeries ??= [];
+        statePatches.deselectSeries.push(seriesId);
+      }),
+    addSelectionInterval: (interval) =>
+      patch("addSelectionInterval", "selection", () => {
+        const current = readSelectionState(context.chart) ?? defaultSelection();
+        const normalized = normalizeSelectionIntervalInput(
+          nextDefinition,
+          interval,
+          () =>
+            nextGeneratedSelectionId(context.generateSelectionId, {
+              ...current,
+              intervals: [
+                ...current.intervals,
+                ...(statePatches.addSelectionIntervals ?? []),
+              ],
+            }),
         );
-        return;
-      }
-      nextDefinition = removeAxisDefinition(nextDefinition, axisId);
-    },
-    removePane: (paneId) => {
-      if (!canContinue() || !requireDefinitionAtom("removePane")) {
-        return;
-      }
-      if (!draftPane(paneId)) {
-        setFailure(
-          failed("removePane", { code: "missing_pane", paneId }, params.source),
-        );
-        return;
-      }
-      nextDefinition = removePaneDefinition(nextDefinition, paneId);
-    },
-    removeSeries: (seriesId) => {
-      if (!canContinue() || !requireDefinitionAtom("removeSeries")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "removeSeries",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = removeSeriesDefinition(nextDefinition, seriesId);
-    },
-    setPaneXAxes: (paneId, axisIds) => {
-      if (!canContinue() || !requireDefinitionAtom("setPaneXAxes")) {
-        return;
-      }
-      if (!draftPane(paneId)) {
-        setFailure(
-          failed(
-            "setPaneXAxes",
-            { code: "missing_pane", paneId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setPaneXAxesDefinition(nextDefinition, paneId, axisIds);
-    },
-    setPaneYAxes: (paneId, axisIds) => {
-      if (!canContinue() || !requireDefinitionAtom("setPaneYAxes")) {
-        return;
-      }
-      if (!draftPane(paneId)) {
-        setFailure(
-          failed(
-            "setPaneYAxes",
-            { code: "missing_pane", paneId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setPaneYAxesDefinition(nextDefinition, paneId, axisIds);
-    },
-    setSeriesPane: (seriesId, paneId) => {
-      if (!canContinue() || !requireDefinitionAtom("setSeriesPane")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesPane",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      if (!draftPane(paneId)) {
-        setFailure(
-          failed(
-            "setSeriesPane",
-            { code: "missing_pane", paneId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setSeriesPaneDefinition(
-        nextDefinition,
-        seriesId,
-        paneId,
-      );
-    },
-    setSeriesX: (seriesId, field) => {
-      if (!canContinue() || !requireDefinitionAtom("setSeriesX")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesX",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setSeriesXDefinition(nextDefinition, seriesId, field);
-    },
-    setSeriesY: (seriesId, field) => {
-      if (!canContinue() || !requireDefinitionAtom("setSeriesY")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesY",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setSeriesYDefinition(nextDefinition, seriesId, field);
-    },
-    setSeriesXAxis: (seriesId, xAxisId) => {
-      if (!canContinue() || !requireDefinitionAtom("setSeriesXAxis")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesXAxis",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      const axis = draftAxis(xAxisId);
-      if (!axis) {
-        setFailure(
-          failed(
-            "setSeriesXAxis",
-            { code: "missing_axis", axisId: xAxisId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      if (axis.dimension !== "x") {
-        setFailure(
-          failed(
-            "setSeriesXAxis",
-            {
-              code: "axis_dimension_mismatch",
-              axisId: xAxisId,
-              expected: "x",
-              actual: axis.dimension,
-            },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setSeriesXAxisDefinition(
-        nextDefinition,
-        seriesId,
-        xAxisId,
-      );
-    },
-    setSeriesYAxis: (seriesId, yAxisId) => {
-      if (!canContinue() || !requireDefinitionAtom("setSeriesYAxis")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesYAxis",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      const axis = draftAxis(yAxisId);
-      if (!axis) {
-        setFailure(
-          failed(
-            "setSeriesYAxis",
-            { code: "missing_axis", axisId: yAxisId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      if (axis.dimension !== "y") {
-        setFailure(
-          failed(
-            "setSeriesYAxis",
-            {
-              code: "axis_dimension_mismatch",
-              axisId: yAxisId,
-              expected: "y",
-              actual: axis.dimension,
-            },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = setSeriesYAxisDefinition(
-        nextDefinition,
-        seriesId,
-        yAxisId,
-      );
-    },
-    moveSeriesBefore: (seriesId, beforeSeriesId) => {
-      if (!canContinue() || !requireDefinitionAtom("moveSeriesBefore")) {
-        return;
-      }
-      if (seriesId === beforeSeriesId) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "moveSeriesBefore",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      if (!draftSeries(beforeSeriesId)) {
-        setFailure(
-          failed(
-            "moveSeriesBefore",
-            { code: "missing_series", seriesId: beforeSeriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = moveSeriesBeforeDefinition(
-        nextDefinition,
-        seriesId,
-        beforeSeriesId,
-      );
-    },
-    moveSeriesAfter: (seriesId, afterSeriesId) => {
-      if (!canContinue() || !requireDefinitionAtom("moveSeriesAfter")) {
-        return;
-      }
-      if (seriesId === afterSeriesId) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "moveSeriesAfter",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      if (!draftSeries(afterSeriesId)) {
-        setFailure(
-          failed(
-            "moveSeriesAfter",
-            { code: "missing_series", seriesId: afterSeriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      nextDefinition = moveSeriesAfterDefinition(
-        nextDefinition,
-        seriesId,
-        afterSeriesId,
-      );
-    },
-    setAxisDomain: (axisId, domain) => {
-      if (!canContinue() || !requireFeature("axisDomains")) {
-        return;
-      }
-      if (!draftAxis(axisId)) {
-        setFailure(
-          failed(
-            "setAxisDomain",
-            { code: "missing_axis", axisId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      const error = validateAxisDomain(
-        axisId,
-        domain,
-        draftAxis(axisId)?.scale?.type,
-      );
-      if (error) {
-        setFailure(failed("setAxisDomain", error, params.source));
-        return;
-      }
-      statePatches.axisDomains ??= {};
-      statePatches.axisDomains[axisId] = { source: "fixed", domain };
-    },
-    followAxisData: (axisId) => {
-      if (!canContinue() || !requireFeature("axisDomains")) {
-        return;
-      }
-      if (!draftAxis(axisId)) {
-        setFailure(
-          failed(
-            "followAxisData",
-            { code: "missing_axis", axisId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      statePatches.axisDomains ??= {};
-      statePatches.axisDomains[axisId] = { source: "data" };
-    },
-    fitAxisDomain: (axisId) => {
-      if (!canContinue() || !requireFeature("axisDomains")) {
-        return;
-      }
-      if (!draftAxis(axisId)) {
-        setFailure(
-          failed(
-            "fitAxisDomain",
-            { code: "missing_axis", axisId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      statePatches.fitAxisDomains ??= [];
-      statePatches.fitAxisDomains.push(axisId);
-    },
-    setSeriesVisible: (seriesId, visible) => {
-      if (!canContinue() || !requireFeature("seriesVisibility")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "setSeriesVisible",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      statePatches.seriesVisibility ??= {};
-      statePatches.seriesVisibility[seriesId] = visible;
-    },
-    selectSeries: (seriesId) => {
-      if (!canContinue() || !requireFeature("selection")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "selectSeries",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      statePatches.selectSeries ??= [];
-      statePatches.selectSeries.push(seriesId);
-    },
-    deselectSeries: (seriesId) => {
-      if (!canContinue() || !requireFeature("selection")) {
-        return;
-      }
-      if (!draftSeries(seriesId)) {
-        setFailure(
-          failed(
-            "deselectSeries",
-            { code: "missing_series", seriesId },
-            params.source,
-          ),
-        );
-        return;
-      }
-      statePatches.deselectSeries ??= [];
-      statePatches.deselectSeries.push(seriesId);
-    },
-    addSelectionInterval: (interval) => {
-      if (!canContinue() || !requireFeature("selection")) {
-        return;
-      }
-      const currentSelection =
-        readSelectionState(
-          params.chart as KvickChartCoreInstance<Row, any, any>,
-        ) ?? defaultSelection();
-      const stagedSelection: SelectionState = {
-        ...currentSelection,
-        intervals: [
-          ...currentSelection.intervals,
-          ...(statePatches.addSelectionIntervals ?? []),
-        ],
-      };
-      const normalized = normalizeSelectionIntervalInput(
-        nextDefinition,
-        interval,
-        () =>
-          nextGeneratedSelectionId(params.generateSelectionId, stagedSelection),
-      );
-      if ("error" in normalized) {
-        setFailure(
-          failed("addSelectionInterval", normalized.error, params.source),
-        );
-        return;
-      }
-      statePatches.addSelectionIntervals ??= [];
-      statePatches.addSelectionIntervals.push(normalized.interval);
-    },
-    removeSelectionInterval: (selectionId) => {
-      if (!canContinue() || !requireFeature("selection")) {
-        return;
-      }
-      statePatches.removeSelectionIntervals ??= [];
-      statePatches.removeSelectionIntervals.push(selectionId);
-    },
-    clearSelection: () => {
-      if (!canContinue() || !requireFeature("selection")) {
-        return;
-      }
-      statePatches.clearSelection = true;
-    },
+        if ("error" in normalized) return normalized.error;
+        statePatches.addSelectionIntervals ??= [];
+        statePatches.addSelectionIntervals.push(normalized.interval);
+      }),
+    removeSelectionInterval: (selectionId) =>
+      patch("removeSelectionInterval", "selection", () => {
+        statePatches.removeSelectionIntervals ??= [];
+        statePatches.removeSelectionIntervals.push(selectionId);
+      }),
+    clearSelection: () =>
+      patch("clearSelection", "selection", () => {
+        statePatches.clearSelection = true;
+      }),
   };
 
   try {
-    params.callback(tx);
+    callback(tx);
   } catch (error) {
-    return failed(
-      params.command,
-      validationErrorFromException(error),
-      params.source,
-    );
+    return failed(command, validationErrorFromException(error), source);
   }
-  if (blocked) {
-    return blocked;
-  }
-  if (failure) {
-    return failure;
+  if (stopped) {
+    return stopped;
   }
 
-  return commitChartUpdate({
-    chart: params.chart as KvickChartCoreInstance<Row, any, any>,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
+  return commitChartUpdate(context, {
+    command,
     nextDefinition,
-    nextRawData: params.rawData,
-    rawData: params.rawData,
-    source: params.source,
+    nextRawData: context.rawData,
+    source,
     statePatches,
-    writeDefinitionAtom:
-      params.chart.definitionOwnership === "atom" &&
-      nextDefinition !== params.currentDefinition,
-    onCommit: params.onCommit,
   });
 }
 
-async function commitChartUpdate<Row>(params: {
-  readonly chart: KvickChartCoreInstance<Row, any, any>;
-  readonly command: string;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly nextDefinition: ChartDefinitionInput<Row>;
-  readonly nextExternalAtoms?: AnyAtomMap;
-  readonly nextRawData: ChartData<Row> | undefined;
-  readonly nextNormalizedData?: NormalizedChartData;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly statePatches?: BatchStatePatches;
-  readonly setExternalAtoms?: (atoms: AnyAtomMap) => void;
-  readonly setOnChartEvent?: (handler: ChartEventHandler | undefined) => void;
-  readonly setOnHoverChange?: (
-    handler: ChartHoverChangeHandler | undefined,
-  ) => void;
-  readonly validateExternalAtoms?: boolean;
-  readonly writeDefinitionAtom: boolean;
-  readonly eventHandler?: ChartEventHandler;
-  readonly hoverChangeHandler?: ChartHoverChangeHandler;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  const definitionChanged = params.nextDefinition !== params.currentDefinition;
-  const rawDataChanged = params.nextRawData !== params.rawData;
+async function commitChartUpdate<Row>(
+  context: CommitContext<Row>,
+  params: {
+    readonly command: string;
+    readonly nextDefinition: ChartDefinitionInput<Row>;
+    readonly nextExternalAtoms?: AnyAtomMap;
+    readonly nextRawData: ChartData<Row> | undefined;
+    readonly nextNormalizedData?: NormalizedChartData;
+    readonly source: ChangeSource;
+    readonly statePatches?: BatchStatePatches;
+    readonly setExternalAtoms?: (atoms: AnyAtomMap) => void;
+    readonly setOnChartEvent?: (handler: ChartEventHandler | undefined) => void;
+    readonly setOnHoverChange?: (
+      handler: ChartHoverChangeHandler | undefined,
+    ) => void;
+    readonly validateExternalAtoms?: boolean;
+    readonly eventHandler?: ChartEventHandler;
+    readonly hoverChangeHandler?: ChartHoverChangeHandler;
+  },
+): Promise<CommandResult> {
+  const { chart, currentDefinition, features } = context;
+  const definitionChanged = params.nextDefinition !== currentDefinition;
+  const rawDataChanged = params.nextRawData !== context.rawData;
   let nextModel: CoreChartModel;
   let nextData: NormalizedChartData;
   try {
     nextModel = definitionChanged
       ? normalizeChartDefinition(params.nextDefinition)
-      : params.chart.model;
+      : chart.model;
     const normalizedData =
       params.nextNormalizedData ??
       (definitionChanged || rawDataChanged
@@ -3498,10 +2754,10 @@ async function commitChartUpdate<Row>(params: {
               definition: params.nextDefinition,
             })
           : emptyChartData()
-        : params.chart.data);
+        : chart.data);
     nextData =
       !params.nextNormalizedData && (definitionChanged || rawDataChanged)
-        ? reconcileNormalizedChartData(params.chart.data, normalizedData)
+        ? reconcileNormalizedChartData(chart.data, normalizedData)
         : normalizedData;
   } catch (error) {
     return failed(
@@ -3510,15 +2766,15 @@ async function commitChartUpdate<Row>(params: {
       params.source,
     );
   }
-  const normalizedDataChanged = nextData !== params.chart.data;
+  const normalizedDataChanged = nextData !== chart.data;
   const dataChanged = rawDataChanged && normalizedDataChanged;
 
   const nextExternalAtoms =
-    params.nextExternalAtoms ?? params.chart.externalAtoms;
+    params.nextExternalAtoms ?? chart.externalAtoms;
   if (params.validateExternalAtoms) {
     const externalAtomsError = validateExternalAtomValues(
       nextModel,
-      params.features,
+      features,
       nextExternalAtoms,
     );
     if (externalAtomsError) {
@@ -3527,9 +2783,9 @@ async function commitChartUpdate<Row>(params: {
   }
 
   const reconciliationResult = reconcileFeatureStates(
-    params.chart,
+    chart,
     nextModel,
-    params.features,
+    features,
     nextExternalAtoms,
   );
   if (reconciliationResult.errors[0]) {
@@ -3541,10 +2797,10 @@ async function commitChartUpdate<Row>(params: {
   }
   const reconciledState = reconciliationResult.state;
   const statePatchResult = applyBatchStatePatches(
-    params.chart,
+    chart,
     nextModel,
     nextData,
-    params.features,
+    features,
     reconciledState,
     params.statePatches,
     params.source,
@@ -3556,7 +2812,7 @@ async function commitChartUpdate<Row>(params: {
   if (definitionChanged) {
     events.push(
       definitionChangedEvent(
-        params.currentDefinition,
+        currentDefinition,
         params.nextDefinition,
         params.source,
       ),
@@ -3574,7 +2830,7 @@ async function commitChartUpdate<Row>(params: {
     events.push({ type: "dataChanged", source: params.source });
   }
   events.push(...statePatchResult.events);
-  const previousResolvedAxisDomains = resolveCurrentAxisDomains(params.chart);
+  const previousResolvedAxisDomains = resolveCurrentAxisDomains(chart);
   const nextResolvedAxisDomains = resolveAxisDomains({
     model: nextModel,
     data: nextData,
@@ -3589,20 +2845,20 @@ async function commitChartUpdate<Row>(params: {
   });
 
   // Atom subscribers run when the batch ends and must see the committed inputs.
-  params.onCommit(params.nextDefinition, params.nextRawData);
+  context.onCommit(params.nextDefinition, params.nextRawData);
   batch(() => {
-    if (params.writeDefinitionAtom && definitionChanged) {
-      params.definitionAtom.set(params.nextDefinition);
+    if (definitionChanged && context.definitionAtom.get() !== params.nextDefinition) {
+      context.definitionAtom.set(params.nextDefinition);
     }
     if (definitionChanged) {
-      params.modelAtom.set(nextModel);
+      context.modelAtom.set(nextModel);
     }
     if (definitionChanged || normalizedDataChanged) {
-      params.dataAtom.set(nextData);
+      context.dataAtom.set(nextData);
     }
-    for (const feature of params.features) {
+    for (const feature of features) {
       const key = feature.key;
-      const target = (nextExternalAtoms[key] ?? params.chart.baseAtoms[key]) as
+      const target = (nextExternalAtoms[key] ?? chart.baseAtoms[key]) as
         | Atom<unknown>
         | undefined;
       // An equal copy would look like a change to everything that watches this state.
@@ -3625,7 +2881,7 @@ async function commitChartUpdate<Row>(params: {
   emitChartEvents(
     hasOwn(params, "eventHandler")
       ? params.eventHandler
-      : params.chart.onChartEvent,
+      : chart.onChartEvent,
     events,
   );
 
@@ -4037,416 +3293,6 @@ function readSelectionState<Row>(
     | undefined;
 }
 
-async function setPaneAxes<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: "setPaneXAxes" | "setPaneYAxes";
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly dimension: "x" | "y";
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly paneId: string;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly axisIds: readonly string[];
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition(params.command, params.source);
-  }
-  if (!params.chart.model.panesById.has(params.paneId)) {
-    return failed(
-      params.command,
-      { code: "missing_pane", paneId: params.paneId },
-      params.source,
-    );
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      params.dimension === "x"
-        ? setPaneXAxesDefinition(definition, params.paneId, params.axisIds)
-        : setPaneYAxesDefinition(definition, params.paneId, params.axisIds),
-    onCommit: params.onCommit,
-  });
-}
-
-async function setSeriesPane<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly paneId: string;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly seriesId: string;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition("setSeriesPane", params.source);
-  }
-  if (!params.chart.model.seriesById.has(params.seriesId)) {
-    return failed(
-      "setSeriesPane",
-      { code: "missing_series", seriesId: params.seriesId },
-      params.source,
-    );
-  }
-  if (!params.chart.model.panesById.has(params.paneId)) {
-    return failed(
-      "setSeriesPane",
-      { code: "missing_pane", paneId: params.paneId },
-      params.source,
-    );
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: "setSeriesPane",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      setSeriesPaneDefinition(definition, params.seriesId, params.paneId),
-    onCommit: params.onCommit,
-  });
-}
-
-async function setSeriesField<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: "setSeriesX" | "setSeriesY";
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly dimension: "x" | "y";
-  readonly features: readonly AnyChartFeature[];
-  readonly field: FieldKey<Row>;
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly seriesId: string;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition(params.command, params.source);
-  }
-  if (!params.chart.model.seriesById.has(params.seriesId)) {
-    return failed(
-      params.command,
-      { code: "missing_series", seriesId: params.seriesId },
-      params.source,
-    );
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      params.dimension === "x"
-        ? setSeriesXDefinition(definition, params.seriesId, params.field)
-        : setSeriesYDefinition(definition, params.seriesId, params.field),
-    onCommit: params.onCommit,
-  });
-}
-
-async function setSeriesAxis<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: "setSeriesXAxis" | "setSeriesYAxis";
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly dimension: "x" | "y";
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly seriesId: string;
-  readonly axisId: string;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition(params.command, params.source);
-  }
-  if (!params.chart.model.seriesById.has(params.seriesId)) {
-    return failed(
-      params.command,
-      { code: "missing_series", seriesId: params.seriesId },
-      params.source,
-    );
-  }
-  const axis = params.chart.model.axesById.get(params.axisId);
-  if (!axis) {
-    return failed(
-      params.command,
-      { code: "missing_axis", axisId: params.axisId },
-      params.source,
-    );
-  }
-  if (axis.dimension !== params.dimension) {
-    return failed(
-      params.command,
-      {
-        code: "axis_dimension_mismatch",
-        axisId: params.axisId,
-        expected: params.dimension,
-        actual: axis.dimension,
-      },
-      params.source,
-    );
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      params.dimension === "x"
-        ? setSeriesXAxisDefinition(definition, params.seriesId, params.axisId)
-        : setSeriesYAxisDefinition(definition, params.seriesId, params.axisId),
-    onCommit: params.onCommit,
-  });
-}
-
-async function moveSeries<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly command: "moveSeriesBefore" | "moveSeriesAfter";
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly seriesId: string;
-  readonly source: ChangeSource;
-  readonly targetSeriesId: string;
-  readonly placement: "before" | "after";
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition(params.command, params.source);
-  }
-  if (!params.chart.model.seriesById.has(params.seriesId)) {
-    return failed(
-      params.command,
-      { code: "missing_series", seriesId: params.seriesId },
-      params.source,
-    );
-  }
-  if (!params.chart.model.seriesById.has(params.targetSeriesId)) {
-    return failed(
-      params.command,
-      { code: "missing_series", seriesId: params.targetSeriesId },
-      params.source,
-    );
-  }
-  if (params.seriesId === params.targetSeriesId) {
-    return { status: "applied", events: [] };
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: params.command,
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      params.placement === "before"
-        ? moveSeriesBeforeDefinition(
-            definition,
-            params.seriesId,
-            params.targetSeriesId,
-          )
-        : moveSeriesAfterDefinition(
-            definition,
-            params.seriesId,
-            params.targetSeriesId,
-          ),
-    onCommit: params.onCommit,
-  });
-}
-
-async function removeAxis<Row>(params: {
-  readonly axisId: string;
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition("removeAxis", params.source);
-  }
-  if (!params.chart.model.axesById.has(params.axisId)) {
-    return failed(
-      "removeAxis",
-      { code: "missing_axis", axisId: params.axisId },
-      params.source,
-    );
-  }
-  const referenced = referencedAxisError(params.chart.model, params.axisId);
-  if (referenced) {
-    return failed("removeAxis", referenced, params.source);
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: "removeAxis",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      removeAxisDefinition(definition, params.axisId),
-    onCommit: params.onCommit,
-  });
-}
-
-async function removePane<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly paneId: string;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition("removePane", params.source);
-  }
-  if (!params.chart.model.panesById.has(params.paneId)) {
-    return failed(
-      "removePane",
-      { code: "missing_pane", paneId: params.paneId },
-      params.source,
-    );
-  }
-  const referenced = referencedPaneError(params.chart.model, params.paneId);
-  if (referenced) {
-    return failed("removePane", referenced, params.source);
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: "removePane",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      removePaneDefinition(definition, params.paneId),
-    onCommit: params.onCommit,
-  });
-}
-
-async function removeSeries<Row>(params: {
-  readonly chart: AnyKvickChartCoreInstance<Row>;
-  readonly currentDefinition: ChartDefinitionInput<Row>;
-  readonly dataAtom: Atom<NormalizedChartData>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: Atom<CoreChartModel>;
-  readonly rawData: ChartData<Row> | undefined;
-  readonly seriesId: string;
-  readonly source: ChangeSource;
-  readonly onCommit: (
-    definition: ChartDefinitionInput<Row>,
-    data: ChartData<Row> | undefined,
-  ) => void;
-}): Promise<CommandResult> {
-  if (params.chart.definitionOwnership !== "atom") {
-    return blockedReadonlyDefinition("removeSeries", params.source);
-  }
-  if (!params.chart.model.seriesById.has(params.seriesId)) {
-    return failed(
-      "removeSeries",
-      { code: "missing_series", seriesId: params.seriesId },
-      params.source,
-    );
-  }
-
-  return commitDefinitionEdit({
-    chart: params.chart,
-    command: "removeSeries",
-    currentDefinition: params.currentDefinition,
-    dataAtom: params.dataAtom,
-    definitionAtom: params.definitionAtom,
-    features: params.features,
-    modelAtom: params.modelAtom,
-    rawData: params.rawData,
-    source: params.source,
-    buildDefinition: (definition) =>
-      removeSeriesDefinition(definition, params.seriesId),
-    onCommit: params.onCommit,
-  });
-}
-
 function blockedReadonlyDefinition(
   command: string,
   source: ChangeSource,
@@ -4550,28 +3396,26 @@ function referencedPaneError(
     : undefined;
 }
 
-function validateStableUpdateOptions<Row>(params: {
-  readonly chart: KvickChartCoreInstance<Row, any, any>;
-  readonly definitionAtom: Atom<ChartDefinitionInput<Row>>;
-  readonly features: readonly AnyChartFeature[];
-  readonly nextOptions: KvickChartCoreSetOptions<Row, any, any>;
-}): ChartValidationError | undefined {
-  const hasDefinition = params.nextOptions.definition !== undefined;
-  const hasDefinitionAtom = params.nextOptions.definitionAtom !== undefined;
+function validateStableUpdateOptions<Row>(
+  { chart, definitionAtom, features }: CommitContext<Row>,
+  nextOptions: KvickChartCoreSetOptions<Row, any, any>,
+): ChartValidationError | undefined {
+  const hasDefinition = nextOptions.definition !== undefined;
+  const hasDefinitionAtom = nextOptions.definitionAtom !== undefined;
   if (hasDefinition && hasDefinitionAtom) {
     return {
       code: "invalid_definition_options",
       reason: "definition and definitionAtom cannot both be provided",
     };
   }
-  if (params.chart.definitionOwnership === "readonly" && hasDefinitionAtom) {
+  if (chart.definitionOwnership === "readonly" && hasDefinitionAtom) {
     return {
       code: "invalid_definition_options",
       reason:
         "readonly definition charts cannot switch to definitionAtom ownership",
     };
   }
-  if (params.chart.definitionOwnership === "atom") {
+  if (chart.definitionOwnership === "atom") {
     if (hasDefinition) {
       return {
         code: "invalid_definition_options",
@@ -4581,7 +3425,7 @@ function validateStableUpdateOptions<Row>(params: {
     }
     if (
       hasDefinitionAtom &&
-      params.nextOptions.definitionAtom !== params.definitionAtom
+      nextOptions.definitionAtom !== definitionAtom
     ) {
       return {
         code: "changed_definition_atom",
@@ -4590,8 +3434,8 @@ function validateStableUpdateOptions<Row>(params: {
     }
   }
 
-  if (params.nextOptions.features) {
-    if (!sameFeatureList(params.features, params.nextOptions.features)) {
+  if (nextOptions.features) {
+    if (!sameFeatureList(features, nextOptions.features)) {
       return {
         code: "changed_feature_set",
         reason: "features is creation-time only",
@@ -4599,13 +3443,13 @@ function validateStableUpdateOptions<Row>(params: {
     }
   }
 
-  if (hasOwn(params.nextOptions, "atoms")) {
-    const nextAtoms = params.nextOptions.atoms ?? {};
-    const atomKeyError = validateUpdateAtomKeys(params.chart, nextAtoms);
+  if (hasOwn(nextOptions, "atoms")) {
+    const nextAtoms = nextOptions.atoms ?? {};
+    const atomKeyError = validateUpdateAtomKeys(chart, nextAtoms);
     if (atomKeyError) {
       return atomKeyError;
     }
-    const atomGraphError = validateStableExternalAtoms(params.chart, nextAtoms);
+    const atomGraphError = validateStableExternalAtoms(chart, nextAtoms);
     if (atomGraphError) {
       return atomGraphError;
     }
@@ -5475,9 +4319,8 @@ async function deselectSeries<Row>(
 }
 
 async function addSelectionInterval<Row>(
-  chart: AnyKvickChartCoreInstance<Row>,
+  { chart, generateSelectionId }: CommitContext<Row>,
   interval: AddSelectionIntervalInput,
-  generateSelectionId: () => string,
   source: ChangeSource,
 ): Promise<CommandResult> {
   if (!chart.atoms.selection) {
