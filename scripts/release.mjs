@@ -41,7 +41,8 @@ async function pack(directory) {
     toolchain: {
       node: process.version,
       pnpm: run("pnpm", ["--version"]).trim(),
-      rust: run("rustc", ["--version"]).trim(),
+      // Read from the file, because CI packs a finished WASM file on a machine without Rust.
+      rust: /^channel = "(.+)"$/m.exec(await readFile(resolve(root, "rust-toolchain.toml"), "utf8"))[1],
       bindgen,
     },
     wasm: {
