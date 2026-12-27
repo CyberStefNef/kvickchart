@@ -12,13 +12,15 @@ import { useMemo, useState } from "react";
  * Charts on a page that is longer than a phone, for gestures with fingers. The first two are linked,
  * and the buttons in the first one choose what one finger does.
  *
- * `/touch?rows=2000000` draws more points, and `/touch?touch=all` lets charts take vertical swipes too.
+ * `/touch?rows=2000000` draws more points, `/touch?touch=all` lets charts take vertical swipes too, and
+ * `/touch?pinning=1` pins the readings.
  */
 export const Route = createFileRoute("/touch")({
   ssr: false,
   validateSearch: (search: Record<string, unknown>) => ({
     rows: Math.min(5_000_000, Math.max(2, Math.round(Number(search.rows) || 400))),
     touch: (["all", "none"] as const).find((mode) => mode === search.touch),
+    pinning: Boolean(search.pinning),
   }),
   component: TouchRoute,
 });
@@ -62,14 +64,14 @@ const definition = {
 };
 
 function TouchRoute() {
-  const { rows, touch } = Route.useSearch();
+  const { rows, touch, pinning } = Route.useSearch();
   const [first, second] = useMemo(() => [dataOf(rows, 0), dataOf(rows, 2)], [rows]);
   const [range, setRange] = useState<readonly [number, number]>();
   const shared = {
     definition,
     xRange: range,
     onXRangeChange: setRange,
-    surfaceProps: { touchInteractions: touch === "all" ? true : touch === "none" ? false : "cooperative" as const },
+    surfaceProps: { pinning, touchInteractions: touch === "all" ? true : touch === "none" ? false : "cooperative" as const },
   };
   const text = <p className="h-[500px] p-4 text-sm text-slate-600">Swipe over the charts to go on reading.</p>;
   return (

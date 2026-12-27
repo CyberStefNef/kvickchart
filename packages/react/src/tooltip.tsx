@@ -30,7 +30,7 @@ function useTooltipPosition(
   revision: number,
   fixed: boolean,
   offset: number,
-  pinned: boolean,
+  held: boolean,
   fromTouch: boolean,
   plot?: { x: number; y: number; width: number },
 ) {
@@ -39,6 +39,7 @@ function useTooltipPosition(
     height: 0,
     parentWidth: 0,
     parentHeight: 0,
+    cut: false,
   });
   React.useLayoutEffect(() => {
     const element = ref.current;
@@ -50,6 +51,7 @@ function useTooltipPosition(
         height: element.offsetHeight,
         parentWidth: parent.clientWidth,
         parentHeight: parent.clientHeight,
+        cut: element.scrollHeight > element.clientHeight,
       };
       setSize((old) =>
         Object.keys(next).every(
@@ -68,7 +70,7 @@ function useTooltipPosition(
     return () => observer.disconnect();
   }, [ref, revision]);
   const place = (anchorX: number, anchorY: number) => {
-    if (pinned && size.parentWidth > 0 && size.parentWidth <= 480) {
+    if (held && size.parentWidth > 0 && size.parentWidth <= 480) {
       const inside = plot && size.width + 16 <= plot.width ? plot : undefined;
       const right = inside ? inside.x + inside.width : size.parentWidth;
       // On the other side of the reading, so that it does not hide what the reader points at.
@@ -114,7 +116,7 @@ function useTooltipPosition(
         : `${above ? "top" : "bottom"}-${leftSide ? "end" : "start"}`,
     };
   };
-  return { ...place(anchorX, anchorY), place };
+  return { ...place(anchorX, anchorY), place, cut: size.cut };
 }
 
 export function ChartTooltip({
@@ -141,6 +143,8 @@ export function ChartTooltip({
     return () => media.removeEventListener("change", sync);
   }, []);
   const inspection = useChartInspection();
+  /** Nothing moves the reading while no pointer is there. */
+  const held = inspection.pinned || inspection.fromTouch;
   const plotRects = useChartRendererInput((input) => input?.plotRects);
   const ref = React.useRef<HTMLDivElement>(null);
   const hover = inspection.result;
@@ -149,7 +153,7 @@ export function ChartTooltip({
     const element = ref.current;
     if (!visible || !element) return;
     element.style.transitionDuration = "0ms";
-    if (!smooth || inspection.pinned || reducedMotion) return;
+    if (!smooth || held || reducedMotion) return;
     // Paint the measured position before enabling movement transitions.
     // Otherwise first-use measurement can animate from the fallback at (8, 8).
     let nextFrame = 0;
@@ -162,16 +166,7 @@ export function ChartTooltip({
       cancelAnimationFrame(firstFrame);
       cancelAnimationFrame(nextFrame);
     };
-  }, [visible, smooth, inspection.pinned, animationDuration, reducedMotion]);
-  React.useEffect(() => {
-    const element = ref.current;
-    if (!visible || !inspection.fromTouch || !element) return;
-    // The box can open below the finger, and must not catch the second half of a double tap.
-    const before = element.style.pointerEvents;
-    element.style.pointerEvents = "none";
-    const timeout = setTimeout(() => { element.style.pointerEvents = before; }, DOUBLE_TAP_MS);
-    return () => clearTimeout(timeout);
-  }, [visible, inspection.fromTouch]);
+  }, [visible, smooth, held, animationDuration, reducedMotion]);
   const plot = hover.active
     ? plotRects?.find((rect) => rect.paneId === hover.paneId)
     : undefined;
@@ -196,7 +191,7 @@ export function ChartTooltip({
     visible ? (hover.active ? hover.items.length : 0) + 1 : 0,
     position === "fixed",
     offset,
-    inspection.pinned,
+    held,
     inspection.fromTouch,
     plot,
   );
@@ -207,24 +202,36 @@ export function ChartTooltip({
       ref.current.style.transform = `translate(${next.left}px, ${next.top}px)`;
       ref.current.dataset.placement = next.placement;
     },
-    smooth && position === "pointer" && visible && !inspection.pinned,
+    smooth && position === "pointer" && visible && !held,
   );
+  // Taps go through to the chart, unless there is something to press or to scroll.
+  const catches = inspection.pinned || (inspection.fromTouch && placement.cut);
+  React.useEffect(() => {
+    const element = ref.current;
+    if (!visible || !inspection.fromTouch || !catches || !element) return;
+    // The box can open below the finger, and must not catch the second half of a double tap.
+    const before = element.style.pointerEvents;
+    const restore = () => { element.style.pointerEvents = before; };
+    element.style.pointerEvents = "none";
+    const timeout = setTimeout(restore, DOUBLE_TAP_MS);
+    return () => { clearTimeout(timeout); restore(); };
+  }, [visible, inspection.fromTouch, catches]);
   if (!visible) return null;
   return (
     <div
       {...props}
       ref={ref}
-      role={inspection.pinned ? "group" : "tooltip"}
-      aria-label={inspection.pinned ? "Pinned chart reading" : undefined}
-      aria-live={inspection.pinned ? "polite" : undefined}
+      role={held ? "group" : "tooltip"}
+      aria-label={inspection.pinned ? "Pinned chart reading" : held ? "Chart reading" : undefined}
+      aria-live={held ? "polite" : undefined}
       data-slot="kvick-chart-tooltip"
       data-pinned={inspection.pinned ? "true" : "false"}
       data-placement={placement.placement}
       className={className}
       style={{
         position: "absolute",
-        pointerEvents: inspection.pinned ? "auto" : "none",
-        transitionProperty: smooth && !inspection.pinned && !reducedMotion ? "transform" : "none",
+        pointerEvents: catches ? "auto" : "none",
+        transitionProperty: smooth && !held && !reducedMotion ? "transform" : "none",
         left: 0,
         top: 0,
         transform: `translate(${placement.left}px, ${placement.top}px)`,

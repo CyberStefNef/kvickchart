@@ -105,11 +105,15 @@ nothing. Omit `onDomainChange` for a one-way controlled range. `KvickChart` wrap
 hook for its first x axis as `xRange` and `onXRangeChange`.
 
 `Chart.Tooltip` owns measured placement, edge clamping, pointer tracking and
-pinned mobile placement. A reading that a finger has pinned stands above or beside the
-finger; `useChartInspection().fromTouch` tells your own tooltip about it. Pass `content` and product styles through `className`.
+mobile placement. The reading of a finger stands above or beside it until the next tap;
+`useChartInspection().fromTouch` tells your own tooltip about it. Pass `content` and product styles through `className`.
 The optional `open` and `anchor: { x, y }` props support annotations with no active
-series pick. Coordinates are relative to the chart root. The component leaves
-pinned-reading controls and text to the application or registry wrapper.
+series pick. Coordinates are relative to the chart root.
+
+`pinning` on `Chart.Surface` lets readers pin a reading with P or a tap, to highlight
+single series in it. It is off by default and rarely needed, because a tap and the arrow
+keys show the values anyway. `useChartInspection()` has the state and commands for
+your own controls, which the component does not bring.
 
 Import `createReplayRecorder`, `observeReplayChart`, `downloadReplayCase` and
 replay serialization/types from `@kvickchart/react/replay`. This optional entry

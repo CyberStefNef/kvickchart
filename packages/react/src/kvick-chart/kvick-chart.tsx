@@ -328,7 +328,7 @@ const ChartFrame = memo(function ChartFrame({
       {panel === "help" && (
         <Panel label="Chart keyboard help" title={<strong>Keyboard shortcuts</strong>} closeLabel="Close help" onClose={closePanel}>
           <dl className="kvick-panel-body kvick-shortcuts">
-            {shortcuts.map(([keys, action]) => <Fragment key={keys}><dt>{keys}</dt><dd>{action}</dd></Fragment>)}
+            {[...shortcuts, ...(surfaceProps?.pinning ? [["P", "Pin the reading"]] : [])].map(([keys, action]) => <Fragment key={keys}><dt>{keys}</dt><dd>{action}</dd></Fragment>)}
           </dl>
         </Panel>
       )}
@@ -364,7 +364,6 @@ function sameEntries(previous: object, next: object, same: (left: unknown, right
 const shortcuts = [
   ["Enter", "Start exploring"],
   ["Arrow keys", "Go from value to value"],
-  ["P", "Pin the reading"],
   ["+ and −", "Zoom"],
   ["Ctrl or ⌘ with arrows", "Move the view"],
   ["0", "Reset the view"],

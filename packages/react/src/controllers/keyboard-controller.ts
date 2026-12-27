@@ -48,6 +48,7 @@ export function keyboardAction(
     readonly exploring: boolean;
     readonly pageStep: number;
     readonly panStep: number;
+    readonly pinning: boolean;
     readonly zoomDelta: number;
   },
 ): KvickChartKeyboardAction | undefined {
@@ -58,6 +59,7 @@ export function keyboardAction(
     return { type: "view-data" };
   }
   if (
+    options.pinning &&
     event.key.toLowerCase() === "p" &&
     !event.altKey &&
     !event.ctrlKey &&

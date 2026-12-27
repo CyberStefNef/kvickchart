@@ -94,7 +94,7 @@ test("a chart opens its help and data table from the keyboard", async ({ page })
   await expect(canvas).toBeFocused();
 });
 
-test("623 signals can be searched, isolated, restored, and read in pages", async ({ page }) => {
+test("623 signals can be searched, isolated, restored, and read", async ({ page }) => {
   await page.goto("/docs/charts/");
   const { block, chart, canvas } = await openBlock(page, "signals");
   await block.getByRole("button", { name: "Series", exact: true }).click();
@@ -109,24 +109,18 @@ test("623 signals can be searched, isolated, restored, and read in pages", async
 
   await canvas.scrollIntoViewIfNeeded();
   await canvas.focus();
-  const pinned = chart.getByRole("group", { name: "Pinned chart reading" });
+  const pages = block.locator('[data-slot="kvick-chart-reading-pages"]');
   let nudge = 0;
-  // A chart that is still settling drops its reading, so hover and pin until the pin stays.
+  // A chart that is still settling drops its reading.
   await expect(async () => {
-    if (!(await pinned.isVisible())) {
-      nudge = 1 - nudge;
-      const plot = (await block.locator('[data-slot="kvick-chart-frame-plot"]').boundingBox())!;
-      await page.mouse.move(plot.x + plot.width / 2 + nudge, plot.y + plot.height / 2);
-      await expect(block.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("of 623", { timeout: 10_000 });
-      await canvas.press("p");
-    }
-    await expect(pinned).toBeVisible({ timeout: 5000 });
-    await page.waitForTimeout(250);
-    expect(await pinned.isVisible()).toBe(true);
+    nudge = 1 - nudge;
+    const plot = (await block.locator('[data-slot="kvick-chart-frame-plot"]').boundingBox())!;
+    await page.mouse.move(plot.x + plot.width / 2 + nudge, plot.y + plot.height / 2);
+    await expect(pages).toHaveText("Readings 1–12 of 623", { timeout: 10_000 });
   }).toPass({ timeout: 40_000 });
-  await expect(pinned.getByRole("button", { name: /^signal-\d+\s*[−-]?\d/ })).toHaveCount(12);
-  await block.getByRole("button", { name: "Next readings" }).click();
-  await expect(block.locator('[data-slot="kvick-chart-reading-pages"]')).toContainText("13–24 of 623");
+  await canvas.press("p");
+  await expect(chart.locator('[data-pinned="true"]')).toHaveCount(0);
+  await expect(pages.getByRole("button")).toHaveCount(0);
 });
 
 test("the remote chart can retry after a failed download", async ({ page }) => {

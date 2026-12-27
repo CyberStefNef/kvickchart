@@ -37,8 +37,8 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
       const point = await firstPoint(root);
       const canvas = (await root.locator("canvas").boundingBox())!;
       await page.touchscreen.tap(canvas.x + point.x, canvas.y + point.y);
-      const tooltip = root.getByRole("group", { name: "Pinned chart reading" });
-      await expect(tooltip, `${kind}: trusted tap pins inspection`).toBeVisible({ timeout: 3000 });
+      const tooltip = root.getByRole("group", { name: "Chart reading", exact: true });
+      await expect(tooltip, `${kind}: trusted tap shows the reading`).toBeVisible({ timeout: 3000 });
       const layout = await root.evaluate((element) => {
         const bounds = element.getBoundingClientRect();
         const tooltip = element.querySelector<HTMLElement>('[data-slot="kvick-chart-tooltip"]')!;
@@ -68,7 +68,7 @@ test("every chart family renders, accepts tap inspection, and keeps its reading 
       expect.soft(layout.axesWithTicks, `${kind}: axes with labels`).toBe(isRound ? 0 : 2);
       expect.soft(layout.clippedTicks, `${kind}: labels fit root`).toEqual([]);
       await root.screenshot({ path: info.outputPath(`${kind}-tap.png`) });
-      await tooltip.getByRole("button", { name: "Unpin chart reading" }).tap();
+      await page.touchscreen.tap(2, 2);
       await expect(tooltip).toHaveCount(0);
       if (!isRound) {
         const before = span(await xDomain(root));

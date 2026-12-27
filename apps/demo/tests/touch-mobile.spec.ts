@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { collectErrors, span } from "./charts";
 import {
-  chartNamed, openTouch as open, pinch, pinned, preview, resetByDoubleTap, scrolled, swipe, tapAt, trustedGesture, useTool,
+  chartNamed, openTouch as open, pinch, pinned, preview, reading, resetByDoubleTap, scrolled, swipe, tapAt, trustedGesture, useTool,
   type Point,
 } from "./fingers";
 
@@ -38,7 +38,7 @@ for (const mode of ["x", "y", "xy"] as const) {
   });
 }
 
-test("two taps set the start and the end of a selection, and nothing is pinned", async ({ page }) => {
+test("two taps set the start and the end of a selection, and no reading opens", async ({ page }) => {
   const { root, at, view } = await open(page);
   await useTool(root, "select");
   await tapAt(page, await at(0.25, 0.5));
@@ -46,7 +46,7 @@ test("two taps set the start and the end of a selection, and nothing is pinned",
   await tapAt(page, await at(0.75, 0.5));
   await expect.poll(async () => (await view()).intervals.length).toBe(1);
   expect(span((await view()).intervals[0]!.domain) / span((await view()).x)).toBeCloseTo(0.5, 1);
-  await expect(pinned(root)).toHaveCount(0);
+  await expect(reading(root)).toHaveCount(0);
   await expect(preview(root)).toHaveCount(0);
 });
 
@@ -108,7 +108,7 @@ test("a double tap resets the view in every tool and leaves nothing open", async
     await expect.poll(async () => span((await view()).x)).toBeLessThan(250);
     await useTool(root, tool);
     await resetByDoubleTap(page, await at(0.5, 0.5), async () => (await view()).x, start.x);
-    await expect(pinned(root)).toHaveCount(0);
+    await expect(reading(root)).toHaveCount(0);
     await expect(preview(root)).toHaveCount(0);
   }
   const lane = root.locator('.kvick-axis-ticks[data-axis-id="y"]');
@@ -119,35 +119,44 @@ test("a double tap resets the view in every tool and leaves nothing open", async
   await resetByDoubleTap(page, place, async () => (await view()).y, start.y);
 });
 
-test("a pinned reading keeps clear of the finger, and its button closes it completely", async ({ page }) => {
+test("a reading keeps clear of the finger, lets taps through, and goes away with a tap elsewhere", async ({ page }) => {
   const { root, at } = await open(page);
+  const title = reading(root).locator(".kvick-readings-title");
   for (const share of [0.2, 0.85]) {
     const point = await at(share, 0.15);
     await tapAt(page, point);
-    await expect(pinned(root)).toBeVisible();
-    const box = (await pinned(root).boundingBox())!;
+    await expect.poll(async () => Number((await title.innerText()).replace(/\D/g, ""))).toBeCloseTo(399 * share, -1);
+    const box = (await reading(root).boundingBox())!;
     expect(point.x > box.x && point.x < box.x + box.width, `reading at ${share}`).toBe(false);
-    const close = pinned(root).getByRole("button", { name: "Unpin chart reading" });
-    const size = (await close.boundingBox())!;
-    expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
-    await close.tap();
-    await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
+    await expect(reading(root).getByRole("button")).toHaveCount(0);
+    await expect(pinned(root)).toHaveCount(0);
   }
-  await tapAt(page, await at(0.5, 0.5));
-  await expect(pinned(root)).toBeVisible();
+  // The second reading lies on the left, where this tap goes.
+  const box = (await reading(root).boundingBox())!;
+  const before = await title.innerText();
+  await page.waitForTimeout(350);
+  await tapAt(page, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+  await expect(title).not.toHaveText(before);
   await page.getByRole("heading").tap();
   await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
 });
 
-test("closing a pinned reading also ends the highlight of its rows", async ({ page }) => {
-  const { root, at } = await open(page);
+test("with pinning, a tap pins the reading, and closing it also ends the highlight of its rows", async ({ page }) => {
+  const { root, at } = await open(page, "First", "?pinning=1");
   const dimmed = root.locator(".kvick-legend [data-dimmed]");
-  await tapAt(page, await at(0.2, 0.15));
-  await pinned(root).getByRole("button", { name: /^Cellar/ }).tap();
-  await expect(dimmed).toHaveCount(4);
-  await page.getByRole("heading").tap();
-  await expect(pinned(root)).toHaveCount(0);
-  await expect(dimmed).toHaveCount(0);
+  for (const close of [
+    () => pinned(root).getByRole("button", { name: "Unpin chart reading" }).tap(),
+    () => page.getByRole("heading").tap(),
+  ]) {
+    await tapAt(page, await at(0.2, 0.15));
+    await pinned(root).getByRole("button", { name: /^Cellar/ }).tap();
+    await expect(dimmed).toHaveCount(4);
+    const size = (await pinned(root).getByRole("button", { name: "Unpin chart reading" }).boundingBox())!;
+    expect(Math.min(size.width, size.height)).toBeGreaterThanOrEqual(44);
+    await close();
+    await expect(root.locator('[data-slot="kvick-chart-tooltip"]')).toHaveCount(0);
+    await expect(dimmed).toHaveCount(0);
+  }
 });
 
 test("on a wide chart the reading is above or beside the finger", async ({ page }) => {
@@ -156,8 +165,8 @@ test("on a wide chart the reading is above or beside the finger", async ({ page 
   await root.scrollIntoViewIfNeeded();
   const point = await at(0.4, 0.9);
   await tapAt(page, point);
-  await expect(pinned(root)).toBeVisible();
-  const box = (await pinned(root).boundingBox())!;
+  await expect(reading(root)).toBeVisible();
+  const box = (await reading(root).boundingBox())!;
   const clear = [point.y - (box.y + box.height), box.x - point.x, point.x - (box.x + box.width)];
   expect(Math.max(...clear)).toBeGreaterThanOrEqual(20);
 });
@@ -165,7 +174,7 @@ test("on a wide chart the reading is above or beside the finger", async ({ page 
 test("after a long press the reading follows the finger, and the chart and the page stay", async ({ page }) => {
   const { root, at, view } = await open(page);
   const before = await view();
-  const title = pinned(root).locator(".kvick-readings-title");
+  const title = reading(root).locator(".kvick-readings-title");
   let first = "";
   const from = await at(0.2, 0.7);
   await trustedGesture(page, [[from]], {
@@ -215,7 +224,7 @@ test("touchInteractions decides who gets a swipe", async ({ page }) => {
   await trustedGesture(page, swipe(await chart.at(0.8, 0.5), await chart.at(0.3, 0.5)));
   expect(await chart.view()).toEqual(before);
   await tapAt(page, await chart.at(0.5, 0.5));
-  await expect(pinned(chart.root)).toBeVisible();
+  await expect(reading(chart.root)).toBeVisible();
 
   chart = await open(page, "First", "?touch=all");
   await trustedGesture(page, swipe(await chart.at(0.5, 0.9), await chart.at(0.45, 0.2)));
