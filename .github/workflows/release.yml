@@ -101,16 +101,9 @@ jobs:
           assert.equal(run.head_sha, sha);
           assert.equal(run.head_branch, 'main');
           assert(['push', 'workflow_dispatch'].includes(run.event));
-          assert(['.github/workflows/ci.yml', '.github/workflows/release.yml'].includes(run.path));
+          assert.equal(run.path, '.github/workflows/ci.yml');
+          assert.equal(run.conclusion, 'success');
           const { jobs } = api(`${endpoint}/jobs?per_page=100`);
-          if (run.path === '.github/workflows/ci.yml') {
-            assert.equal(run.conclusion, 'success');
-          } else {
-            // Recovery also accepts an earlier release whose validation passed
-            // but whose subsequent publishing step failed.
-            const validation = jobs.filter(job => job.name.startsWith('validate / '));
-            assert(validation.length > 0 && validation.every(job => job.conclusion === 'success'));
-          }
           assert(jobs.some(job => ['Check', 'Test in browsers', 'Upload validated release artifacts'].every(name =>
             job.steps.some(step => step.name === name && step.conclusion === 'success'))),
             'Publication requires successful validation and artifact upload');
