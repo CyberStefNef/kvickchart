@@ -121,7 +121,7 @@ pub(super) fn present(
     };
     let _ = write!(
         out,
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\"><rect width=\"100%\" height=\"100%\" fill=\"{}\" fill-opacity=\"{:.4}\"/><g font-family=\"Atkinson Hyperlegible\" fill=\"{foreground}\">",
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}\" height=\"{h}\" viewBox=\"0 0 {w} {h}\"><rect width=\"100%\" height=\"100%\" fill=\"{}\" fill-opacity=\"{:.4}\"/><g font-family=\"Familjen Grotesk, sans-serif\" fill=\"{foreground}\">",
         color(bg),
         bg[3]
     );

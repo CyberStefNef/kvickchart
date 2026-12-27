@@ -80,7 +80,7 @@ export default defineConfig({
       demo: task("pnpm --filter @kvickchart/demo exec vp build", [...packages, "!packages/*/dist/**", ...demo, "!apps/demo/tests/**", "!apps/demo/playwright.config.ts"], {
         needs: ["packages"], output: ["apps/demo/dist/**"],
       }),
-      mcp: task("node extensions/mcp/build.mjs", [...nativeCss, ...packages, ...viewer, "packages/python-native/OFL.txt", "extensions/mcp/**", "!extensions/mcp/{dist,tests}/**"], {
+      mcp: task("node extensions/mcp/build.mjs", [...nativeCss, ...packages, ...viewer, "packages/python-native/OFL*.txt", "extensions/mcp/**", "!extensions/mcp/{dist,tests}/**"], {
         needs: ["packages"], output: ["extensions/mcp/dist/**"], env: ["CI", "KVICKCHART_MCP_PROFILE"],
       }),
       // The page of notebooks, the Python viewer and the editors.

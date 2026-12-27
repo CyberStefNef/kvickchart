@@ -63,7 +63,7 @@ impl Frame {
         let tree = usvg::Tree::from_str(
             &self.svg,
             &usvg::Options {
-                font_family: "Atkinson Hyperlegible".into(),
+                font_family: "Familjen Grotesk".into(),
                 ..Default::default()
             },
             &usvg::Resolvers {
@@ -145,14 +145,16 @@ pub fn lightness([red, green, blue, alpha]: Color) -> f32 {
 pub fn needs_light_text(background: Color) -> bool {
     lightness(background) < 0.4
 }
-/// Only the font that comes along, so that a chart looks the same on every computer.
+/// Only the fonts that come along, so that a chart looks the same on every computer. The second
+/// has characters that the first lacks.
 fn fonts() -> &'static usvg::FontdbResolver {
     static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
         usvg::FontdbResolver::new(|| {
             let mut fonts = usvg::fontdb::Database::new();
+            fonts.load_font_data(include_bytes!("native/FamiljenGrotesk.ttf").to_vec());
             fonts
                 .load_font_data(include_bytes!("native/AtkinsonHyperlegible-Regular.ttf").to_vec());
-            fonts.set_sans_serif_family("Atkinson Hyperlegible");
+            fonts.set_sans_serif_family("Familjen Grotesk");
             fonts
         })
     });

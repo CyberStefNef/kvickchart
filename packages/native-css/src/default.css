@@ -1,6 +1,6 @@
 :root { --background:#fff; --foreground:#20252b; --tick-size:12px; --title-size:20px; --legend-size:12px; --space:12px; }
 * { box-sizing:border-box; }
-html,body { margin:0; width:100%; height:100%; font-family:'Noto Sans','Atkinson Hyperlegible',sans-serif; background:var(--kvick-background,var(--background)); color:var(--kvick-foreground,var(--foreground)); }
+html,body { margin:0; width:100%; height:100%; font-family:'Familjen Grotesk','Noto Sans','Atkinson Hyperlegible',sans-serif; background:var(--kvick-background,var(--background)); color:var(--kvick-foreground,var(--foreground)); }
 .chart { display:flex; flex-direction:column; width:100%; height:100%; padding:var(--space); gap:8px; }
 .header { display:flex; align-items:center; justify-content:space-between; gap:16px; flex-shrink:0; }
 .header:empty,.legend:empty { display:none; }

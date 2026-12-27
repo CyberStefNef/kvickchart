@@ -27,6 +27,7 @@ with zipfile.ZipFile(wheel) as archive:
     for license_name in [
         "LICENSE-Kvickchart.txt",
         "OFL.txt",
+        "OFL-FamiljenGrotesk.txt",
         "OFL-IBMPlexMono.txt",
         "OFL-NotoSans.txt",
         "LICENSE-APACHE-AnyRender.txt",

@@ -23,9 +23,14 @@ pub type Result<T> = std::result::Result<T, String>;
 pub const DEFAULT_CSS: &str = include_str!("default.css");
 thread_local! {static FONTS:RefCell<FontContext>=RefCell::new(fonts());}
 fn fonts() -> FontContext {
-    let mut context = build_single_font_ctx(include_bytes!(
-        "../../../src/native/AtkinsonHyperlegible-Regular.ttf"
-    ));
+    let mut context =
+        build_single_font_ctx(include_bytes!("../../../src/native/FamiljenGrotesk.ttf"));
+    context.collection.register_fonts(
+        parley_blob(
+            include_bytes!("../../../src/native/AtkinsonHyperlegible-Regular.ttf").to_vec(),
+        ),
+        None,
+    );
     context.collection.register_fonts(
         parley_blob(include_bytes!("../assets/IBMPlexMono-Regular.ttf").to_vec()),
         None,

@@ -34,8 +34,9 @@ Presentation uses CSS selectors, with `--kvick-tick-angle` in degrees for rotate
 Native frame defaults also use `--tick-size`, `--legend-size`, and `--space`. Label sizes use the
 `--label-size` default; ordinary CSS font-size rules can override them. Titles,
 legends, tick labels, cell labels and annotations use HTML/CSS layout. Flexbox,
-Grid, selectors, colors, spacing and the bundled Atkinson Hyperlegible, IBM Plex
-Mono and Noto Sans fonts are supported. Licenses for the fonts are included.
+Grid, selectors, colors, spacing and the bundled Familjen Grotesk (the default),
+Atkinson Hyperlegible, IBM Plex Mono and Noto Sans fonts are supported. Licenses
+for the fonts are included.
 The stylesheet is supplied per chart instance; repainting after an internal stylesheet
 change refreshes resolved renderer paint without resetting navigation. No network or system-font
 loading is enabled; this is a supported subset of HTML/CSS, not a general web

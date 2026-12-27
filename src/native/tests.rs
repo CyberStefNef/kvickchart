@@ -631,3 +631,22 @@ fn text_on_a_transparent_background_is_dark() {
         assert_eq!(svg.contains("fill=\"#20252b\">"), dark);
     }
 }
+
+#[test]
+fn text_has_the_font_of_the_library_and_a_second_one_for_what_it_lacks() {
+    let (metadata, bytes) = fixture("line");
+    let mut m: Value = serde_json::from_str(&metadata).unwrap();
+    let mut picture = |title: &str| {
+        m["title"] = json!(title);
+        let mut chart = NativeChart::from_snapshot(&m.to_string(), &bytes, 800, 440).unwrap();
+        let frame = chart.frame().unwrap();
+        assert!(
+            frame
+                .svg
+                .contains("font-family=\"Familjen Grotesk, sans-serif\"")
+        );
+        frame.rasterize(1.0).unwrap().data().to_vec()
+    };
+    // The Greek letter is only in the second font.
+    assert_ne!(picture("Δ"), picture("\u{a0}"));
+}
