@@ -126,36 +126,35 @@ impl KvickChart {
         });
     }
 
-    /// Shows the present scene until there is one with all rows. Returns whether that is possible.
-    pub(super) fn wait_for_scene(&mut self) -> bool {
+    /// Shows the present scene until there is one with all rows.
+    pub(super) fn wait_for_scene(&mut self) {
         let Some(live) = self.native_layout.as_ref().filter(|_| !self.late.failed) else {
-            return false;
+            return;
         };
         let view =
             native_layout_with_preview_domains(live, self.native_axis_domain_preview.as_ref())
                 .into_owned();
         // A scene for one view is there soon.
         if native_view_is_cheaper(&view) {
-            return false;
+            return;
         }
         let metrics = self.renderer.scene_metrics();
         let builder = NativeSceneBuilder::quick(&view, metrics);
         if builder.full_coverage {
             self.wait_for(view, builder, None, 0.0);
-            return true;
+            return;
         }
         let Some(all) = native_view_of_all(&view).filter(|_| self.reads_many_rows(&view)) else {
-            return false;
+            return;
         };
         let builder = NativeSceneBuilder::quick(&all, metrics);
         if !builder.full_coverage {
-            return false;
+            return;
         }
         self.wait_for(all, builder, None, 0.0);
         if let Some(late) = &mut self.late.rows {
             late.of_all = true;
         }
-        true
     }
 
     /// The same for a tail that has taken `ms` so far.
