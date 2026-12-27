@@ -1302,14 +1302,7 @@ impl KvickChart {
     /// do not coexist in the WASM address space. The completed GPU frame remains.
     pub fn begin_source_replacement(&mut self) {
         self.native_layout = None;
-        self.native_full_scene_layout = None;
-        self.native_full_scene_upload_layout = None;
-        self.native_scene_builder = None;
-        self.native_scene_upload_basis = None;
-        self.detail.drop_scenes();
-        self.moving = Default::default();
-        self.late = Default::default();
-        self.renderer.drop_parked_scene();
+        self.drop_scene_layouts();
         // The drag basis contains only scale metadata, not source snapshots.
         // Keep it for the held gesture: its displacement is still measured
         // from pointer-down even when incoming readings replace the source.
@@ -2129,16 +2122,8 @@ impl KvickChart {
     pub fn native_restore_context(&mut self) -> Result<(), JsValue> {
         self.renderer.restore_context()?;
         self.stop_waiting();
-        self.late = Default::default();
-        self.native_scene_builder = None;
         self.native_scene_basis = None;
-        self.native_scene_upload_basis = None;
-        self.native_full_scene_layout = None;
-        self.native_full_scene_upload_layout = None;
-        self.scene_renewal = None;
-        self.detail.drop_scenes();
-        self.moving = Default::default();
-        self.renderer.drop_parked_scene();
+        self.drop_scene_layouts();
         self.bump_native_scene_revision();
         Ok(())
     }
@@ -2426,6 +2411,20 @@ impl KvickChart {
                     .as_ref()
                     .zip(self.native_layout.as_ref())
                     .is_some_and(|(basis, layout)| *basis != layout.scales))
+    }
+
+    /// The layouts among these hold the columns that they were prepared from.
+    fn drop_scene_layouts(&mut self) {
+        self.native_full_scene_layout = None;
+        self.native_full_scene_upload_layout = None;
+        self.native_scene_upload_basis = None;
+        self.native_scene_builder = None;
+        self.idle_scene = None;
+        self.scene_renewal = None;
+        self.late = Default::default();
+        self.detail.drop_scenes();
+        self.moving = Default::default();
+        self.renderer.drop_parked_scene();
     }
 
     fn bump_native_scene_revision(&mut self) {
