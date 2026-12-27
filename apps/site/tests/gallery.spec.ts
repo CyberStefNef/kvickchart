@@ -66,6 +66,19 @@ test("charts scrolled out of reach are removed and drawn again on return", async
   await openBlock(page, "line");
 });
 
+test("a chart whose code does not load says so, and tries again on return", async ({ page }) => {
+  let blocked = true;
+  await page.route(/kvick-chart-line-.*\.js$/, (route) => (blocked ? route.abort() : route.continue()));
+  await page.goto("/docs/charts/");
+  const block = page.locator('[data-block="line"]');
+  await block.scrollIntoViewIfNeeded();
+  await expect(block.getByRole("alert")).toContainText("This chart could not start");
+  blocked = false;
+  await page.evaluate(() => scrollTo(0, document.body.scrollHeight));
+  await expect(block).not.toBeInViewport();
+  await openBlock(page, "line");
+});
+
 test("a chart opens its help and data table from the keyboard", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/docs/charts/");

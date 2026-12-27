@@ -50,8 +50,13 @@ export function startLiveCharts(): void {
     }
   }
   async function mount(element: HTMLElement) {
-    const chart = await load(element);
-    if (mounted.has(element) || !near.has(element)) return;
+    const chart = await load(element).catch((error: Error) => {
+      const message = document.createElement("p");
+      message.role = "alert";
+      message.textContent = `This chart could not start: ${error.message}`;
+      element.replaceChildren(message);
+    });
+    if (!chart || mounted.has(element) || !near.has(element)) return;
     const root = createRoot(element);
     mounted.set(element, root);
     root.render(<LiveChart chart={chart} element={element} />);
