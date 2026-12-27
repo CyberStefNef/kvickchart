@@ -21,7 +21,9 @@ struct Frame {
     column: usize,
     length: usize,
     observed: usize,
+    /// Of the body, and of the bitmap that it begins with.
     bytes: usize,
+    bitmap_bytes: usize,
 }
 struct StreamDecoder {
     columns: Vec<Arc<PackedColumn>>,
@@ -107,17 +109,12 @@ impl StreamDecoder {
                         String::from_utf8(payload).map_err(|_| "Invalid source metadata UTF-8")?,
                     );
                 } else {
-                    let bitmap_bytes = if frame.observed > 0 && frame.observed < frame.length {
-                        frame.length.div_ceil(8)
-                    } else {
-                        0
-                    };
                     let mut values = Vec::new();
                     values
                         .try_reserve_exact(frame.observed)
                         .map_err(|_| MEMORY_FULL)?;
                     let info = &mut self.info[frame.column];
-                    for bytes in payload[bitmap_bytes..].as_chunks().0 {
+                    for bytes in payload[frame.bitmap_bytes..].as_chunks().0 {
                         let value = f64::from_le_bytes(*bytes);
                         if value.is_infinite() {
                             return Err("Source values must not be infinite".into());
@@ -142,7 +139,7 @@ impl StreamDecoder {
                     Arc::make_mut(&mut self.columns[frame.column]).append(
                         frame.length,
                         presence,
-                        &payload[..bitmap_bytes],
+                        &payload[..frame.bitmap_bytes],
                         values,
                     )?;
                     self.points = self
@@ -155,6 +152,7 @@ impl StreamDecoder {
                 let length = u32::from_le_bytes(self.pending[4..8].try_into().unwrap()) as usize;
                 let observed = u32::from_le_bytes(self.pending[8..12].try_into().unwrap()) as usize;
                 self.pending.clear();
+                let mut bitmap_bytes = 0;
                 let body_bytes = if column == u32::MAX as usize {
                     if length != 0 || observed != 0 {
                         return Err("Invalid source terminator".into());
@@ -173,26 +171,25 @@ impl StreamDecoder {
                     {
                         return Err("Invalid source frame length".into());
                     }
-                    let bitmap = if observed > 0 && observed < length {
-                        length.div_ceil(8)
-                    } else {
-                        0
-                    };
+                    if observed > 0 && observed < length {
+                        bitmap_bytes = length.div_ceil(8);
+                    }
                     observed
                         .checked_mul(8)
-                        .and_then(|size| size.checked_add(bitmap))
+                        .and_then(|size| size.checked_add(bitmap_bytes))
                         .ok_or("Source frame size overflow")?
                 };
-                self.frame = Some(Frame {
-                    column,
-                    length,
-                    observed,
-                    bytes: body_bytes,
-                });
                 // A missing-only frame has no body, so consume it even at a network boundary.
                 if body_bytes == 0 {
-                    self.frame = None;
                     Arc::make_mut(&mut self.columns[column]).append(length, 0, &[], vec![])?;
+                } else {
+                    self.frame = Some(Frame {
+                        column,
+                        length,
+                        observed,
+                        bytes: body_bytes,
+                        bitmap_bytes,
+                    });
                 }
             }
         }
