@@ -25,6 +25,34 @@ test("a base theme colors the drawing and the legend without touching the defini
   expect(chart.model.definition).toBe(before);
 });
 
+test("the legend has the color of the marks for every type that is filled like a bar", () => {
+  const common = { pane: "main", x: "x", xAxis: "x", y: "y", yAxis: "y" } as const;
+  const range = { low: "y", high: "y" } as const;
+  const types = [
+    { type: "bar" }, { type: "interval", x2: "x" }, { type: "polar-bar" },
+    { type: "boxplot", ...range, q1: "y", q3: "y" }, { type: "errorbar", ...range },
+  ] as const;
+  for (const type of types) {
+    const colorOf = (own: { color?: Color; fill?: { color: Color } }) => {
+      const chart = createKvickChartCore({
+        definition: defineChart<{ x: number; y: number }>()({
+          axes: [{ id: "x", dimension: "x" }, { id: "y", dimension: "y" }],
+          panes: [{ id: "main", xAxes: ["x"], yAxes: ["y"] }],
+          series: [{ id: "one", ...common, ...type, ...own }],
+          theme: { palette: [red], marks: { bar: { fill: { color: green } } } },
+        }),
+        data: [{ x: 0, y: 1 }],
+      });
+      return chart.resolvedStore.state.seriesStyles.one.color;
+    };
+    expect(colorOf({}), type.type).toEqual(green);
+    expect(colorOf({ color: blue }), type.type).toEqual(blue);
+    if (type.type !== "boxplot" && type.type !== "errorbar") {
+      expect(colorOf({ color: blue, fill: { color: red } }), type.type).toEqual(red);
+    }
+  }
+});
+
 test("the theme of the definition wins over the base theme", () => {
   const chart = create({ background: red });
   chart.setBaseTheme({ background: blue, palette: [green] });
