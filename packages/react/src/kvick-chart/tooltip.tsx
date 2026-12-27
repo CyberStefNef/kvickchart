@@ -165,7 +165,7 @@ export function KvickChartTooltipContent({
           <button
             key={key}
             type="button"
-            aria-label={`Highlight ${styles[item.seriesId]?.label ?? item.seriesId}`}
+            title="Highlight this series"
             className="kvick-pinned-reading"
             data-dimmed={inspection.emphasizedSeriesId && inspection.emphasizedSeriesId !== item.seriesId ? "" : undefined}
             onFocus={emphasize} onBlur={release} onPointerEnter={emphasize} onPointerLeave={release} onClick={emphasize}
