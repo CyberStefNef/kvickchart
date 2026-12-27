@@ -1,5 +1,5 @@
-// Vite plugins that embed the renderer in one self-contained page. Shared by the
-// Python viewer and the MCP app.
+// Vite plugins that embed the renderer in one self-contained page, and the notices
+// of what is in it. Shared by the Python viewer and the MCP app.
 import {readFile} from 'node:fs/promises';
 import {dirname, resolve} from 'node:path';
 import {gzipSync} from 'node:zlib';
@@ -68,3 +68,10 @@ export async function rendererPlugins() {
     load: id => id === '\0kvickchart-worker' ? `export default ${JSON.stringify(source)}` : undefined,
   }];
 }
+
+/** Notices of the JavaScript dependencies that the page embeds. */
+export const viewerNotices = () => Promise.all([['core', '@tanstack/store'], ['python', 'html-to-image']].map(async ([user, name]) => {
+  const folder = resolve(root, 'packages', user, 'node_modules', name);
+  const {version} = JSON.parse(await readFile(resolve(folder, 'package.json'), 'utf8'));
+  return `${name} ${version}\n${await readFile(resolve(folder, 'LICENSE'), 'utf8')}`;
+}));

@@ -4,7 +4,7 @@ import {copyFile, mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promise
 import {tmpdir} from 'node:os';
 import {join, resolve} from 'node:path';
 import {build} from 'vite';
-import {rendererPlugins} from '../../packages/python/viewer/worker-plugin.mjs';
+import {rendererPlugins, viewerNotices} from '../../packages/python/viewer/worker-plugin.mjs';
 import {bindingGenerator} from '../../scripts/wasm-bindgen.mjs';
 
 const here = import.meta.dirname, root = resolve(here, '../..'), dist = resolve(here, 'dist');
@@ -43,11 +43,7 @@ try {
   // T3 Code refuses larger pages.
   if (Buffer.byteLength(html) > 5 * 1024 * 1024) throw new Error(`The chart page is ${Buffer.byteLength(html)} bytes; apps accept at most 5 MiB`);
   await writeFile(resolve(dist, 'chart.html'), html);
-  const notices = [`Atkinson Hyperlegible font\n${await readFile(resolve(root, 'packages/python-native/OFL.txt'), 'utf8')}`];
-  for (const [user, name] of [['core', '@tanstack/store'], ['python', 'html-to-image']]) {
-    const folder = resolve(root, 'packages', user, 'node_modules', name), info = JSON.parse(await readFile(resolve(folder, 'package.json'), 'utf8'));
-    notices.push(`${name} ${info.version}\n${await readFile(resolve(folder, 'LICENSE'), 'utf8')}`);
-  }
+  const notices = [`Atkinson Hyperlegible font\n${await readFile(resolve(root, 'packages/python-native/OFL.txt'), 'utf8')}`, ...await viewerNotices()];
   await writeFile(resolve(dist, 'THIRD_PARTY_NOTICES.txt'), notices.join('\n\n---\n\n'));
 } finally {
   await rm(bindings, {recursive: true, force: true});

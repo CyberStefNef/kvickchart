@@ -61,7 +61,7 @@ async function pngBlob(element: HTMLElement, ready: ReadyFrame): Promise<Blob> {
   const rect = element.getBoundingClientRect();
   if (!rect.width || !rect.height) throw new Error('Chart is not visible');
   const pixelRatio = Math.min(devicePixelRatio || 1,2,Math.sqrt(16_000_000/(rect.width*rect.height)));
-  const blob = await toBlob(element,{pixelRatio,skipFonts:true,filter:node => !(node instanceof Element && node.hasAttribute('data-export-exclude'))});
+  const blob = await toBlob(element,{pixelRatio,skipFonts:true});
   if (!blob) throw new Error('PNG capture failed');
   return blob;
 }

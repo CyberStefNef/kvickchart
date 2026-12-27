@@ -14,7 +14,7 @@ type Options = {
 export function connectInput({canvas,figure,selection,chart,renderer,interaction,enqueue,paint,showHover,isReady}: Options): ()=>void {
   const abort=new AbortController(), signal=abort.signal;
   const pointers=new Map<number,Point>();
-  let drag: {id:number;interactionId:number;start:Point;point:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
+  let drag: {id:number;interactionId:number;start:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
   let pinch: {id:number;start:Point;distance:number}|undefined;
   let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0;
   let current: RendererPickResult={active:false};
@@ -88,7 +88,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
     const p=point(e);pointers.set(e.pointerId,p);
     if (e.pointerType==='touch' && pointers.size===2) {
       const pair=touchPair();pinch={id:performance.now(),start:pair.center,distance:pair.distance};drag=undefined;
-    } else if (interaction.dragPan!==false||e.shiftKey||target(e)) drag={id:e.pointerId,interactionId:++gestureId,start:p,point:p,box:e.shiftKey,target:target(e)};
+    } else if (interaction.dragPan!==false||e.shiftKey||target(e)) drag={id:e.pointerId,interactionId:++gestureId,start:p,box:e.shiftKey,target:target(e)};
     if (drag||pinch) {canvas.setPointerCapture(e.pointerId);hideHover();}
   },{signal});
   figure.addEventListener('pointermove',event=>{
@@ -98,7 +98,6 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
       const pair=touchPair(),basis=pinch;
       if (pair.distance>0) queueProposal('pan',{type:'pinch',interactionId:basis.id,startX:basis.start.x,startY:basis.start.y,...pair.center,scale:basis.distance/pair.distance,mode:interaction.wheelZoomMode ?? 'xy',preview:true},'drag');
     } else if (drag&&drag.id===e.pointerId) {
-      drag.point=p;
       if (drag.box) {
         selection.hidden=false;
         Object.assign(selection.style,{left:`${Math.min(p.x,drag.start.x)}px`,top:`${Math.min(p.y,drag.start.y)}px`,width:`${Math.abs(p.x-drag.start.x)}px`,height:`${Math.abs(p.y-drag.start.y)}px`});

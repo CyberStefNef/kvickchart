@@ -55,7 +55,6 @@ __pycache__/
 /dist/
 *.egg-info/
 /packages/python/src/kvickchart/viewer.js
-/packages/python/src/kvickchart/assets/
 /extensions/vscode/assets/
 /extensions/vscode/*.vsix
 /extensions/vscode/compatibility.json
