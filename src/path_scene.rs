@@ -228,7 +228,6 @@ impl PathBuild {
     pub(super) fn new(
         layout: &NativePreparedLayout,
         view: &NativePreparedLayout,
-        data_store: &DataStore,
         series_index: usize,
         density: f32,
         reach: PathReach,
@@ -275,8 +274,7 @@ impl PathBuild {
             previous: None,
             runs: NativeLineRuns::new(!whole, 0),
             // The line of the known rows ends at the first one.
-            goes_on: known > 0
-                && native_series_coordinate(layout, data_store, series, first_row).is_some(),
+            goes_on: known > 0 && native_series_coordinate(layout, series, first_row).is_some(),
             exact: exact.then(PathPoints::default),
             length: 0.0,
             finest: None,
@@ -310,14 +308,10 @@ impl PathBuild {
     pub(super) fn step(
         &mut self,
         layout: &NativePreparedLayout,
-        data_store: &DataStore,
         series: &NativePreparedSeries,
     ) -> KvickResult<bool> {
         if self.next_row < series.length {
-            let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-                self.next_row = series.length;
-                return Ok(false);
-            };
+            let access = native_series_coordinate_access(layout, series);
             for _ in 0..STEP_CHUNKS {
                 let end = (self.next_row + CHUNK).min(series.length);
                 if self.whole && series.curve == LineCurve::Linear {

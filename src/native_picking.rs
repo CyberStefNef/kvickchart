@@ -60,39 +60,7 @@ pub(super) enum NativePlacementGeometry {
     },
 }
 
-pub(super) enum NativeNearestCandidateSearch {
-    Hit(NativeNearestPlacement),
-    Miss,
-    Unsupported,
-}
-
-pub(super) enum NativeXCandidateSearch {
-    Hit(Box<NativePickCandidate>),
-    Miss,
-    Unsupported,
-}
-
 const EVERYWHERE: [f64; 2] = [f64::NEG_INFINITY, f64::INFINITY];
-
-#[cfg(test)]
-impl NativeNearestCandidateSearch {
-    pub(super) fn placement(self) -> Option<NativeNearestPlacement> {
-        match self {
-            Self::Hit(placement) => Some(placement),
-            Self::Miss | Self::Unsupported => None,
-        }
-    }
-}
-
-#[cfg(test)]
-impl NativeXCandidateSearch {
-    pub(super) fn candidate(self) -> Option<NativePickCandidate> {
-        match self {
-            Self::Hit(candidate) => Some(*candidate),
-            Self::Miss | Self::Unsupported => None,
-        }
-    }
-}
 
 #[derive(Clone, Copy)]
 pub(super) struct NativeSegmentPickPoint {
@@ -330,30 +298,18 @@ pub(super) fn native_navigate_visible_point(
         return None;
     }
 
+    let visible = |index| {
+        native_series_point(layout, data_store, series, index)
+            .filter(|point| rect_contains_point(pane.rect, point.canvas_x, point.canvas_y))
+    };
     if forward {
         let start = start.unwrap_or(visible_start).max(visible_start);
-        for index in start..visible_end {
-            let Some(candidate) = native_series_point(layout, data_store, series, index) else {
-                continue;
-            };
-            if rect_contains_point(pane.rect, candidate.canvas_x, candidate.canvas_y) {
-                return Some(candidate);
-            }
-        }
+        (start..visible_end).find_map(visible)
     } else {
-        let start = start
-            .unwrap_or_else(|| visible_end.saturating_sub(1))
-            .min(visible_end.saturating_sub(1));
-        for index in (visible_start..=start).rev() {
-            let Some(candidate) = native_series_point(layout, data_store, series, index) else {
-                continue;
-            };
-            if rect_contains_point(pane.rect, candidate.canvas_x, candidate.canvas_y) {
-                return Some(candidate);
-            }
-        }
+        let last = visible_end - 1;
+        let start = start.unwrap_or(last).min(last);
+        (visible_start..=start).rev().find_map(visible)
     }
-    None
 }
 
 pub(super) fn native_navigate_nearest_visible_point(
@@ -363,53 +319,24 @@ pub(super) fn native_navigate_nearest_visible_point(
     series: &NativePreparedSeries,
     target_x: f64,
 ) -> Option<NativePickCandidate> {
-    if matches!(series.x_direction, Some(1) | Some(-1)) {
-        let increasing = series.x_direction == Some(1);
-        if let Some(indexes) = data_store.series_nearest_x_indexes(
-            &series.x_field_id,
-            series.length,
-            target_x,
-            increasing,
-        ) {
-            let mut best: Option<NativePickCandidate> = None;
-            for index in indexes {
-                let Some(candidate) = native_series_point(layout, data_store, series, index) else {
-                    continue;
-                };
-                if !rect_contains_point(pane.rect, candidate.canvas_x, candidate.canvas_y) {
-                    continue;
-                }
-                if best.as_ref().is_none_or(|current| {
-                    (candidate.item.x - target_x).abs() < (current.item.x - target_x).abs()
-                }) {
-                    best = Some(candidate);
-                }
-            }
-            if best.is_some() {
-                return best;
-            }
-        }
+    let visible = |index| {
+        native_series_point(layout, data_store, series, index)
+            .filter(|point| rect_contains_point(pane.rect, point.canvas_x, point.canvas_y))
+    };
+    let distance = |point: &NativePickCandidate| (point.item.x - target_x).abs();
+    let nearer =
+        |a: &NativePickCandidate, b: &NativePickCandidate| distance(a).total_cmp(&distance(b));
+    if native_is_sorted(series)
+        && let Some(rows) = native_nearest_rows(series, target_x)
+        && let Some(nearest) = rows.into_iter().filter_map(visible).min_by(nearer)
+    {
+        return Some(nearest);
     }
-
     let (start, end) = native_series_visible_index_window(layout, data_store, series)
         .ok()
         .flatten()
         .unwrap_or((0, series.length));
-    let mut best: Option<NativePickCandidate> = None;
-    for index in start..end {
-        let Some(candidate) = native_series_point(layout, data_store, series, index) else {
-            continue;
-        };
-        if !rect_contains_point(pane.rect, candidate.canvas_x, candidate.canvas_y) {
-            continue;
-        }
-        if best.as_ref().is_none_or(|current| {
-            (candidate.item.x - target_x).abs() < (current.item.x - target_x).abs()
-        }) {
-            best = Some(candidate);
-        }
-    }
-    best
+    (start..end).filter_map(visible).min_by(nearer)
 }
 
 pub(super) fn native_navigate_pick_result(
@@ -455,29 +382,16 @@ pub(super) fn native_pick_x_mode(
         ) {
             continue;
         }
-        let candidate_search = if interpolate {
-            native_pick_series_x_candidate_accelerated_search(
-                layout,
-                data_store,
-                series,
-                canvas_x,
-                tolerance_px,
-            )
+        let candidate = if interpolate {
+            native_pick_series_x_candidate(layout, data_store, series, canvas_x, tolerance_px)
         } else {
-            native_pick_series_sample_x_candidate_accelerated_search(
+            native_pick_series_sample_x_candidate(
                 layout,
                 data_store,
                 series,
                 canvas_x,
                 tolerance_px,
             )
-        };
-        let candidate = match candidate_search {
-            NativeXCandidateSearch::Hit(candidate) => Some(*candidate),
-            NativeXCandidateSearch::Miss => None,
-            NativeXCandidateSearch::Unsupported => {
-                native_pick_series_x_candidate(layout, data_store, series, canvas_x, tolerance_px)
-            }
         };
         if let Some(candidate) = candidate
             && anchor
@@ -603,26 +517,14 @@ pub(super) fn native_pick_nearest_mode(
         {
             continue;
         }
-        let placement = match native_pick_nearest_series_candidate_accelerated_search(
+        let placement = native_pick_nearest_series(
             layout,
             data_store,
             series,
             canvas_x,
             canvas_y,
             series_tolerance_px,
-        ) {
-            NativeNearestCandidateSearch::Hit(placement) => Some(placement),
-            NativeNearestCandidateSearch::Miss => None,
-            NativeNearestCandidateSearch::Unsupported => native_pick_nearest_series_placement(
-                layout,
-                data_store,
-                series,
-                0..series.length,
-                canvas_x,
-                canvas_y,
-                tolerance_px,
-            ),
-        };
+        );
         if let Some(placement) = placement
             && best
                 .as_ref()
@@ -684,100 +586,62 @@ fn native_series_y_bounds_may_reach_pointer(
         && canvas_y <= y0.max(y1) + marker_padding + tolerance_px
 }
 
-#[cfg(test)]
-pub(super) fn native_pick_nearest_series_candidate_accelerated(
+pub(super) fn native_pick_nearest_series(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
     canvas_x: f64,
     canvas_y: f64,
     tolerance_px: f64,
-) -> Option<NativePickCandidate> {
-    native_pick_nearest_series_candidate_accelerated_search(
-        layout,
-        data_store,
-        series,
-        canvas_x,
-        canvas_y,
-        tolerance_px,
-    )
-    .placement()
-    .map(|placement| native_pick_candidate_from_placement(data_store, series, placement))
-}
-
-pub(super) fn native_pick_nearest_series_candidate_accelerated_search(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    canvas_x: f64,
-    canvas_y: f64,
-    tolerance_px: f64,
-) -> NativeNearestCandidateSearch {
-    if let Some(placement) = native_pick_nearest_line_placement(
-        layout,
-        data_store,
-        series,
-        canvas_x,
-        canvas_y,
-        tolerance_px,
-    ) {
-        return placement
-            .map(NativeNearestCandidateSearch::Hit)
-            .unwrap_or(NativeNearestCandidateSearch::Miss);
+) -> Option<NativeNearestPlacement> {
+    if !native_is_sorted(series) {
+        return native_pick_nearest_series_placement_from_x_index(
+            layout,
+            data_store,
+            series,
+            canvas_x,
+            canvas_y,
+            tolerance_px,
+        );
     }
-    let Some(x_scale) = layout.scales.get(series.x_scale_index) else {
-        return NativeNearestCandidateSearch::Unsupported;
-    };
+    // The columns of a step curve also reach the level of the sample before them.
+    if series.mark == MarkKind::Line
+        && series.curve == LineCurve::Linear
+        && let Some(line_envelope) = &series.line_envelope
+    {
+        return native_pick_nearest_line_placement(
+            layout,
+            data_store,
+            series,
+            line_envelope,
+            canvas_x,
+            canvas_y,
+            tolerance_px,
+        );
+    }
     let reach = tolerance_px
         + if series.mark == MarkKind::Scatter {
             f64::from(series.marker_radius)
         } else {
             0.0
         };
-    let domain = native_pick_x_tolerance_domain(canvas_x, reach, x_scale);
-    let domain = [domain[0].next_down(), domain[1].next_up()];
-    match series.x_direction {
-        Some(1) | Some(-1) => {
-            let increasing = series.x_direction == Some(1);
-            let Ok((start, end)) = data_store.series_x_index_range(
-                &series.x_field_id,
-                series.length,
-                domain,
-                increasing,
-            ) else {
-                return NativeNearestCandidateSearch::Unsupported;
-            };
-            if start >= end {
-                return NativeNearestCandidateSearch::Miss;
-            }
-            native_pick_nearest_series_placement(
-                layout,
-                data_store,
-                series,
-                start..end,
-                canvas_x,
-                canvas_y,
-                tolerance_px,
-            )
-            .map(NativeNearestCandidateSearch::Hit)
-            .unwrap_or(NativeNearestCandidateSearch::Miss)
-        }
-        _ => {
-            if series.x_pick_index.is_none() {
-                return NativeNearestCandidateSearch::Unsupported;
-            }
-            native_pick_nearest_series_placement_from_x_index(
-                layout,
-                data_store,
-                series,
-                canvas_x,
-                canvas_y,
-                tolerance_px,
-            )
-            .map(NativeNearestCandidateSearch::Hit)
-            .unwrap_or(NativeNearestCandidateSearch::Miss)
-        }
-    }
+    let x_scale = &layout.scales[series.x_scale_index];
+    let [from, to] = native_pick_x_tolerance_domain(canvas_x, reach, x_scale);
+    let (start, end) = series.x_column.x_index_range(
+        series.length,
+        from.next_down(),
+        to.next_up(),
+        series.x_direction == Some(1),
+    );
+    native_pick_nearest_series_placement(
+        layout,
+        data_store,
+        series,
+        start..end,
+        canvas_x,
+        canvas_y,
+        tolerance_px,
+    )
 }
 
 /// The rows of an unsorted series that can lie in a part of its axes, in the order in which they
@@ -809,7 +673,7 @@ pub(super) fn native_finds_recent_points(layout: &NativePreparedLayout) -> bool 
     series.any(|series| series.length > point_index::READY_AT_ONCE)
 }
 
-/// The same for the pointer. As long as many million points have no index, it finds the last ones.
+/// Like `native_rows_within`, but at most the last rows as long as many million points have no index.
 fn native_rows_near(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
@@ -914,61 +778,33 @@ pub(super) fn native_pick_nearest_series_placement_from_x_index(
     native_search_outwards(layout, data_store, series, tolerance_px, domains, search)
 }
 
-#[cfg(test)]
-pub(super) fn native_pick_nearest_line_candidate(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    canvas_x: f64,
-    canvas_y: f64,
-    tolerance_px: f64,
-) -> Option<Option<NativePickCandidate>> {
-    native_pick_nearest_line_placement(layout, data_store, series, canvas_x, canvas_y, tolerance_px)
-        .map(|placement| {
-            placement.map(|placement| {
-                native_pick_candidate_from_placement(data_store, series, placement)
-            })
-        })
-}
-
 pub(super) fn native_pick_nearest_line_placement(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
+    line_envelope: &ChunkedMinMaxPyramid,
     canvas_x: f64,
     canvas_y: f64,
     tolerance_px: f64,
-) -> Option<Option<NativeNearestPlacement>> {
-    if series.mark != MarkKind::Line || !canvas_x.is_finite() || !canvas_y.is_finite() {
-        return None;
-    }
-    let increasing = match series.x_direction {
-        Some(1) => true,
-        Some(-1) => false,
-        _ => return None,
-    };
-    // The columns of a step curve also reach the level of the sample before them.
-    if series.curve != LineCurve::Linear {
-        return None;
-    }
-    let line_envelope = series.line_envelope.as_ref()?;
-    let access = native_series_coordinate_access(layout, data_store, series)?;
+) -> Option<NativeNearestPlacement> {
+    let increasing = series.x_direction == Some(1);
+    let access = native_series_coordinate_access(layout, series);
     let x_scale = access.x_scale;
     let y_values = &series.y_column;
     let length = access.length.min(y_values.length());
     if length == 0 {
-        return Some(None);
+        return None;
     }
     let tolerance_px = tolerance_px.max(0.0);
     let range_min = x_scale.range[0].min(x_scale.range[1]);
     let range_max = x_scale.range[0].max(x_scale.range[1]);
     if !range_min.is_finite() || !range_max.is_finite() || range_min >= range_max {
-        return Some(None);
+        return None;
     }
     let left = (canvas_x - tolerance_px).clamp(range_min, range_max);
     let right = (canvas_x + tolerance_px).clamp(range_min, range_max);
     if left > right {
-        return Some(None);
+        return None;
     }
 
     let x0 = inverse_interpolate_scale_position(left, x_scale);
@@ -980,7 +816,7 @@ pub(super) fn native_pick_nearest_line_placement(
     let scan_start = visible_start.saturating_sub(1);
     let scan_end = (visible_end + 1).min(length);
     if scan_start >= scan_end {
-        return Some(None);
+        return None;
     }
 
     // Choose the cheaper of the two exact-equivalent searches for this series.
@@ -999,7 +835,7 @@ pub(super) fn native_pick_nearest_line_placement(
         native_update_line_segment_range(
             &mut best, layout, series, scan_start, scan_end, canvas_x, canvas_y,
         );
-        return Some(native_filter_nearest_placement(best, tolerance_px));
+        return native_filter_nearest_placement(best, tolerance_px);
     }
 
     let mut best = None;
@@ -1061,7 +897,7 @@ pub(super) fn native_pick_nearest_line_placement(
             );
         }
     }
-    Some(native_filter_nearest_placement(best, tolerance_px))
+    native_filter_nearest_placement(best, tolerance_px)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1194,39 +1030,11 @@ pub(super) fn native_update_envelope_vertex_candidates(
     canvas_x: f64,
     canvas_y: f64,
 ) {
-    native_update_nearest_point_candidate(
-        best, layout, data_store, series, access, start, canvas_x, canvas_y,
-    );
-    native_update_nearest_point_candidate(
-        best,
-        layout,
-        data_store,
-        series,
-        access,
-        end - 1,
-        canvas_x,
-        canvas_y,
-    );
-    native_update_nearest_point_candidate(
-        best,
-        layout,
-        data_store,
-        series,
-        access,
-        min_max.min_index,
-        canvas_x,
-        canvas_y,
-    );
-    native_update_nearest_point_candidate(
-        best,
-        layout,
-        data_store,
-        series,
-        access,
-        min_max.max_index,
-        canvas_x,
-        canvas_y,
-    );
+    for index in [start, end - 1, min_max.min_index, min_max.max_index] {
+        native_update_nearest_point_candidate(
+            best, layout, data_store, series, access, index, canvas_x, canvas_y,
+        );
+    }
 }
 
 fn native_segment_pick_point_from_columns(
@@ -1362,12 +1170,6 @@ fn native_update_best_linear_segment_candidate(
     if !distance_px.is_finite() || !x.is_finite() || !y.is_finite() {
         return;
     }
-    if best
-        .as_ref()
-        .is_some_and(|current| distance_px >= current.distance_px)
-    {
-        return;
-    }
     let placement = NativeNearestPlacement {
         index,
         x,
@@ -1467,9 +1269,7 @@ pub(super) fn native_mark_distance_px(
             series.marker_shape,
         ),
         MarkKind::Bar => {
-            let Some(y_scale) = native_scale(layout, &series.pane_id, &series.y_axis_id) else {
-                return center_distance;
-            };
+            let y_scale = &layout.scales[series.y_scale_index];
             let baseline = interpolate_scale_position(
                 native_series_baseline_value(data_store, series, index),
                 y_scale,
@@ -1489,9 +1289,7 @@ pub(super) fn native_mark_distance_px(
             )
         }
         MarkKind::Area => {
-            let Some(y_scale) = native_scale(layout, &series.pane_id, &series.y_axis_id) else {
-                return center_distance;
-            };
+            let y_scale = &layout.scales[series.y_scale_index];
             let baseline = interpolate_scale_position(
                 native_series_baseline_value(data_store, series, index),
                 y_scale,
@@ -1595,7 +1393,7 @@ pub(super) fn native_pick_nearest_series_placement(
     canvas_y: f64,
     tolerance_px: f64,
 ) -> Option<NativeNearestPlacement> {
-    let access = native_series_coordinate_access(layout, data_store, series)?;
+    let access = native_series_coordinate_access(layout, series);
     let domains = (series.mark == MarkKind::Scatter).then(|| {
         let reach = tolerance_px + f64::from(series.marker_radius);
         let x = native_pick_x_tolerance_domain(canvas_x, reach, access.x_scale);
@@ -1669,66 +1467,30 @@ pub(super) fn native_pick_nearest_series_placement(
     best
 }
 
-#[cfg(test)]
-pub(super) fn native_pick_series_x_candidate_accelerated(
+pub(super) fn native_pick_series_x_candidate(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
     canvas_x: f64,
     tolerance_px: f64,
 ) -> Option<NativePickCandidate> {
-    native_pick_series_x_candidate_accelerated_search(
-        layout,
-        data_store,
-        series,
-        canvas_x,
-        tolerance_px,
-    )
-    .candidate()
-}
-
-pub(super) fn native_pick_series_x_candidate_accelerated_search(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    canvas_x: f64,
-    tolerance_px: f64,
-) -> NativeXCandidateSearch {
-    let Some(x_scale) = native_scale(layout, &series.pane_id, &series.x_axis_id) else {
-        return NativeXCandidateSearch::Unsupported;
-    };
-    if matches!(series.mark, MarkKind::Line | MarkKind::Area)
-        && matches!(series.x_direction, Some(1) | Some(-1))
-    {
+    if matches!(series.mark, MarkKind::Line | MarkKind::Area) && native_is_sorted(series) {
+        let x_scale = &layout.scales[series.x_scale_index];
         let target_x = inverse_interpolate_scale_position(canvas_x, x_scale);
-        return native_pick_series_interpolated_x_candidate(layout, data_store, series, target_x)
-            .map(Box::new)
-            .map(NativeXCandidateSearch::Hit)
-            .unwrap_or(NativeXCandidateSearch::Miss);
+        return native_pick_series_interpolated_x_candidate(layout, data_store, series, target_x);
     }
-    native_pick_series_sample_x_candidate_accelerated_search(
-        layout,
-        data_store,
-        series,
-        canvas_x,
-        tolerance_px,
-    )
+    native_pick_series_sample_x_candidate(layout, data_store, series, canvas_x, tolerance_px)
 }
 
-pub(super) fn native_pick_series_sample_x_candidate_accelerated_search(
+fn native_pick_series_sample_x_candidate(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
     series: &NativePreparedSeries,
     canvas_x: f64,
     tolerance_px: f64,
-) -> NativeXCandidateSearch {
-    let Some(x_scale) = native_scale(layout, &series.pane_id, &series.x_axis_id) else {
-        return NativeXCandidateSearch::Unsupported;
-    };
-    if !matches!(series.x_direction, Some(1) | Some(-1)) {
-        if series.x_pick_index.is_none() {
-            return NativeXCandidateSearch::Unsupported;
-        }
+) -> Option<NativePickCandidate> {
+    let x_scale = &layout.scales[series.x_scale_index];
+    if !native_is_sorted(series) {
         return native_pick_series_x_candidate_from_x_index(
             layout,
             data_store,
@@ -1736,23 +1498,11 @@ pub(super) fn native_pick_series_sample_x_candidate_accelerated_search(
             x_scale,
             canvas_x,
             tolerance_px,
-        )
-        .map(Box::new)
-        .map(NativeXCandidateSearch::Hit)
-        .unwrap_or(NativeXCandidateSearch::Miss);
+        );
     }
-    let increasing = series.x_direction == Some(1);
     let target_x = inverse_interpolate_scale_position(canvas_x, x_scale);
-    let Some(candidate_indexes) = data_store.series_nearest_x_indexes(
-        &series.x_field_id,
-        series.length,
-        target_x,
-        increasing,
-    ) else {
-        return NativeXCandidateSearch::Unsupported;
-    };
     let mut best: Option<NativePickCandidate> = None;
-    for index in candidate_indexes {
+    for index in native_nearest_rows(series, target_x)? {
         update_native_pick_x_candidate(
             &mut best,
             layout,
@@ -1763,9 +1513,18 @@ pub(super) fn native_pick_series_sample_x_candidate_accelerated_search(
             tolerance_px,
         );
     }
-    best.map(Box::new)
-        .map(NativeXCandidateSearch::Hit)
-        .unwrap_or(NativeXCandidateSearch::Miss)
+    best
+}
+
+/// The rows of a sorted series next to an x.
+fn native_nearest_rows(
+    series: &NativePreparedSeries,
+    target_x: f64,
+) -> Option<impl IntoIterator<Item = usize> + use<>> {
+    let increasing = series.x_direction == Some(1);
+    series
+        .x_column
+        .nearest_x_indexes(series.length, target_x, increasing)
 }
 
 pub(super) fn native_pick_series_exact_x_candidate(
@@ -1775,7 +1534,7 @@ pub(super) fn native_pick_series_exact_x_candidate(
     target_x: f64,
     canvas_y: f64,
 ) -> Option<NativePickCandidate> {
-    let x_scale = native_scale(layout, &series.pane_id, &series.x_axis_id)?;
+    let x_scale = &layout.scales[series.x_scale_index];
     let target_canvas_x = interpolate_scale_position(target_x, x_scale);
     if !target_canvas_x.is_finite() {
         return None;
@@ -1788,9 +1547,6 @@ pub(super) fn native_pick_series_exact_x_candidate(
         let Some(candidate) = native_series_point(layout, data_store, series, index) else {
             return;
         };
-        if !native_same_data_x(candidate.item.x, target_x) {
-            return;
-        }
         if native_should_replace_shared_x_candidate(&best, &candidate, target_canvas_x, canvas_y) {
             best = Some(candidate);
         }
@@ -1856,28 +1612,6 @@ pub(super) fn native_pick_series_x_candidate_from_x_index(
     native_search_outwards(layout, data_store, series, tolerance_px, domains, search)
 }
 
-pub(super) fn native_pick_series_x_candidate(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    canvas_x: f64,
-    tolerance_px: f64,
-) -> Option<NativePickCandidate> {
-    let mut best: Option<NativePickCandidate> = None;
-    for index in 0..series.length {
-        update_native_pick_x_candidate(
-            &mut best,
-            layout,
-            data_store,
-            series,
-            index,
-            canvas_x,
-            tolerance_px,
-        );
-    }
-    best
-}
-
 pub(super) fn native_pick_series_shared_x_candidate(
     layout: &NativePreparedLayout,
     data_store: &DataStore,
@@ -1886,14 +1620,12 @@ pub(super) fn native_pick_series_shared_x_candidate(
     canvas_y: f64,
     tolerance_px: f64,
 ) -> Option<NativePickCandidate> {
-    let x_scale = native_scale(layout, &series.pane_id, &series.x_axis_id)?;
+    let x_scale = &layout.scales[series.x_scale_index];
     let target_canvas_x = interpolate_scale_position(target_x, x_scale);
     if !target_canvas_x.is_finite() {
         return None;
     }
-    if matches!(series.mark, MarkKind::Line | MarkKind::Area)
-        && matches!(series.x_direction, Some(1) | Some(-1))
-    {
+    if matches!(series.mark, MarkKind::Line | MarkKind::Area) && native_is_sorted(series) {
         return native_pick_series_interpolated_x_candidate(layout, data_store, series, target_x);
     }
     let domain = native_pick_x_tolerance_domain(target_canvas_x, tolerance_px, x_scale);
@@ -2089,8 +1821,8 @@ pub(super) fn native_series_candidate_from_xy(
     series: &NativePreparedSeries,
     NativeSeriesXy { index, x, y, lower }: NativeSeriesXy,
 ) -> Option<NativePickCandidate> {
-    let x_scale = native_scale(layout, &series.pane_id, &series.x_axis_id)?;
-    let y_scale = native_scale(layout, &series.pane_id, &series.y_axis_id)?;
+    let x_scale = &layout.scales[series.x_scale_index];
+    let y_scale = &layout.scales[series.y_scale_index];
     let canvas_x = interpolate_scale_position(x, x_scale);
     let canvas_y = interpolate_scale_position(y, y_scale);
     if !canvas_x.is_finite() || !canvas_y.is_finite() {
@@ -2141,10 +1873,6 @@ pub(super) fn native_pick_series_shared_x_candidate_from_range(
         let Some(mut candidate) = native_series_point(layout, data_store, series, index) else {
             continue;
         };
-        let distance_px = (candidate.canvas_x - target_canvas_x).abs();
-        if distance_px > tolerance_px {
-            continue;
-        }
         candidate.item.distance_px = distance_px;
         if native_should_replace_shared_x_candidate(&best, &candidate, target_canvas_x, canvas_y) {
             best = Some(candidate);
@@ -2212,18 +1940,8 @@ pub(super) fn update_native_pick_x_candidate(
     let Some(mut candidate) = native_series_point(layout, data_store, series, index) else {
         return;
     };
-    let distance_px = (candidate.canvas_x - canvas_x).abs();
-    if distance_px > tolerance_px {
-        return;
-    }
     candidate.item.distance_px = distance_px;
-    if best
-        .as_ref()
-        .map(|current| distance_px < current.item.distance_px)
-        .unwrap_or(true)
-    {
-        *best = Some(candidate);
-    }
+    *best = Some(candidate);
 }
 
 pub(super) fn native_pick_x_tolerance_domain(
@@ -2343,7 +2061,7 @@ pub(super) fn native_series_point(
             .row(index)
             .map(|row| native_extended_point(layout, series, data, &row, 0.0));
     }
-    let coordinate = native_series_coordinate(layout, data_store, series, index)?;
+    let coordinate = native_series_coordinate(layout, series, index)?;
     Some(native_pick_candidate_from_coordinate(
         data_store, series, index, coordinate, 0.0,
     ))
@@ -2418,25 +2136,23 @@ fn native_pick_candidate_from_coordinate(
 
 pub(super) fn native_series_coordinate(
     layout: &NativePreparedLayout,
-    data_store: &DataStore,
     series: &NativePreparedSeries,
     index: usize,
 ) -> Option<NativeSeriesCoordinate> {
-    let access = native_series_coordinate_access(layout, data_store, series)?;
+    let access = native_series_coordinate_access(layout, series);
     native_series_coordinate_from_access(&access, index)
 }
 
 pub(super) fn native_series_coordinate_access<'a>(
     layout: &'a NativePreparedLayout,
-    _data_store: &'a DataStore,
     series: &'a NativePreparedSeries,
-) -> Option<NativeSeriesCoordinateAccess<'a>> {
-    let x_scale = layout.scales.get(series.x_scale_index)?;
-    let y_scale = layout.scales.get(series.y_scale_index)?;
+) -> NativeSeriesCoordinateAccess<'a> {
+    let x_scale = &layout.scales[series.x_scale_index];
+    let y_scale = &layout.scales[series.y_scale_index];
     let x_column = &series.x_column;
     let y_column = &series.y_column;
     let length = series.length.min(x_column.length()).min(y_column.length());
-    Some(NativeSeriesCoordinateAccess {
+    NativeSeriesCoordinateAccess {
         x_positions: scale::ScalePositions::new(x_scale),
         y_positions: scale::ScalePositions::new(y_scale),
         x_scale,
@@ -2444,7 +2160,7 @@ pub(super) fn native_series_coordinate_access<'a>(
         x_column,
         y_column,
         length,
-    })
+    }
 }
 
 impl NativeSeriesCoordinateAccess<'_> {
@@ -2516,16 +2232,6 @@ pub(super) fn native_scale<'a>(
 pub(super) fn rect_contains_point(rect: [f64; 4], x: f64, y: f64) -> bool {
     let [left, top, width, height] = rect;
     x >= left && x <= left + width && y >= top && y <= top + height
-}
-
-#[cfg(test)]
-pub(super) fn interpolate_axis_position(value: f64, domain: [f64; 2], range: [f64; 2]) -> f64 {
-    let span = domain[1] - domain[0];
-    if !span.is_finite() || span.abs() <= f64::EPSILON {
-        return range[0];
-    }
-    let fraction = (value - domain[0]) / span;
-    range[0] + fraction * (range[1] - range[0])
 }
 
 pub(super) fn default_native_pick_mode() -> String {

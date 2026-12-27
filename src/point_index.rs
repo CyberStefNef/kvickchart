@@ -354,7 +354,7 @@ impl DataStore {
     pub(super) fn index_points_step(&self, layout: &NativePreparedLayout) -> bool {
         layout.series.iter().any(|series| {
             let unsorted = matches!(series.mark, MarkKind::Scatter | MarkKind::Line)
-                && !matches!(series.x_direction, Some(1) | Some(-1))
+                && !native_is_sorted(series)
                 && native_mark_series(layout, series).is_none();
             unsorted
                 && self

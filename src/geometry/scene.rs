@@ -499,6 +499,31 @@ pub struct SceneDrawGroup {
     pub overlay_solid: Range<usize>,
 }
 
+impl SceneDrawGroup {
+    /// The data of the group starts with what the scene gets next.
+    pub(crate) fn open(&mut self, scene: &PreparedScene) {
+        for (range, start) in self.data_ranges(scene) {
+            *range = start..start;
+        }
+    }
+
+    pub(crate) fn close(&mut self, scene: &PreparedScene) {
+        for (range, end) in self.data_ranges(scene) {
+            range.end = end;
+        }
+    }
+
+    fn data_ranges(&mut self, scene: &PreparedScene) -> [(&mut Range<usize>, usize); 5] {
+        [
+            (&mut self.data_solid, scene.solid_vertices.len()),
+            (&mut self.fill, scene.fills.len()),
+            (&mut self.line, scene.line_segments.len()),
+            (&mut self.line_draws, scene.line_draws.len()),
+            (&mut self.marker, scene.marker_instances.len()),
+        ]
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct ResidentLineLod {
     /// The largest scale of each axis at which these points still look like all of them.

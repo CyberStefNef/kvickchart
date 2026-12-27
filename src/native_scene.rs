@@ -83,7 +83,7 @@ fn native_has_envelopes(layout: &NativePreparedLayout) -> bool {
 
 /// Whether the x of a line has no order. All of its samples are part of its resident scene.
 pub(super) fn native_goes_back_and_forth(series: &NativePreparedSeries) -> bool {
-    series.mark == MarkKind::Line && !matches!(series.x_direction, Some(1) | Some(-1))
+    series.mark == MarkKind::Line && !native_is_sorted(series)
 }
 
 /// An area has no detail levels: the GPU would draw every edge of it for every frame.
@@ -283,15 +283,18 @@ fn native_shapes_can_stay(layout: &NativePreparedLayout) -> bool {
     };
     layout.series.iter().all(|s| {
         native_can_stay(layout, s)
-            && (s.mark != MarkKind::Area || matches!(s.x_direction, Some(1) | Some(-1)))
+            && (s.mark != MarkKind::Area || native_is_sorted(s))
             && (s.mark != MarkKind::Interval || !mixed(s))
-    }) && layout.scales.iter().all(|scale| {
-        !scale.scale.clamp
-            && matches!(
-                scale.scale.kind,
-                NativeScaleType::Linear | NativeScaleType::Time | NativeScaleType::Symlog
-            )
-    })
+    }) && layout.scales.iter().all(native_shapes_can_stay_on)
+}
+
+/// Whether a view of shapes on this scale is a transform of all of them.
+fn native_shapes_can_stay_on(scale: &NativePreparedScale) -> bool {
+    !scale.scale.clamp
+        && matches!(
+            scale.scale.kind,
+            NativeScaleType::Linear | NativeScaleType::Time | NativeScaleType::Symlog
+        )
 }
 
 /// Whether a view of places on this scale is a transform of all of them.
@@ -635,7 +638,7 @@ fn native_full_series_geometry_bytes(
     geometry.saturating_add(markers)
 }
 
-fn native_scene_geometry_bytes(scene: &PreparedScene) -> usize {
+pub(super) fn native_scene_geometry_bytes(scene: &PreparedScene) -> usize {
     [
         scene.resident_points.len().saturating_mul(8),
         scene
@@ -726,6 +729,8 @@ fn native_series_look_same(a: &NativePreparedSeries, b: &NativePreparedSeries) -
         && a.area_gradient == b.area_gradient
         && a.baseline == b.baseline
         && a.baseline_field == b.baseline_field
+        && a.stacked == b.stacked
+        && (Arc::ptr_eq(&a.point_styles, &b.point_styles) || a.point_styles == b.point_styles)
         && a.curve == b.curve
         && a.stroke_dash == b.stroke_dash
         && a.stroke_join == b.stroke_join
@@ -752,7 +757,6 @@ pub(super) fn native_full_scene_extended(
     previous: &NativePreparedLayout,
     next: &NativePreparedLayout,
 ) -> bool {
-    let lineage = |layout: &NativePreparedLayout| Some(layout.mark_data.as_ref()?.lineage);
     if native_keeps_only_places(previous) != native_keeps_only_places(next) {
         return false;
     }
@@ -772,7 +776,7 @@ pub(super) fn native_full_scene_extended(
                         || a.length <= b.length
                             && super::native_heatmap::cells(previous, a).is_some()
                             && super::native_heatmap::cells(next, b).is_some()
-                            && lineage(previous) == lineage(next)
+                            && native_lineage(previous) == native_lineage(next)
                 }
                 _ => {
                     a.length <= b.length
@@ -786,16 +790,29 @@ pub(super) fn native_full_scene_extended(
                 }
             }
     };
+    native_same_view(previous, next, extended)
+}
+
+fn native_lineage(layout: &NativePreparedLayout) -> Option<u64> {
+    Some(layout.mark_data.as_ref()?.lineage)
+}
+
+/// Whether both have the same view after a transform, and series that are the same in this way.
+fn native_same_view(
+    previous: &NativePreparedLayout,
+    next: &NativePreparedLayout,
+    same: impl Fn(&NativePreparedSeries, &NativePreparedSeries) -> bool,
+) -> bool {
     native_resident_view(previous, next).is_some_and(|transformed| {
         transformed.theme == next.theme
             && transformed.panes == next.panes
             && transformed.scales == next.scales
-            && transformed.series.len() == next.series.len()
-            && transformed
+            && previous.series.len() == next.series.len()
+            && previous
                 .series
                 .iter()
                 .zip(next.series.iter())
-                .all(|(a, b)| extended(a, b))
+                .all(|(a, b)| same(a, b))
     })
 }
 
@@ -805,7 +822,6 @@ pub(super) fn native_only_rows_added(
     previous: &NativePreparedLayout,
     next: &NativePreparedLayout,
 ) -> bool {
-    let lineage = |layout: &NativePreparedLayout| Some(layout.mark_data.as_ref()?.lineage);
     let added = |a: &NativePreparedSeries, b: &NativePreparedSeries| {
         native_series_look_same(a, b)
             && a.length <= b.length
@@ -814,18 +830,7 @@ pub(super) fn native_only_rows_added(
             && a.point_styles.is_empty()
             && b.point_styles.is_empty()
     };
-    native_resident_view(previous, next).is_some_and(|transformed| {
-        transformed.theme == next.theme
-            && transformed.panes == next.panes
-            && transformed.scales == next.scales
-            && lineage(previous) == lineage(next)
-            && previous.series.len() == next.series.len()
-            && previous
-                .series
-                .iter()
-                .zip(next.series.iter())
-                .all(|(a, b)| added(a, b))
-    })
+    native_lineage(previous) == native_lineage(next) && native_same_view(previous, next, added)
 }
 
 /// The view of all rows, if a resident scene of that can show the present view while it moves. A
@@ -871,11 +876,7 @@ fn native_resident_view(
         let moves = if only_places {
             !native_scale_has_places(previous, index) || native_places_can_stay(before)
         } else {
-            !before.scale.clamp
-                && matches!(
-                    before.scale.kind,
-                    NativeScaleType::Linear | NativeScaleType::Time | NativeScaleType::Symlog
-                )
+            native_shapes_can_stay_on(before)
         };
         if !moves
             || !before
@@ -1098,7 +1099,6 @@ impl NativeSceneBuilder {
                         layout,
                         pane,
                         self.metrics,
-                        &layout.theme,
                         &mut scene.solid_vertices,
                     );
                 }
@@ -1109,12 +1109,11 @@ impl NativeSceneBuilder {
                         layout,
                         pane,
                         self.metrics,
-                        &layout.theme,
                         &mut scene.solid_vertices,
                         &mut scene.axis_ranges,
                     );
                 }
-                self.group = Some(SceneDrawGroup {
+                let mut group = SceneDrawGroup {
                     axes: None,
                     dynamic_data: layout
                         .series
@@ -1128,12 +1127,14 @@ impl NativeSceneBuilder {
                     scissor: native_pane_scissor(pane, self.metrics),
                     grid_solid,
                     overlay_solid: overlay_start..scene.solid_vertices.len(),
-                    data_solid: scene.solid_vertices.len()..scene.solid_vertices.len(),
-                    fill: scene.fills.len()..scene.fills.len(),
-                    line: scene.line_segments.len()..scene.line_segments.len(),
-                    line_draws: scene.line_draws.len()..scene.line_draws.len(),
-                    marker: scene.marker_instances.len()..scene.marker_instances.len(),
-                });
+                    data_solid: 0..0,
+                    fill: 0..0,
+                    line: 0..0,
+                    line_draws: 0..0,
+                    marker: 0..0,
+                };
+                group.open(scene);
+                self.group = Some(group);
             }
             let independent_axes = native_axes_are_independent(layout, &pane.pane_id);
             while let Some(series) = layout.series.get(self.series_index) {
@@ -1156,18 +1157,10 @@ impl NativeSceneBuilder {
                         .is_some_and(|old| *old != axes)
                     {
                         let mut previous = self.group.take().unwrap();
-                        previous.data_solid.end = scene.solid_vertices.len();
-                        previous.fill.end = scene.fills.len();
-                        previous.line.end = scene.line_segments.len();
-                        previous.line_draws.end = scene.line_draws.len();
-                        previous.marker.end = scene.marker_instances.len();
+                        previous.close(scene);
                         let mut next = previous.clone();
                         next.grid_solid = 0..0;
-                        next.data_solid = scene.solid_vertices.len()..scene.solid_vertices.len();
-                        next.fill = scene.fills.len()..scene.fills.len();
-                        next.line = scene.line_segments.len()..scene.line_segments.len();
-                        next.line_draws = scene.line_draws.len()..scene.line_draws.len();
-                        next.marker = scene.marker_instances.len()..scene.marker_instances.len();
+                        next.open(scene);
                         previous.overlay_solid = 0..0;
                         scene.draw_groups.push(previous);
                         self.group = Some(next);
@@ -1254,7 +1247,6 @@ impl NativeSceneBuilder {
                         None => PathBuild::new(
                             draw_layout,
                             layout,
-                            data_store,
                             series_index,
                             self.metrics.device_pixel_ratio,
                             if !whole {
@@ -1268,7 +1260,7 @@ impl NativeSceneBuilder {
                             known,
                         )?,
                     };
-                    if !build.step(draw_layout, data_store, &draw_layout.series[series_index])? {
+                    if !build.step(draw_layout, &draw_layout.series[series_index])? {
                         self.path = Some(build);
                         return Ok(false);
                     }
@@ -1306,11 +1298,7 @@ impl NativeSceneBuilder {
                 return Ok(false);
             }
             let mut group = self.group.take().unwrap();
-            group.data_solid.end = scene.solid_vertices.len();
-            group.fill.end = scene.fills.len();
-            group.line.end = scene.line_segments.len();
-            group.line_draws.end = scene.line_draws.len();
-            group.marker.end = scene.marker_instances.len();
+            group.close(scene);
             scene.draw_groups.push(group);
             self.pane_index += 1;
             self.series_index = 0;
@@ -1430,7 +1418,6 @@ impl NativeSceneBuilder {
                 let mut points = Vec::new();
                 native_marker_pixel_points_range(
                     &self.geometry_layout,
-                    data_store,
                     source,
                     density,
                     &build.query,
@@ -1473,7 +1460,7 @@ impl NativeSceneBuilder {
         } else {
             let layer = &mut scene.layer_ranges[index];
             layer.marker = build.marker_start..scene.marker_instances.len();
-            layer.marker_monotonic = matches!(series.x_direction, Some(1) | Some(-1));
+            layer.marker_monotonic = native_is_sorted(series);
         }
         if !ready {
             self.points = Some(build);
@@ -1483,7 +1470,7 @@ impl NativeSceneBuilder {
 }
 
 /// Whether the rows of the series lie in the order of x.
-fn native_is_sorted(series: &NativePreparedSeries) -> bool {
+pub(super) fn native_is_sorted(series: &NativePreparedSeries) -> bool {
     matches!(series.x_direction, Some(1) | Some(-1))
 }
 
@@ -1662,12 +1649,8 @@ fn native_append_series_scene(
     // New rows go on from the last known one.
     let joint = known_rows
         .checked_sub(1)
-        .filter(|last| native_series_coordinate(layout, data_store, series, *last).is_some());
+        .filter(|last| native_series_coordinate(layout, series, *last).is_some());
     let first_row = known_rows.saturating_sub(1);
-    if let Some(strip) = super::native_heatmap::scene(layout, pane, series, metrics) {
-        scene.heatmaps.push(strip);
-        return Ok(());
-    }
     let theme = &layout.theme;
     let device_pixel_ratio = f64::from(metrics.device_pixel_ratio);
     let PreparedScene {
@@ -1687,7 +1670,6 @@ fn native_append_series_scene(
     let solid_start = solid_vertices.len();
     let fill_start = fills.len();
     let series_line_start = line_segments.len();
-    let mut series_has_line_draw = false;
     let series_marker_start = marker_instances.len();
     if let Some(mark) = native_mark_series(layout, series) {
         render_native_mark(
@@ -1712,6 +1694,14 @@ fn native_append_series_scene(
                 series_index,
             );
         }
+        if series_line_start < line_segments.len() {
+            native_push_line_draw(
+                line_draws,
+                line_draw_start,
+                LineSceneKind::Expanded,
+                series_line_start..line_segments.len(),
+            );
+        }
     } else {
         match series.mark {
             MarkKind::Line => {
@@ -1727,7 +1717,6 @@ fn native_append_series_scene(
                     };
                     NativeSeriesLinePath::Reduced(runs(
                         layout,
-                        data_store,
                         series,
                         device_pixel_ratio,
                         first_row..series.length,
@@ -1752,14 +1741,8 @@ fn native_append_series_scene(
                         let start = resident_points.len();
                         native_append_path_points(resident_points, &mut path.points)?;
                         if resident_points.len() >= start + 4 {
-                            resident_styles[ResidentLineStyle::range(series_index)].fill(
-                                ResidentLineStyle {
-                                    color,
-                                    width,
-                                    antialias: native_line_antialias_for_width(width),
-                                    join: [native_line_join_code(series.stroke_join), 2.0],
-                                },
-                            );
+                            resident_styles[ResidentLineStyle::range(series_index)]
+                                .fill(native_resident_style(color, width, series.stroke_join));
                             native_push_line_draw(
                                 line_draws,
                                 line_draw_start,
@@ -1787,7 +1770,6 @@ fn native_append_series_scene(
                                 &mut resident_boxes[series_index],
                             );
                             resident_limits[series_index] = path.limit;
-                            series_has_line_draw = true;
                         }
                     }
                     NativeSeriesLinePath::Exact(points) => {
@@ -1800,7 +1782,7 @@ fn native_append_series_scene(
                                 (0..points.len()).filter_map(|index| {
                                     let alone = at(index + 1).is_none()
                                         && index.checked_sub(1).and_then(at).is_none();
-                                    at(index).filter(|_| alone).map(|point| point.pixel)
+                                    at(index).filter(|_| alone)
                                 }),
                                 width,
                                 color,
@@ -1833,7 +1815,6 @@ fn native_append_series_scene(
                                 LineSceneKind::Expanded,
                                 start..line_segments.len(),
                             );
-                            series_has_line_draw = true;
                         }
                     }
                     NativeSeriesLinePath::Reduced(mut runs) => {
@@ -1853,9 +1834,7 @@ fn native_append_series_scene(
                         // A short piece of the segment before the joint draws its corner.
                         let before_joint = joint
                             .and_then(|last| last.checked_sub(1))
-                            .and_then(|before| {
-                                native_series_coordinate(layout, data_store, series, before)
-                            })
+                            .and_then(|before| native_series_coordinate(layout, series, before))
                             .map(|before| {
                                 [before.canvas_x, before.canvas_y]
                                     .map(|value| (value * device_pixel_ratio) as f32)
@@ -1877,14 +1856,8 @@ fn native_append_series_scene(
                             resident_points[start] = previous;
                         }
                         if resident_points.len() >= start + 4 {
-                            resident_styles[ResidentLineStyle::range(series_index)].fill(
-                                ResidentLineStyle {
-                                    color,
-                                    width,
-                                    antialias: native_line_antialias_for_width(width),
-                                    join: [native_line_join_code(series.stroke_join), 2.0],
-                                },
-                            );
+                            resident_styles[ResidentLineStyle::range(series_index)]
+                                .fill(native_resident_style(color, width, series.stroke_join));
                             if let Some(width) = outline {
                                 // A second style for the same points.
                                 let index = layout.series.len() + series_index;
@@ -1893,12 +1866,11 @@ fn native_append_series_scene(
                                     ResidentLineStyle::default(),
                                 );
                                 resident_styles[ResidentLineStyle::range(index)].fill(
-                                    ResidentLineStyle {
-                                        color: theme.background_color(),
+                                    native_resident_style(
+                                        theme.background_color(),
                                         width,
-                                        antialias: native_line_antialias_for_width(width),
-                                        join: [native_line_join_code(LineJoin::Round), 2.0],
-                                    },
+                                        LineJoin::Round,
+                                    ),
                                 );
                                 native_push_line_draw(
                                     line_draws,
@@ -1927,7 +1899,6 @@ fn native_append_series_scene(
                                     &runs,
                                 );
                             }
-                            series_has_line_draw = true;
                         }
                     }
                 }
@@ -1969,12 +1940,9 @@ fn native_append_series_scene(
                 let clip_rect = native_device_rect(pane.rect, metrics.device_pixel_ratio);
                 let fill = native_series_fill_color(theme, series, series_index, 0.28);
                 native_add_area_fills(fills, metrics, series, &points, clip_rect, fill);
-                type AreaEdge = fn(NativeAreaPixelPoint) -> NativeSeriesPixelPoint;
+                type AreaEdge = fn(NativeAreaPixelPoint) -> [f32; 2];
                 let top = |point: NativeAreaPixelPoint| point.top;
-                let bottom = |point: NativeAreaPixelPoint| NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel: point.bottom,
-                };
+                let bottom = |point: NativeAreaPixelPoint| point.bottom;
                 let mut edges: Vec<(AreaEdge, f64, Color)> = Vec::new();
                 let visible = match series.stroke_color {
                     Some(color) => color[3] > 0.0,
@@ -2012,7 +1980,6 @@ fn native_append_series_scene(
                         LineSceneKind::Expanded,
                         series_line_start..line_segments.len(),
                     );
-                    series_has_line_draw = true;
                 }
                 let only_edge = edges.len() == 1;
                 for (edge, line_width, color) in edges {
@@ -2029,21 +1996,14 @@ fn native_append_series_scene(
                         native_append_resident_runs(resident_points, &runs);
                         if resident_points.len() >= start + 4 {
                             let width = (line_width * device_pixel_ratio) as f32;
-                            resident_styles[ResidentLineStyle::range(series_index)].fill(
-                                ResidentLineStyle {
-                                    color,
-                                    width,
-                                    antialias: native_line_antialias_for_width(width),
-                                    join: [native_line_join_code(series.stroke_join), 2.0],
-                                },
-                            );
+                            resident_styles[ResidentLineStyle::range(series_index)]
+                                .fill(native_resident_style(color, width, series.stroke_join));
                             native_push_line_draw(
                                 line_draws,
                                 line_draw_start,
                                 LineSceneKind::Resident(series_index),
                                 start..resident_points.len() - 3,
                             );
-                            series_has_line_draw = true;
                         }
                         continue;
                     }
@@ -2064,33 +2024,29 @@ fn native_append_series_scene(
                             LineSceneKind::Expanded,
                             first..line_segments.len(),
                         );
-                        series_has_line_draw = true;
                     }
                 }
             }
             _ => {}
         }
     }
-    if series_line_start < line_segments.len() && !series_has_line_draw {
-        native_push_line_draw(
-            line_draws,
-            line_draw_start,
-            LineSceneKind::Expanded,
-            series_line_start..line_segments.len(),
-        );
-        series_has_line_draw = true;
-    }
     layer_ranges[series_index] = LayerSceneRange {
         solid: solid_start..solid_vertices.len(),
         fill: fill_start..fills.len(),
         line: series_line_start..line_segments.len(),
         marker: series_marker_start..marker_instances.len(),
-        marker_monotonic: matches!(series.x_direction, Some(1) | Some(-1)),
+        marker_monotonic: native_is_sorted(series),
     };
-    if !series_has_line_draw {
-        debug_assert_eq!(series_line_start, line_segments.len());
-    }
     Ok(())
+}
+
+fn native_resident_style(color: Color, width: f32, join: LineJoin) -> ResidentLineStyle {
+    ResidentLineStyle {
+        color,
+        width,
+        antialias: native_line_antialias_for_width(width),
+        join: [native_line_join_code(join), 2.0],
+    }
 }
 
 /// Precompute screen-error levels before publishing the scene. A wheel preview
@@ -2213,17 +2169,17 @@ fn native_append_resident_runs(output: &mut Vec<[f32; 2]>, runs: &[Vec<[f32; 2]>
 }
 
 /// The unbroken parts of an outline. Nothing if some of it is too far away for f32.
-fn native_shared_runs(points: &[Option<NativeSeriesPixelPoint>]) -> Option<Vec<Vec<[f32; 2]>>> {
+fn native_shared_runs(points: &[Option<[f32; 2]>]) -> Option<Vec<Vec<[f32; 2]>>> {
     let mut runs = vec![Vec::new()];
-    for point in points {
+    for &point in points {
         let run = runs.last_mut().expect("a run");
         match point {
             Some(point) => {
-                if !native_is_near(&point.pixel.map(f64::from)) {
+                if !native_is_near(&point.map(f64::from)) {
                     return None;
                 }
-                if run.last() != Some(&point.pixel) {
-                    run.push(point.pixel);
+                if run.last() != Some(&point) {
+                    run.push(point);
                 }
             }
             None if !run.is_empty() => runs.push(Vec::new()),
@@ -2299,9 +2255,8 @@ pub(super) fn native_series_line_pixel_path(
         0.0,
     )?;
     let points = if series.curve == LineCurve::Linear {
-        let runs = if let Some(samples) = dense
-            && let Some(access) = native_series_coordinate_access(layout, data_store, series)
-        {
+        let runs = if let Some(samples) = dense {
+            let access = native_series_coordinate_access(layout, series);
             let mut runs = NativeLineRuns::new(true, samples.len());
             for sample in samples {
                 match sample {
@@ -2320,32 +2275,18 @@ pub(super) fn native_series_line_pixel_path(
         } else {
             let (start, end) = native_series_visible_index_window(layout, data_store, series)?
                 .unwrap_or((0, series.length));
-            native_series_runs(
-                layout,
-                data_store,
-                series,
-                device_pixel_ratio,
-                start..end,
-                true,
-            )
+            native_series_runs(layout, series, device_pixel_ratio, start..end, true)
         };
         runs.into_iter()
-            .flat_map(|run| {
-                run.into_iter()
-                    .map(|pixel| {
-                        Some(NativeSeriesPixelPoint {
-                            source_index: 0,
-                            pixel,
-                        })
-                    })
-                    .chain([None])
-            })
+            .flat_map(|run| run.into_iter().map(Some).chain([None]))
             .collect()
     } else if let Some(samples) = dense {
-        native_sample_pixels(layout, data_store, series, device_pixel_ratio, samples)
+        native_sample_pixels(layout, series, device_pixel_ratio, samples)
     } else {
         // Steps only have level and upright parts, which rounding far away does not move.
-        native_series_visible_pixel_path(layout, data_store, series, device_pixel_ratio)?
+        let (start, end) = native_series_visible_index_window(layout, data_store, series)?
+            .unwrap_or((0, series.length));
+        native_sample_pixels(layout, series, device_pixel_ratio, (start..end).map(Some))
     };
     Ok(NativeSeriesLinePath::Exact(native_reduce_pixel_columns(
         points,
@@ -2358,36 +2299,28 @@ const NATIVE_EXACT_SAMPLES_PER_PIXEL: usize = 16;
 /// Where the samples of a series are, in the pixels of the canvas.
 fn native_sample_pixels(
     layout: &NativePreparedLayout,
-    data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     samples: impl IntoIterator<Item = Option<usize>>,
-) -> Vec<Option<NativeSeriesPixelPoint>> {
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return Vec::new();
-    };
+) -> Vec<Option<[f32; 2]>> {
+    let access = native_series_coordinate_access(layout, series);
     samples
         .into_iter()
         .map(|sample| {
             let point = native_series_coordinate_from_access(&access, sample?)?;
-            Some(NativeSeriesPixelPoint {
-                source_index: 0,
-                pixel: [
-                    (point.canvas_x * device_pixel_ratio) as f32,
-                    (point.canvas_y * device_pixel_ratio) as f32,
-                ],
-            })
+            Some([
+                (point.canvas_x * device_pixel_ratio) as f32,
+                (point.canvas_y * device_pixel_ratio) as f32,
+            ])
         })
         .collect()
 }
 
 /// Keeps the first, lowest, highest and last of many samples that share a column of pixels.
 /// Everything between them is within that column, but would cost a segment or a bar each.
-fn native_reduce_pixel_columns(
-    points: Vec<Option<NativeSeriesPixelPoint>>,
-) -> Vec<Option<NativeSeriesPixelPoint>> {
+fn native_reduce_pixel_columns(points: Vec<Option<[f32; 2]>>) -> Vec<Option<[f32; 2]>> {
     const EXACT: usize = NATIVE_EXACT_SAMPLES_PER_PIXEL;
-    let column = |point: &NativeSeriesPixelPoint| point.pixel[0].floor();
+    let column = |point: &[f32; 2]| point[0].floor();
     let mut output = Vec::new();
     let mut start = 0;
     while start < points.len() {
@@ -2401,10 +2334,10 @@ fn native_reduce_pixel_columns(
         while let Some(point) = points.get(end).copied().flatten()
             && column(&point) == column(&first)
         {
-            if point.pixel[1] < points[top].unwrap().pixel[1] {
+            if point[1] < points[top].unwrap()[1] {
                 top = end;
             }
-            if point.pixel[1] > points[bottom].unwrap().pixel[1] {
+            if point[1] > points[bottom].unwrap()[1] {
                 bottom = end;
             }
             end += 1;
@@ -2455,8 +2388,8 @@ fn native_add_isolated_dots(
 fn native_lone_area_stems(
     points: &[Option<NativeAreaPixelPoint>],
     full_coverage: bool,
-) -> Vec<[NativeSeriesPixelPoint; 2]> {
-    let mut stems: Vec<[NativeSeriesPixelPoint; 2]> = Vec::new();
+) -> Vec<[[f32; 2]; 2]> {
+    let mut stems: Vec<[[f32; 2]; 2]> = Vec::new();
     for (index, point) in points.iter().enumerate() {
         let Some(point) = point else {
             continue;
@@ -2466,24 +2399,21 @@ fn native_lone_area_stems(
         {
             continue;
         }
-        let x = point.top.pixel[0];
+        let x = point.top[0];
         let [low, high] = [
-            point.top.pixel[1].min(point.bottom[1]),
-            point.top.pixel[1].max(point.bottom[1]),
+            point.top[1].min(point.bottom[1]),
+            point.top[1].max(point.bottom[1]),
         ];
         // Many in one column of a single view look like one.
         if !full_coverage
             && let Some([start, end]) = stems.last_mut()
-            && start.pixel[0].floor() == x.floor()
+            && start[0].floor() == x.floor()
         {
-            start.pixel[1] = start.pixel[1].min(low);
-            end.pixel[1] = end.pixel[1].max(high);
+            start[1] = start[1].min(low);
+            end[1] = end[1].max(high);
             continue;
         }
-        stems.push([low, high].map(|y| NativeSeriesPixelPoint {
-            source_index: 0,
-            pixel: [x, y],
-        }));
+        stems.push([low, high].map(|y| [x, y]));
     }
     stems
 }
@@ -2498,16 +2428,16 @@ fn native_area_has_thin_peaks(points: &[Option<NativeAreaPixelPoint>]) -> bool {
             let (left, right) = (peak - before, peak - after);
             left * right > 0.0 && left.abs().min(right.abs()) > 1.0
         };
-        (after.top.pixel[0] - before.top.pixel[0]).abs() < 2.0
-            && (stands_out(before.top.pixel[1], peak.top.pixel[1], after.top.pixel[1])
+        (after.top[0] - before.top[0]).abs() < 2.0
+            && (stands_out(before.top[1], peak.top[1], after.top[1])
                 || stands_out(before.bottom[1], peak.bottom[1], after.bottom[1]))
     })
 }
 
 pub(super) fn native_apply_line_curve(
-    points: Vec<Option<NativeSeriesPixelPoint>>,
+    points: Vec<Option<[f32; 2]>>,
     curve: LineCurve,
-) -> Vec<Option<NativeSeriesPixelPoint>> {
+) -> Vec<Option<[f32; 2]>> {
     if matches!(curve, LineCurve::Linear | LineCurve::Smooth) || points.len() < 2 {
         return points;
     }
@@ -2516,13 +2446,10 @@ pub(super) fn native_apply_line_curve(
         if index > 0
             && let (Some(previous), Some(current)) = (points[index - 1], point)
         {
-            output.push(Some(NativeSeriesPixelPoint {
-                source_index: 0,
-                pixel: if curve == LineCurve::StepBefore {
-                    [previous.pixel[0], current.pixel[1]]
-                } else {
-                    [current.pixel[0], previous.pixel[1]]
-                },
+            output.push(Some(if curve == LineCurve::StepBefore {
+                [previous[0], current[1]]
+            } else {
+                [current[0], previous[1]]
             }));
         }
         output.push(point);
@@ -2544,22 +2471,7 @@ pub(super) fn native_series_reduced_pixel_path(
         Some(-1) => false,
         _ => return Ok(None),
     };
-    if !layout
-        .panes
-        .iter()
-        .any(|pane| pane.pane_id == series.pane_id)
-    {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} references missing pane {}",
-            series.series_id, series.pane_id
-        )));
-    }
-    let Some(x_scale) = native_scale(layout, &series.pane_id, &series.x_axis_id) else {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} is missing x scale {}",
-            series.series_id, series.x_axis_id
-        )));
-    };
+    let x_scale = &layout.scales[series.x_scale_index];
     let series_length = data_store
         .column_length(&series.y_field_id)
         .map(|length| series.length.min(length))
@@ -2595,20 +2507,16 @@ pub(super) fn native_series_reduced_pixel_path(
         <= x_pixel_span.saturating_mul(DIRECT_PATH_MAX_POINTS_PER_PIXEL)
     {
         let most = x_pixel_span.saturating_mul(4).saturating_add(2);
-        let access = native_series_coordinate_access(layout, data_store, series);
-        let runs = access
-            .map(|access| native_short_reduced_runs(&access, device_pixel_ratio, start..end, most));
-        match runs {
-            Some(None) => {}
-            None => return Ok(Some(Vec::new())),
-            Some(runs) => return Ok(runs),
+        let access = native_series_coordinate_access(layout, series);
+        let runs = native_short_reduced_runs(&access, device_pixel_ratio, start..end, most);
+        if runs.is_some() {
+            return Ok(runs);
         }
     }
 
     let Some(line_envelope) = series.line_envelope.as_ref() else {
         return Ok(Some(native_series_reduced_runs(
             layout,
-            data_store,
             series,
             device_pixel_ratio,
             start..end,
@@ -2618,9 +2526,7 @@ pub(super) fn native_series_reduced_pixel_path(
 
     let y_values = &series.y_column;
     let mut runs = NativeLineRuns::new(true, x_pixel_span.saturating_mul(4).saturating_add(2));
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return Ok(Some(Vec::new()));
-    };
+    let access = native_series_coordinate_access(layout, series);
     if start < visible_start {
         native_push_reduced_line_index(&mut runs, &access, start, device_pixel_ratio);
     }
@@ -2858,20 +2764,12 @@ fn native_unbroken_parts(
 
 fn native_series_reduced_runs(
     layout: &NativePreparedLayout,
-    data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     samples: std::ops::Range<usize>,
     only_near: bool,
 ) -> NativePixelRuns {
-    let mut runs = native_series_runs(
-        layout,
-        data_store,
-        series,
-        device_pixel_ratio,
-        samples,
-        only_near,
-    );
+    let mut runs = native_series_runs(layout, series, device_pixel_ratio, samples, only_near);
     for run in &mut runs {
         *run = crate::line_reduction::simplify_monotonic_line(run, 0.125);
     }
@@ -2917,18 +2815,16 @@ fn native_short_reduced_runs(
 
 fn native_series_runs(
     layout: &NativePreparedLayout,
-    data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     samples: std::ops::Range<usize>,
     only_near: bool,
 ) -> NativePixelRuns {
     let mut runs = NativeLineRuns::new(only_near, 0);
-    if let Some(access) = native_series_coordinate_access(layout, data_store, series) {
-        for start in samples.clone().step_by(NATIVE_PROJECTION_CHUNK) {
-            let end = samples.end.min(start + NATIVE_PROJECTION_CHUNK);
-            native_project_runs(&access, device_pixel_ratio, start..end, &mut runs);
-        }
+    let access = native_series_coordinate_access(layout, series);
+    for start in samples.clone().step_by(NATIVE_PROJECTION_CHUNK) {
+        let end = samples.end.min(start + NATIVE_PROJECTION_CHUNK);
+        native_project_runs(&access, device_pixel_ratio, start..end, &mut runs);
     }
     runs.finish()
 }
@@ -3124,9 +3020,9 @@ pub(super) fn native_add_pane_grid_overlay(
     layout: &NativePreparedLayout,
     pane: &NativePreparedPane,
     metrics: RenderMetrics,
-    theme: &ThemeSpec,
     solid_vertices: &mut Vec<SolidVertex>,
 ) {
+    let theme = &layout.theme;
     if layout
         .series
         .iter()
@@ -3206,10 +3102,10 @@ pub(super) fn native_add_pane_axis_overlay(
     layout: &NativePreparedLayout,
     pane: &NativePreparedPane,
     metrics: RenderMetrics,
-    theme: &ThemeSpec,
     solid_vertices: &mut Vec<SolidVertex>,
     axis_ranges: &mut Vec<geometry::AxisSceneRange>,
 ) {
+    let theme = &layout.theme;
     if layout
         .series
         .iter()
@@ -3323,10 +3219,7 @@ pub(super) fn native_add_pane_axis_overlay(
 }
 
 pub(super) fn native_pane_scissor(pane: &NativePreparedPane, metrics: RenderMetrics) -> [u32; 4] {
-    native_rect_scissor(pane.rect, metrics)
-}
-
-pub(super) fn native_rect_scissor(rect: [f64; 4], metrics: RenderMetrics) -> [u32; 4] {
+    let rect = pane.rect;
     let scale = f64::from(metrics.device_pixel_ratio);
     let max_width = metrics.width.max(1);
     let max_height = metrics.height.max(1);
@@ -3417,14 +3310,8 @@ pub(super) fn native_add_solid_triangle_pixels(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct NativeSeriesPixelPoint {
-    pub(super) source_index: usize,
-    pub(super) pixel: [f32; 2],
-}
-
-#[derive(Clone, Copy, Debug)]
 pub(super) struct NativeAreaPixelPoint {
-    pub(super) top: NativeSeriesPixelPoint,
+    pub(super) top: [f32; 2],
     pub(super) bottom: [f32; 2],
 }
 
@@ -3460,10 +3347,10 @@ impl NativeAreaPixelBucket {
 
     fn push(&mut self, candidate: NativeIndexedAreaPixelPoint) {
         self.last = candidate;
-        if candidate.point.top.pixel[1] < self.top_min.point.top.pixel[1] {
+        if candidate.point.top[1] < self.top_min.point.top[1] {
             self.top_min = candidate;
         }
-        if candidate.point.top.pixel[1] > self.top_max.point.top.pixel[1] {
+        if candidate.point.top[1] > self.top_max.point.top[1] {
             self.top_max = candidate;
         }
         if candidate.point.bottom[1] < self.bottom_min.point.bottom[1] {
@@ -3497,7 +3384,7 @@ impl NativeAreaPixelBucket {
 
 pub(super) enum NativeSeriesLinePath {
     Built(PathOutput),
-    Exact(Vec<Option<NativeSeriesPixelPoint>>),
+    Exact(Vec<Option<[f32; 2]>>),
     Reduced(NativePixelRuns),
 }
 
@@ -3627,12 +3514,8 @@ fn native_series_stable_area_pixel_path(
     from_joint: bool,
 ) -> Vec<Option<NativeAreaPixelPoint>> {
     let mut output = Vec::new();
-    let Some(y_scale) = native_scale(layout, &series.pane_id, &series.y_axis_id) else {
-        return output;
-    };
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return output;
-    };
+    let y_scale = &layout.scales[series.y_scale_index];
+    let access = native_series_coordinate_access(layout, series);
     let mut run = Vec::new();
     let finish = |output: &mut Vec<Option<NativeAreaPixelPoint>>, run: &mut Vec<[f32; 3]>| {
         // A collinear sample can still change a step interval's height and
@@ -3646,10 +3529,7 @@ fn native_series_stable_area_pixel_path(
         output.extend(indices.into_iter().map(|i| {
             let [x, top, bottom] = run[i];
             Some(NativeAreaPixelPoint {
-                top: NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel: [x, top],
-                },
+                top: [x, top],
                 bottom: [x, bottom],
             })
         }));
@@ -3693,9 +3573,7 @@ fn native_smooth_points(
     let Some((start, end)) = native_series_visible_index_window(layout, data_store, series)? else {
         return Ok(Vec::new());
     };
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return Ok(Vec::new());
-    };
+    let access = native_series_coordinate_access(layout, series);
     let [x_scale, y_scale] =
         [series.x_scale_index, series.y_scale_index].map(|index| &layout.scales[index]);
     let range = x_scale.range;
@@ -3713,10 +3591,7 @@ fn native_smooth_points(
         output.extend(curve.drain(..).map(|point| {
             let [x, top, bottom] = point.map(|value| value as f32);
             Some(NativeAreaPixelPoint {
-                top: NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel: [x, top],
-                },
+                top: [x, top],
                 bottom: [x, bottom],
             })
         }));
@@ -3747,31 +3622,18 @@ pub(super) fn native_series_area_pixel_path(
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
 ) -> KvickResult<Vec<Option<NativeAreaPixelPoint>>> {
-    let Some(y_scale) = native_scale(layout, &series.pane_id, &series.y_axis_id) else {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} is missing y scale {}",
-            series.series_id, series.y_axis_id
-        )));
-    };
+    let y_scale = &layout.scales[series.y_scale_index];
     if series.curve == LineCurve::Smooth {
         return native_smooth_points(layout, data_store, series, device_pixel_ratio);
     }
     let (start, end) = native_series_visible_index_window(layout, data_store, series)?
         .unwrap_or((0, series.length));
-    let Some(x_scale) = native_scale(layout, &series.pane_id, &series.x_axis_id) else {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} is missing x scale {}",
-            series.series_id, series.x_axis_id
-        )));
-    };
+    let x_scale = &layout.scales[series.x_scale_index];
     let x_pixel_span = ((x_scale.range[1] - x_scale.range[0]).abs() * device_pixel_ratio)
         .ceil()
         .max(1.0) as usize;
-    let reduce = matches!(series.x_direction, Some(1) | Some(-1))
-        && end.saturating_sub(start) > x_pixel_span;
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return Ok(Vec::new());
-    };
+    let reduce = native_is_sorted(series) && end.saturating_sub(start) > x_pixel_span;
+    let access = native_series_coordinate_access(layout, series);
     let mut output = Vec::with_capacity(if reduce {
         x_pixel_span.saturating_mul(4).min(end - start)
     } else {
@@ -3782,10 +3644,7 @@ pub(super) fn native_series_area_pixel_path(
         let point = point.map(|point| {
             let [x, top, bottom] = point.map(|value| value as f32);
             NativeAreaPixelPoint {
-                top: NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel: [x, top],
-                },
+                top: [x, top],
                 bottom: [x, bottom],
             }
         });
@@ -3804,7 +3663,7 @@ pub(super) fn native_series_area_pixel_path(
         };
         let candidate = NativeIndexedAreaPixelPoint { index, point };
         // Area points are already expressed in backing-store pixels here.
-        let column = point.top.pixel[0].floor() as i64;
+        let column = point.top[0].floor() as i64;
         match bucket.as_mut() {
             Some(current) if current.column == column => current.push(candidate),
             Some(_) => {
@@ -3874,9 +3733,7 @@ fn native_push_unique_area_pixel(
     if output
         .last()
         .and_then(|point| *point)
-        .is_some_and(|previous| {
-            previous.top.pixel == point.top.pixel && previous.bottom == point.bottom
-        })
+        .is_some_and(|previous| previous.top == point.top && previous.bottom == point.bottom)
     {
         return;
     }
@@ -3893,7 +3750,7 @@ pub(super) fn native_marker_index_ranges(
     x_domain: [f64; 2],
     y_domain: [f64; 2],
 ) -> KvickResult<Vec<Range<usize>>> {
-    if !matches!(series.x_direction, Some(1) | Some(-1)) {
+    if !native_is_sorted(series) {
         return Ok(native_rows_within(
             layout,
             data_store,
@@ -4026,13 +3883,12 @@ pub(super) fn native_series_pixel_points(
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     known_rows: usize,
-) -> KvickResult<Vec<NativeSeriesPixelPoint>> {
+) -> KvickResult<Vec<(usize, [f32; 2])>> {
     let query = native_marker_query(layout, data_store, series, device_pixel_ratio, known_rows)?;
     let mut points = Vec::new();
     for range in &query.ranges {
         native_marker_pixel_points_range(
             layout,
-            data_store,
             series,
             device_pixel_ratio,
             &query,
@@ -4087,19 +3943,15 @@ fn native_add_point_centers(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn native_marker_pixel_points_range(
     layout: &NativePreparedLayout,
-    data_store: &DataStore,
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     query: &NativeMarkerQuery,
     range: Range<usize>,
-    points: &mut Vec<NativeSeriesPixelPoint>,
+    points: &mut Vec<(usize, [f32; 2])>,
 ) {
-    let Some(access) = native_series_coordinate_access(layout, data_store, series) else {
-        return;
-    };
+    let access = native_series_coordinate_access(layout, series);
     let x_scale = &layout.scales[series.x_scale_index];
     let y_scale = &layout.scales[series.y_scale_index];
     let NativeMarkerQuery {
@@ -4126,42 +3978,14 @@ fn native_marker_pixel_points_range(
         if !rect_contains_point(*rect, candidate.canvas_x, candidate.canvas_y) {
             continue;
         }
-        points.push(NativeSeriesPixelPoint {
-            source_index: index,
-            pixel: [
+        points.push((
+            index,
+            [
                 (candidate.canvas_x * device_pixel_ratio) as f32,
                 (candidate.canvas_y * device_pixel_ratio) as f32,
             ],
-        });
+        ));
     }
-}
-
-pub(super) fn native_series_pixel_path(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    device_pixel_ratio: f64,
-) -> KvickResult<Vec<Option<NativeSeriesPixelPoint>>> {
-    native_series_pixel_path_range(
-        layout,
-        data_store,
-        series,
-        device_pixel_ratio,
-        0,
-        series.length,
-    )
-}
-
-pub(super) fn native_series_visible_pixel_path(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    device_pixel_ratio: f64,
-) -> KvickResult<Vec<Option<NativeSeriesPixelPoint>>> {
-    let Some((start, end)) = native_series_visible_index_window(layout, data_store, series)? else {
-        return native_series_pixel_path(layout, data_store, series, device_pixel_ratio);
-    };
-    native_series_pixel_path_range(layout, data_store, series, device_pixel_ratio, start, end)
 }
 
 pub(super) fn native_series_visible_index_window(
@@ -4174,12 +3998,7 @@ pub(super) fn native_series_visible_index_window(
         Some(-1) => false,
         _ => return Ok(None),
     };
-    let Some(x_scale) = native_scale(layout, &series.pane_id, &series.x_axis_id) else {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} is missing x scale {}",
-            series.series_id, series.x_axis_id
-        )));
-    };
+    let x_scale = &layout.scales[series.x_scale_index];
     let series_length = data_store
         .column_length(&series.y_field_id)
         .map(|length| series.length.min(length))
@@ -4195,47 +4014,9 @@ pub(super) fn native_series_visible_index_window(
     Ok(Some((start, end)))
 }
 
-pub(super) fn native_series_pixel_path_range(
-    layout: &NativePreparedLayout,
-    data_store: &DataStore,
-    series: &NativePreparedSeries,
-    device_pixel_ratio: f64,
-    start: usize,
-    end: usize,
-) -> KvickResult<Vec<Option<NativeSeriesPixelPoint>>> {
-    if !layout
-        .panes
-        .iter()
-        .any(|pane| pane.pane_id == series.pane_id)
-    {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} references missing pane {}",
-            series.series_id, series.pane_id
-        )));
-    }
-
-    let start = start.min(series.length);
-    let end = end.min(series.length);
-    let mut points = Vec::with_capacity(end.saturating_sub(start));
-    for index in start..end {
-        let Some(candidate) = native_series_coordinate(layout, data_store, series, index) else {
-            points.push(None);
-            continue;
-        };
-        points.push(Some(NativeSeriesPixelPoint {
-            source_index: 0,
-            pixel: [
-                (candidate.canvas_x * device_pixel_ratio) as f32,
-                (candidate.canvas_y * device_pixel_ratio) as f32,
-            ],
-        }));
-    }
-    Ok(points)
-}
-
 pub(super) fn native_add_clipped_line_path_pixels(
     line_segments: &mut Vec<LineSegmentInstance>,
-    points: &[Option<NativeSeriesPixelPoint>],
+    points: &[Option<[f32; 2]>],
     clip_rect: [f32; 4],
     width: f32,
     color: Color,
@@ -4249,8 +4030,7 @@ pub(super) fn native_add_clipped_line_path_pixels(
         let (Some(start_point), Some(end_point)) = (points[index], points[index + 1]) else {
             continue;
         };
-        let Some(clipped) =
-            native_clip_line_segment_to_rect(start_point.pixel, end_point.pixel, clip_rect)
+        let Some(clipped) = native_clip_line_segment_to_rect(start_point, end_point, clip_rect)
         else {
             continue;
         };
@@ -4262,18 +4042,12 @@ pub(super) fn native_add_clipped_line_path_pixels(
                 .get(index.wrapping_sub(1))
                 .copied()
                 .flatten()
-                .map(|point| point.pixel)
                 .unwrap_or(start)
         } else {
             start
         };
         let next = if clipped.end_t >= 1.0 - f32::EPSILON {
-            points
-                .get(index + 2)
-                .copied()
-                .flatten()
-                .map(|point| point.pixel)
-                .unwrap_or(end)
+            points.get(index + 2).copied().flatten().unwrap_or(end)
         } else {
             end
         };
@@ -4300,7 +4074,7 @@ pub(super) fn native_add_clipped_line_path_pixels(
 
 pub(super) fn native_add_styled_clipped_line_path_pixels(
     line_segments: &mut Vec<LineSegmentInstance>,
-    points: &[Option<NativeSeriesPixelPoint>],
+    points: &[Option<[f32; 2]>],
     clip_rect: [f32; 4],
     width: f32,
     color: Color,
@@ -4318,14 +4092,13 @@ pub(super) fn native_add_styled_clipped_line_path_pixels(
             dash_state = NativeDashState::new(&pattern);
             continue;
         };
-        let dx = end.pixel[0] - start.pixel[0];
-        let dy = end.pixel[1] - start.pixel[1];
+        let dx = end[0] - start[0];
+        let dy = end[1] - start[1];
         let segment_length = (dx * dx + dy * dy).sqrt();
         if segment_length <= f32::EPSILON {
             continue;
         }
-        let Some(clipped) = native_clip_line_segment_to_rect(start.pixel, end.pixel, clip_rect)
-        else {
+        let Some(clipped) = native_clip_line_segment_to_rect(*start, *end, clip_rect) else {
             dash_state.advance(segment_length, &pattern);
             continue;
         };
@@ -4556,7 +4329,7 @@ pub(super) fn native_line_join_code(join: LineJoin) -> f32 {
 fn native_add_scatter_markers(
     marker_instances: &mut Vec<MarkerInstance>,
     metrics: RenderMetrics,
-    points: &[NativeSeriesPixelPoint],
+    points: &[(usize, [f32; 2])],
     styles: &[NativePointStyle],
     look: MarkerInstance,
 ) {
@@ -4566,9 +4339,8 @@ fn native_add_scatter_markers(
         stroke_color,
         ..
     } = look;
-    for point in points {
-        let center = point.pixel;
-        let style = styles.get(point.source_index);
+    for &(index, center) in points {
+        let style = styles.get(index);
         let opacity = style.and_then(|s| s.opacity).unwrap_or(1.0);
         let mut paint = style.and_then(|s| s.color).unwrap_or(color);
         if style.is_some_and(|s| s.color.is_some()) {
@@ -4624,8 +4396,7 @@ pub(super) fn native_add_area_fills(
         let [Some(start), Some(end)] = pair else {
             continue;
         };
-        let [from, to] =
-            [start, end].map(|point| [point.top.pixel[0], point.top.pixel[1], point.bottom[1]]);
+        let [from, to] = [start, end].map(|point| [point.top[0], point.top[1], point.bottom[1]]);
         match series.curve {
             LineCurve::StepAfter => push(from, [to[0], from[1], from[2]]),
             LineCurve::StepBefore => push([from[0], to[1], to[2]], to),
@@ -4808,12 +4579,7 @@ pub(super) fn native_add_bars(
     color: Color,
     stroke: Option<(f32, Color)>,
 ) -> KvickResult<()> {
-    let Some(y_scale) = native_scale(layout, &series.pane_id, &series.y_axis_id) else {
-        return Err(KvickError::message(format!(
-            "Native prepared series {} is missing y scale {}",
-            series.series_id, series.y_axis_id
-        )));
-    };
+    let y_scale = &layout.scales[series.y_scale_index];
     let width = match series.bar_width {
         Some(width) => width * device_pixel_ratio as f32,
         None => native_automatic_bar_width(series.x_step.map(|step| {
@@ -4824,19 +4590,18 @@ pub(super) fn native_add_bars(
     let half_width = width * 0.5;
     let points = native_bar_pixels(layout, data_store, series, device_pixel_ratio, half_width)?;
     let edge = (native_edge_position(series.baseline, y_scale) * device_pixel_ratio) as f32;
+    let radius = series.corner_radius * device_pixel_ratio as f32;
     for point in points.iter().flatten() {
-        let baseline = [point.pixel[0], edge];
-        let left = point.pixel[0] - half_width;
-        let right = point.pixel[0] + half_width;
-        let top = point.pixel[1].min(baseline[1]);
-        let bottom = point.pixel[1].max(baseline[1]);
+        let left = point[0] - half_width;
+        let right = point[0] + half_width;
+        let top = point[1].min(edge);
+        let bottom = point[1].max(edge);
         // A baseline-valued observation is an empty bar, including its outline.
         // Do not impose a pixel threshold: small nonzero bars remain visible.
         if top == bottom {
             continue;
         }
-        let radius = series.corner_radius * device_pixel_ratio as f32;
-        let radii = if point.pixel[1] < baseline[1] {
+        let radii = if point[1] < edge {
             [radius, radius, 0.0, 0.0]
         } else {
             [0.0, 0.0, radius, radius]
@@ -4862,11 +4627,11 @@ fn native_bar_pixels(
     series: &NativePreparedSeries,
     device_pixel_ratio: f64,
     half_width: f32,
-) -> KvickResult<Vec<Option<NativeSeriesPixelPoint>>> {
+) -> KvickResult<Vec<Option<[f32; 2]>>> {
     // Below that, looking for the extremes takes as long as reading all samples.
     const EXACT: usize = 4;
     let pixels = |samples: &mut dyn Iterator<Item = Option<usize>>| {
-        native_sample_pixels(layout, data_store, series, device_pixel_ratio, samples)
+        native_sample_pixels(layout, series, device_pixel_ratio, samples)
     };
     // A bar reaches into the view from outside of it.
     let reach = f64::from(half_width) / device_pixel_ratio + 1.0;
@@ -5101,13 +4866,7 @@ pub(super) fn native_refresh_preview_overlays(
         group.scissor = native_pane_scissor(pane, metrics);
         let start = scene.solid_vertices.len();
         if !group.grid_solid.is_empty() {
-            native_add_pane_grid_overlay(
-                layout,
-                pane,
-                metrics,
-                &layout.theme,
-                &mut scene.solid_vertices,
-            );
+            native_add_pane_grid_overlay(layout, pane, metrics, &mut scene.solid_vertices);
         }
         group.grid_solid = start..scene.solid_vertices.len();
         let start = scene.solid_vertices.len();
@@ -5116,7 +4875,6 @@ pub(super) fn native_refresh_preview_overlays(
                 layout,
                 pane,
                 metrics,
-                &layout.theme,
                 &mut scene.solid_vertices,
                 &mut scene.axis_ranges,
             );
@@ -5128,7 +4886,6 @@ pub(super) fn native_refresh_preview_overlays(
     }
 }
 
-// Six vertices regardless of radius. Curved-edge coverage is evaluated by the solid shader.
 /// Draws a bar. Only round corners and outlines need more than a filled rectangle.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn native_add_bar(

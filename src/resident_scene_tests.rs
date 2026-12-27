@@ -162,7 +162,7 @@ fn new_rows_continue_every_kind_of_resident_series() {
                 }
                 let series = &extended.series[0];
                 let pixel = |index: usize| {
-                    native_series_coordinate(&extended, &chart.store, series, index)
+                    native_series_coordinate(&extended, series, index)
                         .map(|point| [point.canvas_x as f32, point.canvas_y as f32])
                 };
                 if name.starts_with("line") {
@@ -428,9 +428,7 @@ fn a_line_that_goes_back_and_forth_keeps_every_sample_and_its_levels_stay_near_t
     let layout = &chart.layout;
     let scene = chart.scene(NativeSceneBuilder::new(layout, METRICS), layout);
     let pixels: Vec<[f32; 2]> = (0..ROWS)
-        .filter_map(|index| {
-            native_series_coordinate(layout, &chart.store, &layout.series[0], index)
-        })
+        .filter_map(|index| native_series_coordinate(layout, &layout.series[0], index))
         .map(|point| [point.canvas_x as f32, point.canvas_y as f32])
         .collect();
     let points = |range: &Range<usize>| &scene.resident_points[range.start..range.end + 3];
@@ -687,7 +685,7 @@ fn points_stay_while_other_series_follow_the_view() {
         let series = &view.series[layer.series];
         let mut compared = 0;
         for row in 4000..4400 {
-            let Some(at) = native_series_coordinate(&view, &chart.store, series, row) else {
+            let Some(at) = native_series_coordinate(&view, series, row) else {
                 continue;
             };
             let expected = [at.canvas_x as f32, at.canvas_y as f32];
@@ -866,7 +864,7 @@ fn a_dense_line_reaches_as_far_in_each_column_of_pixels_as_all_of_its_samples() 
         }
         // The border of a column moves by up to an eighth of a pixel, so the samples that
         // surely lie inside have to show, and none that surely lie outside may.
-        let access = native_series_coordinate_access(&layout, &chart.store, series).unwrap();
+        let access = native_series_coordinate_access(&layout, series);
         let [mut inner, mut outer] = [(); 2].map(|()| HashMap::<i64, [f64; 2]>::new());
         for point in (0..series.length)
             .filter_map(|index| native_series_coordinate_from_access(&access, index))

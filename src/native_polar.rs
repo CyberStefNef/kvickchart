@@ -1079,14 +1079,8 @@ fn polar_stroke(
     let steps = arc_steps(sweep, outer, metrics);
     if sweep <= 1e-10 {
         let points = [
-            Some(NativeSeriesPixelPoint {
-                source_index: 0,
-                pixel: pixel(point(center, inner, start), metrics),
-            }),
-            Some(NativeSeriesPixelPoint {
-                source_index: 0,
-                pixel: pixel(point(center, outer, start), metrics),
-            }),
+            Some(pixel(point(center, inner, start), metrics)),
+            Some(pixel(point(center, outer, start), metrics)),
         ];
         native_add_styled_clipped_line_path_pixels(
             lines,
@@ -1107,10 +1101,10 @@ fn polar_stroke(
             } else {
                 i as f64 / steps as f64
             };
-            points.push(Some(NativeSeriesPixelPoint {
-                source_index: 0,
-                pixel: pixel(point(center, radius, start + sweep * t), metrics),
-            }));
+            points.push(Some(pixel(
+                point(center, radius, start + sweep * t),
+                metrics,
+            )));
         }
     }
     if sweep >= TAU - 1e-10 {

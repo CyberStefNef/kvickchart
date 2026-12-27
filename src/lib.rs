@@ -288,7 +288,7 @@ struct NativeRenderPane {
 }
 
 /// Optional source-row marker styles; indices survive culling and invalid observations.
-#[derive(Clone, Debug, serde::Deserialize)]
+#[derive(Clone, Debug, PartialEq, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct NativePointStyle {
     color: Option<Color>,

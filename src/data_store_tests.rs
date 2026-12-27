@@ -962,7 +962,7 @@ fn native_prepared_scene_reduces_dense_area_while_preserving_both_envelopes() {
     let path = native_series_area_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
     let finite: Vec<_> = path.iter().copied().flatten().collect();
     assert!(finite.len() < length / 2);
-    assert!(finite.iter().any(|point| point.top.pixel[1] < 55.0));
+    assert!(finite.iter().any(|point| point.top[1] < 55.0));
     assert!(finite.iter().any(|point| point.bottom[1] > 285.0));
 
     let scene = native_prepared_scene(&layout, &store, RenderMetrics::new(800, 400, 1.0)).unwrap();
@@ -991,16 +991,11 @@ fn native_exact_monotonic_line_path_uses_visible_index_window() {
         2,
         "collinear visible window needs only its endpoints"
     );
-    let expected =
-        native_series_visible_pixel_path(&layout, &store, &layout.series[0], 1.0).unwrap();
-    assert_eq!(
-        *points.first().unwrap(),
-        expected.first().unwrap().unwrap().pixel
-    );
-    assert_eq!(
-        *points.last().unwrap(),
-        expected.last().unwrap().unwrap().pixel
-    );
+    // The samples on both sides of the view. Each value is its index.
+    let expected = [50_000.0, 50_031.0].map(|value| {
+        [0, 1].map(|axis| interpolate_scale_position(value, &layout.scales[axis]) as f32)
+    });
+    assert_eq!(points.as_slice(), expected);
 }
 
 #[test]
@@ -1273,7 +1268,7 @@ fn native_prepared_scene_renders_scatter_markers_from_registered_columns() {
     let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     assert_eq!(
         all_markers(&scene)[0].center,
-        native_pixel_to_clip(points[0].pixel, RenderMetrics::new(800, 400, 1.0))
+        native_pixel_to_clip(points[0].1, RenderMetrics::new(800, 400, 1.0))
     );
     assert_eq!(all_markers(&scene)[0].stroke_width, 1.5);
     assert_eq!(all_markers(&scene)[0].stroke_color, [0.9, 0.8, 0.1, 0.5]);
@@ -1882,8 +1877,7 @@ fn native_pick_x_mode_snaps_to_the_nearest_supplied_x_value() {
     let input = native_render_input();
     let store = native_render_data_store();
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let pointer_canvas_x =
-        interpolate_axis_position(1.24, layout.scales[0].domain, layout.scales[0].range);
+    let pointer_canvas_x = interpolate_scale_position(1.24, &layout.scales[0]);
     assert!(
         (pointer_canvas_x - 330.0).abs() > default_native_pick_tolerance_px(),
         "fixture must place the pointer beyond the ordinary hover tolerance"
@@ -1999,7 +1993,7 @@ fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
         .push("pressure".to_string());
     input.series_visibility.insert("pressure".to_string(), true);
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let canvas_x = interpolate_axis_position(1.24, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(1.24, &layout.scales[0]);
 
     let snapped = native_pick(
         &layout,
@@ -2125,12 +2119,10 @@ fn native_pick_x_mode_uses_monotonic_x_acceleration() {
     let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(7_777.25, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(7_777.25, &layout.scales[0]);
 
-    let candidate =
-        native_pick_series_x_candidate_accelerated(&layout, &store, series, canvas_x, 1.0)
-            .expect("monotonic range x should use accelerated x pick");
+    let candidate = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 1.0)
+        .expect("monotonic range x should use accelerated x pick");
 
     assert_eq!(candidate.item.index, 7_777);
     assert_close(candidate.item.x, 7_777.25);
@@ -2143,13 +2135,11 @@ fn native_pick_x_mode_treats_monotonic_acceleration_miss_as_final() {
     let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(-100.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(-100.0, &layout.scales[0]);
 
-    let search =
-        native_pick_series_x_candidate_accelerated_search(&layout, &store, series, canvas_x, 1.0);
+    let search = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 1.0);
 
-    assert!(matches!(search, NativeXCandidateSearch::Miss));
+    assert!(search.is_none());
 }
 
 #[test]
@@ -2157,11 +2147,10 @@ fn native_pick_x_mode_uses_non_monotonic_x_index_acceleration() {
     let (input, store, target_index) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x = interpolate_axis_position(42.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(42.0, &layout.scales[0]);
 
-    let candidate =
-        native_pick_series_x_candidate_accelerated(&layout, &store, series, canvas_x, 0.1)
-            .expect("finite non-monotonic x should use x pick index acceleration");
+    let candidate = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 0.1)
+        .expect("finite non-monotonic x should use x pick index acceleration");
 
     assert_eq!(candidate.item.index, target_index);
     assert_eq!(candidate.item.x, 42.0);
@@ -2174,13 +2163,11 @@ fn native_pick_x_mode_treats_non_monotonic_index_miss_as_final() {
     let (input, store, _) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(1_500.0, layout.scales[0].domain, layout.scales[0].range);
+    let canvas_x = interpolate_scale_position(1_500.0, &layout.scales[0]);
 
-    let search =
-        native_pick_series_x_candidate_accelerated_search(&layout, &store, series, canvas_x, 0.1);
+    let search = native_pick_series_x_candidate(&layout, &store, series, canvas_x, 0.1);
 
-    assert!(matches!(search, NativeXCandidateSearch::Miss));
+    assert!(search.is_none());
 }
 
 #[test]
@@ -2218,8 +2205,8 @@ fn native_pick_nearest_mode_anchors_to_closest_point() {
 fn native_pick_nearest_mode_projects_to_line_segments() {
     let (input, store) = plain_line((0..100).map(f64::from).collect(), [0.0, 99.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
-    let canvas_x = interpolate_axis_position(10.5, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(10.5, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(10.5, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(10.5, &layout.scales[1]);
 
     let pick = native_pick(&layout, &store, canvas_x, canvas_y, nearest(1.0));
 
@@ -2274,20 +2261,16 @@ fn native_pick_nearest_mode_uses_monotonic_x_window_acceleration() {
     let (input, store) = plain_line((0..10_000).map(f64::from).collect(), [0.0, 10_000.0]);
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x =
-        interpolate_axis_position(7_777.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y =
-        interpolate_axis_position(7_777.0, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(7_777.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(7_777.0, &layout.scales[1]);
 
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 1.0,
-    )
-    .expect("monotonic range x should window nearest-mode candidates");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 1.0)
+        .expect("monotonic range x should window nearest-mode candidates");
 
-    assert_eq!(candidate.item.index, 7_777);
-    assert_eq!(candidate.item.x, 7_777.0);
-    assert_eq!(candidate.item.y, 7_777.0);
-    assert_close(candidate.item.distance_px, 0.0);
+    assert_eq!(candidate.index, 7_777);
+    assert_eq!(candidate.x, 7_777.0);
+    assert_eq!(candidate.y, 7_777.0);
+    assert_close(candidate.distance_px, 0.0);
 }
 
 #[test]
@@ -2328,23 +2311,13 @@ fn native_pick_nearest_mode_uses_line_envelope_for_dense_windows() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     assert!(series.line_envelope.is_some());
-    let canvas_x = interpolate_axis_position(
-        1_767_225_600_000.0 + 60_000.0 * 50_000.0,
-        layout.scales[0].domain,
-        layout.scales[0].range,
-    );
+    let canvas_x =
+        interpolate_scale_position(1_767_225_600_000.0 + 60_000.0 * 50_000.0, &layout.scales[0]);
 
-    let candidate =
-        native_pick_nearest_line_candidate(&layout, &store, series, canvas_x, 170.0, 32.0)
-            .expect("dense monotonic line nearest picks should use the line envelope")
-            .expect("pointer should be within the dense line tolerance");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, 170.0, 32.0)
+        .expect("pointer should be within the dense line tolerance");
 
-    assert_eq!(candidate.item.series_id, "temperature");
-    assert!(
-        candidate.item.distance_px < 6.0,
-        "{}",
-        candidate.item.distance_px
-    );
+    assert!(candidate.distance_px < 6.0, "{}", candidate.distance_px);
 }
 
 #[test]
@@ -2353,18 +2326,11 @@ fn native_pick_nearest_mode_does_not_fall_back_after_line_envelope_miss() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
     assert!(series.line_envelope.is_some());
-    let canvas_x =
-        interpolate_axis_position(50_000.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(90.0, layout.scales[1].domain, layout.scales[1].range);
+    let canvas_x = interpolate_scale_position(50_000.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(90.0, &layout.scales[1]);
 
-    let line_candidate =
-        native_pick_nearest_line_candidate(&layout, &store, series, canvas_x, canvas_y, 8.0)
-            .expect("dense monotonic line miss should still be handled by the line envelope");
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 8.0,
-    );
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 8.0);
 
-    assert!(line_candidate.is_none());
     assert!(candidate.is_none());
 }
 
@@ -2373,22 +2339,16 @@ fn native_pick_nearest_mode_uses_non_monotonic_x_index_acceleration() {
     let (input, store, target_index) = native_non_monotonic_pick_fixture();
     let layout = prepare_native_layout(&input, &store).unwrap();
     let series = &layout.series[0];
-    let canvas_x = interpolate_axis_position(42.0, layout.scales[0].domain, layout.scales[0].range);
-    let canvas_y = interpolate_axis_position(
-        target_index as f64,
-        layout.scales[1].domain,
-        layout.scales[1].range,
-    );
+    let canvas_x = interpolate_scale_position(42.0, &layout.scales[0]);
+    let canvas_y = interpolate_scale_position(target_index as f64, &layout.scales[1]);
 
-    let candidate = native_pick_nearest_series_candidate_accelerated(
-        &layout, &store, series, canvas_x, canvas_y, 0.1,
-    )
-    .expect("finite non-monotonic x should window nearest candidates through x pick index");
+    let candidate = native_pick_nearest_series(&layout, &store, series, canvas_x, canvas_y, 0.1)
+        .expect("finite non-monotonic x should window nearest candidates through x pick index");
 
-    assert_eq!(candidate.item.index, target_index);
-    assert_eq!(candidate.item.x, 42.0);
-    assert_eq!(candidate.item.y, target_index as f64);
-    assert_close(candidate.item.distance_px, 0.0);
+    assert_eq!(candidate.index, target_index);
+    assert_eq!(candidate.x, 42.0);
+    assert_eq!(candidate.y, target_index as f64);
+    assert_close(candidate.distance_px, 0.0);
 }
 
 #[test]
@@ -3984,6 +3944,16 @@ fn unchanged_scene_reuses_areas_markers_and_baselines_but_rejects_changes() {
     input.series[0].marker.radius = Some(9.0);
     let changed = prepare_native_layout_with_previous(&input, &store, Some(&same)).unwrap();
     assert!(!native_scene_layout_unchanged(&same, &changed));
+    let mut stacked = same.clone();
+    Arc::make_mut(&mut stacked.series)[0].stacked = true;
+    assert!(!native_scene_layout_unchanged(&same, &stacked));
+    let mut styled = same.clone();
+    Arc::make_mut(&mut styled.series)[0].point_styles = Arc::new(vec![NativePointStyle {
+        color: None,
+        radius: Some(3.0),
+        opacity: None,
+    }]);
+    assert!(!native_scene_layout_unchanged(&same, &styled));
 }
 
 #[test]
@@ -5308,16 +5278,17 @@ fn deep_scatter_rebases_from_indexed_original_pairs_with_exact_gaps_and_order() 
                 .unwrap();
         for (point, index) in points.iter().zip([1000, 9192, 13288]) {
             let original = native_series_coordinate_from_access(
-                &native_series_coordinate_access(&layout, &store, &layout.series[0]).unwrap(),
+                &native_series_coordinate_access(&layout, &layout.series[0]),
                 index,
             )
             .unwrap();
             assert_eq!(
-                point.pixel,
-                [
-                    (original.canvas_x * f64::from(density)) as f32,
-                    (original.canvas_y * f64::from(density)) as f32
-                ]
+                *point,
+                (
+                    index,
+                    [original.canvas_x, original.canvas_y]
+                        .map(|value| (value * f64::from(density)) as f32)
+                )
             );
         }
     }
@@ -5345,7 +5316,7 @@ fn indexed_scatter_keeps_offscreen_marker_footprints_and_clamped_sources() {
     let layout = prepare_native_layout(&input, &store).unwrap();
     let points = native_series_pixel_points(&layout, &store, &layout.series[0], 1.0, 0).unwrap();
     assert_eq!(points.len(), 2);
-    assert!(points[0].pixel[0] < layout.panes[0].rect[0] as f32);
+    assert!(points[0].1[0] < layout.panes[0].rect[0] as f32);
     for axis in &mut input.axes {
         axis.scale.clamp = true;
     }
@@ -5400,7 +5371,7 @@ fn full_scatter_reset_yields_within_a_series_and_preserves_every_original_marker
     assert_eq!(builder.scene.raw_points, length);
     assert_eq!(all_markers(&builder.scene).len(), length - 1);
     for (actual, expected) in all_markers(&builder.scene).iter().zip(expected) {
-        assert_eq!(actual.center, native_pixel_to_clip(expected.pixel, metrics));
+        assert_eq!(actual.center, native_pixel_to_clip(expected.1, metrics));
     }
 }
 
@@ -5430,7 +5401,7 @@ fn deep_scatter_pointer_candidates_preserve_marker_footprints_and_exact_distance
                     .register_numeric("temperature".into(), vec![0.0, 0.5, 1.0])
                     .unwrap();
                 let layout = prepare_native_layout(&input, &store).unwrap();
-                let indexed = native_pick_nearest_series_candidate_accelerated(
+                let indexed = native_pick_nearest_series(
                     &layout,
                     &store,
                     &layout.series[0],
@@ -5439,12 +5410,11 @@ fn deep_scatter_pointer_candidates_preserve_marker_footprints_and_exact_distance
                     1.0,
                 )
                 .unwrap();
-                let original =
-                    native_series_coordinate(&layout, &store, &layout.series[0], 1).unwrap();
-                assert_eq!(indexed.item.index, 1);
-                assert_eq!(indexed.item.x, x);
+                let original = native_series_coordinate(&layout, &layout.series[0], 1).unwrap();
+                assert_eq!(indexed.index, 1);
+                assert_eq!(indexed.x, x);
                 assert_eq!(
-                    indexed.item.distance_px,
+                    indexed.distance_px,
                     native_mark_distance_px(
                         &layout,
                         &store,

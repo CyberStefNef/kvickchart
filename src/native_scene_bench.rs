@@ -142,20 +142,6 @@ fn viewport_scene(
     builder.scene
 }
 
-fn bytes_of(scene: &PreparedScene) -> usize {
-    std::mem::size_of_val(scene.solid_vertices.as_slice())
-        + std::mem::size_of_val(scene.fills.as_slice())
-        + std::mem::size_of_val(scene.line_segments.as_slice())
-        + std::mem::size_of_val(scene.marker_instances.as_slice())
-        + scene
-            .point_layers
-            .iter()
-            .map(PointLayer::len)
-            .sum::<usize>()
-            * 8
-        + std::mem::size_of_val(scene.resident_points.as_slice())
-}
-
 #[test]
 fn a_view_takes_as_much_as_its_pixels_not_as_its_rows() {
     let metrics = RenderMetrics::new(500, 300, 1.0);
@@ -167,7 +153,7 @@ fn a_view_takes_as_much_as_its_pixels_not_as_its_rows() {
         let [few, many] = [20_000, 160_000].map(|length| {
             let (input, store) = chart_of(name, mark, options.clone(), length);
             let layout = prepare_native_layout(&input, &store).unwrap();
-            bytes_of(&viewport_scene(&layout, &store, metrics))
+            native_scene_geometry_bytes(&viewport_scene(&layout, &store, metrics))
         });
         assert!(few > 0, "{name}");
         assert!(many < few * 2, "{name}: {few} and then {many} bytes");
@@ -204,7 +190,7 @@ fn scene_of_every_mark() {
                 scene = Some(built);
             }
             let scene = scene.unwrap();
-            let bytes = bytes_of(&scene);
+            let bytes = native_scene_geometry_bytes(&scene);
             format!("{best:.2} ms {} KB", bytes / 1024)
         };
         let views = [1.0, 0.1, 0.001].map(view);

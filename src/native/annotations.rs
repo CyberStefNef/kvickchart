@@ -191,12 +191,7 @@ pub(super) fn extras(
             PathElement::LineTo(b[0], b[1]),
         ];
         if line.dash.unwrap_or_default() != StrokeDash::Solid {
-            let points = [a, b].map(|p| {
-                Some(NativeSeriesPixelPoint {
-                    source_index: 0,
-                    pixel: [p[0] as f32, p[1] as f32],
-                })
-            });
+            let points = [a, b].map(|p| Some([p[0] as f32, p[1] as f32]));
             let mut segments = Vec::new();
             native_add_styled_clipped_line_path_pixels(
                 &mut segments,
