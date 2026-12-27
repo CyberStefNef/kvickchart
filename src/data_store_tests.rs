@@ -2013,6 +2013,41 @@ fn native_keyboard_navigation_moves_between_visible_samples_and_reports_boundari
 }
 
 #[test]
+fn native_keyboard_navigation_goes_by_what_the_reader_sees() {
+    let go = |input: &NativeRenderInput, store: &DataStore, direction: &str, index: usize| {
+        let layout = prepare_native_layout(input, store).unwrap();
+        let request = NativeNavigatePickRequest {
+            pane_id: Some("main".to_string()),
+            current: Some(NativeNavigatePickCurrent {
+                series_id: "temperature".to_string(),
+                index,
+            }),
+            direction: direction.to_string(),
+            step: 1,
+        };
+        native_navigate_pick(&layout, store, &request)
+            .items
+            .first()
+            .map(|item| item.x)
+    };
+    // The newest row comes first.
+    let mut input = native_render_input();
+    let mut store = native_render_data_store();
+    add_column(&mut input, &mut store, "newest", vec![2.0, 1.0, 0.0]);
+    input.series[0].x = "newest".to_string();
+    assert_eq!(go(&input, &store, "next-x", 1), Some(2.0));
+    assert_eq!(go(&input, &store, "previous-x", 1), Some(0.0));
+    assert_eq!(go(&input, &store, "next-x", 0), None);
+    assert_eq!(go(&input, &store, "previous-x", 2), None);
+    assert_eq!(go(&input, &store, "first", 1), Some(0.0));
+    assert_eq!(go(&input, &store, "last", 1), Some(2.0));
+
+    let axis = input.axes.iter_mut().find(|axis| axis.id == "timeAxis");
+    axis.unwrap().scale.reverse = true;
+    assert_eq!(go(&input, &store, "next-x", 1), Some(0.0));
+}
+
+#[test]
 fn native_pick_x_modes_distinguish_samples_from_interpolation_across_series() {
     let mut input = native_render_input();
     let mut store = native_render_data_store();
