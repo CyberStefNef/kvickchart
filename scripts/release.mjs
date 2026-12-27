@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { resolve, basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkVersions } from "./check-versions.mjs";
@@ -27,6 +27,7 @@ export async function readRelease(directory) {
 async function pack(directory) {
   const { path: _bindgenPath, ...bindgen } = await bindingGenerator();
   await mkdir(directory, { recursive: true });
+  for (const file of await readdir(directory)) if (file.endsWith(".tgz")) await rm(resolve(directory, file));
   const packages = [];
   const version = checkVersions();
   for (const name of names) {

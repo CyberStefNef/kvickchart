@@ -99,7 +99,6 @@ export default defineConfig({
         "node scripts/check-docs.mjs",
         "node scripts/generate-api-docs.mjs --check",
       ], [...packages, ...site, "scripts/check-docs.mjs", "packages/*/README.md"], { needs: ["packages"] }),
-      "test:packages": task("pnpm run lint:packages", packages, { needs: ["packages"] }),
       "test:python": task("node scripts/test-python.mjs", [
         ...packages, "packages/*/package.json", "packages/python/**", "extensions/{vscode,jetbrains}/**", "examples/python/**", "scripts/{test-python,check-versions}.mjs",
       ], { needs: ["packages"], env: ["KVICKCHART_PYTHON"] }),
@@ -116,6 +115,10 @@ export default defineConfig({
       // Checks of what gets published.
       // Names the commit it was made from, so it is never taken from the cache.
       pack: { command: "node scripts/release.mjs pack", dependsOn: ["packages"], cache: false },
+      "test:packages": task(
+        'for package in .release/*.tgz; do publint "$package" --strict && attw "$package" --profile esm-only || exit 1; done',
+        ["pnpm-lock.yaml", ".release/*.tgz"], { needs: ["pack"] },
+      ),
       "test:consumer": task("node scripts/verify-registry-consumer.mjs --packages .release", [
         ".release/*.tgz", "registry/**", "registry.json", "scripts/verify-registry-consumer.mjs",
       ], { needs: ["pack"] }),
