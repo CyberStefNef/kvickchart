@@ -202,6 +202,78 @@ impl NativeMarkSeriesData {
 struct NativeBarGroup {
     widths: Vec<f64>,
     gap: f64,
+    /// The smallest distance between two bars on an axis without categories, where it is known.
+    step: Option<f64>,
+    /// Whether nothing but one place on a time axis is known, which has no width of its own.
+    single: bool,
+}
+
+/// How wide a bar is that has no neighbor on a time axis, in pixels.
+const SINGLE_BAR: f64 = 18.0;
+
+/// Where the bars of one column stand, to go on from there when rows arrive.
+#[derive(Clone, Debug)]
+struct BarPositions {
+    revision: u64,
+    length: usize,
+    /// The last place, and whether the places before it go up (1) or down (-1).
+    last: f64,
+    direction: f64,
+    step: f64,
+}
+
+impl BarPositions {
+    /// Without an order, `direction` is NaN and all rows are read again.
+    fn read(store: &DataStore, field: &str, length: usize, previous: Option<&Self>) -> Self {
+        let column = &store.columns[field];
+        let places = |rows: std::ops::Range<usize>| {
+            let values = NearbyValues::new(column);
+            rows.map(move |row| values.at(row))
+                .filter(|place| place.is_finite())
+        };
+        let previous = previous.filter(|previous| {
+            previous.length <= length
+                && store.keeps_values_of(field, previous.revision, previous.length)
+        });
+        let mut now = previous.cloned().unwrap_or(Self {
+            revision: 0,
+            length: 0,
+            last: f64::NAN,
+            direction: 0.0,
+            step: f64::INFINITY,
+        });
+        let new = now.length..length;
+        now.revision = column.revision();
+        now.length = length;
+        if new.is_empty() {
+            return now;
+        }
+        for place in places(new) {
+            let distance = place - now.last;
+            now.last = place;
+            if distance.is_nan() || distance == 0.0 {
+                continue;
+            }
+            if now.direction == 0.0 {
+                now.direction = distance.signum();
+            }
+            if now.direction != distance.signum() {
+                now.direction = f64::NAN;
+                break;
+            }
+            now.step = now.step.min(distance.abs());
+        }
+        if now.direction.is_nan() {
+            let mut all: Vec<f64> = places(0..length).collect();
+            all.sort_unstable_by(f64::total_cmp);
+            now.step = all
+                .windows(2)
+                .map(|pair| pair[1] - pair[0])
+                .filter(|step| *step > 0.0)
+                .fold(f64::INFINITY, f64::min);
+        }
+        now
+    }
 }
 
 fn bar_bands(group: &NativeBarGroup, step: f64) -> Vec<[f64; 2]> {
@@ -274,7 +346,12 @@ pub(super) fn resolve_native_bar_bands(layout: &mut NativePreparedLayout) {
             series.x_scale_index
         };
         let scale = &layout.scales[scale_index];
-        let step = interpolate_scale_position(1.0, scale) - interpolate_scale_position(0.0, scale);
+        let unit = interpolate_scale_position(1.0, scale) - interpolate_scale_position(0.0, scale);
+        let step = match group.step {
+            Some(step) => scale::ScalePositions::new(scale).distance(step) * unit.signum(),
+            None if group.single => SINGLE_BAR / 0.8 * unit.signum(),
+            None => unit,
+        };
         let bands = groups
             .entry((Arc::as_ptr(group) as usize, scale_index))
             .or_insert_with(|| bar_bands(group, step));
@@ -291,6 +368,7 @@ pub(super) struct NativeMarkData {
     /// A dictionary that grows changes no row that is there already.
     category_counts: Vec<Option<usize>>,
     columns: Vec<(String, StoredColumn)>,
+    bar_positions: HashMap<String, BarPositions>,
     pub series: HashMap<String, NativeMarkSeriesData>,
 }
 
@@ -421,7 +499,9 @@ pub(super) fn prepare_native_marks(
             }
         }
     }
-    let mut signature = String::new();
+    let known_positions = previous.and_then(|layout| layout.mark_data.as_ref());
+    let theme = &input.theme.marks.bar;
+    let mut signature = format!("{:?}", (theme.width, theme.baseline));
     for s in &sources {
         let options = s.options.as_ref().unwrap_or(&default);
         signature.push_str(&format!(
@@ -455,8 +535,12 @@ pub(super) fn prepare_native_marks(
         }
     }
     // Category identity stays in TypeScript; only its ordered numeric extent affects native preparation.
+    // The scale decides whether bars measure the distance between them.
     for axis in &input.axes {
-        signature.push_str(&format!("/{}:{:?}", axis.id, axis.kind));
+        signature.push_str(&format!(
+            "/{}:{:?}:{:?}",
+            axis.id, axis.kind, axis.scale.kind
+        ));
     }
     let category_counts: Vec<_> = input.axes.iter().map(|axis| axis.category_count).collect();
     let previous = previous
@@ -488,6 +572,7 @@ pub(super) fn prepare_native_marks(
     let previous_columns = |id: &str| previous?.series.get(id)?.columns.as_ref();
     let mut bar_groups: HashMap<String, (Vec<String>, NativeBarGroup)> = HashMap::new();
     let mut bar_slots: HashMap<&str, (String, usize)> = HashMap::new();
+    let mut bar_positions = HashMap::new();
     let mut stacks: HashMap<String, Vec<StackSource>> = HashMap::new();
     for s in sources
         .iter()
@@ -515,8 +600,33 @@ pub(super) fn prepare_native_marks(
             slots.len() - 1
         });
         group.gap = group.gap.max(gap);
-        group.widths[index] = group.widths[index].min(o.width.unwrap_or(f64::INFINITY));
+        let width = o.width.or(theme.width.map(f64::from)).unwrap_or(f64::INFINITY);
+        group.widths[index] = group.widths[index].min(width);
         bar_slots.insert(&s.id, (key.clone(), index));
+        let (field, axis) = if horizontal {
+            (&s.y, &s.y_axis)
+        } else {
+            (&s.x, &s.x_axis)
+        };
+        let axis = input.axes.iter().find(|a| a.id == *axis);
+        if let Some(axis) = axis
+            && o.band_width.is_none()
+            && axis.kind != crate::axis_ticks::AxisKind::Category
+            && matches!(
+                axis.scale.kind,
+                NativeScaleType::Linear | NativeScaleType::Time
+            )
+        {
+            let known = bar_positions
+                .get(field)
+                .or_else(|| known_positions?.bar_positions.get(field));
+            let positions = BarPositions::read(store, field, s.length, known);
+            if positions.step.is_finite() {
+                group.step = Some(group.step.unwrap_or(f64::INFINITY).min(positions.step));
+            }
+            group.single = axis.kind == crate::axis_ticks::AxisKind::Date;
+            bar_positions.insert(field.clone(), positions);
+        }
         if o.stack.is_none() {
             continue;
         }
@@ -646,7 +756,12 @@ pub(super) fn prepare_native_marks(
         if !s.mark.is_polar() || s.mark == MarkKind::PolarBar {
             let mut size = [o.cell_width.unwrap_or(1.0), o.cell_height.unwrap_or(1.0)];
             let mut shift = [0.0; 2];
-            let mut base = BarBase::Value(o.baseline.or(s.baseline).unwrap_or(0.0));
+            let mut base = BarBase::Value(
+                o.baseline
+                    .or(s.baseline)
+                    .or(theme.baseline.filter(|_| s.mark == MarkKind::Bar))
+                    .unwrap_or(0.0),
+            );
             if s.mark == MarkKind::Interval {
                 size[1] = o.cell_height.unwrap_or(0.8);
             }
@@ -657,11 +772,13 @@ pub(super) fn prepare_native_marks(
                         "Bar bandWidth must be finite and positive",
                     ));
                 }
-                size[0] = width;
+                // How much of the axis one category takes.
+                let unit = group.step.filter(|_| o.band_width.is_none()).unwrap_or(1.0);
+                size[0] = width * unit;
                 shift = if o.band_width.is_some() {
                     [width * 0.5, 0.0]
                 } else {
-                    [0.4, *slot as f64 * width]
+                    [0.4 * unit, *slot as f64 * width * unit]
                 };
                 if let Some(stack) = stacked.remove(s.id.as_str()) {
                     base = BarBase::Stack(stack);
@@ -682,7 +799,8 @@ pub(super) fn prepare_native_marks(
                     base,
                     shape: polar_shape(input, s),
                 },
-                previous_columns(&s.id),
+                // Bars that got closer are narrower, also those that are there already.
+                previous_columns(&s.id).filter(|previous| previous.size() == size),
             )?;
             let fixed = o.color_scale.as_ref().and_then(|scale| scale.domain);
             result.insert(
@@ -817,6 +935,7 @@ pub(super) fn prepare_native_marks(
         lineage: previous.map_or_else(new_lineage, |data| data.lineage),
         category_counts,
         columns,
+        bar_positions,
         series: result,
     })))
 }
@@ -2175,6 +2294,7 @@ mod bar_spacing_tests {
         let group = NativeBarGroup {
             widths: vec![36.0, 36.0],
             gap: 4.0,
+            ..Default::default()
         };
         for step in [100.0, 200.0, -100.0] {
             assert_eq!(bar_bands(&group, step), vec![[-20.0, 36.0], [20.0, 36.0]]);
@@ -2182,6 +2302,7 @@ mod bar_spacing_tests {
         let unequal = NativeBarGroup {
             widths: vec![20.0, 36.0],
             gap: 8.0,
+            ..Default::default()
         };
         assert_eq!(
             bar_bands(&unequal, 100.0),
@@ -2197,6 +2318,7 @@ mod bar_spacing_tests {
                     &NativeBarGroup {
                         widths: vec![36.0; 20],
                         gap,
+                        ..Default::default()
                     },
                     step,
                 );
@@ -2216,7 +2338,8 @@ mod bar_spacing_tests {
             bar_bands(
                 &NativeBarGroup {
                     widths: vec![36.0],
-                    gap: 100.0
+                    gap: 100.0,
+                    ..Default::default()
                 },
                 100.0
             ),

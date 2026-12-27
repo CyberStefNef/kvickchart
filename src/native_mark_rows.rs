@@ -583,6 +583,10 @@ fn stack_values(
 }
 
 impl MarkColumns {
+    pub(super) fn size(&self) -> [f64; 2] {
+        self.size
+    }
+
     pub(super) fn prepare(source: MarkSource<'_>, previous: Option<&Self>) -> KvickResult<Self> {
         let MarkSource {
             series,
