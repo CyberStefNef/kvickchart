@@ -14,5 +14,5 @@ name = "_kvickchart_native"
 crate-type = ["cdylib"]
 [dependencies]
 kvickchart-native-css.workspace = true
-kvickchart = { workspace = true, features = ["native-window"] }
+kvickchart = { workspace = true, features = ["native"] }
 pyo3 = { version = "0.30.1", features = ["extension-module", "abi3-py310"] }
