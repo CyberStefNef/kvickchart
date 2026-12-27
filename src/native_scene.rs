@@ -159,7 +159,7 @@ pub(super) fn native_geometry_layout(
             )
         })
         .sum();
-    let coverage = ((240.0 * 1024.0 * 1024.0) / visible_bytes.max(1.0)).clamp(1.0, 2.0);
+    let coverage = (RESIDENT_GEOMETRY_BUDGET_BYTES as f64 / visible_bytes.max(1.0)).clamp(1.0, 2.0);
     let margin = (coverage - 1.0) * 0.5;
     for pane in &mut geometry.panes {
         pane.rect[0] -= pane.rect[2] * margin;
@@ -569,7 +569,7 @@ pub(super) fn native_axis_preview_precision_reusable(
     })
 }
 
-const RESIDENT_GEOMETRY_BUDGET_BYTES: usize = 240 * 1024 * 1024;
+pub(super) const RESIDENT_GEOMETRY_BUDGET_BYTES: usize = 240 * 1024 * 1024;
 
 /// Into how many cells the points of a series are sorted, as a power of two, if all points of the
 /// chart are more than the GPU should hold.

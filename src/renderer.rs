@@ -452,7 +452,9 @@ impl ChartRenderer {
     pub(crate) fn native_scene_capacity(&self) -> usize {
         self.generated_scene_cache.as_ref().map_or(0, |cache| {
             let segments = cache.scene.line_segments.len().saturating_mul(2);
-            segments.min(240 * 1024 * 1024 / std::mem::size_of::<LineSegmentInstance>())
+            segments.min(
+                crate::RESIDENT_GEOMETRY_BUDGET_BYTES / std::mem::size_of::<LineSegmentInstance>(),
+            )
         })
     }
 
