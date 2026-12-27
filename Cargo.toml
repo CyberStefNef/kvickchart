@@ -14,7 +14,6 @@ include = ["/src/**", "/examples/native.rs", "/Cargo.toml", "/Cargo.lock", "/REA
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["console_error_panic_hook"]
 native = ["dep:serde_json", "dep:resvg", "dep:chrono", "dep:chrono-tz"]
 native-window = ["native", "dep:minifb"]
 
@@ -31,12 +30,6 @@ required-features = ["native-window"]
 [dependencies]
 wasm-bindgen.workspace = true
 js-sys = "0.3.108"
-
-# The `console_error_panic_hook` crate provides better debugging of panics by
-# logging them with `console.error`. This is great for development, but requires
-# all the `std::fmt` and `std::panicking` infrastructure, so isn't great for
-# code size when deploying.
-console_error_panic_hook = { version = "0.1.7", optional = true }
 web-sys = { version = "0.3.108", features = [
     "HtmlCanvasElement",
     "OffscreenCanvas",
@@ -74,7 +67,7 @@ repository = "https://github.com/CyberStefNef/kvickchart"
 homepage = "https://cyberstefnef.github.io/kvickchart/"
 
 [workspace.dependencies]
-kvickchart = { path = ".", default-features = false }
+kvickchart = { path = "." }
 kvickchart-native-css = { path = "packages/native-css" }
 minifb = "0.29.1"
 png = "0.18.1"

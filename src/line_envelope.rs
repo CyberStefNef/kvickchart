@@ -561,16 +561,7 @@ impl MinMaxChunk {
     }
 
     fn query(&self, y: impl Fn(usize) -> f64, start: usize, end: usize) -> Option<MinMax> {
-        if start >= end {
-            return None;
-        }
-
-        let start = start.max(self.start);
-        let end = end.min(self.start + self.len);
-        if start >= end {
-            return None;
-        }
-
+        debug_assert!(self.start <= start && start < end && end <= self.start + self.len);
         let mut output: Option<MinMax> = None;
 
         let head_end = start.next_multiple_of(self.base_block).min(end);

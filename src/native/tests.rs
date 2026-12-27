@@ -1,4 +1,19 @@
 use super::*;
+const MARKS: [&str; 13] = [
+    "line",
+    "scatter",
+    "bar",
+    "area",
+    "interval",
+    "heatmap",
+    "pie",
+    "radar",
+    "radial",
+    "candlestick",
+    "ohlc",
+    "boxplot",
+    "errorbar",
+];
 fn fixture(kind: &str) -> (String, Vec<u8>) {
     let columns = vec![
         ("x", vec![0.0, 1.0, 2.0, 3.0]),
@@ -30,21 +45,7 @@ fn fixture(kind: &str) -> (String, Vec<u8>) {
 }
 #[test]
 fn all_thirteen_marks_produce_complete_native_images() {
-    for kind in [
-        "line",
-        "scatter",
-        "bar",
-        "area",
-        "interval",
-        "heatmap",
-        "pie",
-        "radar",
-        "radial",
-        "candlestick",
-        "ohlc",
-        "boxplot",
-        "errorbar",
-    ] {
+    for kind in MARKS {
         let (metadata, bytes) = fixture(kind);
         let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
         let frame = chart.frame().unwrap_or_else(|e| panic!("{kind}: {e}"));
@@ -126,21 +127,7 @@ fn areas_bars_and_cells_keep_their_shape_in_exports() {
 
 #[test]
 fn typed_presentation_keeps_labels_marks_and_navigation() {
-    for kind in [
-        "line",
-        "scatter",
-        "bar",
-        "area",
-        "interval",
-        "heatmap",
-        "pie",
-        "radar",
-        "radial",
-        "candlestick",
-        "ohlc",
-        "boxplot",
-        "errorbar",
-    ] {
+    for kind in MARKS {
         let (metadata, bytes) = fixture(kind);
         let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
         let view = chart
@@ -159,7 +146,7 @@ fn typed_presentation_keeps_labels_marks_and_navigation() {
         assert!(
             view.labels
                 .iter()
-                .any(|label| label.text == "Value" && label.rotate)
+                .any(|label| label.text == "Value" && label.angle == -90.0)
         );
         // SVG and direct backends must agree on escaped labels and coordinates.
         let svg = chart.frame().unwrap().svg;
@@ -216,13 +203,36 @@ fn zoom_pan_reset_and_visibility_share_presentation() {
 fn invalid_snapshots_are_errors_not_wasm_panics() {
     let (m, b) = fixture("line");
     assert!(NativeChart::from_snapshot(&m, &b[..5], 800, 440).is_err());
-    let mut v: Value = serde_json::from_str(&m).unwrap();
-    v["definition"]["series"][0]["x"] = json!("missing");
-    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
-    assert!(chart.frame().is_err());
-    v["definition"]["axes"][0]["format"] = json!({"timeZone":"Not/AZone"});
-    let mut chart = NativeChart::from_snapshot(&v.to_string(), &b, 800, 440).unwrap();
-    assert!(chart.frame().is_err());
+    let error = |change: &dyn Fn(&mut Value)| {
+        let mut metadata: Value = serde_json::from_str(&m).unwrap();
+        change(&mut metadata["definition"]);
+        NativeChart::from_snapshot(&metadata.to_string(), &b, 800, 440)
+            .and_then(|mut chart| chart.frame())
+            .err()
+            .unwrap()
+    };
+    let repeat = |list: &mut Value| {
+        let first = list[0].clone();
+        list.as_array_mut().unwrap().push(first);
+    };
+    assert_eq!(
+        error(&|chart| chart["series"][0]["x"] = json!("missing")),
+        "Missing x column"
+    );
+    assert_eq!(
+        error(&|chart| chart["axes"][0]["format"] = json!({"timeZone":"Not/AZone"})),
+        "Unknown IANA time zone Not/AZone"
+    );
+    // With a second series the legend asks for the names of both.
+    assert_eq!(
+        error(&|chart| {
+            repeat(&mut chart["series"]);
+            chart["series"][1]["id"] = Value::Null;
+        }),
+        "Missing string id"
+    );
+    assert!(error(&|chart| repeat(&mut chart["series"])).contains("duplicate series s"));
+    assert!(error(&|chart| repeat(&mut chart["axes"])).contains("duplicate axis x"));
 }
 #[test]
 fn native_timezone_has_dst() {
@@ -435,6 +445,8 @@ fn polar_bars_export_native_paths_polar_ticks_and_sector_annotations() {
     let (metadata, bytes) = fixture("polar-bar");
     let mut m: Value = serde_json::from_str(&metadata).unwrap();
     m["definition"]["series"][0]["angularWidth"] = json!(30);
+    m["definition"]["series"][0]["color"] = json!([0, 1, 0, 1]);
+    m["definition"]["series"][0]["showLegend"] = json!(false);
     m["definition"]["series"][0]["sectors"] = json!([
         {"startAngle":350,"endAngle":10,"outerRadius":4,"fill":{"color":[0,0,1,1],"opacity":0.2}},
         {"startAngle":0,"endAngle":0,"outerRadius":4,"stroke":{"color":[1,0,0,1],"width":3,"dash":"dash"}}
@@ -448,17 +460,14 @@ fn polar_bars_export_native_paths_polar_ticks_and_sector_annotations() {
             .filter(|l| l.kind == presentation::LabelKind::Tick)
             .all(|l| l.axis.as_ref().is_some_and(|a| a.polar))
     );
-    assert!(p.panes.iter().any(|pane| !pane.shapes.is_empty()));
-    let frame = chart.frame().unwrap();
-    assert!(frame.svg.contains("<path"));
-    assert!(
-        frame
-            .rasterize(2.0)
-            .unwrap()
-            .pixels()
-            .iter()
-            .any(|p| p.red() < 200 && p.green() < 200)
-    );
+    let svg = chart.frame().unwrap().svg;
+    for (mark, color) in [
+        ("bars", "#00ff00"),
+        ("filled sector", "#0000ff"),
+        ("dashed sector", "#ff0000"),
+    ] {
+        assert!(svg.contains(color), "{mark} missing");
+    }
     m["definition"]["series"][0]["sectors"][0]["outerRadius"] = json!(-1);
     assert!(
         NativeChart::from_snapshot(&m.to_string(), &bytes, 640, 420)

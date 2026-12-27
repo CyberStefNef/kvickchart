@@ -6,7 +6,7 @@ use blitz_dom::{BoundingRect, DocumentConfig, FontContext, build_single_font_ctx
 use blitz_html::HtmlDocument;
 use blitz_traits::shell::{ColorScheme, Viewport};
 use kurbo::Affine;
-use kvickchart::native::NativeChart;
+use kvickchart::native::{MAX_SOURCE_BYTES, NativeChart, check_size, check_snapshot, srgb8};
 mod batch;
 mod direct;
 mod labels;
@@ -65,23 +65,17 @@ fn rgba(value: &Value) -> Option<[f32; 4]> {
     serde_json::from_value(value.clone()).ok()
 }
 fn hex(c: [f32; 4]) -> String {
-    let channel = |v: f32| {
-        ((if v <= 0.0031308 {
-            v * 12.92
-        } else {
-            1.055 * v.powf(1.0 / 2.4) - 0.055
-        })
-        .clamp(0.0, 1.0)
-            * 255.0)
-            .round() as u8
-    };
-    format!(
-        "#{:02x}{:02x}{:02x}{:02x}",
-        channel(c[0]),
-        channel(c[1]),
-        channel(c[2]),
-        (c[3].clamp(0.0, 1.0) * 255.0).round() as u8
-    )
+    let [r, g, b, a] = srgb8(c);
+    format!("#{r:02x}{g:02x}{b:02x}{a:02x}")
+}
+/// The size of a picture in pixels.
+fn output_size(width: u32, height: u32, scale: f64) -> Result<(u32, u32)> {
+    check_size(width, height, scale)?;
+    let [width, height] = [width, height].map(|v| (f64::from(v) * scale).round() as u32);
+    if ![width, height].iter().all(|v| (1..=65535).contains(v)) {
+        return Err("Export requires 1..65535 pixels in each direction".into());
+    }
+    Ok((width, height))
 }
 /// The look of `KvickChart` on the web, as packages/core/src/look.ts defines it.
 fn look(dark: bool) -> &'static Value {
@@ -195,49 +189,26 @@ impl CssChart {
         height: u32,
         resources: Option<RenderResources>,
     ) -> Result<Self> {
-        if !(200..=8192).contains(&width)
-            || !(80..=8192).contains(&height)
-            || u64::from(width) * u64::from(height) > 64_000_000
-        {
-            return Err("Invalid CSS export dimensions".into());
-        }
-        if data.len() > 160_000_000 {
-            return Err("Source exceeds 160 MB".into());
-        }
+        check_size(width, height, 1.0)?;
         if metadata.len() > 16_777_216 || css.len() > 4_194_304 {
             return Err("Native metadata exceeds 16 MiB or CSS exceeds 4 MiB".into());
         }
         let metadata: Value = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
-        if metadata["version"] != 2 {
-            return Err("Unsupported native snapshot version".into());
-        }
+        check_snapshot(&metadata, data.len())?;
         for value in [&metadata["layout"], &metadata["definition"]["theme"]] {
             if !value.is_null() && !value.is_object() {
                 return Err("Native layout and theme must be objects".into());
             }
         }
-        let series = metadata["definition"]["series"]
-            .as_array()
-            .ok_or("Missing native series array")?;
-        if series.len() > 256
-            || series
-                .iter()
-                .any(|s| s["id"].as_str().is_none_or(str::is_empty))
-        {
-            return Err("Native series need IDs and at most 256 entries".into());
-        }
         if metadata["definition"]["panes"]
             .as_array()
-            .is_none_or(|p| p.is_empty() || p.len() > 16)
+            .is_some_and(Vec::is_empty)
         {
-            return Err("CSS export requires 1..16 panes per chart".into());
+            return Err("CSS export requires at least one pane".into());
         }
-        let axes = metadata["definition"]["axes"]
-            .as_array()
-            .ok_or("Missing native axes array")?;
+        let axes = metadata["definition"]["axes"].as_array().unwrap();
         let mut ids = std::collections::HashSet::new();
         if axes.is_empty()
-            || axes.len() > 64
             || axes.iter().any(|a| {
                 a["id"]
                     .as_str()
@@ -245,7 +216,9 @@ impl CssChart {
                     || !matches!(a["dimension"].as_str(), Some("x" | "y"))
             })
         {
-            return Err("Native axes require unique IDs, x/y dimensions and 1..64 entries".into());
+            return Err(
+                "Native axes require unique IDs, x/y dimensions and at least one entry".into(),
+            );
         }
         let resources = resources.unwrap_or_else(|| RenderResources {
             renderer: VelloCpuImageRenderer::new(width, height),
@@ -280,23 +253,23 @@ impl CssChart {
         let mut legend = String::new();
         // Resolve palette tokens independently of optional legend DOM.
         let mut probes = String::new();
+        let series = self.metadata["definition"]["series"].as_array().unwrap();
         let palette = self.metadata["definition"]["theme"]["palette"].as_array();
-        for (i, series) in self.metadata["definition"]["series"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .enumerate()
-        {
+        let paint = |i: usize, series: &Value| {
             let explicit =
                 rgba(&series["color"]).or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
             let fallback = hex(explicit.unwrap_or_else(|| look_color(self.dark, i)));
-            let paint = if explicit.is_some() || palette.is_some() {
+            if explicit.is_some() || palette.is_some() {
                 fallback
             } else {
                 format!("var(--kvick-series-{i},{fallback})")
-            };
-            probes +=
-                &format!("<span id=\"paint-{i}\" style=\"display:none;color:{paint}\"></span>");
+            }
+        };
+        for (i, s) in series.iter().enumerate() {
+            probes += &format!(
+                "<span id=\"paint-{i}\" style=\"display:none;color:{}\"></span>",
+                paint(i, s)
+            );
         }
         for (name, token) in [
             ("grid", "--kvick-grid-color"),
@@ -326,50 +299,39 @@ impl CssChart {
                 escape(side)
             );
         }
-        let series = self.metadata["definition"]["series"].as_array().unwrap();
         let visible = self.native.as_ref().map(NativeChart::series);
-        {
-            let mut entries: Vec<_> = series.iter().enumerate().collect();
-            if self.metadata["layout"]["legendOrder"] == "reversed" {
-                entries.reverse();
+        let mut entries: Vec<_> = series.iter().enumerate().collect();
+        if self.metadata["layout"]["legendOrder"] == "reversed" {
+            entries.reverse();
+        }
+        for (i, s) in entries {
+            if s["showLegend"] == false {
+                continue;
             }
-            for (i, s) in entries {
-                if s["showLegend"] == false {
-                    continue;
-                }
-                let id = s["id"].as_str().unwrap();
-                let label = s["label"].as_str().unwrap_or(id);
-                let explicit =
-                    rgba(&s["color"]).or_else(|| palette.and_then(|p| p.get(i)).and_then(rgba));
-                let fallback = hex(explicit.unwrap_or_else(|| look_color(self.dark, i)));
-                let paint = if explicit.is_some() || palette.is_some() {
-                    fallback
-                } else {
-                    format!("var(--kvick-series-{i},{fallback})")
-                };
-                let hidden = visible
-                    .as_ref()
-                    .and_then(|v| v.get(i))
-                    .is_some_and(|v| !v.2);
-                let kind = match s["type"].as_str() {
-                    Some("line") => "line",
-                    Some("scatter") => "scatter",
-                    _ => "block",
-                };
-                let dash = match s["stroke"]["dash"].as_str().unwrap_or("solid") {
-                    "dot" => " dotted",
-                    "solid" => "",
-                    _ => " dashed",
-                };
-                let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
-                legend += &format!(
-                    "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
-                    if hidden { " hidden" } else { "" },
-                    escape(id),
-                    paint,
-                    escape(label)
-                );
-            }
+            let id = s["id"].as_str().unwrap();
+            let label = s["label"].as_str().unwrap_or(id);
+            let hidden = visible
+                .as_ref()
+                .and_then(|v| v.get(i))
+                .is_some_and(|v| !v.2);
+            let kind = match s["type"].as_str() {
+                Some("line") => "line",
+                Some("scatter") => "scatter",
+                _ => "block",
+            };
+            let dash = match s["stroke"]["dash"].as_str().unwrap_or("solid") {
+                "dot" => " dotted",
+                "solid" => "",
+                _ => " dashed",
+            };
+            let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
+            legend += &format!(
+                "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
+                if hidden { " hidden" } else { "" },
+                escape(id),
+                paint(i, s),
+                escape(label)
+            );
         }
         let background = rgba(&self.metadata["definition"]["theme"]["background"])
             .map(hex)
@@ -442,7 +404,7 @@ impl CssChart {
 
     fn document(&mut self, scale: f64) -> Result<(HtmlDocument, Scene, Value)> {
         let begin = Instant::now();
-        let (width, height) = self.output_size(scale)?;
+        let (width, height) = output_size(self.width, self.height, scale)?;
         let mut doc = HtmlDocument::from_html(&self.html(), config_scaled(width, height, scale));
         doc.resolve_at_time_origin();
         let plot_id = doc
@@ -463,9 +425,6 @@ impl CssChart {
         meta["title"] = json!("");
         meta["layout"]["legend"] = json!(false);
         meta["layout"]["fontSize"] = json!(font);
-        if meta["layout"].is_null() {
-            return Err("Invalid layout".into());
-        }
         // The element's real CSS color also styles the native chart background.
         if meta["definition"]["theme"]["background"].is_null() {
             if !doc
@@ -642,19 +601,8 @@ impl CssChart {
     pub fn pixels(&mut self) -> Result<Vec<u8>> {
         self.pixels_scaled(1.0)
     }
-    fn output_size(&self, scale: f64) -> Result<(u32, u32)> {
-        if !scale.is_finite() || scale <= 0.0 || scale > 8.0 {
-            return Err("Invalid CSS output scale".into());
-        }
-        let w = (self.width as f64 * scale).round();
-        let h = (self.height as f64 * scale).round();
-        if w < 1.0 || h < 1.0 || w * h > 64_000_000.0 || w > 65535.0 || h > 65535.0 {
-            return Err("CSS output exceeds pixel budget".into());
-        }
-        Ok((w as u32, h as u32))
-    }
     fn pixels_scaled(&mut self, scale: f64) -> Result<Vec<u8>> {
-        let (width, height) = self.output_size(scale)?;
+        let (width, height) = output_size(self.width, self.height, scale)?;
         let start = Instant::now();
         let (mut doc, scene, mut metrics) = self.document(scale)?;
         let id = doc.query_selector("#marks").unwrap().unwrap();
@@ -705,7 +653,7 @@ impl CssChart {
     }
     /// Lay out at logical size, then paint vectors and glyphs at the requested DPI.
     pub fn png_scaled(&mut self, scale: f64) -> Result<Vec<u8>> {
-        let (width, height) = self.output_size(scale)?;
+        let (width, height) = output_size(self.width, self.height, scale)?;
         let rgba = self.pixels_scaled(scale)?;
         let start = Instant::now();
         let png = encode(&rgba, width, height);
@@ -812,21 +760,6 @@ fn encode(pixels: &[u8], width: u32, height: u32) -> Result<Vec<u8>> {
         w.write_image_data(pixels).map_err(|e| e.to_string())?;
     }
     Ok(png)
-}
-pub fn render_html(html: &str, width: u32, height: u32) -> Result<(Vec<u8>, String)> {
-    let start = Instant::now();
-    let mut doc = HtmlDocument::from_html(html, config(width, height));
-    doc.resolve_at_time_origin();
-    let mut renderer = VelloCpuImageRenderer::new(width, height);
-    let mut pixels = Vec::new();
-    renderer.render_to_vec(
-        |p| blitz_paint::paint_scene(p, &mut doc, 1.0, width, height, 0, 0),
-        &mut pixels,
-    );
-    Ok((
-        encode(&pixels, width, height)?,
-        json!({"total":start.elapsed().as_secs_f64()}).to_string(),
-    ))
 }
 #[cfg(test)]
 mod tests;

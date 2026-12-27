@@ -86,23 +86,14 @@ impl BatchRenderer {
         })
     }
     fn estimate(job: &RenderJob<'_>) -> Result<usize> {
-        if !(200..=8192).contains(&job.width)
-            || !(80..=8192).contains(&job.height)
-            || !job.scale.is_finite()
-            || !(0.0..=8.0).contains(&job.scale)
-            || job.scale == 0.0
-        {
-            return Err("Invalid native batch dimensions or scale".into());
-        }
-        let w = (job.width as f64 * job.scale).round();
-        let h = (job.height as f64 * job.scale).round();
-        if w < 1.0 || h < 1.0 || w * h > 64_000_000.0 || w > 65535.0 || h > 65535.0 {
-            return Err("Native batch job exceeds the pixel budget".into());
-        }
-        if job.data.len() > 160_000_000 {
+        let (w, h) = output_size(job.width, job.height, job.scale)?;
+        if job.data.len() > MAX_SOURCE_BYTES {
             return Err("Source exceeds 160 MB".into());
         }
-        Ok((w * h) as usize * 16 + job.data.len() * 3 + job.metadata.len() * 4 + 2 * 1024 * 1024)
+        Ok(w as usize * h as usize * 16
+            + job.data.len() * 3
+            + job.metadata.len() * 4
+            + 2 * 1024 * 1024)
     }
     pub fn render(&mut self, jobs: &[RenderJob<'_>]) -> BatchOutput {
         self.render_format(jobs, false)

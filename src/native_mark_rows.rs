@@ -297,7 +297,7 @@ fn memory_full<E>(_: E) -> KvickError {
     KvickError::message(MEMORY_FULL)
 }
 
-/// Rows sorted by place, then by row. `None` if they are stored that way.
+/// The rows that have a place, sorted by it and then by row.
 fn sorted_rows(
     length: usize,
     place: impl Fn(usize) -> Option<[f64; 2]>,
@@ -368,6 +368,14 @@ impl StackSource<'_> {
         let [x, y] = [&self.series.x, &self.series.y].map(|field| &store.columns[field]);
         if self.horizontal { [y, x] } else { [x, y] }
     }
+
+    fn category(&self) -> &str {
+        if self.horizontal {
+            &self.series.y
+        } else {
+            &self.series.x
+        }
+    }
 }
 
 /// `previous` gives the stack of a series that now has more rows but no other change.
@@ -377,16 +385,9 @@ pub(super) fn prepare_stack<'a>(
     previous: impl Fn(&str) -> Option<&'a MarkColumns>,
 ) -> KvickResult<Vec<BarStack>> {
     let columns: Vec<_> = members.iter().map(|member| member.columns(store)).collect();
-    let category = |member: &StackSource<'_>| {
-        if member.horizontal {
-            member.series.y.clone()
-        } else {
-            member.series.x.clone()
-        }
-    };
     let aligned = members
         .windows(2)
-        .all(|pair| category(&pair[0]) == category(&pair[1]));
+        .all(|pair| pair[0].category() == pair[1].category());
     let length = members.iter().map(|m| m.series.length).max().unwrap_or(0);
     // The rows of these have their own categories, so what is there stays as it is.
     let before: Option<Vec<&BarStack>> = members
@@ -437,17 +438,20 @@ pub(super) fn prepare_stack<'a>(
     let mut totals = vec![[0.0_f64; 2]; if aligned { part } else { categories.len() }];
     let mut sums = totals.clone();
     let mut parts = [Vec::new(), Vec::new()];
+    let percent = members.iter().any(|member| member.percent);
     let mut first = done;
     while first < length {
         let rows = first..(first + part).min(length);
-        totals.fill([0.0; 2]);
         sums.fill([0.0; 2]);
         let categories = (!aligned).then_some(categories.as_slice());
-        for [category, value] in &columns {
-            add_stack_totals(category, value, rows.clone(), categories, &mut totals);
-        }
-        if totals.iter().flatten().any(|total| !total.is_finite()) {
-            return Err(KvickError::message("Bar stack total overflowed"));
+        if percent {
+            totals.fill([0.0; 2]);
+            for [category, value] in &columns {
+                add_stack_totals(category, value, rows.clone(), categories, &mut totals);
+            }
+            if totals.iter().flatten().any(|total| !total.is_finite()) {
+                return Err(KvickError::message("Bar stack total overflowed"));
+            }
         }
         for (index, [category, value]) in columns.iter().enumerate() {
             let rows = rows.start..rows.end.min(members[index].series.length);

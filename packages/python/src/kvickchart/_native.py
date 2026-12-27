@@ -24,7 +24,7 @@ def extension():
             "In a source checkout, run scripts/build-python-native.py. "
             "For explicit browser compatibility, use save(..., backend='browser')."
         ) from error
-    if getattr(_kvickchart_native, "API_VERSION", None) != 3:
+    if getattr(_kvickchart_native, "API_VERSION", None) != 4:
         raise RuntimeError(
             "Native rendering API mismatch. Reinstall the matching kvickchart platform wheel."
         )
@@ -57,21 +57,7 @@ def render(chart, *, format, width, height, scale, css=None):
     if format == "svg" and scale != 1:
         raise ValueError("SVG uses logical dimensions; scale only applies to PNG")
     metadata, blob = chart._snapshot()
-    engine = extension()
-    if format == "png":
-        return engine.render_css(
-            json.dumps(metadata, allow_nan=False),
-            blob,
-            css or "",
-            width,
-            height,
-            float(scale),
-        )
-    if getattr(engine, "SVG_API_VERSION", None) != 1:
-        raise RuntimeError(
-            "Styled SVG export needs the updated matching kvickchart platform wheel"
-        )
-    return engine.render_css(
+    return extension().render_css(
         json.dumps(metadata, allow_nan=False),
         blob,
         css or "",

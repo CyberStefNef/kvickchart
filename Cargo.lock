@@ -1458,7 +1458,6 @@ dependencies = [
  "bytemuck",
  "chrono",
  "chrono-tz",
- "console_error_panic_hook",
  "js-sys",
  "minifb",
  "resvg",

@@ -1,7 +1,7 @@
 //! Polar geometry is prepared only for radar/radial marks. It shares the native solid pipeline.
 use super::native_mark_rows::MarkReader;
 use super::native_marks::{
-    NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point,
+    NativeMarkOptions, NativeMarkRow, NativeMarkSeriesData, native_extended_point, scale_color,
 };
 use super::shown_bars::{self, BarView};
 use super::*;
@@ -184,7 +184,7 @@ fn line(
 fn stroke_polygon(
     out: &mut Vec<SolidVertex>,
     metrics: RenderMetrics,
-    points: &[Option<[f64; 2]>],
+    points: &[[f64; 2]],
     width: f64,
     color: Color,
 ) {
@@ -204,12 +204,8 @@ fn stroke_polygon(
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let Some(p) = p else {
-                return [0.0; 2];
-            };
-            let previous =
-                points[(i + points.len() - 1) % points.len()].and_then(|a| normal(a, *p));
-            let next = points[(i + 1) % points.len()].and_then(|b| normal(*p, b));
+            let previous = normal(points[(i + points.len() - 1) % points.len()], *p);
+            let next = normal(*p, points[(i + 1) % points.len()]);
             match (previous, next) {
                 (Some(a), Some(b)) => {
                     let sum = [a[0] + b[0], a[1] + b[1]];
@@ -227,9 +223,7 @@ fn stroke_polygon(
         .collect();
     for i in 0..points.len() {
         let next = (i + 1) % points.len();
-        let (Some(a), Some(b)) = (points[i], points[next]) else {
-            continue;
-        };
+        let [a, b] = [points[i], points[next]];
         let [u, v] = [offsets[i], offsets[next]];
         let p = pixel([a[0] + u[0], a[1] + u[1]], metrics);
         let q = pixel([a[0] - u[0], a[1] - u[1]], metrics);
@@ -255,6 +249,12 @@ fn corner_radius(inner: f64, outer: f64, sweep: f64, requested: f64) -> f64 {
         .min(inner * sweep * 0.5)
         .max(0.0)
 }
+/// Into how many lines an arc is cut, so that none is a fortieth of a device pixel away from it.
+fn arc_steps(sweep: f64, radius: f64, metrics: RenderMetrics) -> usize {
+    (sweep * (radius * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
+        .ceil()
+        .clamp(1.0, 4096.0) as usize
+}
 #[allow(clippy::too_many_arguments)]
 pub(super) fn arc(
     out: &mut Vec<SolidVertex>,
@@ -275,18 +275,13 @@ pub(super) fn arc(
     } else {
         corner_radius(inner, outer, sweep, corner)
     };
-    let steps = |sweep: f64| {
-        (sweep * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-            .ceil()
-            .clamp(1.0, 4096.0) as usize
-    };
     let at = |radius: f64, angle: f64| pixel(point(center, radius, start + angle), metrics);
     let mut quad = |p: [f32; 2], q: [f32; 2], r: [f32; 2], t: [f32; 2]| {
         native_add_solid_triangle_pixels(out, metrics, p, q, r, color);
         native_add_solid_triangle_pixels(out, metrics, p, r, t, color);
     };
     if corner <= 0.0 {
-        let steps = steps(sweep);
+        let steps = arc_steps(sweep, outer, metrics);
         for i in 0..steps {
             let [t0, t1] = [i, i + 1].map(|i| sweep * i as f64 / steps as f64);
             quad(at(inner, t0), at(outer, t0), at(outer, t1), at(inner, t1));
@@ -319,7 +314,7 @@ pub(super) fn arc(
         return;
     }
     // The first and the last step share all corners of the ends, so that no gap can open.
-    let steps = steps(plain).max(2);
+    let steps = arc_steps(plain, outer, metrics).max(2);
     let angle = |i: usize| cap + plain * i as f64 / steps as f64;
     for i in 1..steps - 1 {
         let [t0, t1] = [angle(i), angle(i + 1)];
@@ -415,9 +410,7 @@ pub(super) fn render_polar_mark(
                 color,
             );
         }
-        let round = (TAU * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-            .ceil()
-            .clamp(12.0, 4096.0) as usize;
+        let round = arc_steps(TAU, outer, metrics).max(12);
         let segments = if shape == "circle" {
             round
         } else {
@@ -427,7 +420,7 @@ pub(super) fn render_polar_mark(
         for level in 1..=levels {
             let r = outer * level as f64 / levels as f64;
             let ring: Vec<_> = (0..segments)
-                .map(|i| Some(point(center, r, start + TAU * i as f64 / segments as f64)))
+                .map(|i| point(center, r, start + TAU * i as f64 / segments as f64))
                 .collect();
             stroke_polygon(out, metrics, &ring, width, color);
         }
@@ -808,9 +801,7 @@ fn sector_outline(
     if sweep <= 0.0 {
         return;
     }
-    let steps = (sweep * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-        .ceil()
-        .clamp(1.0, 4096.0) as usize;
+    let steps = arc_steps(sweep, outer, metrics);
     for radius in [inner, outer] {
         for i in 0..steps {
             line(
@@ -971,27 +962,13 @@ fn render_polar_bars(
     };
     for ([_, value], [start, end]) in bars {
         let [a, b, sweep] = [base, radius_fraction(layout, s, value), end - start];
-        let mut color = if let Some(scale) = &o.color_scale {
-            let colors = if scale.colors.is_empty() {
-                &[[0.94, 0.97, 1.0, 1.0], [0.04, 0.2, 0.6, 1.0]][..]
-            } else {
-                &scale.colors
-            };
-            let domain = scale.domain.unwrap_or(data.color_domain);
-            super::native_marks::color_at(
-                colors,
-                if domain[1] > domain[0] {
-                    (value - domain[0]) / (domain[1] - domain[0])
-                } else {
-                    0.5
-                },
-            )
+        let color = if o.color_scale.is_some() {
+            let mut color = scale_color(data, value);
+            color[3] *= opacity;
+            color
         } else {
             native_series_fill_color(&layout.theme, s, index, 1.0)
         };
-        if o.color_scale.is_some() {
-            color[3] *= opacity;
-        }
         arc(
             out,
             metrics,
@@ -1110,9 +1087,7 @@ fn polar_stroke(
     stroke: StrokeStyle,
     color: Color,
 ) {
-    let steps = (sweep * (outer * metrics.device_pixel_ratio as f64 / 0.2).sqrt())
-        .ceil()
-        .clamp(1.0, 4096.0) as usize;
+    let steps = arc_steps(sweep, outer, metrics);
     if sweep <= 1e-10 {
         let points = [
             Some(NativeSeriesPixelPoint {
@@ -1258,12 +1233,7 @@ mod stroke_tests {
         stroke_polygon(
             &mut vertices,
             RenderMetrics::new(200, 200, 1.0),
-            &[
-                Some([20.0, 20.0]),
-                Some([120.0, 20.0]),
-                Some([120.0, 120.0]),
-                Some([20.0, 120.0]),
-            ],
+            &[[20.0, 20.0], [120.0, 20.0], [120.0, 120.0], [20.0, 120.0]],
             2.0,
             [0.0, 0.0, 1.0, 1.0],
         );

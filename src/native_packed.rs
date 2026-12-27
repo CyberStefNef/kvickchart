@@ -76,8 +76,7 @@ impl PackedColumn {
                             } else {
                                 63 - word.leading_zeros() as usize
                             };
-                            let packed = ranks[index] as usize
-                                + (words[index] & ((1u64 << bit) - 1)).count_ones() as usize;
+                            let packed = packed_rank(words, ranks, index * 64 + bit);
                             if chunk.values[packed].is_finite() {
                                 return Some(chunk.start + index * 64 + bit);
                             }

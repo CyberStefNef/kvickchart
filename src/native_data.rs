@@ -333,7 +333,6 @@ pub(super) fn validate_native_axis(axis: &NativeRenderAxis) -> KvickResult<()> {
             axis.id
         )));
     }
-    let _ = (axis.kind, axis.label.as_deref());
     Ok(())
 }
 
@@ -525,7 +524,6 @@ pub(super) fn validate_native_series(
             series.id
         )));
     }
-    let _ = series.mark;
     Ok(())
 }
 
@@ -1235,16 +1233,8 @@ impl DataStore {
                 result.extend(values.iter());
                 result
             }
-            StoredColumn::Packed { values, .. } => {
-                (0..values.length).map(|i| values.value_at(i)).collect()
-            }
-            StoredColumn::Range {
-                start,
-                step,
-                length,
-                ..
-            } => (0..*length)
-                .map(|index| *start + *step * index as f64)
+            _ => (0..column.length())
+                .map(|index| column.value_at(index))
                 .collect(),
         })
     }
@@ -1300,13 +1290,8 @@ impl DataStore {
         let length = length.min(column.length());
         let value = match direction {
             Some(direction @ (1 | -1)) => {
-                let (start, end) = column.x_index_range(
-                    length,
-                    f64::MIN_POSITIVE,
-                    f64::INFINITY,
-                    direction > 0,
-                    true,
-                );
+                let (start, end) =
+                    column.x_index_range(length, f64::MIN_POSITIVE, f64::INFINITY, direction > 0);
                 if start == end {
                     return None;
                 }
@@ -1327,31 +1312,11 @@ impl DataStore {
         domain: [f64; 2],
         increasing: bool,
     ) -> KvickResult<(usize, usize)> {
-        self.series_x_index_range_with_right_edge(
-            x_field_id, length, domain[0], domain[1], increasing, true,
-        )
-    }
-
-    pub(super) fn series_x_index_range_with_right_edge(
-        &self,
-        x_field_id: &str,
-        length: usize,
-        x0: f64,
-        x1: f64,
-        increasing: bool,
-        include_right_edge: bool,
-    ) -> KvickResult<(usize, usize)> {
         let x = self
             .columns
             .get(x_field_id)
             .ok_or_else(|| KvickError::message(format!("Column {x_field_id} is not registered")))?;
-        Ok(x.x_index_range(
-            length.min(x.length()),
-            x0,
-            x1,
-            increasing,
-            include_right_edge,
-        ))
+        Ok(x.x_index_range(length.min(x.length()), domain[0], domain[1], increasing))
     }
 
     pub(super) fn column_length(&self, field_id: &str) -> Option<usize> {
@@ -1552,11 +1517,9 @@ impl NativeTransformedPair {
         if group_by == "x" {
             self.x = grouped;
             self.y = aggregated;
-        } else if group_by == "y" {
+        } else {
             self.x = aggregated;
             self.y = grouped;
-        } else {
-            return Err(KvickError::message("Aggregate groupBy must be x or y"));
         }
         self.provenance.group(grouped_rows)
     }
@@ -1877,38 +1840,14 @@ impl StoredColumn {
         x0: f64,
         x1: f64,
         increasing: bool,
-        include_right_edge: bool,
     ) -> (usize, usize) {
-        match self {
-            Self::Numeric { .. } | Self::Packed { .. } => {
-                let bound = |target, lower| self.sorted_bound(length, target, increasing, lower);
-                let (start, end) = if increasing {
-                    (bound(x0, true), bound(x1, !include_right_edge))
-                } else {
-                    (bound(x1, include_right_edge), bound(x0, false))
-                };
-                (start, end.max(start))
-            }
-            Self::Range { start, step, .. } => {
-                if increasing {
-                    let range_start = regular_column_lower_bound(*start, *step, length, x0);
-                    let range_end = if include_right_edge {
-                        regular_column_upper_bound(*start, *step, length, x1)
-                    } else {
-                        regular_column_lower_bound(*start, *step, length, x1)
-                    };
-                    (range_start, range_end.max(range_start))
-                } else {
-                    let range_start = if include_right_edge {
-                        regular_column_lower_bound(*start, *step, length, x1)
-                    } else {
-                        regular_column_upper_bound(*start, *step, length, x1)
-                    };
-                    let range_end = regular_column_upper_bound(*start, *step, length, x0);
-                    (range_start, range_end.max(range_start))
-                }
-            }
-        }
+        let bound = |target, lower| self.sorted_bound(length, target, increasing, lower);
+        let (start, end) = if increasing {
+            (bound(x0, true), bound(x1, false))
+        } else {
+            (bound(x1, true), bound(x0, false))
+        };
+        (start, end.max(start))
     }
 
     pub(super) fn sorted_bound(
@@ -1943,20 +1882,10 @@ impl StoredColumn {
         target: f64,
         increasing: bool,
     ) -> Option<Vec<usize>> {
-        if length == 0 || !target.is_finite() {
+        if length.min(self.length()) == 0 || !target.is_finite() {
             return None;
         }
-        let boundary = match self {
-            Self::Numeric { .. } | Self::Packed { .. } => {
-                if length.min(self.length()) == 0 {
-                    return None;
-                }
-                self.sorted_bound(length, target, increasing, true)
-            }
-            Self::Range { start, step, .. } => {
-                regular_column_lower_bound(*start, *step, length, target)
-            }
-        };
+        let boundary = self.sorted_bound(length, target, increasing, true);
         let mut indexes = Vec::with_capacity(4);
         push_unique_index(&mut indexes, boundary.saturating_sub(1), length);
         push_unique_index(&mut indexes, boundary, length);
@@ -1970,40 +1899,6 @@ pub(super) fn push_unique_index(indexes: &mut Vec<usize>, index: usize, length: 
         return;
     }
     indexes.push(index);
-}
-
-pub(super) fn regular_column_lower_bound(start: f64, step: f64, len: usize, target: f64) -> usize {
-    regular_column_bound(start, step, len, target, true)
-}
-
-pub(super) fn regular_column_upper_bound(start: f64, step: f64, len: usize, target: f64) -> usize {
-    regular_column_bound(start, step, len, target, false)
-}
-
-pub(super) fn regular_column_bound(
-    start: f64,
-    step: f64,
-    len: usize,
-    target: f64,
-    lower: bool,
-) -> usize {
-    let mut lo = 0usize;
-    let mut hi = len;
-    while lo < hi {
-        let mid = lo + (hi - lo) / 2;
-        let value = start + step * mid as f64;
-        let before = if step >= 0.0 {
-            value < target || (!lower && value <= target)
-        } else {
-            value > target || (!lower && value >= target)
-        };
-        if before {
-            lo = mid + 1;
-        } else {
-            hi = mid;
-        }
-    }
-    lo
 }
 
 pub(super) fn column_handle_value(handle: DataColumnHandle) -> Result<JsValue, JsValue> {
@@ -2066,11 +1961,6 @@ pub(super) fn validate_range_column(
         )));
     }
     Ok(())
-}
-
-pub(super) fn set_panic_hook() {
-    #[cfg(feature = "console_error_panic_hook")]
-    console_error_panic_hook::set_once();
 }
 
 pub(super) fn js_error(error: impl std::fmt::Display) -> JsValue {

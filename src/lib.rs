@@ -220,6 +220,10 @@ struct NativeRenderAxis {
     kind: crate::axis_ticks::AxisKind,
     side: String,
     #[serde(default)]
+    #[cfg_attr(
+        not(feature = "native"),
+        expect(dead_code, reason = "only native output draws axis titles")
+    )]
     label: Option<String>,
     #[serde(default)]
     tick_count: Option<usize>,
@@ -1204,8 +1208,6 @@ pub struct KvickFrameStats {
 
 #[wasm_bindgen]
 pub fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
-    set_panic_hook();
-
     let renderer = ChartRenderer::new(canvas)?;
     Ok(KvickChart {
         renderer,
@@ -1249,8 +1251,6 @@ pub fn create_chart_offscreen(
     height: u32,
     device_pixel_ratio: f32,
 ) -> Result<KvickChart, JsValue> {
-    set_panic_hook();
-
     let renderer = ChartRenderer::new_offscreen(canvas, width, height, device_pixel_ratio)?;
     Ok(KvickChart {
         renderer,
@@ -1302,14 +1302,7 @@ impl KvickChart {
     /// do not coexist in the WASM address space. The completed GPU frame remains.
     pub fn begin_source_replacement(&mut self) {
         self.native_layout = None;
-        self.native_full_scene_layout = None;
-        self.native_full_scene_upload_layout = None;
-        self.native_scene_builder = None;
-        self.native_scene_upload_basis = None;
-        self.detail.drop_scenes();
-        self.moving = Default::default();
-        self.late = Default::default();
-        self.renderer.drop_parked_scene();
+        self.drop_scene_layouts();
         // The drag basis contains only scale metadata, not source snapshots.
         // Keep it for the held gesture: its displacement is still measured
         // from pointer-down even when incoming readings replace the source.
@@ -2129,16 +2122,8 @@ impl KvickChart {
     pub fn native_restore_context(&mut self) -> Result<(), JsValue> {
         self.renderer.restore_context()?;
         self.stop_waiting();
-        self.late = Default::default();
-        self.native_scene_builder = None;
         self.native_scene_basis = None;
-        self.native_scene_upload_basis = None;
-        self.native_full_scene_layout = None;
-        self.native_full_scene_upload_layout = None;
-        self.scene_renewal = None;
-        self.detail.drop_scenes();
-        self.moving = Default::default();
-        self.renderer.drop_parked_scene();
+        self.drop_scene_layouts();
         self.bump_native_scene_revision();
         Ok(())
     }
@@ -2428,6 +2413,20 @@ impl KvickChart {
                     .is_some_and(|(basis, layout)| *basis != layout.scales))
     }
 
+    /// The layouts among these hold the columns that they were prepared from.
+    fn drop_scene_layouts(&mut self) {
+        self.native_full_scene_layout = None;
+        self.native_full_scene_upload_layout = None;
+        self.native_scene_upload_basis = None;
+        self.native_scene_builder = None;
+        self.idle_scene = None;
+        self.scene_renewal = None;
+        self.late = Default::default();
+        self.detail.drop_scenes();
+        self.moving = Default::default();
+        self.renderer.drop_parked_scene();
+    }
+
     fn bump_native_scene_revision(&mut self) {
         self.native_scene_revision = self.native_scene_revision.wrapping_add(1);
     }
@@ -2663,3 +2662,5 @@ mod native_picking_bench;
 mod native_scene_bench;
 #[cfg(test)]
 mod resident_scene_tests;
+#[cfg(test)]
+mod test_numbers;

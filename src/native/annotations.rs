@@ -152,7 +152,6 @@ pub(super) fn extras(
             size,
             color: paint(label.color.unwrap_or([0.0, 0.0, 0.0, 1.0]))?,
             angle,
-            rotate: angle == -90.0,
             anchor: match label.anchor.as_deref().unwrap_or("middle") {
                 "start" => TextAnchor::Start,
                 "middle" => TextAnchor::Middle,
@@ -202,12 +201,7 @@ pub(super) fn extras(
             native_add_styled_clipped_line_path_pixels(
                 &mut segments,
                 &points,
-                [
-                    clip[0] as f32,
-                    clip[1] as f32,
-                    (clip[0] + clip[2]) as f32,
-                    (clip[1] + clip[3]) as f32,
-                ],
+                clip.map(|v| v as f32),
                 width as f32,
                 color,
                 line.dash.unwrap_or_default(),

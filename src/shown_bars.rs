@@ -298,14 +298,7 @@ impl ShownBars {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Numbers without a pattern.
-    fn mixed(index: usize) -> f64 {
-        (index as f64 * 12.9898)
-            .sin()
-            .mul_add(43758.5453, 0.0)
-            .rem_euclid(1.0)
-    }
+    use crate::test_numbers::mixed;
 
     type Bar = (usize, [f64; 2]);
 

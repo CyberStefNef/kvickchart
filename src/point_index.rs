@@ -408,10 +408,7 @@ impl DataStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn noise(index: usize) -> f64 {
-        ((index as u64).wrapping_mul(2_654_435_761) % 4_294_967_296) as f64 / 4_294_967_296.0
-    }
+    use crate::test_numbers::noise;
 
     fn spec(kind: NativeScaleType) -> NativeScaleSpec {
         NativeScaleSpec {

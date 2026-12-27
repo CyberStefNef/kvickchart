@@ -20,6 +20,7 @@ pub use window::run_window;
 
 pub type Result<T> = std::result::Result<T, String>;
 const MAX_PIXELS: u64 = 64_000_000;
+pub const MAX_SOURCE_BYTES: usize = 160_000_000;
 
 /// Rust-owned chart. All data, layout, interaction and rendering stay in this process.
 pub struct NativeChart {
@@ -44,7 +45,7 @@ pub struct Frame {
 
 impl Frame {
     pub fn rasterize(&self, scale: f32) -> Result<tiny_skia::Pixmap> {
-        dimensions(self.width, self.height, scale)?;
+        check_size(self.width, self.height, scale.into())?;
         let tree = usvg::Tree::from_str(
             &self.svg,
             &usvg::Options {
@@ -75,7 +76,8 @@ impl Frame {
     }
 }
 
-fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
+/// The limits of every native export, in logical pixels.
+pub fn check_size(width: u32, height: u32, scale: f64) -> Result<()> {
     if width < 200
         || height < 80
         || width > 8192
@@ -83,11 +85,43 @@ fn dimensions(width: u32, height: u32, scale: f32) -> Result<()> {
         || !scale.is_finite()
         || scale <= 0.0
         || scale > 8.0
-        || f64::from(width) * f64::from(height) * f64::from(scale).powi(2) > MAX_PIXELS as f64
+        || f64::from(width) * f64::from(height) * scale.powi(2) > MAX_PIXELS as f64
     {
         return Err("Export requires width 200..8192, height 80..8192, scale (0,8], and at most 64 million pixels".into());
     }
     Ok(())
+}
+/// The limits of a chart, before any of its data is read.
+pub fn check_snapshot(metadata: &Value, data_length: usize) -> Result<()> {
+    if data_length > MAX_SOURCE_BYTES {
+        return Err("Source exceeds 160 MB".into());
+    }
+    if metadata["version"] != 2 {
+        return Err("Unsupported native snapshot version".into());
+    }
+    let definition = &metadata["definition"];
+    if array(definition, "axes")?.len() > 64
+        || array(definition, "panes")?.len() > 16
+        || array(definition, "series")?.len() > 256
+    {
+        return Err("Chart definition exceeds native limits".into());
+    }
+    for series in array(definition, "series")? {
+        string(series, "id")?;
+    }
+    Ok(())
+}
+/// A linear color as the sRGB bytes that every export writes.
+pub fn srgb8([red, green, blue, alpha]: Color) -> [u8; 4] {
+    let byte = |v: f32| (v.clamp(0.0, 1.0) * 255.0).round() as u8;
+    let encoded = |v: f32| {
+        byte(if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        })
+    };
+    [encoded(red), encoded(green), encoded(blue), byte(alpha)]
 }
 /// Only the font that comes along, so that a chart looks the same on every computer.
 fn fonts() -> &'static usvg::FontdbResolver {
@@ -125,21 +159,10 @@ impl NativeChart {
     /// Accept the versioned Python snapshot directly: metadata JSON and packed LE column bytes.
     /// No JS, JSON numeric arrays, base64, subprocess or browser is involved.
     pub fn from_snapshot(metadata: &str, bytes: &[u8], width: u32, height: u32) -> Result<Self> {
-        dimensions(width, height, 1.0)?;
-        if bytes.len() > 160_000_000 {
-            return Err("Source exceeds 160 MB".into());
-        }
+        check_size(width, height, 1.0)?;
         let mut metadata: Value = serde_json::from_str(metadata).map_err(|e| e.to_string())?;
-        if metadata["version"] != 2 {
-            return Err("Unsupported native snapshot version".into());
-        }
+        check_snapshot(&metadata, bytes.len())?;
         let definition = &metadata["definition"];
-        if array(definition, "axes")?.len() > 64
-            || array(definition, "panes")?.len() > 16
-            || array(definition, "series")?.len() > 256
-        {
-            return Err("Chart definition exceeds native limits".into());
-        }
         for axis in array(definition, "axes")? {
             if ["tickSize", "titleSize", "tickAngle"]
                 .iter()
@@ -381,7 +404,7 @@ impl NativeChart {
             let offset = bytes.len();
             let length = values.len();
             if length > 20_000_000
-                || bytes.len().saturating_add(length.saturating_mul(8)) > 160_000_000
+                || bytes.len().saturating_add(length.saturating_mul(8)) > MAX_SOURCE_BYTES
             {
                 return Err("Native source exceeds size limits".into());
             }
@@ -469,12 +492,8 @@ impl NativeChart {
         let definition = &self.metadata["definition"];
         let mut axes = Vec::new();
         let mut domains = HashMap::new();
-        let mut known = HashSet::new();
         for raw in array(definition, "axes")? {
             let id = string(raw, "id")?;
-            if !known.insert(id.clone()) {
-                return Err("Duplicate axis ID".into());
-            }
             let dimension = string(raw, "dimension")?;
             let kind = raw["type"].as_str().unwrap_or("number");
             let category_count = raw["categories"].as_array().map(Vec::len);
@@ -618,12 +637,8 @@ impl NativeChart {
             rects.push(rect);
         }
         let mut series = Vec::new();
-        let mut ids = HashSet::new();
         for s in array(definition, "series")? {
             let id = string(s, "id")?;
-            if !ids.insert(id.clone()) {
-                return Err("Duplicate series ID".into());
-            }
             let x = string(s, "x")?;
             let y = string(s, "y")?;
             let length = self
@@ -696,16 +711,10 @@ impl NativeChart {
             },
             axes,
             panes,
+            series_visibility: series.iter().map(|s| (s.id.clone(), s.visible)).collect(),
             series,
             plot_rects: rects,
             axis_domains: domains,
-            series_visibility: ids
-                .into_iter()
-                .map(|id| {
-                    let visible = !self.hidden.contains(&id);
-                    (id, visible)
-                })
-                .collect(),
             theme: decode(definition.get("theme").cloned().unwrap_or(json!({})))?,
         }
         .with_theme())
@@ -778,7 +787,7 @@ impl NativeChart {
     fn prepare_scene(
         &mut self,
     ) -> Result<(NativeRenderInput, NativePreparedLayout, PreparedScene)> {
-        dimensions(self.width, self.height, 1.0)?;
+        check_size(self.width, self.height, 1.0)?;
         let input = self.input()?;
         let (_, layout) = native_layout::validate_and_prepare_native_render_input(
             &input,
@@ -806,17 +815,11 @@ impl NativeChart {
         }) {
             return Err("Axis text requires invalid or excessive margins".into());
         }
-        let next: HashMap<_, _> = margins.iter().cloned().collect();
-        if self.text_margins != next {
-            self.text_margins = next;
-            self.layout = None;
-        }
+        self.text_margins = margins.iter().cloned().collect();
         Ok(())
     }
 
-    /// Update presentation-owned layout after CSS reflow, preserving the data,
-    /// visibility and navigation state (e.g. when a bottom legend wraps).
-    /// Use the renderer's fallback palette for presentation UI as well as marks.
+    /// The color of a series that neither it nor the theme gives one.
     pub fn default_series_color(index: usize) -> [f32; 4] {
         crate::chart::ThemeSpec::default().palette_color(index)
     }
@@ -826,11 +829,10 @@ impl NativeChart {
         self.metadata["definition"]["theme"] = definition["theme"].clone();
     }
 
+    /// Update presentation-owned layout after CSS reflow, preserving the data,
+    /// visibility and navigation state (e.g. when a bottom legend wraps).
     pub fn set_presentation_layout(&mut self, layout: &Value) {
-        if self.metadata["layout"] != *layout {
-            self.metadata["layout"] = layout.clone();
-            self.layout = None;
-        }
+        self.metadata["layout"] = layout.clone();
     }
 
     /// Typed geometry and axis labels for native presentation backends, without SVG.

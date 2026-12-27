@@ -223,8 +223,8 @@ impl<'a> CellPlan<'a> {
         let series = &self.layout.series[self.series_index];
         let density = f64::from(self.metrics.device_pixel_ratio);
         if !self.whole {
-            let pane = self.layout.panes.iter();
-            let pane = pane.into_iter().find(|pane| pane.pane_id == series.pane_id);
+            let mut panes = self.layout.panes.iter();
+            let pane = panes.find(|pane| pane.pane_id == series.pane_id);
             let [x, y, width, height] = pane.map_or([0.0; 4], |pane| pane.rect);
             return [[x, y], [x + width, y + height]]
                 .map(|corner| corner.map(|at| (at * density) as f32));
@@ -472,16 +472,10 @@ impl LevelBuild {
     }
 
     /// For the largest scale up to the present one that has room for its parts of pixels.
-    fn start_sieve(
-        &mut self,
-        plan: &CellPlan<'_>,
-        layer: &CellLayer,
-        extent: [[f32; 2]; 2],
-    ) -> KvickResult<()> {
+    fn start_sieve(&mut self, layer: &CellLayer, extent: [[f32; 2]; 2]) -> KvickResult<()> {
         let colors = layer.colors.iter().map(|color| color[3]);
         let opacity = layer.opacity * colors.fold(1.0, f32::min);
         let layers = covering_layers(opacity);
-        let _ = plan;
         while self.scale > f32::MIN_POSITIVE {
             let parts = if self.scale > 2.0 { 1.0 } else { 2.0 };
             self.sieve = CoverSieve::new(extent, self.scale * parts, layers, 1);
@@ -505,7 +499,7 @@ impl LevelBuild {
             if !plan.whole && self.within.is_none() {
                 self.find_rows(columns, plan.shown());
             }
-            self.start_sieve(plan, layer, plan.extent(columns))?;
+            self.start_sieve(layer, plan.extent(columns))?;
         }
         let surface = plan.surface();
         // Known cells: all of them, or those of the level before.
@@ -548,7 +542,7 @@ impl LevelBuild {
             if first && self.shown.len() > MOST_CELLS {
                 // Half the scale has room for a quarter as many.
                 self.scale *= 0.5;
-                self.start_sieve(plan, layer, plan.extent(columns))?;
+                self.start_sieve(layer, plan.extent(columns))?;
                 let fuller = std::mem::take(&mut self.shown);
                 let sieve = self.sieve.as_mut().expect("a sieve");
                 keep_shown(

@@ -2749,7 +2749,7 @@ fn native_dense_samples(
     };
     let (visible_start, visible_end) = series
         .x_column
-        .x_index_range(length, domain[0], domain[1], increasing, true);
+        .x_index_range(length, domain[0], domain[1], increasing);
     if visible_start >= visible_end || x_scale.scale.clamp {
         return Ok(None);
     }
@@ -4955,7 +4955,6 @@ fn native_bar_pixels(
                 domain[0],
                 domain[1],
                 direction > 0,
-                true,
             );
             start..end
         }
