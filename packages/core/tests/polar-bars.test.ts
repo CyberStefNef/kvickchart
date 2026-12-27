@@ -6,6 +6,11 @@ test('polar bars accept wrapped sectors, signed radial baselines and shared fram
  const d=definition();Object.assign(d.series[0]!,{baseline:-10});expect(reasons(d)).toEqual([]);
  expect(reasons({...d,series:[...d.series,{...d.series[0]!,id:'other'}]})).toEqual([]);
 });
+test('polar bars that spell out a default share the frame of those that leave it out',()=>{
+ const d=definition();
+ for(const frame of [{angleUnit:'degrees'},{zeroAngle:-Math.PI/2},{clockwise:true},{outerRadius:.8},{gridLevels:5}])
+  expect(reasons({...d,series:[{...d.series[0]!,angleUnit:undefined} as typeof d.series[number],{...d.series[0]!,angleUnit:undefined,...frame,id:'other'} as typeof d.series[number]]})).toEqual([]);
+});
 test('polar bar invalid widths, radii, units and incompatible panes fail validation',()=>{
  for(const [options,reason] of [
   [{angularWidth:0},'angularWidth must be within one revolution'],

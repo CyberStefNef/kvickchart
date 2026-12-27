@@ -8,6 +8,7 @@ import {
   colorFromHex,
   colorToHex,
   createNullableNumericFieldBuilder,
+  type ChartDefinitionInput,
   defineChart,
   moveSeriesAfter,
   moveSeriesBefore,
@@ -593,6 +594,25 @@ describe("chart definition validation", () => {
       ]),
     );
   });
+});
+
+test("tick counts and baselines that nothing can draw are not valid", () => {
+  const { axes, series } = chartDef;
+  const reasons = (definition: ChartDefinitionInput<Row>) =>
+    validateChartDefinition(definition).map((error) => ("reason" in error ? error.reason : error.code));
+  for (const tickCount of [0, -1, 2.5]) {
+    expect(reasons({ ...chartDef, axes: [{ ...axes[0], tickCount }, axes[1], axes[2]] })).toEqual([
+      "axis timeAxis tickCount must be a positive integer",
+    ]);
+  }
+  for (const type of ["bar", "area"] as const) {
+    expect(reasons({ ...chartDef, series: [{ ...series[0], type, baseline: Number.NaN }] })).toEqual([
+      "series temperature baseline must be finite",
+    ]);
+    expect(reasons({ ...chartDef, theme: { marks: { [type]: { baseline: Infinity } } } })).toEqual([
+      `theme ${type} baseline must be finite`,
+    ]);
+  }
 });
 
 describe("chart data normalization", () => {

@@ -254,6 +254,15 @@ test("polar series preserve category encoding and validate shared radar panes", 
   expect(() => normalizeChartDefinition({ ...input, series: [radar, { ...definition.series[0], id: "bar" }] })).toThrow();
 });
 
+test("polar marks refuse a time axis for their values", () => {
+  const axes = [definition.axes[0], { ...definition.axes[1], type: "time" as const }];
+  for (const type of ["radar", "radial"] as const) {
+    expect(validateChartDefinition({ ...definition, axes, series: [{ ...definition.series[0], type }] })).toMatchObject([
+      { reason: `${type} bars requires a linear value scale` },
+    ]);
+  }
+});
+
 test("radial options reject inverted bands and invalid angular sweeps", () => {
   const radial = { ...definition.series[0], type: "radial" as const };
   expect(() => normalizeChartDefinition({ ...definition, series: [{ ...radial, startAngle: 0, endAngle: Math.PI, innerRadius: 0.2, outerRadius: 0.9, cornerRadius: 0, barGap: 0 }] })).not.toThrow();
