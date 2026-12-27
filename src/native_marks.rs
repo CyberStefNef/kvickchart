@@ -339,11 +339,12 @@ pub(super) fn prepare_native_marks(
     if sources.is_empty() {
         return Ok(None);
     }
+    let default = NativeMarkOptions::default();
     for s in sources
         .iter()
         .filter(|s| matches!(s.mark, MarkKind::Radar | MarkKind::Radial))
     {
-        let o = s.options.clone().unwrap_or_default();
+        let o = s.options.as_ref().unwrap_or(&default);
         let x = input.axes.iter().find(|a| a.id == s.x_axis);
         let y = input.axes.iter().find(|a| a.id == s.y_axis);
         if x.is_none_or(|a| a.kind != crate::axis_ticks::AxisKind::Category)
@@ -356,13 +357,13 @@ pub(super) fn prepare_native_marks(
                 "Polar charts require category x and linear numeric y axes",
             ));
         }
-        validate_polar_options(s.mark, &o, x.and_then(|a| a.category_count))?;
+        validate_polar_options(s.mark, o, x.and_then(|a| a.category_count))?;
         for other in input
             .series
             .iter()
             .filter(|other| other.pane == s.pane && other.id != s.id)
         {
-            let b = other.options.clone().unwrap_or_default();
+            let b = other.options.as_ref().unwrap_or(&default);
             if s.mark == MarkKind::Radial
                 || other.mark != MarkKind::Radar
                 || other.x_axis != s.x_axis
@@ -381,8 +382,8 @@ pub(super) fn prepare_native_marks(
         }
     }
     for s in sources.iter().filter(|s| s.mark == MarkKind::PolarBar) {
-        let o = s.options.clone().unwrap_or_default();
-        validate_polar_bar_options(&o)?;
+        let o = s.options.as_ref().unwrap_or(&default);
+        validate_polar_bar_options(o)?;
         if input
             .axes
             .iter()
@@ -401,7 +402,7 @@ pub(super) fn prepare_native_marks(
             .iter()
             .filter(|other| other.pane == s.pane && other.id != s.id)
         {
-            let b = other.options.clone().unwrap_or_default();
+            let b = other.options.as_ref().unwrap_or(&default);
             if other.mark != MarkKind::PolarBar
                 || other.x_axis != s.x_axis
                 || other.y_axis != s.y_axis
@@ -420,11 +421,11 @@ pub(super) fn prepare_native_marks(
     }
     let mut signature = String::new();
     for s in &sources {
-        let options = s.options.clone().unwrap_or_default();
+        let options = s.options.as_ref().unwrap_or(&default);
         signature.push_str(&format!(
             "{:?}",
             (
-                s.mark, &s.id, &s.pane, &s.x_axis, &s.y_axis, s.visible, &options
+                s.mark, &s.id, &s.pane, &s.x_axis, &s.y_axis, s.visible, options
             )
         ));
         if let Some(shape) = polar_shape(input, s) {
@@ -432,7 +433,7 @@ pub(super) fn prepare_native_marks(
         }
         for name in [&s.x, &s.y]
             .into_iter()
-            .chain(channel_names(&options))
+            .chain(channel_names(options))
             .chain(s.baseline_field.iter())
         {
             if !store.columns.contains_key(name) {
@@ -490,7 +491,7 @@ pub(super) fn prepare_native_marks(
         .iter()
         .filter(|s| s.visible && s.mark == MarkKind::Bar)
     {
-        let o = s.options.clone().unwrap_or_default();
+        let o = s.options.as_ref().unwrap_or(&default);
         let horizontal = o.orientation.as_deref() == Some("horizontal");
         let key = group_key(s, horizontal);
         let slot = o
@@ -549,10 +550,10 @@ pub(super) fn prepare_native_marks(
     let mut columns = Vec::new();
     let mut retained = HashSet::new();
     for s in &sources {
-        let options = s.options.clone().unwrap_or_default();
+        let options = s.options.as_ref().unwrap_or(&default);
         for name in [&s.x, &s.y]
             .into_iter()
-            .chain(channel_names(&options))
+            .chain(channel_names(options))
             .chain(s.baseline_field.iter())
         {
             if retained.insert(name.clone()) {
@@ -582,14 +583,10 @@ pub(super) fn prepare_native_marks(
                 s.id
             )));
         }
-        let category_x = input
-            .axes
-            .iter()
-            .any(|a| a.id == s.x_axis && a.kind == crate::axis_ticks::AxisKind::Category);
-        let category_y = input
-            .axes
-            .iter()
-            .any(|a| a.id == s.y_axis && a.kind == crate::axis_ticks::AxisKind::Category);
+        let axes = [&s.x_axis, &s.y_axis].map(|id| input.axes.iter().find(|a| a.id == *id));
+        let [category_x, category_y] =
+            axes.map(|a| a.is_some_and(|a| a.kind == crate::axis_ticks::AxisKind::Category));
+        let [x_count, y_count] = axes.map(|a| a.and_then(|a| a.category_count));
         if s.mark == MarkKind::Interval {
             if category_x {
                 return Err(KvickError::message("Interval x axis must be continuous"));
@@ -624,19 +621,6 @@ pub(super) fn prepare_native_marks(
         let bar_slot = bar_slots
             .get(s.id.as_str())
             .map(|(key, slot)| (*slot, bar_groups[key].clone()));
-        let x_count = input
-            .axes
-            .iter()
-            .find(|a| a.id == s.x_axis)
-            .and_then(|a| a.category_count);
-        let y_count = input
-            .axes
-            .iter()
-            .find(|a| a.id == s.y_axis)
-            .and_then(|a| a.category_count);
-        if matches!(s.mark, MarkKind::Radar | MarkKind::Radial) {
-            validate_polar_options(s.mark, &o, x_count)?;
-        }
         if let Some((grid, bounds)) =
             super::native_heatmap::HeatmapGrid::prepare(s, &o, input, store)?
         {
