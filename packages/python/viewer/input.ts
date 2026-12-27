@@ -16,7 +16,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   const pointers=new Map<number,Point>();
   let drag: {id:number;interactionId:number;start:Point;box:boolean;target?:RendererAxisNavigationTarget}|undefined;
   let pinch: {id:number;start:Point;distance:number}|undefined;
-  let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0;
+  let exploring=false,pinned=false,hoverRevision=0,gestureId=0,generation=0,cancels=0;
   let current: RendererPickResult={active:false};
   const wheels=new Map<string,{deltaY:number;point:Point;mode:Interaction['wheelZoomMode'];target?:RendererAxisNavigationTarget}>();
   const point=(event:MouseEvent|PointerEvent):Point=>{const rect=canvas.getBoundingClientRect();return {x:event.clientX-rect.left,y:event.clientY-rect.top};};
@@ -84,7 +84,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   figure.addEventListener('pointerdown',event=>{
     const e=event as PointerEvent;
     if (!accepted(e)||e.button!==0||!isReady()) return;
-    canvas.focus({preventScroll:true});
+    canvas.focus({preventScroll:true});cancels++;
     const p=point(e);pointers.set(e.pointerId,p);
     if (e.pointerType==='touch' && pointers.size===2) {
       const pair=touchPair();pinch={id:performance.now(),start:pair.center,distance:pair.distance};drag=undefined;
@@ -127,7 +127,7 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
   },{signal});
   canvas.addEventListener('keydown',event=>{
     if (event.key==='Enter') {exploring=true;canvas.dataset.exploring='true';event.preventDefault();return;}
-    if (event.key==='Escape') {generation++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
+    if (event.key==='Escape') {generation++;cancels++;wheels.clear();enqueue('paint',()=>paint(true));exploring=false;drag=undefined;pinch=undefined;selection.hidden=true;canvas.dataset.exploring='false';hideHover();return;}
     if (!exploring) return;
     const rect=chart.resolvedAtoms.renderInput!.get()?.plotRects[0];
     if (!rect) return;
@@ -144,12 +144,13 @@ export function connectInput({canvas,figure,selection,chart,renderer,interaction
       const direction=directions[key];
       if (!direction) return;
       event.preventDefault();hoverRevision++;
+      const started=cancels;
       enqueue('hover',async()=>{
-        if (!isReady()) return;
+        if (!isReady()||started!==cancels) return;
         const item=current.active?current.items[0]:undefined;
         const result=await renderer.navigatePick({paneId:rect.paneId,current:item?{seriesId:item.seriesId,index:item.index}:undefined,direction,step:key.startsWith('Page')?10:1});
         if (result.status==='error') throw new Error(result.error.message);
-        if (isReady()) {current=result.value;showHover(current,true);}
+        if (isReady()&&started===cancels) {current=result.value;showHover(current,true);}
       });
     }
   },{signal});
