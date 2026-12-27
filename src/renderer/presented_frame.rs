@@ -15,17 +15,7 @@ pub(super) struct PresentedFrame {
 }
 impl PresentedFrame {
     fn eligible(scene: &PreparedScene) -> bool {
-        scene.draw_groups.len() == 1
-            && scene.line_draws.len() >= 32
-            && scene.line_segments.is_empty()
-            && scene.marker_instances.is_empty()
-            && scene.point_layers.is_empty()
-            && scene.fills.is_empty()
-            && scene.cell_layers.is_empty()
-            && scene
-                .line_draws
-                .iter()
-                .all(|d| matches!(d.kind, crate::geometry::LineSceneKind::Resident(_)))
+        pan_cache::has_only_resident_lines(scene) && scene.line_segments.is_empty()
     }
     pub(super) fn capture(scene: &PreparedScene, epoch: u64) -> Option<Self> {
         Self::eligible(scene).then(|| Self {

@@ -437,14 +437,12 @@ fn native_prepared_layout_derives_pane_scales_and_visible_series() {
     assert_eq!(layout.series[0].opacity, None);
     assert_eq!(layout.axis_extents.len(), 2);
     assert_eq!(layout.axis_extents[0].axis_id, "timeAxis");
-    assert_eq!(layout.axis_extents[0].dimension, "x");
     assert_eq!(layout.axis_extents[0].domain, [0.0, 2.0]);
     assert_eq!(
         layout.axis_extents[0].contributors,
         vec!["temperature".to_string()]
     );
     assert_eq!(layout.axis_extents[1].axis_id, "temperatureAxis");
-    assert_eq!(layout.axis_extents[1].dimension, "y");
     assert_eq!(layout.axis_extents[1].domain, [10.0, 20.0]);
     assert_eq!(
         layout.axis_extents[1].contributors,

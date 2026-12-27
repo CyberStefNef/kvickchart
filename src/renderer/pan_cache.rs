@@ -7,6 +7,12 @@ struct CachedRaster {
     origin: [f32; 2],
 }
 
+impl CachedRaster {
+    fn origin_at(&self, translate: [f32; 2]) -> [f32; 2] {
+        [0, 1].map(|axis| self.origin[axis] + (translate[axis] - self.translate[axis]).round())
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PanRaster {
     cache: Option<CachedRaster>,
@@ -26,24 +32,18 @@ impl PanRaster {
     }
 
     pub(super) fn matches(&self, scene: &PreparedScene) -> bool {
-        self.matches_uniforms(scene, &scene.line_uniforms)
-    }
-
-    fn matches_uniforms(&self, scene: &PreparedScene, uniforms: &LineUniforms) -> bool {
+        let uniforms = &scene.line_uniforms;
         let (Some(cache), Some(bounds)) = (&self.cache, self.bounds) else {
             return false;
         };
         if !same_scale(cache.scale, uniforms.scale) {
             return false;
         }
-        let origin = [0, 1].map(|axis| {
-            cache.origin[axis] + (uniforms.translate[axis] - cache.translate[axis]).round()
-        });
         covers_visible_data(
             bounds,
             uniforms,
             scene.draw_groups[0].scissor,
-            origin,
+            cache.origin_at(uniforms.translate),
             cache.image.size,
         )
     }
@@ -59,7 +59,7 @@ impl PanRaster {
             self.examined = true;
             self.bounds = resident_raster_bounds(scene);
         }
-        if !self.matches_uniforms(scene, uniforms) {
+        if !self.matches(scene) {
             if !allow_build {
                 return false;
             }
@@ -81,11 +81,7 @@ impl PanRaster {
                 bounds,
                 &source,
                 renderer.gpu.gl.max_texture_size(),
-                scene
-                    .resident_styles
-                    .iter()
-                    .map(|s| s.width * s.join[1].max(1.0) + s.antialias + 2.0)
-                    .fold(4.0, f32::max),
+                stroke_padding(scene),
             ) else {
                 return false;
             };
@@ -133,9 +129,7 @@ impl PanRaster {
         let cache = self.cache.as_ref().unwrap();
         // Translation uses whole physical pixels. Sampling never scales or blurs the
         // data image, and release never replaces it with differently sampled geometry.
-        self.origin = [0, 1].map(|axis| {
-            cache.origin[axis] + (uniforms.translate[axis] - cache.translate[axis]).round()
-        });
+        self.origin = cache.origin_at(uniforms.translate);
         true
     }
 
@@ -145,27 +139,37 @@ impl PanRaster {
     }
 }
 
-fn resident_raster_bounds(scene: &PreparedScene) -> Option<[f32; 4]> {
-    if !scene.resident_full_coverage
-        || scene.draw_groups.len() != 1
-        || scene.line_draws.len() < 32
-        || !scene.draw_groups[0].data_solid.is_empty()
-        || !scene.fills.is_empty()
-        || !scene.cell_layers.is_empty()
-        || !scene.marker_instances.is_empty()
-        || !scene.point_layers.is_empty()
-        || !scene
+/// Many lines in one pane and nothing else, which is worth keeping as an image.
+pub(super) fn has_only_resident_lines(scene: &PreparedScene) -> bool {
+    scene.draw_groups.len() == 1
+        && scene.line_draws.len() >= 32
+        && scene.fills.is_empty()
+        && scene.cell_layers.is_empty()
+        && scene.marker_instances.is_empty()
+        && scene.point_layers.is_empty()
+        && scene
             .line_draws
             .iter()
             .all(|d| matches!(d.kind, crate::geometry::LineSceneKind::Resident(_)))
-    {
-        return None;
-    }
-    let padding = scene
+}
+
+/// How far a stroke can reach beyond its points.
+fn stroke_padding(scene: &PreparedScene) -> f32 {
+    scene
         .resident_styles
         .iter()
         .map(|s| s.width * s.join[1].max(1.0) + s.antialias + 2.0)
-        .fold(4.0, f32::max);
+        .fold(4.0, f32::max)
+}
+
+fn resident_raster_bounds(scene: &PreparedScene) -> Option<[f32; 4]> {
+    if !scene.resident_full_coverage
+        || !has_only_resident_lines(scene)
+        || !scene.draw_groups[0].data_solid.is_empty()
+    {
+        return None;
+    }
+    let padding = stroke_padding(scene);
     let mut bounds = [
         f32::INFINITY,
         f32::INFINITY,
@@ -225,44 +229,21 @@ fn pan_extent(
     limit: u32,
     padding: f32,
 ) -> Option<([f32; 2], [u32; 2])> {
-    if let Some(full) = raster_extent(bounds, uniforms, limit, padding) {
-        return Some(full);
-    }
+    // Prefer the complete source extent when it fits the cache budget.
     // Deep views retain one viewport of coverage on either side where memory
     // allows. Coverage is verified before every draw, including during input.
-    for margin in [1.0, 0.5, 0.0] {
-        let mut origin = [0.0; 2];
-        let mut size = [0; 2];
-        let mut valid = true;
-        for axis in 0..2 {
-            let a = bounds[axis] * uniforms.scale[axis] + uniforms.translate[axis];
-            let b = bounds[axis + 2] * uniforms.scale[axis] + uniforms.translate[axis];
-            let extra = padding * (1.0 - uniforms.scale[axis].abs()).max(0.0);
-            origin[axis] = (a.min(b) - extra)
-                .max(-uniforms.viewport[axis] * margin)
-                .floor();
-            let end = (a.max(b) + extra)
-                .min(uniforms.viewport[axis] * (1.0 + margin))
-                .ceil();
-            let length = end - origin[axis];
-            if !length.is_finite() || length < 1.0 || length > limit.min(8192) as f32 {
-                valid = false;
-                break;
-            }
-            size[axis] = length as u32;
-        }
-        if valid && u64::from(size[0]) * u64::from(size[1]) <= 4 * 1024 * 1024 {
-            return Some((origin, size));
-        }
-    }
-    None
+    [f32::INFINITY, 1.0, 0.5, 0.0]
+        .into_iter()
+        .find_map(|margin| extent(bounds, uniforms, limit, padding, margin))
 }
 
-fn raster_extent(
+/// `margin` is how many viewports the image reaches beyond the visible one.
+fn extent(
     bounds: [f32; 4],
     uniforms: &LineUniforms,
     limit: u32,
     padding: f32,
+    margin: f32,
 ) -> Option<([f32; 2], [u32; 2])> {
     let mut origin = [0.0; 2];
     let mut size = [0; 2];
@@ -270,14 +251,18 @@ fn raster_extent(
         let a = bounds[axis] * uniforms.scale[axis] + uniforms.translate[axis];
         let b = bounds[axis + 2] * uniforms.scale[axis] + uniforms.translate[axis];
         let extra = padding * (1.0 - uniforms.scale[axis].abs()).max(0.0);
-        origin[axis] = (a.min(b) - extra).floor();
-        let length = (a.max(b) + extra).ceil() - origin[axis];
+        origin[axis] = (a.min(b) - extra)
+            .max(-uniforms.viewport[axis] * margin)
+            .floor();
+        let end = (a.max(b) + extra)
+            .min(uniforms.viewport[axis] * (1.0 + margin))
+            .ceil();
+        let length = end - origin[axis];
         if !length.is_finite() || length < 1.0 || length > limit.min(8192) as f32 {
             return None;
         }
         size[axis] = length as u32;
     }
-    // Prefer the complete source extent when it fits the cache budget.
     (u64::from(size[0]) * u64::from(size[1]) <= 4 * 1024 * 1024).then_some((origin, size))
 }
 
@@ -334,10 +319,34 @@ mod tests {
             _padding: [0.0; 2],
         };
         assert_eq!(
-            raster_extent([-10.0, -20.0, 810.0, 620.0], &uniforms, 8192, 4.0),
+            extent(
+                [-10.0, -20.0, 810.0, 620.0],
+                &uniforms,
+                8192,
+                4.0,
+                f32::INFINITY
+            ),
             Some(([-10.0, -21.0], [821, 641]))
         );
-        assert!(raster_extent([0.0, 0.0, 5000.0, 5000.0], &uniforms, 8192, 4.0).is_none());
-        assert!(raster_extent([0.0, 0.0, 9000.0, 100.0], &uniforms, 8192, 4.0).is_none());
+        assert!(
+            extent(
+                [0.0, 0.0, 5000.0, 5000.0],
+                &uniforms,
+                8192,
+                4.0,
+                f32::INFINITY
+            )
+            .is_none()
+        );
+        assert!(
+            extent(
+                [0.0, 0.0, 9000.0, 100.0],
+                &uniforms,
+                8192,
+                4.0,
+                f32::INFINITY
+            )
+            .is_none()
+        );
     }
 }

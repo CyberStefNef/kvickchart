@@ -30,7 +30,7 @@ use crate::gpu::GpuContext;
 use crate::timing::{elapsed_ms, now_ms};
 use scene_buffers::SceneBuffers;
 
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RendererFrameStats {
     pub heatmap_cells: usize,
@@ -46,14 +46,7 @@ pub struct RendererFrameStats {
     pub device_pixel_ratio: f32,
     pub resize_ms: f64,
     pub scene_build_ms: f64,
-    pub theme_refresh_ms: f64,
-    pub cache_build_ms: f64,
-    pub palette_upload_ms: f64,
     pub scene_upload_ms: f64,
-    pub raw_reduce_ms: f64,
-    pub reduced_upload_ms: f64,
-    pub line_uniform_upload_ms: f64,
-    pub surface_ms: f64,
     pub encode_ms: f64,
     pub submit_present_ms: f64,
     pub total_ms: f64,
@@ -64,7 +57,6 @@ pub struct RendererFrameStats {
     pub marker_point_bytes: usize,
     pub marker_style_bytes: usize,
     pub raw_points: usize,
-    pub palette_upload_slots: usize,
     pub raster_cache_hit: bool,
     pub presented: bool,
     pub surface_status: &'static str,
@@ -73,41 +65,12 @@ pub struct RendererFrameStats {
 impl RendererFrameStats {
     fn new(metrics: RenderMetrics) -> Self {
         Self {
-            heatmap_cells: 0,
-            heatmap_tiles: 0,
-            heatmap_texture_bytes: 0,
-            heatmap_texture_uploads: 0,
-            reveal_cache_bytes: 0,
-            reveal_cache_built: false,
-            reveal_progress: None,
             path: "unknown",
             width: metrics.width,
             height: metrics.height,
             device_pixel_ratio: metrics.device_pixel_ratio,
-            resize_ms: 0.0,
-            scene_build_ms: 0.0,
-            theme_refresh_ms: 0.0,
-            cache_build_ms: 0.0,
-            palette_upload_ms: 0.0,
-            scene_upload_ms: 0.0,
-            raw_reduce_ms: 0.0,
-            reduced_upload_ms: 0.0,
-            line_uniform_upload_ms: 0.0,
-            surface_ms: 0.0,
-            encode_ms: 0.0,
-            submit_present_ms: 0.0,
-            total_ms: 0.0,
-            solid_vertices: 0,
-            fills: 0,
-            line_segments: 0,
-            marker_instances: 0,
-            marker_point_bytes: 0,
-            marker_style_bytes: 0,
-            raw_points: 0,
-            palette_upload_slots: 0,
-            raster_cache_hit: false,
-            presented: false,
             surface_status: "not-started",
+            ..Self::default()
         }
     }
 
@@ -228,9 +191,26 @@ struct ScenePart<'b, 's> {
     only_places: bool,
 }
 
+/// What the frame statistics call a scene.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum SceneKind {
+    Empty,
+    Native,
+}
+
+impl SceneKind {
+    fn path(self, cached: bool) -> &'static str {
+        match (self, cached) {
+            (Self::Empty, false) => "native-empty",
+            (Self::Empty, true) => "native-empty-cached",
+            (Self::Native, false) => "native-scene",
+            (Self::Native, true) => "native-scene-cached",
+        }
+    }
+}
+
 struct GeneratedSceneCache {
-    path: &'static str,
-    cached_path: &'static str,
+    kind: SceneKind,
     cache_key: u64,
     metrics: RenderMetrics,
     /// Surface the vertices were built for. It trails `metrics` when a resize
@@ -262,8 +242,8 @@ const SCENE_UPLOAD_CHUNK_BYTES: usize = 4 * 1024 * 1024;
 const SMALL_SCENE_BYTES: usize = 1024 * 1024;
 
 impl GeneratedSceneCache {
-    fn matches(&self, path: &'static str, cache_key: u64, metrics: RenderMetrics) -> bool {
-        self.path == path && self.cache_key == cache_key && self.metrics == metrics
+    fn matches(&self, kind: SceneKind, cache_key: u64, metrics: RenderMetrics) -> bool {
+        self.kind == kind && self.cache_key == cache_key && self.metrics == metrics
     }
 }
 
@@ -305,18 +285,18 @@ impl ChartRenderer {
         }
     }
 
-    pub(crate) fn animate_reveal(&mut self) -> Result<(bool, Option<RendererFrameStats>), JsValue> {
+    pub(crate) fn animate_reveal(&mut self) -> (bool, Option<RendererFrameStats>) {
         if !self.reveal.active() && !self.reveal_finish_pending {
-            return Ok((false, None));
+            return (false, None);
         }
         // Pending uploads own separate buffers. Keep presenting the previous
         // image and grid until publication swaps the buffers and dirties it.
         // Both paths share the bounded two-submission pipeline.
         if !self.frame_ready() {
-            return Ok((true, None));
+            return (true, None);
         }
         let Some(mut presentation) = self.reveal_presentation.take() else {
-            return Ok((true, None));
+            return (true, None);
         };
         let ready = presentation.metrics == self.scene_metrics()
             && self
@@ -325,7 +305,7 @@ impl ChartRenderer {
                 .is_some_and(|image| !image.dirty);
         if !ready {
             self.reveal_presentation = Some(presentation);
-            return Ok((true, None));
+            return (true, None);
         }
         let start = now_ms();
         let mut stats = RendererFrameStats::new(presentation.metrics);
@@ -336,17 +316,16 @@ impl ChartRenderer {
             stats.marker_instances,
             stats.raw_points,
         ] = presentation.counts;
-        let result = self.draw_reveal_frame(&presentation, &mut stats);
+        self.draw_reveal_frame(&presentation, &mut stats);
         if !self.reveal.active() && !self.reveal_finish_pending {
             self.presented_frame = presentation.full_frame.take();
         }
         self.reveal_presentation = Some(presentation);
         stats.total_ms = elapsed_ms(start);
-        result?;
-        Ok((
+        (
             self.reveal.active() || self.reveal_finish_pending,
             Some(stats),
-        ))
+        )
     }
 
     /// Encode the next view while the preceding submission runs on the GPU.
@@ -406,7 +385,7 @@ impl ChartRenderer {
     pub(crate) fn has_native_scene(&self, revision: u64) -> bool {
         self.generated_scene_cache
             .as_ref()
-            .is_some_and(|cache| cache.matches("native-scene", revision, self.scene_metrics()))
+            .is_some_and(|cache| cache.matches(SceneKind::Native, revision, self.scene_metrics()))
     }
 
     /// `upload` tells whether the scene on its way to the GPU will still be of use.
@@ -415,7 +394,7 @@ impl ChartRenderer {
         let Some(cache) = self.generated_scene_cache.as_mut() else {
             return false;
         };
-        if cache.path != "native-scene" || cache.metrics != metrics {
+        if cache.kind != SceneKind::Native || cache.metrics != metrics {
             return false;
         }
         cache.cache_key = revision;
@@ -439,7 +418,7 @@ impl ChartRenderer {
     /// Full-extent geometry that a transform can place on the current surface.
     pub(crate) fn has_resident_scene(&self) -> bool {
         self.generated_scene_cache.as_ref().is_some_and(|cache| {
-            cache.path == "native-scene"
+            cache.kind == SceneKind::Native
                 && cache.metrics == self.scene_metrics()
                 && cache.scene.resident_full_coverage
         })
@@ -501,8 +480,7 @@ impl ChartRenderer {
             heatmaps: heatmap::Upload::default(),
             submission_done: self.frame_pipeline.latest_fence(),
             cache: GeneratedSceneCache {
-                path: "native-scene",
-                cached_path: "native-scene-cached",
+                kind: SceneKind::Native,
                 cache_key: revision,
                 metrics,
                 geometry_metrics: metrics,
@@ -523,7 +501,7 @@ impl ChartRenderer {
     pub(crate) fn upload_native_scene_step(&mut self, revision: u64) -> Option<u8> {
         let metrics = self.scene_metrics();
         let is_small = |upload: &mut NativeSceneUpload| {
-            upload.small && upload.cache.matches("native-scene", revision, metrics)
+            upload.small && upload.cache.matches(SceneKind::Native, revision, metrics)
         };
         if let Some(mut upload) = self.native_scene_upload.take_if(is_small) {
             // Waiting for the GPU here would cost a page with many charts most of its frames.
@@ -549,7 +527,7 @@ impl ChartRenderer {
             }
         }
         let upload = self.native_scene_upload.as_mut()?;
-        if !upload.cache.matches("native-scene", revision, metrics) {
+        if !upload.cache.matches(SceneKind::Native, revision, metrics) {
             self.native_scene_upload = None;
             return None;
         }
@@ -834,8 +812,7 @@ impl ChartRenderer {
 
     pub(crate) fn render_generated_scene(
         &mut self,
-        path: &'static str,
-        cached_path: &'static str,
+        kind: SceneKind,
         cache_key: u64,
         build_scene: impl FnOnce(RenderMetrics) -> Result<PreparedScene, JsValue>,
     ) -> Result<RendererFrameStats, JsValue> {
@@ -843,19 +820,15 @@ impl ChartRenderer {
         let resize_start = now_ms();
         self.gpu.resize_to_canvas();
         let resize_ms = elapsed_ms(resize_start);
-        let metrics = RenderMetrics::new(
-            self.gpu.size[0],
-            self.gpu.size[1],
-            self.gpu.device_pixel_ratio(),
-        );
+        let metrics = self.scene_metrics();
         let mut stats = RendererFrameStats::new(metrics);
-        stats.path = path;
+        stats.path = kind.path(false);
         stats.resize_ms = resize_ms;
 
         if let Some(cached) = self.generated_scene_cache.take()
-            && cached.matches(path, cache_key, metrics)
+            && cached.matches(kind, cache_key, metrics)
         {
-            stats.path = cached.cached_path;
+            stats.path = kind.path(true);
             let mut cached = cached;
             if !cached.buffers_current {
                 let scene_upload_start = now_ms();
@@ -869,10 +842,9 @@ impl ChartRenderer {
                 cached.overlays_current = true;
             }
             self.count_scene(&cached.scene, &mut stats);
-            let result = self.render_scene(&cached.scene, &mut stats);
+            self.render_scene(&cached.scene, &mut stats);
             self.generated_scene_cache = Some(cached);
             stats.total_ms = elapsed_ms(total_start);
-            result?;
             return Ok(stats);
         }
 
@@ -884,28 +856,22 @@ impl ChartRenderer {
         self.upload_scene(&scene);
         stats.scene_upload_ms = elapsed_ms(scene_upload_start);
         self.count_scene(&scene, &mut stats);
-        let result = self.render_scene(&scene, &mut stats);
-        if result.is_ok() {
-            self.generated_scene_cache = Some(GeneratedSceneCache {
-                path,
-                cached_path,
-                cache_key,
-                metrics,
-                geometry_metrics: metrics,
-                scene,
-                buffers_current: true,
-                overlays_current: true,
-            });
-        }
+        self.render_scene(&scene, &mut stats);
+        self.generated_scene_cache = Some(GeneratedSceneCache {
+            kind,
+            cache_key,
+            metrics,
+            geometry_metrics: metrics,
+            scene,
+            buffers_current: true,
+            overlays_current: true,
+        });
         stats.total_ms = elapsed_ms(total_start);
-        result?;
         Ok(stats)
     }
 
     pub(crate) fn render_generated_scene_axis_preview(
         &mut self,
-        path: &'static str,
-        cached_path: &'static str,
         cache_key: u64,
         preview: AxisToPixelsPreview,
         refresh_overlays: impl FnOnce(RenderMetrics, &mut PreparedScene),
@@ -915,11 +881,7 @@ impl ChartRenderer {
         let resize_start = now_ms();
         self.gpu.resize_to_canvas();
         let resize_ms = elapsed_ms(resize_start);
-        let metrics = RenderMetrics::new(
-            self.gpu.size[0],
-            self.gpu.size[1],
-            self.gpu.device_pixel_ratio(),
-        );
+        let metrics = self.scene_metrics();
         let mut stats = RendererFrameStats::new(metrics);
         stats.path = "native-axis-preview";
         stats.resize_ms = resize_ms;
@@ -936,14 +898,13 @@ impl ChartRenderer {
         // from the basis the scene was built with. The stale revision is left
         // in place so the next committed render still rebuilds.
         let mut cache = match self.generated_scene_cache.take() {
-            Some(cache) if cache.path == path && cache.metrics == metrics => cache,
+            Some(cache) if cache.kind == SceneKind::Native && cache.metrics == metrics => cache,
             _ => {
                 let scene_build_start = now_ms();
                 let scene = build_scene(metrics)?;
                 stats.scene_build_ms = elapsed_ms(scene_build_start);
                 GeneratedSceneCache {
-                    path,
-                    cached_path,
+                    kind: SceneKind::Native,
                     cache_key,
                     metrics,
                     geometry_metrics: metrics,
@@ -982,7 +943,7 @@ impl ChartRenderer {
         };
         self.count_scene(&cache.scene, &mut stats);
         cache.scene.line_uniforms = preview_uniforms;
-        let result = self.render_scene(&cache.scene, &mut stats);
+        self.render_scene(&cache.scene, &mut stats);
         cache.scene.line_uniforms = base;
 
         // Restore CPU metadata only. Queuing GPU restoration here makes the next
@@ -997,7 +958,6 @@ impl ChartRenderer {
         cache.overlays_current = false;
         self.generated_scene_cache = Some(cache);
         stats.total_ms = elapsed_ms(total_start);
-        result?;
         Ok(stats)
     }
 
@@ -1006,7 +966,7 @@ impl ChartRenderer {
         width: u32,
         height: u32,
         device_pixel_ratio: f32,
-    ) -> Result<(), JsValue> {
+    ) {
         self.reveal.reset();
         self.reveal_raster = None;
         self.reveal_presentation = None;
@@ -1035,7 +995,6 @@ impl ChartRenderer {
             cache.scene.line_uniforms.viewport = viewport;
             cache.scene.marker_uniforms.viewport = viewport;
         }
-        Ok(())
     }
 
     /// Compile what a scene draws, so the driver can work ahead of the first draw.
@@ -1122,11 +1081,7 @@ impl ChartRenderer {
         self.buffers.replace(&self.gpu.gl, scene);
     }
 
-    fn render_scene(
-        &mut self,
-        scene: &PreparedScene,
-        stats: &mut RendererFrameStats,
-    ) -> Result<(), JsValue> {
+    fn render_scene(&mut self, scene: &PreparedScene, stats: &mut RendererFrameStats) {
         // Keep the preceding image animated during CPU preparation. Publish the
         // next data image only with the corresponding prepared native scene.
         if self.reveal_queued {
@@ -1139,14 +1094,10 @@ impl ChartRenderer {
             }
         }
         self.reveal.begin(now_ms());
-        self.render_scene_frame(scene, stats)
+        self.render_scene_frame(scene, stats);
     }
 
-    fn render_scene_frame(
-        &mut self,
-        scene: &PreparedScene,
-        stats: &mut RendererFrameStats,
-    ) -> Result<(), JsValue> {
+    fn render_scene_frame(&mut self, scene: &PreparedScene, stats: &mut RendererFrameStats) {
         stats.heatmap_texture_uploads = self.heatmap_texture_uploads;
         self.pane_axes_frame = None;
         let reveal_now = now_ms();
@@ -1159,7 +1110,7 @@ impl ChartRenderer {
         {
             stats.surface_status = "unchanged";
             crate::timing::mark_frame("kvickchart:frame-unchanged");
-            return Ok(());
+            return;
         }
         stats.surface_status = "success";
 
@@ -1273,8 +1224,6 @@ impl ChartRenderer {
             self.presented_frame = full_frame;
             self.reveal_presentation = None;
         }
-
-        Ok(())
     }
 
     /// Track everything issued so far as one submission, without a new image.
@@ -1301,7 +1250,7 @@ impl ChartRenderer {
         &mut self,
         presentation: &RevealPresentation,
         stats: &mut RendererFrameStats,
-    ) -> Result<(), JsValue> {
+    ) {
         stats.surface_status = "success";
         let now = now_ms();
         let encode_start = now_ms();
@@ -1337,7 +1286,6 @@ impl ChartRenderer {
         stats.presented = true;
         self.reveal.presented(now);
         self.reveal_finish_pending = false;
-        Ok(())
     }
 
     fn draw_solids<'a>(
@@ -1969,11 +1917,10 @@ mod tests {
     }
 
     #[test]
-    fn generated_scene_cache_matches_path_key_and_metrics() {
+    fn generated_scene_cache_matches_kind_key_and_metrics() {
         let metrics = RenderMetrics::new(800, 600, 2.0);
         let cache = GeneratedSceneCache {
-            path: "native-scene",
-            cached_path: "native-scene-cached",
+            kind: SceneKind::Native,
             cache_key: 7,
             metrics,
             geometry_metrics: metrics,
@@ -1982,10 +1929,10 @@ mod tests {
             overlays_current: true,
         };
 
-        assert!(cache.matches("native-scene", 7, metrics));
-        assert!(!cache.matches("other-scene", 7, metrics));
-        assert!(!cache.matches("native-scene", 8, metrics));
-        assert!(!cache.matches("native-scene", 7, RenderMetrics::new(801, 600, 2.0)));
+        assert!(cache.matches(SceneKind::Native, 7, metrics));
+        assert!(!cache.matches(SceneKind::Empty, 7, metrics));
+        assert!(!cache.matches(SceneKind::Native, 8, metrics));
+        assert!(!cache.matches(SceneKind::Native, 7, RenderMetrics::new(801, 600, 2.0)));
     }
 
     #[test]

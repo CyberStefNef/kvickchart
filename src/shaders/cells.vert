@@ -1,9 +1,8 @@
 // transform[0]: translate, scale. transform[1]: viewport.
 uniform vec4 transform[2];
-// cell: half of the width and height, then the factor and the summand of a value.
+// Block, cell: half of the width and height, then the factor and the summand of a value.
 // paint: opacity, number of colors, then how many pixels a cell reaches over its neighbors.
 // extra: the pixels between two cells.
-layout(std140) uniform Block { vec4 colors[256]; vec4 cell; vec4 paint; vec4 extra; };
 
 layout(location = 0) in vec2 center;
 layout(location = 1) in float value;
@@ -20,9 +19,5 @@ void main() {
     gl_Position = vec4(position + corner * half_size, 0.0, 1.0);
     v_size = vec3(cell.xy * abs(transform[0].zw) * transform[1].xy, extra.x);
     v_place = corner * half_size * 0.5 * transform[1].xy;
-    int last = int(paint.y) - 1;
-    float at = clamp(value * cell.z + cell.w, 0.0, 1.0) * float(last);
-    int lower = int(at);
-    vec4 color = mix(colors[lower], colors[min(lower + 1, last)], fract(at));
-    v_color = render_color(vec4(color.rgb, color.a * paint.x));
+    v_color = cell_color(value);
 }

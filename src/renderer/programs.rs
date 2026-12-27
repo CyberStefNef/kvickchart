@@ -6,6 +6,7 @@ use crate::gl::{Layout, Program, ProgramSpec};
 const PRELUDE: &str = include_str!("../shaders/prelude.glsl");
 const COLOR: &str = include_str!("../shaders/color.glsl");
 const PALETTE: &str = include_str!("../shaders/palette.glsl");
+const CELL_COLOR: &str = include_str!("../shaders/cell_color.glsl");
 const CELL_SHAPE: &str = include_str!("../shaders/cell_shape.glsl");
 
 static SOLID: ProgramSpec = ProgramSpec {
@@ -104,7 +105,12 @@ static HEATMAP: ProgramSpec = ProgramSpec {
 
 static CELLS: ProgramSpec = ProgramSpec {
     label: "cells",
-    vertex: &[PRELUDE, COLOR, include_str!("../shaders/cells.vert")],
+    vertex: &[
+        PRELUDE,
+        COLOR,
+        CELL_COLOR,
+        include_str!("../shaders/cells.vert"),
+    ],
     fragment: &[PRELUDE, CELL_SHAPE, include_str!("../shaders/cells.frag")],
     layouts: &[crate::geometry::CellInstance::LAYOUT],
     strip: true,
@@ -116,6 +122,7 @@ static CELL_GRID: ProgramSpec = ProgramSpec {
     fragment: &[
         PRELUDE,
         COLOR,
+        CELL_COLOR,
         CELL_SHAPE,
         include_str!("../shaders/cell_grid.frag"),
     ],

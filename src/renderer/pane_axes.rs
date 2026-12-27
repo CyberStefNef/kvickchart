@@ -11,14 +11,14 @@ pub(crate) struct PaneAxisPreview {
 #[derive(PartialEq)]
 pub(super) struct PaneAxisFrame {
     epoch: u64,
-    dimensions: [u32; 3],
+    metrics: RenderMetrics,
     translations: Vec<[f32; 2]>,
     scales: Vec<[f32; 2]>,
     overlays: Vec<u8>,
     palette: Vec<u8>,
     styles: Vec<u8>,
     groups: Vec<crate::geometry::SceneDrawGroup>,
-    heatmap_views: Vec<[u64; 8]>,
+    heatmap_views: Vec<crate::geometry::HeatmapView>,
     marker_styles: Vec<u8>,
     navigation: Option<crate::geometry::AxisNavigation>,
 }
@@ -146,11 +146,7 @@ impl ChartRenderer {
             }
             let snapshot = PaneAxisFrame {
                 epoch: self.geometry_epoch,
-                dimensions: [
-                    metrics.width,
-                    metrics.height,
-                    metrics.device_pixel_ratio.to_bits(),
-                ],
+                metrics,
                 translations: previews
                     .iter()
                     .map(|preview| preview.translate_pixels)
@@ -169,23 +165,7 @@ impl ChartRenderer {
                     .map(|scene| bytemuck::cast_slice::<_, u8>(&scene.resident_styles))
                     .concat(),
                 groups: overlays.draw_groups.clone(),
-                heatmap_views: overlays
-                    .heatmaps
-                    .iter()
-                    .map(|strip| {
-                        [
-                            strip.view.rect[0],
-                            strip.view.rect[1],
-                            strip.view.rect[2],
-                            strip.view.rect[3],
-                            strip.view.index_at_left,
-                            strip.view.index_per_pixel,
-                            strip.view.y[0],
-                            strip.view.y[1],
-                        ]
-                        .map(f64::to_bits)
-                    })
-                    .collect(),
+                heatmap_views: overlays.heatmaps.iter().map(|strip| strip.view).collect(),
                 marker_styles: cache
                     .scene
                     .point_layers

@@ -4,7 +4,8 @@ use super::*;
 use crate::geometry::{GRID_COLORS, HeatmapScene, HeatmapView};
 use crate::native_heatmap::HeatmapGrid;
 
-const TILE_SAMPLES: usize = 1024 * 1024;
+const TILE_WIDTH: usize = 1024;
+const TILE_SAMPLES: usize = TILE_WIDTH * TILE_WIDTH;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -88,10 +89,8 @@ impl Tile {
         source_offset: &mut usize,
     ) -> Self {
         let gl = &renderer.gpu.gl;
-        let width_limit = gl.max_texture_size().min(1024) as usize;
-        let capacity = TILE_SAMPLES.min(width_limit * width_limit);
         let colors = &scenes[*series].grid.colors;
-        let mut fractions = vec![-1.0_f32; capacity];
+        let mut fractions = vec![-1.0_f32; TILE_SAMPLES];
         let mut used = 0;
         let mut lanes = Vec::new();
         while let Some(scene) = scenes
@@ -99,7 +98,7 @@ impl Tile {
             .filter(|scene| &scene.grid.colors == colors)
         {
             let first = *source_offset;
-            let count = (scene.grid.length - first).min(capacity - used);
+            let count = (scene.grid.length - first).min(TILE_SAMPLES - used);
             let span = scene.grid.domain[1] - scene.grid.domain[0];
             scene
                 .grid
@@ -127,11 +126,11 @@ impl Tile {
                 *series += 1;
                 *source_offset = 0;
             }
-            if used >= capacity {
+            if used >= TILE_SAMPLES {
                 break;
             }
         }
-        // The coarser levels of all lanes together have fewer cells than the lanes.
+        // Each lane's coarser levels have fewer cells than the lane plus one per level.
         fractions.truncate(used);
         for lane in &mut lanes {
             let samples = fractions[lane.offset..lane.offset + lane.count].to_vec();
@@ -143,7 +142,7 @@ impl Tile {
             };
             lane.levels = coarser_levels(&samples, typical, &mut fractions);
         }
-        let width = fractions.len().min(width_limit).next_power_of_two() as u32;
+        let width = fractions.len().min(TILE_WIDTH).next_power_of_two() as u32;
         let height = fractions.len().div_ceil(width as usize) as u32;
         fractions.resize(width as usize * height as usize, -1.0);
         let mut style = StyleUniform {
@@ -275,8 +274,6 @@ impl ChartRenderer {
                 upload.tiles = self.heatmap_tiles.clone();
                 return true;
             }
-        } else if upload.series >= scenes.len() {
-            return true;
         }
         if upload.series >= scenes.len() {
             return true;

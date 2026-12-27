@@ -396,7 +396,6 @@ struct NativeRenderInputSummary {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 struct NativePreparedLayout {
     source_columns: Arc<Vec<(String, StoredColumn)>>,
     mark_data: Option<Arc<NativeMarkData>>,
@@ -410,14 +409,12 @@ struct NativePreparedLayout {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 struct NativePreparedPane {
     pane_id: String,
     rect: [f64; 4],
 }
 
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)]
 struct NativePreparedScale {
     constrain_to_data: bool,
     reset_domain: Option<[f64; 2]>,
@@ -438,7 +435,6 @@ struct NativePreparedScale {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 struct NativePreparedSeries {
     point_styles: Arc<Vec<NativePointStyle>>,
     series_id: String,
@@ -726,10 +722,8 @@ struct NativeXPickIndex {
 }
 
 #[derive(Clone, Debug)]
-#[allow(dead_code)]
 struct NativeAxisExtent {
     axis_id: String,
-    dimension: String,
     domain: [f64; 2],
     contributors: Vec<String>,
 }
@@ -1197,11 +1191,8 @@ const HOVER_ENVELOPE_COLUMN_SEGMENT_COST: usize = 4;
 #[derive(Clone, Debug, Default, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KvickFrameStats {
-    pending_palette_count: usize,
-    applied_palette_count: usize,
     applied_resize: bool,
     state_apply_ms: f64,
-    palette_apply_ms: f64,
     render_ms: f64,
     renderer: Option<RendererFrameStats>,
 }
@@ -1528,7 +1519,7 @@ impl KvickChart {
     }
 
     pub fn set_render_input(&mut self, input: JsValue) -> Result<JsValue, JsValue> {
-        self.apply_pending_resize()?;
+        self.apply_pending_resize();
         let input: NativeRenderInput = serde_wasm_bindgen::from_value(input).map_err(js_error)?;
         let input = input.with_theme();
         let previous = self.newest_layout();
@@ -1817,7 +1808,7 @@ impl KvickChart {
 impl KvickChart {
     fn scene_step(&mut self, preview_only: Option<bool>) -> Result<u8, JsValue> {
         self.renderer.check_context()?;
-        self.apply_pending_resize()?;
+        self.apply_pending_resize();
         if self.late_frame_step() {
             return Ok(1);
         }
@@ -2096,11 +2087,9 @@ impl KvickChart {
 
     /// One cached GPU presentation tick. Never prepares or uploads series geometry.
     pub fn native_animate_reveal(&mut self) -> Result<bool, JsValue> {
-        let (active, stats) = self.renderer.animate_reveal()?;
-        if stats.is_some() {
-            self.renderer.check_context()?;
-        }
+        let (active, stats) = self.renderer.animate_reveal();
         if let Some(stats) = stats {
+            self.renderer.check_context()?;
             self.last_frame_stats = Some(KvickFrameStats {
                 render_ms: stats.total_ms,
                 renderer: Some(stats),
@@ -2126,7 +2115,7 @@ impl KvickChart {
 
     pub fn render(&mut self) -> Result<(), JsValue> {
         let state_apply_start = now_ms();
-        let applied_resize = self.apply_pending_resize()?;
+        let applied_resize = self.apply_pending_resize();
         let state_apply_ms = elapsed_ms(state_apply_start);
         self.late.arrived = false;
 
@@ -2222,8 +2211,6 @@ impl KvickChart {
             }) {
                 let built_scales = std::cell::RefCell::new(None);
                 let stats = self.renderer.render_generated_scene_axis_preview(
-                    "native-scene",
-                    "native-scene-cached",
                     self.native_scene_revision,
                     preview,
                     |metrics, scene| {
@@ -2246,8 +2233,7 @@ impl KvickChart {
             } else {
                 let built_scales = std::cell::RefCell::new(None);
                 let stats = self.renderer.render_generated_scene(
-                    "native-scene",
-                    "native-scene-cached",
+                    renderer::SceneKind::Native,
                     self.native_scene_revision,
                     |metrics| {
                         let layout = native_layout_with_preview_domains(
@@ -2269,8 +2255,7 @@ impl KvickChart {
             self.renderer.keep_frame()
         } else {
             self.renderer.render_generated_scene(
-                "native-empty",
-                "native-empty-cached",
+                renderer::SceneKind::Empty,
                 self.native_scene_revision,
                 |metrics| Ok(native_empty_prepared_scene(metrics)),
             )?
@@ -2278,11 +2263,8 @@ impl KvickChart {
         let render_ms = elapsed_ms(render_start);
 
         self.last_frame_stats = Some(KvickFrameStats {
-            pending_palette_count: 0,
-            applied_palette_count: 0,
             applied_resize,
             state_apply_ms,
-            palette_apply_ms: 0.0,
             render_ms,
             renderer: Some(renderer_stats),
         });
@@ -2427,9 +2409,9 @@ impl KvickChart {
         self.native_scene_revision = self.native_scene_revision.wrapping_add(1);
     }
 
-    fn apply_pending_resize(&mut self) -> Result<bool, JsValue> {
+    fn apply_pending_resize(&mut self) -> bool {
         let Some(resize) = self.pending_resize.take() else {
-            return Ok(false);
+            return false;
         };
 
         let previous = self.renderer.scene_metrics();
@@ -2437,7 +2419,7 @@ impl KvickChart {
             resize.width,
             resize.height,
             resize.device_pixel_ratio,
-        )?;
+        );
         if self.renderer.scene_metrics() != previous {
             self.bump_native_scene_revision();
         }
@@ -2446,7 +2428,7 @@ impl KvickChart {
             self.native_scene_basis = None;
             self.native_full_scene_layout = None;
         }
-        Ok(true)
+        true
     }
 }
 

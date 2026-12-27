@@ -67,7 +67,6 @@ impl NativeAxisBoundsBuilder {
             };
             NativeAxisExtent {
                 axis_id: axis_id.to_string(),
-                dimension: self.dimension.to_string(),
                 domain,
                 contributors: self.contributors,
             }

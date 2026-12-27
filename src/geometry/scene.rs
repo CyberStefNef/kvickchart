@@ -413,7 +413,7 @@ pub(crate) struct HeatmapScene {
     pub(crate) view: HeatmapView,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct HeatmapView {
     pub(crate) rect: [f64; 4],
     pub(crate) index_at_left: f64,
