@@ -132,7 +132,7 @@ impl PreparedScene {
             .iter()
             .any(|draw| draw.kind == crate::geometry::LineSceneKind::Resident(index))
         {
-            let styles = &mut self.resident_styles[index * 6..index * 6 + 6];
+            let styles = &mut self.resident_styles[ResidentLineStyle::range(index)];
             visitor.visit(Paint::Stroke, styles.iter_mut().map(|v| &mut v.color));
         }
     }

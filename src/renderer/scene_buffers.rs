@@ -69,8 +69,8 @@ impl SceneBuffers {
                 cells::write_style(style, layer);
             }
         }
-        let styles = index * 6..(index * 6 + 6).min(scene.resident_styles.len());
-        if !styles.is_empty() {
+        let styles = ResidentLineStyle::range(index);
+        if styles.end <= scene.resident_styles.len() {
             write_range(&self.styles, &scene.resident_styles, styles);
         }
     }

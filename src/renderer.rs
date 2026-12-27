@@ -23,7 +23,7 @@ use web_sys::{HtmlCanvasElement, OffscreenCanvas};
 use crate::geometry::{
     FillInstance, LineQuadVertex, LineSegmentInstance, LineUniforms, MarkerInstance,
     MarkerUniforms, PaletteUniforms, PointLayer, PreparedScene, QuadVertex, RenderMetrics,
-    SolidUniforms, SolidVertex,
+    ResidentLineStyle, STYLE_VERTICES, SolidUniforms, SolidVertex,
 };
 use crate::gl::{Buffer, Gl, Pass, Target, Texture};
 use crate::gpu::GpuContext;
@@ -472,7 +472,7 @@ impl ChartRenderer {
             scene.line_segments.len() * std::mem::size_of::<LineSegmentInstance>(),
             std::mem::size_of_val(scene.marker_instances.as_slice()),
             scene.resident_points.len() * 8,
-            scene.resident_styles.len() * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
+            scene.resident_styles.len() * std::mem::size_of::<ResidentLineStyle>(),
             scene.fills.len() * std::mem::size_of::<FillInstance>(),
             std::mem::size_of_val(scene.cells.as_slice()),
         ]
@@ -1599,9 +1599,9 @@ impl ChartRenderer {
         pass.vertices(
             4,
             &buffers.styles,
-            style * 6 * std::mem::size_of::<crate::geometry::ResidentLineStyle>(),
+            style * STYLE_VERTICES * std::mem::size_of::<ResidentLineStyle>(),
         );
-        pass.draw_instances(4, segments);
+        pass.draw_instances(STYLE_VERTICES, segments);
     }
 
     fn draw_line_range<'a>(
@@ -1671,9 +1671,12 @@ fn resident_ranges(
         })
     });
     let range = level.map_or(all, |level| &level.range);
-    let padding = scene.resident_styles.get(style * 6).map_or(4.0, |style| {
-        (style.width * 0.5 * style.join[1].max(1.0) + style.antialias + 1.0).max(4.0)
-    });
+    let padding = scene
+        .resident_styles
+        .get(style * STYLE_VERTICES)
+        .map_or(4.0, |style| {
+            (style.width * 0.5 * style.join[1].max(1.0) + style.antialias + 1.0).max(4.0)
+        });
     match scene.resident_boxes.get(style) {
         Some(boxes) if !boxes.is_empty() => {
             resident_visible_boxes(boxes, range, uniforms, scissor, padding)
@@ -1949,7 +1952,7 @@ mod tests {
 
     #[test]
     fn identical_dense_frames_skip_only_when_all_visual_inputs_match() {
-        use crate::geometry::{LineSceneKind, LineSceneRange, ResidentLineStyle, SceneDrawGroup};
+        use crate::geometry::{LineSceneKind, LineSceneRange, SceneDrawGroup};
         let mut scene = scene_with_plot_area([0, 0, 800, 600]);
         scene.draw_groups.push(SceneDrawGroup {
             axes: None,
@@ -1971,7 +1974,7 @@ mod tests {
                 range: 0..1,
             })
             .collect();
-        scene.resident_styles = vec![ResidentLineStyle::default(); 32 * 6];
+        scene.resident_styles = vec![ResidentLineStyle::default(); 32 * STYLE_VERTICES];
         scene.solid_vertices.push(SolidVertex {
             position: [0.0; 2],
             color: [1.0; 4],

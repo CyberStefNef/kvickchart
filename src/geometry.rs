@@ -7,6 +7,7 @@ pub(crate) use cover_sieve::CoverSieve;
 pub(crate) use points::{PointLayer, PointOrder, PointSieve, SIEVE_BITS};
 pub(crate) use scene::{
     CELL_COLORS, CellInstance, CellLayer, CellLevel, GRID_COLORS, HeatmapScene, HeatmapView,
+    STYLE_VERTICES,
 };
 
 pub(crate) use scene::resident_point_layout;

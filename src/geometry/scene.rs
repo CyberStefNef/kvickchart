@@ -122,8 +122,11 @@ pub struct LineSegmentInstance {
     pub join: [f32; 2],
 }
 
-/// Points are shared by adjacent segments. Six identical style vertices supply
-/// one style per draw without duplicating it for every instance.
+/// A resident line is drawn as a strip with that many corners, each of which reads a style.
+pub(crate) const STYLE_VERTICES: usize = 4;
+
+/// Points are shared by adjacent segments. Identical styles, one for each corner,
+/// supply one style per draw without duplicating it for every instance.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ResidentLineStyle {
@@ -139,6 +142,11 @@ impl ResidentLineStyle {
         attributes: &[(6, 4), (7, 1), (8, 1), (10, 2)],
         integer: None,
     };
+
+    /// Where a scene has the copies of the style with this index.
+    pub(crate) fn range(index: usize) -> Range<usize> {
+        index * STYLE_VERTICES..(index + 1) * STYLE_VERTICES
+    }
 }
 /// One corner of a segment: the previous point, start, end, or next point.
 pub(crate) const fn resident_point_layout(attributes: &'static [(u32, usize)]) -> Layout {

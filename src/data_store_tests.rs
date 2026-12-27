@@ -2898,7 +2898,7 @@ fn shared_resident_points_preserve_runs_and_stroke_without_expanded_instances() 
     assert_eq!(scene.line_draws.len(), 1);
     assert_eq!(scene.line_draws[0].kind, LineSceneKind::Resident(0));
     assert!(scene.resident_points.len() >= 9010);
-    assert_eq!(scene.resident_styles.len(), 6);
+    assert_eq!(scene.resident_styles.len(), 4);
     assert_eq!(
         scene.resident_styles[0].join[0],
         native_line_join_code(layout.series[0].stroke_join)
@@ -2972,7 +2972,7 @@ fn resident_test_segments(scene: &PreparedScene) -> Vec<LineSegmentInstance> {
         let LineSceneKind::Resident(style) = draw.kind else {
             continue;
         };
-        let style = scene.resident_styles[style * 6];
+        let style = scene.resident_styles[style * crate::geometry::STYLE_VERTICES];
         for index in draw.range.clone() {
             let p = &scene.resident_points[index..index + 4];
             if p[1][1] == f32::MAX || p[2][1] == f32::MAX || p[1] == p[2] {

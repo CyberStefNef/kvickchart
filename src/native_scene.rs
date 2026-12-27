@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::cell_scene::{CellBuild, CellPlan, native_cell_bytes};
-use crate::geometry::{PointOrder, PointSieve, SIEVE_BITS};
+use crate::geometry::{PointOrder, PointSieve, ResidentLineStyle, SIEVE_BITS, STYLE_VERTICES};
 use crate::path_scene::{PathBuild, PathOutput, PathReach, native_is_long_path, native_path_bytes};
 
 pub(super) fn native_empty_prepared_scene(metrics: RenderMetrics) -> PreparedScene {
@@ -1037,8 +1037,8 @@ impl NativeSceneBuilder {
             .iter()
             .fold(0usize, |total, series| total.saturating_add(series.length));
         scene.resident_styles.resize(
-            layout.series.len() * 6,
-            crate::geometry::ResidentLineStyle::default(),
+            layout.series.len() * STYLE_VERTICES,
+            ResidentLineStyle::default(),
         );
         scene
             .resident_lods
@@ -1754,8 +1754,8 @@ fn native_append_series_scene(
                         let start = resident_points.len();
                         native_append_path_points(resident_points, &mut path.points)?;
                         if resident_points.len() >= start + 4 {
-                            resident_styles[series_index * 6..series_index * 6 + 6].fill(
-                                crate::geometry::ResidentLineStyle {
+                            resident_styles[ResidentLineStyle::range(series_index)].fill(
+                                ResidentLineStyle {
                                     color,
                                     width,
                                     antialias: native_line_antialias_for_width(width),
@@ -1879,8 +1879,8 @@ fn native_append_series_scene(
                             resident_points[start] = previous;
                         }
                         if resident_points.len() >= start + 4 {
-                            resident_styles[series_index * 6..series_index * 6 + 6].fill(
-                                crate::geometry::ResidentLineStyle {
+                            resident_styles[ResidentLineStyle::range(series_index)].fill(
+                                ResidentLineStyle {
                                     color,
                                     width,
                                     antialias: native_line_antialias_for_width(width),
@@ -1891,11 +1891,11 @@ fn native_append_series_scene(
                                 // A second style for the same points.
                                 let index = layout.series.len() + series_index;
                                 resident_styles.resize(
-                                    layout.series.len() * 12,
-                                    crate::geometry::ResidentLineStyle::default(),
+                                    2 * layout.series.len() * STYLE_VERTICES,
+                                    ResidentLineStyle::default(),
                                 );
-                                resident_styles[index * 6..index * 6 + 6].fill(
-                                    crate::geometry::ResidentLineStyle {
+                                resident_styles[ResidentLineStyle::range(index)].fill(
+                                    ResidentLineStyle {
                                         color: theme.background_color(),
                                         width,
                                         antialias: native_line_antialias_for_width(width),
@@ -2031,8 +2031,8 @@ fn native_append_series_scene(
                         native_append_resident_runs(resident_points, &runs);
                         if resident_points.len() >= start + 4 {
                             let width = (line_width * device_pixel_ratio) as f32;
-                            resident_styles[series_index * 6..series_index * 6 + 6].fill(
-                                crate::geometry::ResidentLineStyle {
+                            resident_styles[ResidentLineStyle::range(series_index)].fill(
+                                ResidentLineStyle {
                                     color,
                                     width,
                                     antialias: native_line_antialias_for_width(width),

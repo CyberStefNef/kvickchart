@@ -302,7 +302,7 @@ fn lines(
     for draw in draws {
         match draw.kind {
             LineSceneKind::Resident(index) => {
-                let style = scene.resident_styles[index * 6];
+                let style = scene.resident_styles[index * geometry::STYLE_VERTICES];
                 let mut elements = Vec::with_capacity(draw.range.len() + 1);
                 let mut previous = None;
                 for i in draw.range.clone() {
