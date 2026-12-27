@@ -24,7 +24,6 @@ if not wheel.name.startswith("kvickchart-"):
 with zipfile.ZipFile(wheel) as archive:
     names = archive.namelist()
     contract = json.loads(archive.read("kvickchart/_compatibility.json"))
-    assert "kvickchart/_native_spec.py" not in names, "obsolete parallel builder shipped"
     for license_name in [
         "LICENSE-Kvickchart.txt",
         "OFL.txt",

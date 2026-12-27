@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   mkdir,
   mkdtemp,
@@ -6,18 +6,15 @@ import {
   rm,
   writeFile,
 } from "node:fs/promises";
-import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { chromium, expect } from "@playwright/test";
-import { readRelease } from "./release.mjs";
+import { packedPackages, startVite, waitForPaint } from "./verify-shared.mjs";
 
 const workspaceRoot = resolve(import.meta.dirname, "..");
 const { values: options } = parseArgs({ options: { packages: { type: "string" }, registry: { type: "string" } } });
 if (options.packages && options.registry) throw new Error("Public registry verification must not override package dependencies.");
-const packageDirectory = options.packages && resolve(workspaceRoot, options.packages);
-const release = packageDirectory && await readRelease(packageDirectory);
 const publicRegistry = options.registry && new URL(options.registry.endsWith("/") ? options.registry : `${options.registry}/`);
 const registry = JSON.parse(await readFile(resolve(workspaceRoot, "registry.json"), "utf8"));
 const blocks = registry.items.filter(item => item.type === "registry:block");
@@ -28,33 +25,27 @@ const families = await Promise.all(blocks.filter(item => !["kvick-chart-basic", 
 const fixtureRoot = await mkdtemp(join(tmpdir(), "kvickchart-registry-consumer-"));
 const viteCli = resolve(fixtureRoot, "node_modules/vite/bin/vite.js");
 const tscCli = resolve(fixtureRoot, "node_modules/typescript/bin/tsc");
+const run = (command, args) => execFileSync(command, args, { cwd: fixtureRoot, stdio: "inherit" });
 let preview;
 let browser;
 
 try {
-  await run(process.execPath, [resolve(workspaceRoot, "scripts/build-registry.mjs")]);
+  run(process.execPath, [resolve(workspaceRoot, "scripts/build-registry.mjs")]);
   await writeConsumerFiles();
   const manifestPath = resolve(fixtureRoot, "package.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
   // A version that was published a minute ago must install too.
   const settings = ["minimumReleaseAge: 0"];
   if (!publicRegistry) settings.push("overrides:");
-  for (const name of publicRegistry ? [] : ["core", "wasm-renderer", "react"]) {
-    const pkg = JSON.parse(await readFile(resolve(workspaceRoot, `packages/${name}/package.json`), "utf8"));
-    if (release) {
-      const candidate = release.packages.find(item => item.name === pkg.name);
-      manifest.dependencies[pkg.name] = `file:${resolve(packageDirectory, candidate.file)}`;
-    } else {
-      await run("pnpm", ["--filter", pkg.name, "pack", "--ignore-scripts", "--pack-destination", fixtureRoot], workspaceRoot);
-      manifest.dependencies[pkg.name] = `file:./kvickchart-${name}-${pkg.version}.tgz`;
-    }
-    settings.push(`  "${pkg.name}": "${manifest.dependencies[pkg.name]}"`);
+  for (const { name, address } of publicRegistry ? [] : await packedPackages(options.packages, fixtureRoot)) {
+    manifest.dependencies[name] = address;
+    settings.push(`  "${name}": "${address}"`);
   }
   await writeFile(resolve(fixtureRoot, "pnpm-workspace.yaml"), `${settings.join("\n")}\n`);
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2));
-  if (!publicRegistry) await run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
+  if (!publicRegistry) run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   await installRegistryFiles();
-  await run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
+  run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   if (publicRegistry) {
     const expected = JSON.parse(await readFile(resolve(workspaceRoot, "packages/react/package.json"), "utf8")).version;
     for (const name of ["core", "wasm-renderer", "react"]) {
@@ -64,33 +55,10 @@ try {
     }
   }
 
-  await run(process.execPath, [tscCli, "--project", "tsconfig.json", "--noEmit"]);
-  await run(process.execPath, [viteCli, "build"]);
+  run(process.execPath, [tscCli, "--project", "tsconfig.json", "--noEmit"]);
+  run(process.execPath, [viteCli, "build"]);
 
-  const port = await availablePort();
-  preview = spawn(
-    process.execPath,
-    [
-      viteCli,
-      "preview",
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(port),
-      "--strictPort",
-    ],
-    {
-      cwd: fixtureRoot,
-      env: process.env,
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  preview.stdout.pipe(process.stdout);
-  preview.stderr.pipe(process.stderr);
-
-  const url = `http://127.0.0.1:${port}/consumer/`;
-  await waitForServer(url, preview);
-
+  preview = await startVite([viteCli, "preview"], fixtureRoot);
   browser = await chromium.launch();
   const page = await browser.newPage({
     viewport: {
@@ -114,41 +82,16 @@ try {
       });
     }
   });
-  await page.goto(url);
+  await page.goto(`${preview.origin}consumer/`);
   const chart = page.locator('[data-slot="kvick-chart"]');
   await chart.waitFor({ state: "visible" });
   try {
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector(
-        'canvas[aria-label="Value over time"]',
-      );
-      if (!(canvas instanceof HTMLCanvasElement) || canvas.width === 0) {
-        return false;
-      }
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width;
-      copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      if (!context) return false;
-      context.drawImage(canvas, 0, 0);
-      const pixels = context.getImageData(
-        0,
-        0,
-        copy.width,
-        copy.height,
-      ).data;
+    await waitForPaint(page, (pixels) => {
       for (let index = 0; index < pixels.length; index += 4 * 97) {
-        if (
-          pixels[index + 3] !== 0 &&
-          (pixels[index] < 248 ||
-            pixels[index + 1] < 248 ||
-            pixels[index + 2] < 248)
-        ) {
-          return true;
-        }
+        if (pixels[index + 3] !== 0 && (pixels[index] < 248 || pixels[index + 1] < 248 || pixels[index + 2] < 248)) return true;
       }
       return false;
-    });
+    }, { selector: 'canvas[aria-label="Value over time"]' });
   } catch (error) {
     const state = await chart.evaluate((node) => ({
       renderStatus: node.getAttribute("data-render-status"),
@@ -211,14 +154,7 @@ try {
   for (const family of families) {
     await page.getByRole("combobox", { name: "Chart family" }).selectOption(family.name);
     await expect(page.locator("canvas")).toBeVisible();
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector("canvas");
-      if (!canvas || !canvas.width) return false;
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width; copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      context.drawImage(canvas, 0, 0);
-      const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+    await waitForPaint(page, (pixels) => {
       let colored = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i + 3] > 0 && Math.max(pixels[i], pixels[i + 1], pixels[i + 2]) - Math.min(pixels[i], pixels[i + 1], pixels[i + 2]) > 20) colored++;
@@ -232,12 +168,10 @@ try {
     await expect(page.getByRole("table")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("button", { name: "Toggle theme" }).click();
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector("canvas");
-      const copy = document.createElement("canvas"); copy.width = canvas.width; copy.height = canvas.height;
-      const context = copy.getContext("2d"); context.drawImage(canvas, 0, 0);
-      const pixel = context.getImageData(2, 2, 1, 1).data;
-      return pixel[3] === 255 && pixel[0] < 60;
+    await waitForPaint(page, (pixels, canvas) => {
+      // The background, two pixels from the corner.
+      const index = (2 * canvas.width + 2) * 4;
+      return pixels[index + 3] === 255 && pixels[index] < 60;
     });
     await page.getByRole("button", { name: "Toggle theme" }).click();
     process.stdout.write(`Verified installed ${family.name}: rendered marks, keyboard inspection, data table, and theme update.\n`);
@@ -256,13 +190,7 @@ try {
   );
 } finally {
   await browser?.close();
-  if (preview && preview.exitCode === null) {
-    preview.kill("SIGTERM");
-    await Promise.race([
-      new Promise((resolveExit) => preview.once("exit", resolveExit)),
-      new Promise((resolveTimeout) => setTimeout(resolveTimeout, 2_000)),
-    ]);
-  }
+  await preview?.close();
   await rm(fixtureRoot, { recursive: true, force: true });
 }
 
@@ -280,7 +208,7 @@ async function installRegistryFiles() {
     await writeFile(path, JSON.stringify(built));
     addresses.push(path);
   }
-  await run(process.execPath, [
+  run(process.execPath, [
     resolve(workspaceRoot, "node_modules/shadcn/dist/index.js"), "add",
     ...addresses,
     "--yes", "--overwrite", "--cwd", fixtureRoot,
@@ -479,66 +407,4 @@ export default defineConfig({
       2,
     )}\n`,
   );
-}
-
-function run(command, args, cwd = fixtureRoot) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      env: process.env,
-      stdio: "inherit",
-    });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
-      if (signal) {
-        reject(new Error(`${command} terminated with signal ${signal}`));
-        return;
-      }
-      if (code !== 0) {
-        reject(new Error(`${command} exited with code ${code ?? 1}`));
-        return;
-      }
-      resolveRun();
-    });
-  });
-}
-
-function availablePort() {
-  return new Promise((resolvePort, reject) => {
-    const server = createServer();
-    server.once("error", reject);
-    server.listen(0, "127.0.0.1", () => {
-      const address = server.address();
-      if (!address || typeof address === "string") {
-        server.close();
-        reject(new Error("Could not allocate a registry consumer port."));
-        return;
-      }
-      const { port } = address;
-      server.close((error) => {
-        if (error) {
-          reject(error);
-          return;
-        }
-        resolvePort(port);
-      });
-    });
-  });
-}
-
-async function waitForServer(url, child) {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`Registry consumer preview exited with ${child.exitCode}.`);
-    }
-    try {
-      const response = await fetch(url);
-      if (response.ok) return;
-    } catch {
-      // The preview server is still starting.
-    }
-    await new Promise((resolveWait) => setTimeout(resolveWait, 100));
-  }
-  throw new Error(`Timed out waiting for ${url}.`);
 }

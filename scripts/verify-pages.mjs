@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
 import { chromium, expect } from "@playwright/test";
 
@@ -79,7 +79,6 @@ try {
   assert(loaded.some((url) => url.includes(".wasm")), "The chart must load its WASM file");
   assert(loaded.some((url) => /worker.*\.js/.test(url)), "The chart must load its worker");
   assert.deepEqual(failures, []);
-  await writeFile(resolve(directory, ".nojekyll"), "");
   console.log("GitHub Pages: links, search, redirects, registry, Markdown, and a live chart work below the base path.");
 } finally {
   await browser.close();

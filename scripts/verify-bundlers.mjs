@@ -1,6 +1,6 @@
 // Loads the packed npm packages through Vite development servers, Vite builds, and
 // a webpack build, then checks renderer lifecycles in the webpack page.
-import { spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
@@ -9,12 +9,9 @@ import { Readable } from "node:stream";
 import { parseArgs } from "node:util";
 import { chromium, expect } from "@playwright/test";
 import { columnsResponse } from "../packages/react/src/server.ts";
-import { readRelease } from "./release.mjs";
+import { packedPackages, startVite, waitForPaint } from "./verify-shared.mjs";
 
-const workspaceRoot = resolve(import.meta.dirname, "..");
 const { values: options } = parseArgs({ options: { packages: { type: "string" } } });
-const packageDirectory = options.packages && resolve(workspaceRoot, options.packages);
-const release = packageDirectory && await readRelease(packageDirectory);
 const fixtureRoot = await mkdtemp(join(tmpdir(), "kvickchart-bundlers-"));
 // Vite 6 and 7 need the setting that the install guide documents; Vite 8 does not.
 const viteVersions = [
@@ -22,28 +19,32 @@ const viteVersions = [
   { major: 7, config: { optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] } } },
   { major: 8, config: {} },
 ];
+const run = (command, args) => execFileSync(command, args, { cwd: fixtureRoot, stdio: "inherit" });
 let browser;
 
 try {
   await writeFixture();
-  await run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
+  run("pnpm", ["install", "--ignore-scripts", "--no-frozen-lockfile"]);
   browser = await chromium.launch();
 
   for (const { major } of viteVersions) {
     const cli = resolve(fixtureRoot, `node_modules/vite${major}/bin/vite.js`);
     const config = ["--config", `vite${major}.config.js`];
-    await withDevServer([cli, ...config], async (url) => {
-      await verifyDrawn(url);
-      process.stdout.write(`Vite ${major} development server: chart drawn.\n`);
-    });
-    await run(process.execPath, [cli, "build", ...config]);
+    const server = await startVite([cli, ...config], fixtureRoot);
+    try {
+      await verifyDrawn(server.origin);
+    } finally {
+      await server.close();
+    }
+    process.stdout.write(`Vite ${major} development server: chart drawn.\n`);
+    run(process.execPath, [cli, "build", ...config]);
     await withStaticServer(`dist-vite${major}`, async (url) => {
       await verifyDrawn(url);
       process.stdout.write(`Vite ${major} build: chart drawn.\n`);
     });
   }
 
-  await run(process.execPath, [resolve(fixtureRoot, "node_modules/webpack/bin/webpack.js")]);
+  run(process.execPath, [resolve(fixtureRoot, "node_modules/webpack/bin/webpack.js")]);
   await writeFile(resolve(fixtureRoot, "dist-webpack/index.html"), page('<script src="main.js"></script>'));
   await withStaticServer("dist-webpack", async (url) => {
     await verifyDrawn(url);
@@ -71,7 +72,7 @@ async function verifyDrawn(url) {
 }
 
 async function verifyLifecycles(url) {
-  const { page, errors } = await openPage(url);
+  const { page, errors } = await openPage(url, countWorkers);
   await expectDrawn(page, errors);
 
   await page.getByRole("button", { name: "Append" }).click();
@@ -86,8 +87,8 @@ async function verifyLifecycles(url) {
   }
   await page.getByRole("button", { name: "Hide" }).click();
   await expect(page.locator("canvas")).toBeHidden();
-  // Let the hidden chart release its renderer.
-  await page.waitForTimeout(100);
+  // The hidden chart releases its renderer.
+  await expect.poll(() => page.evaluate(() => globalThis.workers)).toBe(0);
   await page.getByRole("button", { name: "Show" }).click();
   await expectNewCanvas(page, errors);
   // The definition and appended row survive all of these.
@@ -128,13 +129,7 @@ async function verifyLifecycles(url) {
 
 /** The server answers with the first values only until the page asks for `/release`. */
 async function verifyStream(url) {
-  const { page, errors } = await openPage(url, () => {
-    globalThis.workers = 0;
-    globalThis.Worker = class extends Worker {
-      constructor(...args) { super(...args); globalThis.workers += 1; }
-      terminate() { globalThis.workers -= 1; super.terminate(); }
-    };
-  });
+  const { page, errors } = await openPage(url, countWorkers);
   await expectDrawn(page, errors);
   const before = await page.evaluate(() => globalThis.workers);
   await page.getByRole("button", { name: "Stream", exact: true }).click();
@@ -189,6 +184,15 @@ async function verifyStream(url) {
   await page.close();
 }
 
+/** Runs in the page before its own scripts. */
+function countWorkers() {
+  globalThis.workers = 0;
+  globalThis.Worker = class extends Worker {
+    constructor(...args) { super(...args); globalThis.workers += 1; }
+    terminate() { globalThis.workers -= 1; super.terminate(); }
+  };
+}
+
 async function openPage(url, initScript) {
   const page = await browser.newPage();
   const errors = [];
@@ -209,15 +213,8 @@ async function expectNewCanvas(page, errors) {
 
 async function expectDrawn(page, errors) {
   try {
-    await page.waitForFunction(() => {
-      const canvas = document.querySelector("canvas");
-      if (!canvas?.width || !document.querySelector('[data-state="ready"]')) return false;
-      const copy = document.createElement("canvas");
-      copy.width = canvas.width;
-      copy.height = canvas.height;
-      const context = copy.getContext("2d");
-      context.drawImage(canvas, 0, 0);
-      const pixels = context.getImageData(0, 0, copy.width, copy.height).data;
+    await waitForPaint(page, (pixels, canvas) => {
+      if (!document.querySelector('[data-state="ready"]')) return false;
       let colored = 0;
       for (let i = 0; i < pixels.length; i += 4) {
         if (pixels[i + 3] > 0 && pixels[i + 1] - pixels[i] > 40) colored += 1;
@@ -225,7 +222,7 @@ async function expectDrawn(page, errors) {
       if (colored < 100) return false;
       canvas.dataset.seen = "";
       return true;
-    }, undefined, { timeout: 60_000 });
+    }, { timeout: 60_000 });
   } catch (error) {
     throw new Error(`${error.message}\nPage: ${await page.locator("body").innerText()}\nErrors: ${JSON.stringify(errors)}`);
   }
@@ -242,20 +239,10 @@ async function writeFixture() {
   };
   for (const { major } of viteVersions) dependencies[`vite${major}`] = `npm:vite@^${major}.0.0`;
   const overrides = [];
-  for (const name of ["core", "wasm-renderer", "react"]) {
-    const { name: packageName, version } = JSON.parse(
-      await readFile(resolve(workspaceRoot, `packages/${name}/package.json`), "utf8"),
-    );
-    let file;
-    if (release) {
-      file = `file:${resolve(packageDirectory, release.packages.find((item) => item.name === packageName).file)}`;
-    } else {
-      await run("pnpm", ["--filter", packageName, "pack", "--ignore-scripts", "--pack-destination", fixtureRoot], workspaceRoot);
-      file = `file:./kvickchart-${name}-${version}.tgz`;
-    }
+  for (const { name, address } of await packedPackages(options.packages, fixtureRoot)) {
     // An application only installs the React package itself.
-    if (name === "react") dependencies[packageName] = file;
-    else overrides.push(`  "${packageName}": "${file}"`);
+    if (name === "@kvickchart/react") dependencies[name] = address;
+    else overrides.push(`  "${name}": "${address}"`);
   }
   await writeFile(resolve(fixtureRoot, "package.json"), JSON.stringify({ private: true, dependencies }, null, 2));
   await writeFile(resolve(fixtureRoot, "pnpm-workspace.yaml"), `overrides:\n${overrides.join("\n")}\n`);
@@ -366,29 +353,6 @@ function page(script) {
   return `<!doctype html><html lang="en"><head><link rel="icon" href="data:,"></head><body><div id="root"></div>${script}</body></html>\n`;
 }
 
-async function withDevServer(args, verify) {
-  const child = spawn(process.execPath, [...args, "--host", "127.0.0.1", "--port", "0"], {
-    cwd: fixtureRoot, env: { ...process.env, NO_COLOR: "1" }, stdio: ["ignore", "pipe", "inherit"],
-  });
-  const exited = new Promise((resolveExit) => child.once("exit", resolveExit));
-  try {
-    const url = await new Promise((resolveUrl, reject) => {
-      let output = "";
-      child.stdout.on("data", (chunk) => {
-        output += chunk;
-        const match = output.match(/http:\/\/127\.0\.0\.1:\d+\//);
-        if (match) resolveUrl(match[0]);
-      });
-      child.once("error", reject);
-      child.once("exit", (code) => reject(new Error(`The development server exited with ${code}.\n${output}`)));
-    });
-    await verify(url);
-  } finally {
-    child.kill("SIGTERM");
-    await exited;
-  }
-}
-
 /** A plain file server that does not know the WASM content type. */
 async function withStaticServer(directory, verify) {
   let release;
@@ -440,15 +404,4 @@ async function withStaticServer(directory, verify) {
     server.closeAllConnections();
     await new Promise((resolveClose) => server.close(resolveClose));
   }
-}
-
-function run(command, args, cwd = fixtureRoot) {
-  return new Promise((resolveRun, reject) => {
-    const child = spawn(command, args, { cwd, stdio: "inherit" });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolveRun();
-      else reject(new Error(`${command} exited with ${signal ?? code}`));
-    });
-  });
 }
