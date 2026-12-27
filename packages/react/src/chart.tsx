@@ -4264,7 +4264,11 @@ function sameInteractionAxisDomain(
   current: readonly [number, number],
   next: readonly [number, number],
 ): boolean {
-  const epsilon = Math.max(1, ...[...current, ...next].map(Math.abs)) * Number.EPSILON * 1024;
+  // Rounding errors do not count, but the deepest zoom shows a range that is hardly larger than those.
+  const epsilon = Math.min(
+    Math.max(1, ...[...current, ...next].map(Math.abs)) * Number.EPSILON * 1024,
+    (next[1] - next[0]) / 1000,
+  );
   return Math.abs(current[0] - next[0]) <= epsilon && Math.abs(current[1] - next[1]) <= epsilon;
 }
 

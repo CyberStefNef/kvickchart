@@ -2666,6 +2666,10 @@
       ],
       "expect": {
         "rendered": true,
+        "domainsChanged": [
+          "time",
+          "value"
+        ],
         "minRequests": {
           "axisDomainProposal": 1
         }
