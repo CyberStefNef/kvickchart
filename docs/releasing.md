@@ -49,7 +49,7 @@ and the documentation waits for all three. If npm takes longer than 20 minutes, 
 fails: rerun it once the version is available.
 
 One CI job builds the WebAssembly file from `src` with Rust 1.101.0, locked Cargo dependencies,
-wasm-bindgen 0.2.131 and the Rust release profile. The other jobs test and pack that same file. Git does
+wasm-bindgen 0.2.131 and the Cargo profile `wasm`. The other jobs test and pack that same file. Git does
 not contain it. The build downloads the wasm-bindgen program and compares its checksum; one that is
 installed on the computer is not used.
 
@@ -85,8 +85,7 @@ npm token is used. The `github-pages` environment deploys from `main`.
 
 Rerun the Release workflow with `recovery_run_id` set to the main CI run that
 retained the validated artifact and `release_sha` set to its full commit SHA.
-Recovery also accepts an earlier Release run whose validation and artifact upload
-passed before publication failed. Keep both empty for normal
+Keep both empty for normal
 Release Please operation. Recovery checks all three published versions against
 the retained tarball hashes before publishing only missing packages. A version
 with different contents stops recovery; never replace or unpublish it.

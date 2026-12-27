@@ -45,7 +45,7 @@ async function pack(directory) {
       bindgen,
     },
     wasm: {
-      profile: "release", defaultFeatures: false, binaryen: false,
+      defaultFeatures: false, binaryen: false,
       sha256: createHash("sha256").update(await readFile(resolve(root, "packages/wasm-renderer/src/generated/kvickchart_bg.wasm"))).digest("hex"),
     },
     packages,
