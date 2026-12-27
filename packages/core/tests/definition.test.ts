@@ -674,11 +674,14 @@ describe("chart data normalization", () => {
       ],
     });
 
-    expect(errors.map((error) => error.code)).toEqual(
-      expect.arrayContaining([
-        "invalid_data_value",
-      ]),
-    );
+    expect(errors).toEqual([
+      {
+        code: "invalid_data_value",
+        field: "temperature",
+        index: 0,
+        reason: "y infinities are not accepted",
+      },
+    ]);
   });
 
   test("normalizes column data with rangeField x descriptors", () => {
@@ -893,7 +896,22 @@ describe("chart data normalization", () => {
     );
   });
 
-  test("rejects invalid range fields and x/y length mismatches", () => {
+  test.each([
+    [{ start: 0, step: 1, length: 1.5 }, "length must be an integer >= 0"],
+    [{ start: 0, step: 1, end: 1, length: 2 }, "provide exactly one of step or end"],
+    [{ start: 0, step: Infinity, length: 2 }, "step must be finite"],
+    [{ start: 0, end: NaN, length: 2 }, "end must be finite"],
+    [{ start: 0, end: 1, length: 1 }, "start must equal end when length is 1"],
+  ])("rejects the range %o", (range, reason) => {
+    expect(
+      validateChartData({
+        definition: chartDef,
+        data: { time: rangeField(range as never), temperature: [], pressure: [] },
+      }),
+    ).toEqual([{ code: "invalid_range_field", field: "time", reason }]);
+  });
+
+  test("rejects x/y length mismatches, each once", () => {
     const errors = validateChartData({
       definition: chartDef,
       data: {
@@ -903,18 +921,16 @@ describe("chart data normalization", () => {
       },
     });
 
-    expect(errors).toEqual(
-      expect.arrayContaining([
-        {
-          code: "data_length_mismatch",
-          seriesId: "temperature",
-          xField: "time",
-          yField: "temperature",
-          xLength: 2,
-          yLength: 3,
-        },
-      ]),
-    );
+    expect(errors).toEqual([
+      {
+        code: "data_length_mismatch",
+        seriesId: "temperature",
+        xField: "time",
+        yField: "temperature",
+        xLength: 2,
+        yLength: 3,
+      },
+    ]);
   });
 
   test("throws validation exception from normalize helpers", () => {

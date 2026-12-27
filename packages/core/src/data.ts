@@ -642,11 +642,7 @@ function normalizedFieldValues(
   if (field.kind === "residentNumeric") {
     throw new Error("Resident sources require native transforms");
   }
-  if (field.kind !== "range") return field.values;
-  return Float64Array.from(
-    { length: field.length },
-    (_, index) => field.start + field.step * index,
-  );
+  return field.kind === "range" ? materializeRange(field) : field.values;
 }
 
 function normalizedSyntheticField(
@@ -746,7 +742,10 @@ export function createNullableNumericFieldBuilder(
     append(input) {
       if (finished)
         throw new Error("Nullable numeric field builder is already finished");
-      const chunk = prepareNullableNumericChunk(input, chunks.length);
+      const chunk = prepareNullableNumericChunk(input);
+      if ("reason" in chunk) {
+        throw new TypeError(`Nullable numeric chunk ${chunks.length} ${chunk.reason}`);
+      }
       let nextMin = min;
       let nextMax = max;
       for (const value of chunk.values) {
@@ -802,60 +801,52 @@ export function normalizedNullableNumericFieldAsInput(
   );
 }
 
+/** Checks one nullable chunk and copies its values if needed, or says what is wrong with it. */
 function prepareNullableNumericChunk(
-  input: NullableNumericChunkInput,
-  chunkIndex: number,
-): NormalizedNullableNumericChunk {
-  if (!Number.isSafeInteger(input.length) || input.length < 0) {
-    throw new TypeError(
-      `Nullable numeric chunk ${chunkIndex} length must be a non-negative safe integer`,
-    );
+  { length, presence, values }: NullableNumericChunkInput,
+):
+  | NormalizedNullableNumericChunk
+  | {
+      readonly code: "invalid_data_value" | "unsupported_accessor";
+      readonly reason: string;
+    } {
+  const invalid = (reason: string) => ({ code: "invalid_data_value" as const, reason });
+  if (!Number.isSafeInteger(length) || length < 0) {
+    return invalid("length must be a non-negative safe integer");
   }
-  if (!isSupportedNumericColumn(input.values)) {
-    throw new TypeError(
-      `Nullable numeric chunk ${chunkIndex} values require a typed array or number[]`,
-    );
+  if (!isSupportedNumericColumn(values)) {
+    return { code: "unsupported_accessor", reason: "values require a typed array or number[]" };
   }
   let expectedValueCount: number;
-  if (input.presence === "all") {
-    expectedValueCount = input.length;
-  } else if (input.presence === "none") {
+  if (presence === "all") {
+    expectedValueCount = length;
+  } else if (presence === "none") {
     expectedValueCount = 0;
-  } else if (input.presence instanceof Uint8Array) {
-    const expectedPresenceLength = Math.ceil(input.length / 8);
-    if (input.presence.length !== expectedPresenceLength) {
-      throw new TypeError(
-        `Nullable numeric chunk ${chunkIndex} presence length must be ${expectedPresenceLength}`,
-      );
+  } else if (presence instanceof Uint8Array) {
+    const expectedPresenceLength = Math.ceil(length / 8);
+    if (presence.length !== expectedPresenceLength) {
+      return invalid(`presence length must be ${expectedPresenceLength}`);
     }
     if (
-      input.length % 8 !== 0 &&
-      input.presence.length > 0 &&
-      (input.presence[input.presence.length - 1] ?? 0) >> (input.length % 8) !==
-        0
+      length % 8 !== 0 &&
+      presence.length > 0 &&
+      (presence[presence.length - 1] ?? 0) >> (length % 8) !== 0
     ) {
-      throw new TypeError(
-        `Nullable numeric chunk ${chunkIndex} has set presence bits outside its logical length`,
-      );
+      return invalid("has set presence bits outside its logical length");
     }
-    expectedValueCount = countPresenceBits(input.presence);
+    expectedValueCount = countPresenceBits(presence);
   } else {
-    throw new TypeError(
-      `Nullable numeric chunk ${chunkIndex} presence must be all, none, or Uint8Array`,
-    );
+    return invalid("presence must be all, none, or Uint8Array");
   }
-  if (input.values.length !== expectedValueCount) {
-    throw new TypeError(
-      `Nullable numeric chunk ${chunkIndex} contains ${input.values.length} values for ${expectedValueCount} present positions`,
+  if (values.length !== expectedValueCount) {
+    return invalid(
+      `contains ${values.length} values for ${expectedValueCount} present positions`,
     );
   }
   return {
-    length: input.length,
-    presence: input.presence,
-    values:
-      input.values instanceof Float64Array
-        ? input.values
-        : Float64Array.from(input.values),
+    length,
+    presence,
+    values: values instanceof Float64Array ? values : Float64Array.from(values),
   };
 }
 
@@ -922,28 +913,15 @@ export function normalizeChartData<Row>(options: {
   };
 }
 
-/**
- * Applies a streaming append to normalized data. Only the appended values are
- * normalized and scanned; existing numeric chunks remain resident by identity.
- */
-export function appendNormalizedChartData<Row>(options: {
-  readonly data: NormalizedChartData;
-  readonly definition: ChartDefinitionInput<Row>;
-  readonly field: FieldKey<Row>;
-  readonly values: NumericColumnInput | TemporalColumnInput | CategoryColumnInput;
-}): NormalizedChartData {
-  return appendNormalizedChartFields({
-    data: options.data,
-    definition: options.definition,
-    fields: { [options.field]: options.values } as AppendDataInput<Row>,
-  });
-}
-
 /** Fields appended together; validation happens after all fields extend. */
 export type AppendDataInput<Row> = Readonly<
   Partial<Record<FieldKey<Row>, NumericColumnInput | TemporalColumnInput | CategoryColumnInput>>
 >;
 
+/**
+ * Applies a streaming append to normalized data. Only the appended values are
+ * normalized and scanned; existing numeric chunks remain resident by identity.
+ */
 export function appendNormalizedChartFields<Row>(options: {
   readonly data: NormalizedChartData;
   readonly definition: ChartDefinitionInput<Row>;
@@ -1236,25 +1214,22 @@ function normalizeColumnData<Row>(
       // A constant range represents a heatmap lane without allocating one
       // repeated row coordinate per observation. A stream describes every even
       // column as a range; marks with rows of their own need its values.
+      const usedByMark = definition.series.some(
+        (series) =>
+          numericMarkFields(series).includes(field) ||
+          (series.type === "area" && series.baselineField === field),
+      );
       const constantHeatmapLane =
         "step" in input &&
         input.step === 0 &&
         definition.series.some((series) => series.type === "heatmap" && series.y === field) &&
-        definition.series.every(
-          (series) =>
-            (series.y !== field || series.type === "heatmap") &&
-            !numericMarkFields(series).includes(field) &&
-            !(series.type === "area" && series.baselineField === field),
-        );
+        definition.series.every((series) => series.y !== field || series.type === "heatmap");
       const normalizedRange = normalizeRangeField(field, input, errors);
       if (!normalizedRange) continue;
       const drawnFromColumns = definition.series.every(
-        (series) =>
-          !numericMarkFields(series).includes(field) &&
-          !(series.type === "area" && series.baselineField === field) &&
-          (series.y !== field || ["line", "scatter", "area", "bar"].includes(series.type)),
+        (series) => series.y !== field || ["line", "scatter", "area", "bar"].includes(series.type),
       );
-      if (constantHeatmapLane || drawnFromColumns || !uses.has("y")) {
+      if ((!usedByMark && (constantHeatmapLane || drawnFromColumns)) || !uses.has("y")) {
         fields.set(field, normalizedRange);
         continue;
       }
@@ -1304,37 +1279,6 @@ function normalizeColumnData<Row>(
     fields.set(field, normalizeNumericColumn(field, input, isX, errors, category));
   }
 
-  for (const series of definition.series) {
-    const xField = fields.get(series.x);
-    const yField = fields.get(series.y);
-    if (!xField || !yField) {
-      continue;
-    }
-    if (xField.length !== yField.length) {
-      errors.push({
-        code: "data_length_mismatch",
-        seriesId: series.id,
-        xField: series.x,
-        yField: series.y,
-        xLength: xField.length,
-        yLength: yField.length,
-      });
-    }
-    if (series.type === "area" && series.baselineField) {
-      const baselineField = fields.get(series.baselineField);
-      if (baselineField && baselineField.length !== yField.length) {
-        errors.push({
-          code: "area_baseline_length_mismatch",
-          seriesId: series.id,
-          yField: series.y,
-          baselineField: series.baselineField,
-          yLength: yField.length,
-          baselineLength: baselineField.length,
-        });
-      }
-    }
-  }
-
   return fields;
 }
 
@@ -1356,85 +1300,23 @@ function normalizeNullableNumericColumn(
   )[preparedNullableNumericFieldBrand];
 
   input.chunks.forEach((inputChunk, chunkIndex) => {
-    if (!Number.isSafeInteger(inputChunk.length) || inputChunk.length < 0) {
-      errors.push({
-        code: "invalid_data_value",
-        field,
-        index: length,
-        reason: `nullable chunk ${chunkIndex} length must be a non-negative safe integer`,
-      });
+    const chunk = prepareNullableNumericChunk(inputChunk);
+    if ("reason" in chunk) {
+      const { code } = chunk;
+      const reason = `nullable chunk ${chunkIndex} ${chunk.reason}`;
+      errors.push(
+        code === "invalid_data_value"
+          ? { code, field, index: length, reason }
+          : { code, field, reason },
+      );
       return;
     }
-    if (!isSupportedNumericColumn(inputChunk.values)) {
-      errors.push({
-        code: "unsupported_accessor",
-        field,
-        reason: `nullable chunk ${chunkIndex} values require a typed array or number[]`,
-      });
-      return;
-    }
-
-    const presence = inputChunk.presence;
-    let expectedValueCount: number;
-    if (presence === "all") {
-      expectedValueCount = inputChunk.length;
-    } else if (presence === "none") {
-      expectedValueCount = 0;
-    } else if (presence instanceof Uint8Array) {
-      const expectedPresenceLength = Math.ceil(inputChunk.length / 8);
-      if (presence.length !== expectedPresenceLength) {
-        errors.push({
-          code: "invalid_data_value",
-          field,
-          index: length,
-          reason: `nullable chunk ${chunkIndex} presence length must be ${expectedPresenceLength}`,
-        });
-        return;
-      }
-      if (
-        inputChunk.length % 8 !== 0 &&
-        presence.length > 0 &&
-        (presence[presence.length - 1] ?? 0) >> (inputChunk.length % 8) !== 0
-      ) {
-        errors.push({
-          code: "invalid_data_value",
-          field,
-          index: length,
-          reason: `nullable chunk ${chunkIndex} has set presence bits outside its logical length`,
-        });
-        return;
-      }
-      expectedValueCount = countPresenceBits(presence);
-    } else {
-      errors.push({
-        code: "invalid_data_value",
-        field,
-        index: length,
-        reason: `nullable chunk ${chunkIndex} presence must be all, none, or Uint8Array`,
-      });
-      return;
-    }
-
-    if (inputChunk.values.length !== expectedValueCount) {
-      errors.push({
-        code: "invalid_data_value",
-        field,
-        index: length,
-        reason: `nullable chunk ${chunkIndex} contains ${inputChunk.values.length} values for ${expectedValueCount} present positions`,
-      });
-      return;
-    }
-
-    const values =
-      inputChunk.values instanceof Float64Array
-        ? inputChunk.values
-        : Float64Array.from(inputChunk.values);
     if (!prepared) {
-      for (let valueIndex = 0; valueIndex < values.length; valueIndex += 1) {
+      for (let valueIndex = 0; valueIndex < chunk.values.length; valueIndex += 1) {
         const value = normalizeYValue(
           field,
           length + valueIndex,
-          values[valueIndex],
+          chunk.values[valueIndex],
           errors,
         );
         if (Number.isFinite(value)) {
@@ -1443,8 +1325,8 @@ function normalizeNullableNumericColumn(
         }
       }
     }
-    chunks.push({ length: inputChunk.length, presence, values });
-    length += inputChunk.length;
+    chunks.push(chunk);
+    length += chunk.length;
   });
 
   return createNormalizedNullableNumericField({
@@ -1738,12 +1620,15 @@ function materializeNullableNumericChunks(
 
 function countPresenceBits(presence: Uint8Array): number {
   let count = 0;
-  for (let byte of presence) {
-    byte -= (byte >> 1) & 0x55;
-    byte = (byte & 0x33) + ((byte >> 2) & 0x33);
-    count += (byte + (byte >> 4)) & 0x0f;
-  }
+  for (const byte of presence) count += countBits(byte);
   return count;
+}
+
+/** Internal: the number of set bits in one byte. */
+export function countBits(byte: number): number {
+  byte -= (byte >>> 1) & 0x55;
+  byte = (byte & 0x33) + ((byte >>> 2) & 0x33);
+  return (byte + (byte >>> 4)) & 0x0f;
 }
 
 function reconcileNormalizedField(
@@ -2002,11 +1887,7 @@ function materializeRange(field: NormalizedRangeField): Float64Array {
 }
 
 function allocateDataRevision(): number {
-  dataRevision += 1;
-  if (!Number.isSafeInteger(dataRevision)) {
-    dataRevision = 1;
-  }
-  return dataRevision;
+  return ++dataRevision;
 }
 
 function finiteDomain(

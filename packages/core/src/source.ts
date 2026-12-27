@@ -1,10 +1,11 @@
 import { defineChart } from "./definition.ts";
-import type {
-  ColumnData,
-  ColumnFieldInput,
-  NormalizedChartData,
-  NormalizedDataField,
-  TemporalInstantLike,
+import {
+  countBits,
+  type ColumnData,
+  type ColumnFieldInput,
+  type NormalizedChartData,
+  type NormalizedDataField,
+  type TemporalInstantLike,
 } from "./data.ts";
 import type { RendererPickItem } from "./renderer.ts";
 
@@ -142,12 +143,6 @@ function hasNativeOwnership(field: NormalizedDataField): boolean {
     field.kind === "residentNumeric" ||
     (field.kind === "nullableNumeric" && field.transferOwnership)
   );
-}
-
-function countBits(byte: number): number {
-  byte -= (byte >>> 1) & 0x55;
-  byte = (byte & 0x33) + ((byte >>> 2) & 0x33);
-  return (byte + (byte >>> 4)) & 0x0f;
 }
 
 function packedValueIndex(presence: Uint8Array, index: number): number {
