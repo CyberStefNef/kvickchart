@@ -21,7 +21,7 @@ trap 'rm -rf "${bindgen_dir}"' EXIT
 # Keeps the folders of this computer out of the published file.
 rust_sysroot="$(rustc --print sysroot)"
 export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=${rust_sysroot}=/rust-toolchain --remap-path-prefix=$PWD=."
-cargo build --locked --profile "${profile}" --target wasm32-unknown-unknown --no-default-features
+cargo build --locked --profile "${profile}" --target wasm32-unknown-unknown
 
 "${wasm_bindgen}" \
   --target bundler \

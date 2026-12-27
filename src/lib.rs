@@ -1208,8 +1208,6 @@ pub struct KvickFrameStats {
 
 #[wasm_bindgen]
 pub fn create_chart(canvas: HtmlCanvasElement) -> Result<KvickChart, JsValue> {
-    set_panic_hook();
-
     let renderer = ChartRenderer::new(canvas)?;
     Ok(KvickChart {
         renderer,
@@ -1253,8 +1251,6 @@ pub fn create_chart_offscreen(
     height: u32,
     device_pixel_ratio: f32,
 ) -> Result<KvickChart, JsValue> {
-    set_panic_hook();
-
     let renderer = ChartRenderer::new_offscreen(canvas, width, height, device_pixel_ratio)?;
     Ok(KvickChart {
         renderer,

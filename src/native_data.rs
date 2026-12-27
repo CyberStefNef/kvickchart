@@ -1963,11 +1963,6 @@ pub(super) fn validate_range_column(
     Ok(())
 }
 
-pub(super) fn set_panic_hook() {
-    #[cfg(feature = "console_error_panic_hook")]
-    console_error_panic_hook::set_once();
-}
-
 pub(super) fn js_error(error: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&error.to_string())
 }
