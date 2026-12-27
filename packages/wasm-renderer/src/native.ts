@@ -593,12 +593,7 @@ export function createWasmRendererBridge(
     },
 
     resize: async (surface) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         latestSurface = surface;
         applyResize(chart, surface);
@@ -617,12 +612,7 @@ export function createWasmRendererBridge(
     },
 
     render: async () => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         const renderingChart = chart;
         for (;;) {
@@ -659,12 +649,7 @@ export function createWasmRendererBridge(
     },
 
     axisTicks: async (request) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         return ok(
           chart.native_axis_ticks(
@@ -683,12 +668,7 @@ export function createWasmRendererBridge(
     },
 
     resolvedAxisDomains: async () => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         return ok(
           normalizeNativeResolvedAxisDomains(
@@ -705,12 +685,7 @@ export function createWasmRendererBridge(
     },
 
     axisDomainProposal: async (request) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         cancelIdleWork();
         finishNativeReveal();
@@ -753,12 +728,7 @@ export function createWasmRendererBridge(
     },
 
     pick: async (request) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         return ok(
           chart.native_pick(request.x, request.y, nativePickOptions(request)),
@@ -769,12 +739,7 @@ export function createWasmRendererBridge(
     },
 
     navigatePick: async (request) => {
-      if (!chart) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!chart) return notInitialized();
       try {
         return ok(chart.native_navigate_pick(request));
       } catch (cause) {
@@ -2009,10 +1974,16 @@ export function ok<T>(value: T): RendererBridgeResult<T> {
   return { status: "ok", value };
 }
 
-export function error<T>(
+export type RendererBridgeFailure = Extract<RendererBridgeResult<never>, { status: "error" }>;
+
+export function error(
   code: RendererBridgeError["code"],
   message: string,
   cause?: unknown,
-): RendererBridgeResult<T> {
+): RendererBridgeFailure {
   return { status: "error", error: { code, message, cause } };
+}
+
+export function notInitialized(): RendererBridgeFailure {
+  return error("renderer_not_initialized", "Renderer has not been initialized");
 }

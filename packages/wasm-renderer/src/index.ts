@@ -23,6 +23,7 @@ import {
   appendedChunks,
   applySeriesStyleUpdates,
   error,
+  notInitialized,
   numericSnapshot,
   ok,
   rangeSnapshot,
@@ -30,6 +31,7 @@ import {
   rendererSourcesEqual,
   supportsWorkerOwnedSurface,
   tightFloat64Array,
+  type RendererBridgeFailure,
   type RendererDataColumnSnapshot,
   type RendererSourceSignature,
 } from "./native.ts";
@@ -258,7 +260,7 @@ export function createWorkerWasmRendererBridge(
 ): StreamingWorkerBridge {
   let worker: WasmRendererWorkerLike | undefined;
   let initialized = false;
-  let workerFailure: WorkerFailure | undefined;
+  let workerFailure: RendererBridgeFailure | undefined;
   let sourceDisposed = false;
   let latestInput: RendererInput | undefined;
   let latestAxisNavigation: RendererAxisNavigationState | null = null;
@@ -274,13 +276,9 @@ export function createWorkerWasmRendererBridge(
   const contextListeners = new Set<() => void>();
   const frameListeners = new Set<() => void>();
 
-  const stopFailedWorker = (failure: WorkerFailure) => {
+  const stopFailedWorker = (failure: RendererBridgeFailure) => {
     workerFailure = failure;
-    initialized = false;
-    sentSourceSignature = undefined;
-    dataColumnSnapshots.clear();
-    resolveQueuedRenderInput(failure);
-    failPendingRequests(failure);
+    reset(failure);
     worker?.terminate();
     worker = undefined;
   };
@@ -299,7 +297,8 @@ export function createWorkerWasmRendererBridge(
         : createDefaultRendererWorker();
     } catch (cause) {
       // A Content-Security-Policy or a script on another origin blocks it.
-      workerFailure = failedWorker(
+      workerFailure = error(
+        "render_failed",
         "The browser refused to start the WASM renderer worker. Serve its script from the page's origin and allow it in the Content-Security-Policy (worker-src).",
         cause,
       );
@@ -312,15 +311,9 @@ export function createWorkerWasmRendererBridge(
         try {
           options.onStreamUpdate?.(event.data.value);
         } catch (cause) {
-          const failure = error(
-            "render_failed",
-            "Invalid progressive source update",
-            cause,
+          stopFailedWorker(
+            error("render_failed", "Invalid progressive source update", cause),
           );
-          if (failure.status === "error") workerFailure = failure;
-          failPendingRequests(failure);
-          worker?.terminate();
-          worker = undefined;
         }
         return;
       }
@@ -338,10 +331,9 @@ export function createWorkerWasmRendererBridge(
       }
       if (event.data?.type === "crashed") {
         stopFailedWorker(
-          failedWorker(
-            `The WASM engine stopped: ${event.data.message}`,
-            undefined,
+          error(
             "renderer_crashed",
+            `The WASM engine stopped: ${event.data.message}`,
           ),
         );
         return;
@@ -359,7 +351,8 @@ export function createWorkerWasmRendererBridge(
       const loadFailed = !responded && !event.message;
       if (loadFailed) console.error(WORKER_LOAD_FAILURE);
       stopFailedWorker(
-        failedWorker(
+        error(
+          "render_failed",
           loadFailed ? WORKER_LOAD_FAILURE : "WASM renderer worker failed",
           event,
         ),
@@ -412,19 +405,8 @@ export function createWorkerWasmRendererBridge(
     loadStream: (input) => request<StreamResult>("loadStream", input),
     disposeSource: () => {
       sourceDisposed = true;
-      lifecycleSequence += 1;
-      const disposed = error<void>(
-        "renderer_not_initialized",
-        "Source load cancelled or disposed",
-      );
-      initialized = false;
-      latestInput = undefined;
-      latestSeriesEmphasis = undefined;
-      latestAxisNavigation = null;
-      sentSourceSignature = undefined;
-      dataColumnSnapshots.clear();
-      resolveQueuedRenderInput(disposed);
-      failPendingRequests(disposed);
+      forgetInput();
+      reset(error("renderer_not_initialized", "Source load cancelled or disposed"));
       worker?.terminate();
       worker = undefined;
     },
@@ -514,12 +496,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     resize: async (surface) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       if (!supportsWorkerOwnedSurface(surface)) {
         return error(
           "unsupported_renderer",
@@ -530,12 +507,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     render: async () => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       await waitForWorkerRenderInputIdle();
       if (!initialized) {
         return error("renderer_not_initialized", "Renderer has been destroyed");
@@ -549,12 +521,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     axisTicks: async (axisTicksRequest) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       return await request<RendererAxisTicksResult>(
         "axisTicks",
         axisTicksRequest,
@@ -562,12 +529,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     resolvedAxisDomains: async () => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       return await request<Readonly<Record<string, ResolvedAxisDomain>>>(
         "resolvedAxisDomains",
         undefined,
@@ -575,12 +537,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     axisDomainProposal: async (proposalRequest) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       return await request<RendererAxisDomainProposalResult>(
         "axisDomainProposal",
         proposalRequest,
@@ -588,12 +545,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     pick: async (pickRequest) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       return await request<RendererPickResult>(
         "pick",
         pickRequest,
@@ -603,12 +555,7 @@ export function createWorkerWasmRendererBridge(
     },
 
     navigatePick: async (navigateRequest) => {
-      if (!initialized) {
-        return error(
-          "renderer_not_initialized",
-          "Renderer has not been initialized",
-        );
-      }
+      if (!initialized) return notInitialized();
       return await request<RendererPickResult>(
         "navigatePick",
         navigateRequest,
@@ -628,19 +575,8 @@ export function createWorkerWasmRendererBridge(
     },
 
     destroy: () => {
-      lifecycleSequence += 1;
-      initialized = false;
-      latestInput = undefined;
-      latestAxisNavigation = null;
-      latestSeriesEmphasis = undefined;
-      sentSourceSignature = undefined;
-      dataColumnSnapshots.clear();
-      const destroyed = error<void>(
-        "renderer_not_initialized",
-        "Renderer has been destroyed",
-      );
-      resolveQueuedRenderInput(destroyed);
-      failPendingRequests(destroyed);
+      forgetInput();
+      reset(error("renderer_not_initialized", "Renderer has been destroyed"));
       worker?.postMessage({
         id: 0,
         type: "destroy",
@@ -729,21 +665,23 @@ export function createWorkerWasmRendererBridge(
     }
   }
 
-  function resolveQueuedRenderInput(result: RendererBridgeResult<void>): void {
-    if (queuedRenderInput) {
-      for (const resolve of queuedRenderInput.resolve) {
-        resolve(result);
-      }
-      queuedRenderInput = undefined;
-    }
-    renderInputInFlight = false;
-    notifyWorkerRenderInputIdle();
+  function forgetInput(): void {
+    lifecycleSequence += 1;
+    latestInput = undefined;
+    latestAxisNavigation = null;
+    latestSeriesEmphasis = undefined;
   }
 
-  function failPendingRequests(result: RendererBridgeResult<unknown>): void {
-    for (const pending of pendingRequests.values()) {
-      pending.resolve(result);
-    }
+  /** Whatever still waits for the worker ends with this result. */
+  function reset(result: RendererBridgeFailure): void {
+    initialized = false;
+    sentSourceSignature = undefined;
+    dataColumnSnapshots.clear();
+    for (const resolve of queuedRenderInput?.resolve ?? []) resolve(result);
+    queuedRenderInput = undefined;
+    renderInputInFlight = false;
+    notifyWorkerRenderInputIdle();
+    for (const pending of pendingRequests.values()) pending.resolve(result);
     pendingRequests.clear();
   }
 }
@@ -762,16 +700,6 @@ type RendererWorkerResponse<T> = {
   readonly result: RendererBridgeResult<T>;
   readonly handledMs?: number;
 };
-
-type WorkerFailure = Extract<RendererBridgeResult<never>, { status: "error" }>;
-
-function failedWorker(
-  message: string,
-  cause: unknown,
-  code: RendererBridgeError["code"] = "render_failed",
-): WorkerFailure {
-  return { status: "error", error: { code, message, cause } };
-}
 
 const WORKER_LOAD_FAILURE =
   'The KvickChart worker script could not be loaded. With the Vite 6 or 7 development server, set optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] } in the Vite config. Otherwise check that the build serves the worker script and that the Content-Security-Policy allows it.';

@@ -18,6 +18,7 @@ import type {
 
 import {
   createWasmRendererBridge,
+  notInitialized,
   type WasmRendererBindings,
   type WasmRendererBridgeOptions,
   type WasmStreamSource,
@@ -210,15 +211,7 @@ async function handleRequest(message: RendererWorkerRequest, receivedAt: number)
             value: undefined,
           };
     case "resize":
-      if (!currentCanvas) {
-        return {
-          status: "error",
-          error: {
-            code: "renderer_not_initialized",
-            message: "Renderer has not been initialized",
-          },
-        } as const;
-      }
+      if (!currentCanvas) return notInitialized();
       return await renderer.resize({
         canvas: currentCanvas,
         ...(message.payload as RendererSurfaceConfigPayload),
