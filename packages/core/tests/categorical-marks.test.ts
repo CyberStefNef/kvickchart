@@ -7,6 +7,7 @@ import {
   normalizeChartData,
   normalizeChartDefinition,
   residentNumericField,
+  validateChartDefinition,
 } from "../src";
 
 const definition = defineChart<{
@@ -198,18 +199,17 @@ test.each([
 });
 
 test("intervals and slices accept a corner radius", () => {
-  for (const patch of [{ type: "pie" as const }, { type: "interval" as const, x2: "value" }]) {
-    const series = { ...definition.series[0], ...patch };
-    const errors = (cornerRadius: number) => {
-      try {
-        normalizeChartDefinition({ ...definition, series: [{ ...series, cornerRadius }] } as never);
-        return "";
-      } catch (error) {
-        return String((error as Error).message);
-      }
-    };
-    expect(errors(8)).not.toContain("cornerRadius");
-    expect(errors(-1)).toContain("cornerRadius");
+  const timeAxes = [{ id: "category", dimension: "x" as const }, definition.axes[1]];
+  const bars = definition.series[0];
+  const charts = {
+    pie: (cornerRadius: number) => ({ ...definition, series: [{ ...bars, type: "pie" as const, cornerRadius }] }),
+    interval: (cornerRadius: number) => ({ ...definition, axes: timeAxes, series: [{ ...bars, type: "interval" as const, x2: "high" as const, cornerRadius }] }),
+  };
+  for (const chart of Object.values(charts)) {
+    expect(validateChartDefinition(chart(8))).toEqual([]);
+    expect(validateChartDefinition(chart(-1))).toEqual([
+      expect.objectContaining({ reason: expect.stringContaining("cornerRadius") }),
+    ]);
   }
 });
 
@@ -258,6 +258,6 @@ test("radial options reject inverted bands and invalid angular sweeps", () => {
   const radial = { ...definition.series[0], type: "radial" as const };
   expect(() => normalizeChartDefinition({ ...definition, series: [{ ...radial, startAngle: 0, endAngle: Math.PI, innerRadius: 0.2, outerRadius: 0.9, cornerRadius: 0, barGap: 0 }] })).not.toThrow();
   for (const patch of [{ innerRadius: 1 }, { outerRadius: 0.2 }, { startAngle: 0, endAngle: 0 }, { startAngle: 0, endAngle: 7 }, { barGap: -1 }, { cornerRadius: Infinity }]) {
-    expect(() => normalizeChartDefinition({ ...definition, series: [{ ...radial, ...patch }] })).toThrow();
+    expect(validateChartDefinition({ ...definition, series: [{ ...radial, ...patch }] })).toHaveLength(1);
   }
 });
