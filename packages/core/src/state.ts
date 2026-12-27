@@ -1417,18 +1417,24 @@ export function createKvickChartCore<
     if (atom) followExternalAtom(atom, externalAtomsRevisionAtom);
   }
 
-  errors.push(
-    ...installFeatureAtoms({
-      atoms,
-      dataAtom,
-      featureAtoms,
-      features,
-      modelAtom,
-    }),
-  );
-  if (errors.length > 0) {
-    throw new ChartValidationException(errors);
-  }
+  Object.assign(featureAtoms, collectContributions(features, {
+    hook: "createAtoms",
+    call: (feature) =>
+      feature.createAtoms?.({
+        atoms,
+        dataAtom,
+        get model() {
+          return modelAtom.get();
+        },
+        modelAtom,
+      }),
+    returns: "an atom object",
+    item: "atom",
+    taken: [atoms, featureAtoms],
+    conflict: "atom",
+    accepts: isAtom,
+    kind: "writable atom",
+  }));
 
   const store = createStore(() =>
     aggregateState(atoms, features),
@@ -1445,19 +1451,26 @@ export function createKvickChartCore<
     baseThemeAtom,
     statusAtom,
   });
-  errors.push(
-    ...installFeatureResolvedAtoms({
-      atoms,
-      dataAtom,
-      featureAtoms,
-      features,
-      modelAtom,
-      resolvedAtoms,
-    }),
-  );
-  if (errors.length > 0) {
-    throw new ChartValidationException(errors);
-  }
+  Object.assign(resolvedAtoms, collectContributions(features, {
+    hook: "createResolvedAtoms",
+    call: (feature) =>
+      feature.createResolvedAtoms?.({
+        atoms,
+        dataAtom,
+        featureAtoms,
+        get model() {
+          return modelAtom.get();
+        },
+        modelAtom,
+        resolvedAtoms,
+      }),
+    returns: "an atom object",
+    item: "atom",
+    taken: [resolvedAtoms],
+    conflict: "resolved atom",
+    accepts: isReadonlyAtom,
+    kind: "readonly atom",
+  }));
   const resolvedStore = createStore(() =>
     aggregateResolvedState(resolvedAtoms),
   ) as ReadonlyStore<KvickChartResolvedState & Resolved>;
@@ -1766,13 +1779,28 @@ export function createKvickChartCore<
 
   rendererAxisDomainSnapshots.set(instance, rendererAxisDomainsAtom);
 
-  const methodErrors = installFeatureChartMethods(
-    instance as unknown as KvickChartCoreInstance<any, any, any, any>,
-    featureAtoms,
-    features,
-  );
-  if (methodErrors.length > 0) {
-    throw new ChartValidationException(methodErrors);
+  const methods = collectContributions(features, {
+    hook: "createChart",
+    call: (feature) =>
+      feature.createChart?.({
+        chart: instance as unknown as KvickChartCoreInstance<any, any, any, any>,
+        featureAtoms,
+        model: instance.model,
+      }),
+    returns: "a method object",
+    item: "method",
+    taken: [instance],
+    conflict: "chart property",
+    accepts: (method) => typeof method === "function",
+    kind: "function",
+  });
+  for (const [methodName, method] of Object.entries(methods)) {
+    Object.defineProperty(instance, methodName, {
+      value: method,
+      writable: false,
+      enumerable: true,
+      configurable: false,
+    });
   }
 
   return instance as unknown as KvickChartCoreInstance<
@@ -1785,198 +1813,57 @@ export function createKvickChartCore<
     KvickChartFeatureMethodsForFeatures<Features>;
 }
 
-function installFeatureChartMethods(
-  chart: KvickChartCoreInstance<any, any, any, any>,
-  featureAtoms: Record<string, Atom<any> | undefined>,
+/** Calls one hook of every feature. Throws when what it returns has a taken name or a wrong type. */
+function collectContributions(
   features: readonly AnyChartFeature[],
-): ChartValidationError[] {
+  options: {
+    readonly hook: "createAtoms" | "createResolvedAtoms" | "createChart";
+    readonly call: (feature: AnyChartFeature) => unknown;
+    readonly taken: readonly object[];
+    readonly accepts: (value: unknown) => boolean;
+    // Words for the messages.
+    readonly returns: string;
+    readonly item: string;
+    readonly conflict: string;
+    readonly kind: string;
+  },
+): Record<string, unknown> {
   const errors: ChartValidationError[] = [];
-  const installed: Record<string, unknown> = {};
+  const collected: Record<string, unknown> = {};
   for (const feature of features) {
-    if (!feature.createChart) {
+    if (!feature[options.hook]) {
       continue;
     }
-    let methods: object;
-    try {
-      methods = feature.createChart({
-        chart: chart as unknown as KvickChartCoreInstance<any, any, any, any>,
-        featureAtoms: featureAtoms as KvickChartFeatureInternalAtoms<
-          Record<string, unknown>
-        >,
-        model: chart.model,
+    const invalid = (reason: string) =>
+      errors.push({
+        code: "invalid_definition_options",
+        reason: `feature ${feature.key} ${options.hook} ${reason}`,
       });
+    let contributed: unknown;
+    try {
+      contributed = options.call(feature);
     } catch (error) {
       errors.push(validationErrorFromException(error));
       continue;
     }
-    if (!isRecord(methods)) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `feature ${feature.key} createChart must return a method object`,
-      });
+    if (!isRecord(contributed)) {
+      invalid(`must return ${options.returns}`);
       continue;
     }
-    for (const [methodName, method] of Object.entries(methods)) {
-      if (methodName in chart || methodName in installed) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createChart method ${methodName} conflicts with an existing chart property`,
-        });
-        continue;
+    for (const [name, value] of Object.entries(contributed)) {
+      if (name in collected || options.taken.some((names) => name in names)) {
+        invalid(`${options.item} ${name} conflicts with an existing ${options.conflict}`);
+      } else if (!options.accepts(value)) {
+        invalid(`${options.item} ${name} must be a ${options.kind}`);
+      } else {
+        collected[name] = value;
       }
-      if (typeof method !== "function") {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createChart method ${methodName} must be a function`,
-        });
-        continue;
-      }
-      installed[methodName] = method;
     }
   }
   if (errors.length > 0) {
-    return errors;
+    throw new ChartValidationException(errors);
   }
-  for (const [methodName, method] of Object.entries(installed)) {
-    Object.defineProperty(chart, methodName, {
-      value: method,
-      writable: false,
-      enumerable: true,
-      configurable: false,
-    });
-  }
-  return errors;
-}
-
-function installFeatureAtoms(options: {
-  readonly atoms: Record<string, ReadonlyAtom<unknown> | undefined>;
-  readonly dataAtom: ReadonlyAtom<NormalizedChartData>;
-  readonly featureAtoms: Record<string, Atom<any> | undefined>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: ReadonlyAtom<CoreChartModel>;
-}): ChartValidationError[] {
-  const errors: ChartValidationError[] = [];
-  const installed: Record<string, Atom<any>> = {};
-  for (const feature of options.features) {
-    if (!feature.createAtoms) {
-      continue;
-    }
-    let atoms: object;
-    try {
-      atoms = feature.createAtoms({
-        atoms: options.atoms,
-        dataAtom: options.dataAtom,
-        get model() {
-          return options.modelAtom.get();
-        },
-        modelAtom: options.modelAtom,
-      });
-    } catch (error) {
-      errors.push(validationErrorFromException(error));
-      continue;
-    }
-    if (!isRecord(atoms)) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `feature ${feature.key} createAtoms must return an atom object`,
-      });
-      continue;
-    }
-    for (const [atomName, atom] of Object.entries(atoms)) {
-      if (
-        atomName in options.atoms ||
-        atomName in options.featureAtoms ||
-        atomName in installed
-      ) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createAtoms atom ${atomName} conflicts with an existing atom`,
-        });
-        continue;
-      }
-      if (!isAtom(atom)) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createAtoms atom ${atomName} must be a writable atom`,
-        });
-        continue;
-      }
-      installed[atomName] = atom;
-    }
-  }
-  if (errors.length > 0) {
-    return errors;
-  }
-  for (const [atomName, atom] of Object.entries(installed)) {
-    options.featureAtoms[atomName] = atom;
-  }
-  return errors;
-}
-
-function installFeatureResolvedAtoms(options: {
-  readonly atoms: Record<string, ReadonlyAtom<unknown> | undefined>;
-  readonly dataAtom: ReadonlyAtom<NormalizedChartData>;
-  readonly featureAtoms: Record<string, Atom<any> | undefined>;
-  readonly features: readonly AnyChartFeature[];
-  readonly modelAtom: ReadonlyAtom<CoreChartModel>;
-  readonly resolvedAtoms: Record<string, ReadonlyAtom<unknown> | undefined>;
-}): ChartValidationError[] {
-  const errors: ChartValidationError[] = [];
-  const installed: Record<string, ReadonlyAtom<unknown>> = {};
-  for (const feature of options.features) {
-    if (!feature.createResolvedAtoms) {
-      continue;
-    }
-    let atoms: object;
-    try {
-      atoms = feature.createResolvedAtoms({
-        atoms: options.atoms,
-        dataAtom: options.dataAtom,
-        featureAtoms: options.featureAtoms as KvickChartFeatureInternalAtoms<
-          Record<string, unknown>
-        >,
-        get model() {
-          return options.modelAtom.get();
-        },
-        modelAtom: options.modelAtom,
-        resolvedAtoms: options.resolvedAtoms,
-      });
-    } catch (error) {
-      errors.push(validationErrorFromException(error));
-      continue;
-    }
-    if (!isRecord(atoms)) {
-      errors.push({
-        code: "invalid_definition_options",
-        reason: `feature ${feature.key} createResolvedAtoms must return an atom object`,
-      });
-      continue;
-    }
-    for (const [atomName, atom] of Object.entries(atoms)) {
-      if (atomName in options.resolvedAtoms || atomName in installed) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createResolvedAtoms atom ${atomName} conflicts with an existing resolved atom`,
-        });
-        continue;
-      }
-      if (!isReadonlyAtom(atom)) {
-        errors.push({
-          code: "invalid_definition_options",
-          reason: `feature ${feature.key} createResolvedAtoms atom ${atomName} must be a readonly atom`,
-        });
-        continue;
-      }
-      installed[atomName] = atom;
-    }
-  }
-  if (errors.length > 0) {
-    return errors;
-  }
-  for (const [atomName, atom] of Object.entries(installed)) {
-    options.resolvedAtoms[atomName] = atom;
-  }
-  return errors;
+  return collected;
 }
 
 function createResolvedAtoms(options: {
