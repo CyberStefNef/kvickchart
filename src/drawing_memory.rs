@@ -85,9 +85,11 @@ impl Needs {
 
 /// Most of the fixed bytes are free again before the next series needs them.
 fn fixed_bytes(needs: impl Iterator<Item = Needs> + Clone) -> usize {
-    let fixed = needs.map(|needs| needs.fixed);
+    // Together they can be more than an engine with 32 bits can count.
+    let fixed = needs.map(|needs| needs.fixed as u64);
     let most = fixed.clone().max().unwrap_or(0);
-    most + (fixed.sum::<usize>() - most) / 4
+    let all = most + (fixed.sum::<u64>() - most) / 4;
+    usize::try_from(all).unwrap_or(usize::MAX)
 }
 
 /// Whether some rows from everywhere in a column are in order. The others almost always are as well
@@ -131,7 +133,7 @@ pub(super) fn memory_has_room(bytes: usize) -> bool {
 
 /// Whether the memory still has room for drawing after `values` more ones arrived.
 pub(super) fn memory_has_room_to_draw(values: usize) -> bool {
-    memory_has_room(BASE + values)
+    memory_has_room(BASE.saturating_add(values))
 }
 
 /// Whether all rows of a chart fit, together with what the last picture has ready.
@@ -173,7 +175,7 @@ pub(super) fn rows_that_fit(input: &NativeRenderInput, store: &DataStore, rows: 
             .clone()
             .map(|needs| needs.kept + needs.briefly + needs.index)
             .sum::<usize>();
-    let fixed = BASE + 64 * MIB + fixed_bytes(needs);
+    let fixed = fixed_bytes(needs).saturating_add(BASE + 64 * MIB);
     (MOST.saturating_sub(fixed) / per_row.max(1)).min(rows)
 }
 

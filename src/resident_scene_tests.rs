@@ -309,6 +309,36 @@ fn new_heatmap_cells_continue_the_resident_ones_and_stretch_their_colors() {
 }
 
 #[test]
+fn levels_of_cells_end_where_a_large_surface_has_no_room_for_finer_ones() {
+    // Most of the cells hide each other.
+    const PLACES: usize = 500;
+    const CELLS: usize = 6000;
+    let places = |seed: usize, reach: f64| -> Vec<f64> {
+        (0..CELLS)
+            .map(|i| noise(i % PLACES * 3 + seed) * reach + i as f64 * 1e-7)
+            .collect()
+    };
+    let large = |series: &mut NativeRenderSeries| {
+        cells(series);
+        let options = series.options.as_mut().unwrap();
+        options.cell_width = Some(100.0);
+        options.cell_height = Some(1.0);
+    };
+    let [x, y, value] = [places(0, 1000.0), places(1, 10.0), places(2, 1.0)];
+    let chart = Growing::new(large, [&x, &y, &value]);
+    let metrics = RenderMetrics::new(2400, 1200, 3.0);
+    let mut builder = NativeSceneBuilder::new(&chart.layout, metrics);
+    let mut steps = 0;
+    while !builder.step(&chart.layout, &chart.store).unwrap() {
+        steps += 1;
+        assert!(steps < 1000, "the levels never end");
+    }
+    let levels = &builder.scene.cell_layers[0].levels;
+    let scales: Vec<f32> = levels.iter().map(|level| level.scale).collect();
+    assert_eq!(scales, [1.0, 2.0, 4.0, 8.0]);
+}
+
+#[test]
 fn heatmap_cells_lie_where_their_rectangles_would() {
     let [x, y, value] = [[10.0, 20.0, 30.0], [10.0, 12.0, 20.0], [1.0, 2.0, 3.0]];
     let chart = Growing::new(cells, [&x, &y, &value]);

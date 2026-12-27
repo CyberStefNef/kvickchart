@@ -29,14 +29,18 @@ pub fn build_axis_tick_values(min: f64, max: f64, tick_count: usize, kind: AxisK
     }
 
     let epsilon = step * 1e-9;
-    let start = (min / step).ceil() * step;
-    let mut value = start;
-    let mut ticks = Vec::new();
-    while value <= max + epsilon && ticks.len() < 64 {
-        if value >= min - epsilon {
-            ticks.push(if value.abs() < epsilon { 0.0 } else { value });
+    let first = (min / step).ceil();
+    let mut ticks: Vec<f64> = Vec::new();
+    for index in 0..MAX_TICKS {
+        let value = (first + index as f64) * step;
+        if value > max + epsilon {
+            break;
         }
-        value += step;
+        let value = if value.abs() < epsilon { 0.0 } else { value };
+        // Between two values that are nearly the same, steps end at the same place.
+        if value >= min - epsilon && ticks.last().is_none_or(|last| value > *last) {
+            ticks.push(value);
+        }
     }
 
     ticks
@@ -379,6 +383,20 @@ mod modern_tick_tests {
         let ticks = build_axis_tick_values(-0.3, 0.3, 7, AxisKind::Number);
         let zero = ticks.iter().find(|tick| tick.abs() < 1e-9);
         assert_eq!(zero.expect("a tick at zero").to_bits(), 0.0f64.to_bits());
+    }
+
+    #[test]
+    fn a_domain_of_a_few_float_steps_has_rising_ticks_and_ends() {
+        for [min, max] in [
+            [1_000_000_000_000_000.1, 1_000_000_000_000_000.4],
+            [0.3, 0.1 + 0.2],
+            [-0.30000000000000004, -0.3],
+        ] {
+            for count in 2..=16 {
+                let ticks = build_axis_tick_values(min, max, count, AxisKind::Number);
+                assert!(ticks.is_sorted_by(|a, b| a < b), "{min} {count} {ticks:?}");
+            }
+        }
     }
 }
 

@@ -1377,48 +1377,36 @@ impl NativeTransformedPair {
         if !value.is_finite() {
             return Err(KvickError::message("Filter value must be finite"));
         }
-        let values = self.values(field)?;
-        let keep: Vec<bool> = values
-            .iter()
-            .map(|candidate| match operator {
-                "eq" => *candidate == value,
-                "neq" => *candidate != value,
-                "lt" => *candidate < value,
-                "lte" => *candidate <= value,
-                "gt" => *candidate > value,
-                "gte" => *candidate >= value,
-                "between" => max.filter(|max| max.is_finite()).is_some_and(|max| {
-                    *candidate >= value.min(max) && *candidate <= value.max(max)
-                }),
-                _ => false,
-            })
-            .collect();
-        if !matches!(
-            operator,
-            "eq" | "neq" | "lt" | "lte" | "gt" | "gte" | "between"
-        ) {
-            return Err(KvickError::message(format!(
-                "Unknown filter operator {operator}"
-            )));
+        let max = max.filter(|max| max.is_finite());
+        let keeps: fn(f64, f64, f64) -> bool = match operator {
+            "eq" => |candidate, value, _| candidate == value,
+            "neq" => |candidate, value, _| candidate != value,
+            "lt" => |candidate, value, _| candidate < value,
+            "lte" => |candidate, value, _| candidate <= value,
+            "gt" => |candidate, value, _| candidate > value,
+            "gte" => |candidate, value, _| candidate >= value,
+            "between" if max.is_none() => {
+                return Err(KvickError::message("Filter between needs a finite max"));
+            }
+            "between" => {
+                |candidate, value, max| candidate >= value.min(max) && candidate <= value.max(max)
+            }
+            _ => {
+                return Err(KvickError::message(format!(
+                    "Unknown filter operator {operator}"
+                )));
+            }
+        };
+        let max = max.unwrap_or(value);
+        let values = self.values(field)?.iter();
+        let keep: Vec<bool> = values.map(|row| keeps(*row, value, max)).collect();
+        fn retain<T>(rows: &mut Vec<T>, keep: &[bool]) {
+            let mut keep = keep.iter();
+            rows.retain(|_| keep.next() == Some(&true));
         }
-        let mut index = 0usize;
-        self.x.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
-        index = 0;
-        self.y.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
-        index = 0;
-        self.provenance.rows.retain(|_| {
-            let retain = keep[index];
-            index += 1;
-            retain
-        });
+        retain(&mut self.x, &keep);
+        retain(&mut self.y, &keep);
+        retain(&mut self.provenance.rows, &keep);
         Ok(())
     }
 

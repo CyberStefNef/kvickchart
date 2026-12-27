@@ -499,7 +499,13 @@ impl LevelBuild {
             if !plan.whole && self.within.is_none() {
                 self.find_rows(columns, plan.shown());
             }
+            let wanted = self.scale;
             self.start_sieve(layer, plan.extent(columns))?;
+            if self.exact && self.scale < wanted {
+                // The surface is too large for finer levels than those that are there.
+                self.sieve = None;
+                return Ok(true);
+            }
         }
         let surface = plan.surface();
         // Known cells: all of them, or those of the level before.
