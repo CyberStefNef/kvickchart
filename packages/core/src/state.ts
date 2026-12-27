@@ -4605,6 +4605,14 @@ function resolveAxisDomains(options: {
   return resolved;
 }
 
+/** The fields with positions on an axis, `x` or `y` first. Colors are not positions. */
+function positionFields(series: SeriesDefinitionInput, axisId: string): readonly [string, ...string[]] {
+  if (axisId === series.xAxis) return series.type === "interval" ? [series.x, series.x2] : [series.x];
+  if (series.type === "interval" || series.type === "heatmap") return [series.y];
+  if (series.type === "area" && series.baselineField) return [series.y, series.baselineField];
+  return [series.y, ...numericMarkFields(series)];
+}
+
 function dataDomainForAxis(
   model: CoreChartModel,
   data: NormalizedChartData,
@@ -4621,26 +4629,19 @@ function dataDomainForAxis(
     if (!series) {
       continue;
     }
-    const field = axisId === series.xAxis ? series.x : series.y;
-    const dataField = data.fields.get(field);
-    if (dataField?.domain) {
-      min = Math.min(min, dataField.domain[0]);
-      max = Math.max(max, dataField.domain[1]);
-    }
-    if (axisId === series.yAxis && series.type !== "heatmap") {
-      for (const markField of numericMarkFields(series)) {
-        const markDomain = data.fields.get(markField)?.domain;
-        if (markDomain) {
-          min = Math.min(min, markDomain[0]);
-          max = Math.max(max, markDomain[1]);
-        }
+    const fields = positionFields(series, axisId);
+    for (const field of fields) {
+      const domain = data.fields.get(field)?.domain;
+      if (domain) {
+        min = Math.min(min, domain[0]);
+        max = Math.max(max, domain[1]);
       }
     }
     const valueAxis =
       series.type === "bar" && series.orientation === "horizontal"
         ? series.xAxis
         : series.yAxis;
-    if (axisId !== valueAxis || !dataField?.domain) {
+    if (axisId !== valueAxis || !data.fields.get(fields[0])?.domain) {
       continue;
     }
     if (series.type === "polar-bar") {
@@ -4650,15 +4651,7 @@ function dataDomainForAxis(
     if (series.type === "radar" || series.type === "radial") {
       min = Math.min(min, 0);
     }
-    if (series.type === "area" && series.baselineField) {
-      const baselineField = data.fields.get(series.baselineField);
-      if (baselineField?.domain) {
-        min = Math.min(min, baselineField.domain[0]);
-        max = Math.max(max, baselineField.domain[1]);
-      }
-      continue;
-    }
-    if (series.type === "area" || series.type === "bar") {
+    if (series.type === "bar" || (series.type === "area" && !series.baselineField)) {
       const baseline =
         series.baseline ??
         (series.type === "area"
@@ -4678,9 +4671,7 @@ function dataDomainForAxis(
     for (const seriesId of contributors) {
       const series = model.seriesById.get(seriesId);
       if (!series) continue;
-      const fields = axisId === series.xAxis ? [series.x] : [series.y, ...numericMarkFields(series)];
-      if (series.type === "area" && series.baselineField && axisId === series.yAxis) fields.push(series.baselineField);
-      for (const field of fields) min = Math.min(min, lowestPositiveValue(data.fields.get(field)));
+      for (const field of positionFields(series, axisId)) min = Math.min(min, lowestPositiveValue(data.fields.get(field)));
     }
     if (max <= 0) return undefined;
   }
