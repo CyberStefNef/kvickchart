@@ -76,13 +76,16 @@ def show(chart, *, wait=False, open_browser=True):
     process = subprocess.Popen(_viewer_command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                stderr=subprocess.DEVNULL, start_new_session=os.name == "posix", creationflags=flags)
     try:
-        process.stdin.write(content)
-        process.stdin.close()
-        ready = queue.Queue()
-        threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
-        message = json.loads(ready.get(timeout=15))
-        line, pid = message['url'], message['pid']
-        if not line.startswith("http://127.0.0.1:") or not isinstance(pid, int) or pid <= 0:
+        try:
+            process.stdin.write(content)
+            process.stdin.close()
+            ready = queue.Queue()
+            threading.Thread(target=lambda: ready.put(process.stdout.readline()), daemon=True).start()
+            message = json.loads(ready.get(timeout=15))
+            url, pid = message['url'], message['pid']
+        except (OSError, queue.Empty, ValueError, KeyError) as error:
+            raise RuntimeError("Browser viewer failed before its readiness acknowledgement") from error
+        if not url.startswith("http://127.0.0.1:") or not isinstance(pid, int) or pid <= 0:
             raise RuntimeError("Browser viewer failed before its readiness acknowledgement")
         process.stdout.close()
         if os.name == "posix" and pid != process.pid:
@@ -95,7 +98,7 @@ def show(chart, *, wait=False, open_browser=True):
             process.kill()
             process.wait()
         raise
-    viewer = Viewer(process, line, pid)
+    viewer = Viewer(process, url, pid)
     if open_browser:
         if not webbrowser.open(viewer.url):
             print("KvickChart: open " + viewer.url, file=sys.stderr)
