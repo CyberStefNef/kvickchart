@@ -1,16 +1,12 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "ES2022",
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
     "lib": [
       "ES2022",
       "DOM",
       "DOM.Iterable"
     ],
     "jsx": "react-jsx",
-    "strict": true,
-    "skipLibCheck": true,
     "composite": true,
     "rootDir": "../..",
     "outDir": "dist-types",
@@ -19,12 +15,7 @@
         "./src/*"
       ]
     },
-    "types": ["vite/client"],
-    "isolatedModules": true,
-    "moduleDetection": "force",
-    "noUnusedLocals": true,
-    "noUnusedParameters": true,
-    "noFallthroughCasesInSwitch": true
+    "types": ["vite/client"]
   },
   "references": [
     {
