@@ -556,23 +556,8 @@ export function createWasmRendererBridge(
       if (!renderingChart) return ok(undefined);
       try {
         if (!renderingChart.native_set_axis_navigation(state)) return ok(undefined);
-        while (chart === renderingChart && sequence === axisFeedbackSequence) {
-          if (!await prepareNativeScene(renderingChart,
-            () => chart === renderingChart && sequence === axisFeedbackSequence, true)) break;
-          renderingChart.render();
-          const stats = renderingChart.last_frame_stats?.() as {
-            renderer?: { presented?: boolean; path?: string };
-          } | undefined;
-          if (
-            stats?.renderer?.presented !== false ||
-            !stats.renderer.path?.endsWith("-coalesced")
-          ) break;
-          // A held drag can occupy both GPU submissions when hover resumes.
-          // Keep the latest feedback pending until a presentation slot opens.
-          // Resident paths stay immediate; scatter rebases remain cooperative.
-          await yieldToRendererInput();
-          await new Promise<void>((resolve) => setTimeout(resolve, 1));
-        }
+        await presentPreview(renderingChart,
+          () => chart === renderingChart && sequence === axisFeedbackSequence);
         return ok(undefined);
       } catch (cause) {
         return error("render_failed", "Failed to update axis navigation", cause);
@@ -699,22 +684,25 @@ export function createWasmRendererBridge(
           latestPreview = [];
           pendingPreviews = [];
         }
-        if (
+        const previews =
           request.type !== "reset" &&
           request.type !== "select" &&
           request.preview &&
           proposal.active
-        ) {
-          const previews = fixedAxisDomainPreviews(proposal);
-          if (previews) {
-            latestPreview = previews;
-            pendingPreviews.push(previews);
+            ? fixedAxisDomainPreviews(proposal)
+            : undefined;
+        if (previews) {
+          latestPreview = previews;
+          pendingPreviews.push(previews);
+          runningPreviews += 1;
+          try {
+            renderingChart.native_preview_axis_domains(previews);
+            await presentPreview(renderingChart,
+              () => chart === renderingChart && previewSequence === sequence);
+          } finally {
+            runningPreviews -= 1;
           }
         }
-        runningPreviews += 1;
-        await applyNativeAxisDomainPreview(renderingChart, request, proposal,
-          () => chart === renderingChart && previewSequence === sequence)
-          .finally(() => { runningPreviews -= 1; });
         if (chart !== renderingChart || previewSequence !== sequence) return ok({ active: false });
         scheduleIdleWork();
         return ok(proposal);
@@ -1733,23 +1721,11 @@ async function prepareNativeScene(
   return false;
 }
 
-async function applyNativeAxisDomainPreview(
+/** Draws a preview until the GPU has shown it. */
+async function presentPreview(
   chart: WasmKvickChart,
-  request: RendererAxisDomainProposalRequest,
-  proposal: RendererAxisDomainProposalResult,
   isCurrent: () => boolean,
 ): Promise<void> {
-  if (request.type === "reset" || request.type === "select") {
-    return;
-  }
-  if (!request.preview || !proposal.active) {
-    return;
-  }
-  const previews = fixedAxisDomainPreviews(proposal);
-  if (!previews) {
-    return;
-  }
-  chart.native_preview_axis_domains(previews);
   while (isCurrent()) {
     if (!await prepareNativeScene(chart, isCurrent, true)) return;
     chart.render();
@@ -1757,8 +1733,9 @@ async function applyNativeAxisDomainPreview(
       renderer?: { presented?: boolean; path?: string };
     } | undefined;
     if (stats?.renderer?.presented !== false || !stats.renderer.path?.endsWith("-coalesced")) return;
-    // A coalesced submission keeps the old canvas visible. Do not acknowledge
-    // its new domains to DOM annotations or axes until the preview is painted.
+    // A coalesced submission keeps the old canvas visible, for example while a held
+    // drag occupies both GPU submissions. Do not acknowledge new domains to DOM
+    // annotations or axes until the preview is painted.
     await yieldToRendererInput();
     await new Promise<void>((resolve) => setTimeout(resolve, 1));
   }
