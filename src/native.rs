@@ -843,6 +843,30 @@ impl NativeChart {
         Ok(())
     }
 
+    /// The color that a definition gives the marks of a series, for its legend. It follows
+    /// `primarySeriesColor` in packages/core/src/state.ts.
+    pub fn explicit_series_color(series: &Value, theme: &Value) -> Option<[f32; 4]> {
+        let theme = &theme["marks"];
+        let (own, base) = match series["type"].as_str() {
+            Some("line") => ("/stroke/color", "/line/stroke/color"),
+            Some("radar") => ("/stroke/color", ""),
+            Some("scatter") => ("/marker/fill/color", "/scatter/marker/fill/color"),
+            Some("bar" | "interval" | "polar-bar") => ("/fill/color", "/bar/fill/color"),
+            Some("boxplot" | "errorbar") => ("/color", "/bar/fill/color"),
+            Some("area") => ("/fill/color", "/area/fill/color"),
+            _ => ("/color", ""),
+        };
+        let last = if series["type"] == "radar" {
+            series.pointer("/fill/color")
+        } else {
+            theme.pointer(base)
+        };
+        [series.pointer(own), series.get("color"), last]
+            .into_iter()
+            .flatten()
+            .find_map(|color| serde_json::from_value(color.clone()).ok())
+    }
+
     /// The color of a series that neither it nor the theme gives one.
     pub fn default_series_color(index: usize) -> [f32; 4] {
         crate::chart::ThemeSpec::default().palette_color(index)
