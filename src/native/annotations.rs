@@ -152,7 +152,6 @@ pub(super) fn extras(
             size,
             color: paint(label.color.unwrap_or([0.0, 0.0, 0.0, 1.0]))?,
             angle,
-            rotate: angle == -90.0,
             anchor: match label.anchor.as_deref().unwrap_or("middle") {
                 "start" => TextAnchor::Start,
                 "middle" => TextAnchor::Middle,

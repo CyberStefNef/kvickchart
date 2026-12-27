@@ -87,7 +87,6 @@ pub struct PresentationLabel {
     pub text: String,
     pub size: f64,
     pub anchor: TextAnchor,
-    pub rotate: bool,
     pub angle: f64,
     pub color: Color,
     pub kind: LabelKind,
@@ -136,7 +135,6 @@ fn solids(
         let v = vertices[i];
         if v.rect[2] > 0.0 && v.rect[3] > 0.0 && i + 5 < vertices.len() {
             let [x, y, hw, hh] = v.rect.map(f64::from);
-            let [tl, tr, br, bl] = v.radii.map(f64::from);
             let (l, t, r, b) = (x - hw, y - hh, x + hw, y + hh);
             let stroke = Some(PresentationStroke {
                 color: v.stroke,
@@ -154,18 +152,7 @@ fn solids(
                 continue;
             }
             out.push(path(
-                vec![
-                    MoveTo(l + tl, t),
-                    LineTo(r - tr, t),
-                    QuadTo(r, t, r, t + tr),
-                    LineTo(r, b - br),
-                    QuadTo(r, b, r - br, b),
-                    LineTo(l + bl, b),
-                    QuadTo(l, b, l, b - bl),
-                    LineTo(l, t + tl),
-                    QuadTo(l, t, l + tl, t),
-                    Close,
-                ],
+                rounded([l, t, r, b], v.radii.map(f64::from)),
                 Some(v.color),
                 stroke,
             ));
@@ -189,19 +176,19 @@ fn solids(
         }
     }
 }
-/// The closed outline of a rectangle with round corners.
-fn rounded([l, t, r, b]: [f64; 4], radius: f64) -> Vec<PathElement> {
+/// The closed outline of a rectangle with round corners, from the top left one clockwise.
+fn rounded([l, t, r, b]: [f64; 4], [tl, tr, br, bl]: [f64; 4]) -> Vec<PathElement> {
     use PathElement::*;
     vec![
-        MoveTo(l + radius, t),
-        LineTo(r - radius, t),
-        QuadTo(r, t, r, t + radius),
-        LineTo(r, b - radius),
-        QuadTo(r, b, r - radius, b),
-        LineTo(l + radius, b),
-        QuadTo(l, b, l, b - radius),
-        LineTo(l, t + radius),
-        QuadTo(l, t, l + radius, t),
+        MoveTo(l + tl, t),
+        LineTo(r - tr, t),
+        QuadTo(r, t, r, t + tr),
+        LineTo(r, b - br),
+        QuadTo(r, b, r - br, b),
+        LineTo(l + bl, b),
+        QuadTo(l, b, l, b - bl),
+        LineTo(l, t + tl),
+        QuadTo(l, t, l + tl, t),
         Close,
     ]
 }
@@ -253,7 +240,7 @@ pub(super) fn fills(
             let radius = f64::from(first.edge).min((smallest - 4.0) * 0.5);
             out.push(if radius > 0.0 {
                 path(
-                    rounded([left, top, right, bottom], radius),
+                    rounded([left, top, right, bottom], [radius; 4]),
                     Some(first.color),
                     None,
                 )
@@ -584,11 +571,6 @@ pub(super) fn axis_labels(
                     .map(|v| native_layout::native_axis_tick_position(v, scale))
                     .collect();
             }
-            let tick_size = font;
-            let angle: f64 = 0.0;
-            if !tick_size.is_finite() || !(1.0..=512.0).contains(&tick_size) || !angle.is_finite() {
-                return Err("Invalid tick text style".into());
-            }
             let horizontal = axis.dimension == "x";
             let context = AxisLabelContext {
                 polar: false,
@@ -622,79 +604,30 @@ pub(super) fn axis_labels(
                 if raw["showTickLabels"] == false {
                     continue;
                 }
-                if tick.polar {
-                    let text = super::format::format_tick(raw, tick.value, layout)?;
-                    labels.push(PresentationLabel {
-                        x: tick.x,
-                        y: tick.y,
-                        text,
-                        size: font,
-                        anchor: TextAnchor::Middle,
-                        rotate: false,
-                        angle: 0.0,
-                        color: foreground,
-                        kind: LabelKind::Tick,
-                        axis: Some(AxisLabelContext {
-                            polar: true,
-                            ..context.clone()
-                        }),
-                    });
-                    continue;
-                }
-                let label = super::format::format_tick(raw, tick.value, layout)?;
-                let x = if horizontal {
-                    tick.x
-                } else {
-                    tick.x
-                        + if negative {
-                            -font * 0.5 - offset
-                        } else {
-                            font * 0.5 + offset
-                        }
-                };
-                let y = if horizontal {
-                    tick.y
-                        + if negative {
-                            -font * 0.5 - offset
-                        } else {
-                            font * 1.2 + offset
-                        }
-                } else {
-                    tick.y + font * 0.35
+                let (dx, dy, anchor) = match (tick.polar, horizontal, negative) {
+                    (true, _, _) => (0.0, 0.0, TextAnchor::Middle),
+                    (_, true, true) => (0.0, -font * 0.5 - offset, TextAnchor::Middle),
+                    (_, true, false) => (0.0, font * 1.2 + offset, TextAnchor::Middle),
+                    (_, false, true) => (-font * 0.5 - offset, font * 0.35, TextAnchor::End),
+                    (_, false, false) => (font * 0.5 + offset, font * 0.35, TextAnchor::Start),
                 };
                 labels.push(PresentationLabel {
-                    x,
-                    y,
-                    text: label,
-                    size: tick_size,
-                    anchor: if horizontal {
-                        let sin = angle.to_radians().sin();
-                        if sin.abs() < 1e-6 {
-                            TextAnchor::Middle
-                        } else if (sin < 0.0) != negative {
-                            TextAnchor::End
-                        } else {
-                            TextAnchor::Start
-                        }
-                    } else if negative {
-                        TextAnchor::End
-                    } else {
-                        TextAnchor::Start
-                    },
-                    rotate: false,
-                    angle,
+                    x: tick.x + dx,
+                    y: tick.y + dy,
+                    text: super::format::format_tick(raw, tick.value, layout)?,
+                    size: font,
+                    anchor,
+                    angle: 0.0,
                     color: foreground,
                     kind: LabelKind::Tick,
-                    axis: Some(context.clone()),
+                    axis: Some(AxisLabelContext {
+                        polar: tick.polar,
+                        ..context.clone()
+                    }),
                 });
             }
             if let Some(label) = axis.label.as_ref().filter(|label| !label.is_empty()) {
-                let rect = &layout
-                    .panes
-                    .iter()
-                    .find(|p| p.pane_id == pane.id)
-                    .unwrap()
-                    .rect;
+                let rect = context.plot;
                 let x = if horizontal {
                     rect[0] + rect[2] * 0.5
                 } else if negative {
@@ -717,11 +650,10 @@ pub(super) fn axis_labels(
                     text: label.clone(),
                     size: font * 1.1,
                     anchor: TextAnchor::Middle,
-                    rotate: !horizontal,
                     angle: if horizontal { 0.0 } else { -90.0 },
                     color: foreground,
                     kind: LabelKind::Axis,
-                    axis: Some(context.clone()),
+                    axis: Some(context),
                 });
             }
         }

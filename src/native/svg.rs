@@ -15,15 +15,10 @@ fn color(c: Color) -> String {
 fn point(p: [f32; 2], w: u32, h: u32) -> [f32; 2] {
     [(p[0] + 1.0) * 0.5 * w as f32, (1.0 - p[1]) * 0.5 * h as f32]
 }
-fn text(out: &mut String, x: f64, y: f64, label: &str, size: f64, anchor: &str, rotate: bool) {
+fn text(out: &mut String, x: f64, y: f64, label: &str, size: f64) {
     let _ = write!(
         out,
-        "<text x=\"{x:.2}\" y=\"{y:.2}\" font-size=\"{size:.2}\" text-anchor=\"{anchor}\"{}>{}</text>",
-        if rotate {
-            format!(" transform=\"rotate(-90 {x:.2} {y:.2})\"")
-        } else {
-            String::new()
-        },
+        "<text x=\"{x:.2}\" y=\"{y:.2}\" font-size=\"{size:.2}\" text-anchor=\"start\">{}</text>",
         escape(label)
     );
 }
@@ -234,15 +229,7 @@ pub(super) fn present(
         bg[3]
     );
     if !chart.title.is_empty() {
-        text(
-            &mut out,
-            16.0,
-            font * 1.3,
-            &chart.title,
-            font * 1.15,
-            "start",
-            false,
-        );
+        text(&mut out, 16.0, font * 1.3, &chart.title, font * 1.15);
     }
     for (i, (_, label, visible, x, y, _)) in chart.legend_entries().iter().enumerate() {
         let paint = input.series[i]
@@ -255,7 +242,7 @@ pub(super) fn present(
             y - font * 0.65,
             color(paint)
         );
-        text(&mut out, x + 18.0, *y, label, font, "start", false);
+        text(&mut out, x + 18.0, *y, label, font);
         out.push_str("</g>");
     }
     for (i, group) in scene.draw_groups.iter().enumerate() {

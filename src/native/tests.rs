@@ -1,4 +1,19 @@
 use super::*;
+const MARKS: [&str; 13] = [
+    "line",
+    "scatter",
+    "bar",
+    "area",
+    "interval",
+    "heatmap",
+    "pie",
+    "radar",
+    "radial",
+    "candlestick",
+    "ohlc",
+    "boxplot",
+    "errorbar",
+];
 fn fixture(kind: &str) -> (String, Vec<u8>) {
     let columns = vec![
         ("x", vec![0.0, 1.0, 2.0, 3.0]),
@@ -30,21 +45,7 @@ fn fixture(kind: &str) -> (String, Vec<u8>) {
 }
 #[test]
 fn all_thirteen_marks_produce_complete_native_images() {
-    for kind in [
-        "line",
-        "scatter",
-        "bar",
-        "area",
-        "interval",
-        "heatmap",
-        "pie",
-        "radar",
-        "radial",
-        "candlestick",
-        "ohlc",
-        "boxplot",
-        "errorbar",
-    ] {
+    for kind in MARKS {
         let (metadata, bytes) = fixture(kind);
         let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
         let frame = chart.frame().unwrap_or_else(|e| panic!("{kind}: {e}"));
@@ -126,21 +127,7 @@ fn areas_bars_and_cells_keep_their_shape_in_exports() {
 
 #[test]
 fn typed_presentation_keeps_labels_marks_and_navigation() {
-    for kind in [
-        "line",
-        "scatter",
-        "bar",
-        "area",
-        "interval",
-        "heatmap",
-        "pie",
-        "radar",
-        "radial",
-        "candlestick",
-        "ohlc",
-        "boxplot",
-        "errorbar",
-    ] {
+    for kind in MARKS {
         let (metadata, bytes) = fixture(kind);
         let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
         let view = chart
@@ -159,7 +146,7 @@ fn typed_presentation_keeps_labels_marks_and_navigation() {
         assert!(
             view.labels
                 .iter()
-                .any(|label| label.text == "Value" && label.rotate)
+                .any(|label| label.text == "Value" && label.angle == -90.0)
         );
         // SVG and direct backends must agree on escaped labels and coordinates.
         let svg = chart.frame().unwrap().svg;
@@ -458,6 +445,8 @@ fn polar_bars_export_native_paths_polar_ticks_and_sector_annotations() {
     let (metadata, bytes) = fixture("polar-bar");
     let mut m: Value = serde_json::from_str(&metadata).unwrap();
     m["definition"]["series"][0]["angularWidth"] = json!(30);
+    m["definition"]["series"][0]["color"] = json!([0, 1, 0, 1]);
+    m["definition"]["series"][0]["showLegend"] = json!(false);
     m["definition"]["series"][0]["sectors"] = json!([
         {"startAngle":350,"endAngle":10,"outerRadius":4,"fill":{"color":[0,0,1,1],"opacity":0.2}},
         {"startAngle":0,"endAngle":0,"outerRadius":4,"stroke":{"color":[1,0,0,1],"width":3,"dash":"dash"}}
@@ -471,17 +460,14 @@ fn polar_bars_export_native_paths_polar_ticks_and_sector_annotations() {
             .filter(|l| l.kind == presentation::LabelKind::Tick)
             .all(|l| l.axis.as_ref().is_some_and(|a| a.polar))
     );
-    assert!(p.panes.iter().any(|pane| !pane.shapes.is_empty()));
-    let frame = chart.frame().unwrap();
-    assert!(frame.svg.contains("<path"));
-    assert!(
-        frame
-            .rasterize(2.0)
-            .unwrap()
-            .pixels()
-            .iter()
-            .any(|p| p.red() < 200 && p.green() < 200)
-    );
+    let svg = chart.frame().unwrap().svg;
+    for (mark, color) in [
+        ("bars", "#00ff00"),
+        ("filled sector", "#0000ff"),
+        ("dashed sector", "#ff0000"),
+    ] {
+        assert!(svg.contains(color), "{mark} missing");
+    }
     m["definition"]["series"][0]["sectors"][0]["outerRadius"] = json!(-1);
     assert!(
         NativeChart::from_snapshot(&m.to_string(), &bytes, 640, 420)
