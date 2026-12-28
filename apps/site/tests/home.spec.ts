@@ -52,3 +52,19 @@ test("the homepage links to every chart", async ({ page }) => {
   await page.goto("/docs/charts/");
   for (const id of hrefs) await expect(page.locator(`h2#${id}`)).toHaveCount(1);
 });
+
+test("only the keyboard shows a ring around the chart", async ({ page }) => {
+  await page.goto("/");
+  const chart = page.locator(".hero-chart");
+  await expect(chart).toHaveAttribute("data-render-status", "rendered", { timeout: 60_000 });
+  await expect(page.locator(".hero-poster")).toBeHidden();
+  const canvas = chart.locator("canvas");
+  const ring = () => canvas.evaluate((element) => getComputedStyle(element).outlineStyle);
+  await canvas.click({ position: { x: 300, y: 200 } });
+  await expect(canvas).toBeFocused();
+  expect(await ring()).toBe("none");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(canvas).toBeFocused();
+  expect(await ring()).toBe("solid");
+});

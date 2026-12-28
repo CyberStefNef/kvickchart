@@ -2099,7 +2099,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     if (!automaticInteractions) {
       return;
     }
-    event.currentTarget.focus({ preventScroll: true });
+    // Without the ring that shows where the keyboard is.
+    event.currentTarget.focus({ preventScroll: true, focusVisible: false });
     keyboardBoxStateRef.current = undefined;
     toolBeforeSelectionRef.current = undefined;
     if (interactionTool !== "pan") {
