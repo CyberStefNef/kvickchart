@@ -202,6 +202,10 @@ dialog.search::backdrop {
   opacity: 0;
   visibility: hidden;
 }
+/* The chart reaches the edge of the page, which would cut off a ring around it. */
+.hero-figure canvas:focus-visible {
+  outline-offset: -2px;
+}
 /* Labels are wider than the plot, so they would show beside the picture. */
 .hero-figure:has(.hero-poster:not([data-hidden])) .kvick-axis-tick-label {
   visibility: hidden;

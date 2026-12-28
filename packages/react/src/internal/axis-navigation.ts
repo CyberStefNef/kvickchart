@@ -151,7 +151,7 @@ export function useAxisNavigation({
       pointerIdRef.current = event.pointerId;
       setDragging(true);
       setFocused(false);
-      event.currentTarget.focus({ preventScroll: true });
+      event.currentTarget.focus({ preventScroll: true, focusVisible: false });
       capturePointer(event.currentTarget, event.pointerId);
       event.preventDefault();
     },
