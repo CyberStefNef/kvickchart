@@ -3,6 +3,13 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.4](https://github.com/CyberStefNef/kvickchart/compare/v0.6.3...v0.6.4) (2027-01-01)
+
+
+### Bug Fixes
+
+* **react:** keep keyboard readings of a previous chart out of the next one ([#35](https://github.com/CyberStefNef/kvickchart/issues/35)) ([fb5167d](https://github.com/CyberStefNef/kvickchart/commit/fb5167d1ecc56b9c2d3b5ae4f7652de029b26199))
+
 ## [0.6.3](https://github.com/CyberStefNef/kvickchart/compare/v0.6.2...v0.6.3) (2027-01-01)
 
 

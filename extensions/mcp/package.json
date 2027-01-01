@@ -1,6 +1,6 @@
 {
   "name": "@kvickchart/mcp",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "description": "Interactive KvickChart charts in Claude and other apps that support MCP Apps.",
   "type": "module",
