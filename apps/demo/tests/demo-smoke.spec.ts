@@ -630,12 +630,14 @@ async function axisTickTexts(
 }
 
 async function axisTickSnapshot(page: Page, paneId: string, axisId: string) {
-  return page
-    .locator(`.kvick-axis-ticks[data-pane-id="${paneId}"][data-axis-id="${axisId}"] .kvick-axis-tick`)
-    .evaluateAll(nodes => nodes.filter(node => node.getClientRects().length > 0).map(node => {
+  // In one step: a locator finds the labels first, and new ones may replace them before it reads them.
+  return page.evaluate(([pane, axis]) => {
+    const ticks = document.querySelectorAll(`.kvick-axis-ticks[data-pane-id="${pane}"][data-axis-id="${axis}"] .kvick-axis-tick`);
+    return [...ticks].filter(node => node.getClientRects().length > 0).map(node => {
       const rect = node.getBoundingClientRect();
       return { label: node.textContent ?? "", position: Math.round((rect.left + rect.width / 2) * 10) / 10 };
-    }));
+    });
+  }, [paneId, axisId]);
 }
 
 async function axisTickPositions(page: Page, paneId: string, axisId: string): Promise<readonly number[]> {
