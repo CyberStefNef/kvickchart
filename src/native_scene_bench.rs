@@ -21,6 +21,8 @@ fn input_of(
     input
 }
 
+/// `scripts/bench-engine.mjs` counts the instructions in here, so it must stay a function.
+#[inline(never)]
 fn time<T>(work: impl FnOnce() -> T) -> (f64, T) {
     let start = Instant::now();
     let value = work();

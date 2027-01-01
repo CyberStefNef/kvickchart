@@ -1,8 +1,6 @@
 # Extensions
 
-Optional VS Code and PyCharm companions and an MCP server. They share KvickChart's
-version, are not in the Python package, and are not published yet.
+- [MCP server](mcp/README.md): charts in Claude and other AI apps
+- [VS Code](vscode/README.md) and [PyCharm](jetbrains/README.md): charts of Python scripts inside the editor
 
-Build instructions, release checks and publication status are documented in
-[Editor extensions and MCP server](../docs/ide-extensions.md). Marketplace credentials
-are separate from PyPI credentials. Artifacts go to `dist/extensions/`.
+None of them is published yet. They share the version of KvickChart.

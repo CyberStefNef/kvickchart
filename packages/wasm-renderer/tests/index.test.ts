@@ -1663,6 +1663,8 @@ describe("WASM renderer bridge", () => {
     };
 
     const bridge = await initializedBridge(chart);
+    await bridge.setRenderInput(input);
+    expect(transformRequests).toEqual([]);
     await bridge.setRenderInput(transformedInput);
     await bridge.setRenderInput({
       ...transformedInput,
@@ -1703,6 +1705,9 @@ describe("WASM renderer bridge", () => {
       y: "__kvickchart_transform_temperature_y",
       length: 2,
     });
+    await bridge.setRenderInput(input);
+    expect(transformRequests).toHaveLength(2);
+    expect(transformRequests[1]).toEqual([]);
   });
 
   test("recomputes only the transform pipelines whose source data changed", async () => {

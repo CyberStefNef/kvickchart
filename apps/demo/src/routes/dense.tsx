@@ -13,21 +13,8 @@ import {
 } from "@kvickchart/react";
 
 /**
- * Dense many-series fixture.
- *
- * The shape mirrors `src/native_picking_bench.rs` and the downstream raw sensor
- * timeline that regressed: one shared implicit range x axis at one-minute
- * resolution over seven days, and one nullable numeric y column per trace. The
- * existing demo route scales sample count over four named series, so it never
- * exercises the series-count axis where projection, scene rebuild, and
- * nearest-mode picking all scale.
- *
- * Series count and sample count are search parameters so the same route can
- * bracket the workload:
- *
- * ```text
- * /dense?series=629&samples=10080
- * ```
+ * Very many series, as in `src/native_picking_bench.rs`. Both numbers can be changed:
+ * `/dense?series=629&samples=10080`
  */
 type DenseRow = Record<string, number>;
 

@@ -35,7 +35,7 @@ Every series needs `x` and `y`. Some need more fields.
 | `pie` | | `innerRadius`: `0.6` makes a donut; `padAngle`, `cornerRadius`, `colors` |
 | `radar` | | `fill`, `gridShape`, `markerRadius` |
 | `radial` | | `innerRadius`, `cornerRadius`, `colors`, `trackColor` |
-| `polar-bar` | | `angularWidth`, `colorScale` |
+| `polar-bar` | | `angularWidth`, `colorScale`, `zeroAngle`, `gridLevels`, `angularTicks`, `sectors` |
 | `candlestick`, `ohlc` | `open`, `high`, `low`; `y` is the close | `risingColor`, `fallingColor` |
 | `boxplot` | `low`, `q1`, `q3`, `high`; `y` is the median | `width` |
 | `errorbar` | `low`, `high` | `width` |

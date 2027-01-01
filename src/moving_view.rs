@@ -27,7 +27,7 @@ pub(super) struct ViewScene {
 struct NextScene {
     layout: NativePreparedLayout,
     /// Nothing once the scene is on its way to the GPU.
-    builder: Option<NativeSceneBuilder>,
+    builder: Option<Box<NativeSceneBuilder>>,
     revision: u64,
     ms: f64,
 }
@@ -219,7 +219,7 @@ impl KvickChart {
             }
             self.moving.next = Some(NextScene {
                 layout: view.clone(),
-                builder: Some(NativeSceneBuilder::for_viewport(view, metrics)),
+                builder: Some(Box::new(NativeSceneBuilder::for_viewport(view, metrics))),
                 revision: self.native_scene_revision,
                 ms: 0.0,
             });

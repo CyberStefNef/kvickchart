@@ -68,7 +68,7 @@ impl ResidentTail {
 pub(super) struct SceneRenewal {
     layout: NativePreparedLayout,
     /// Empty once the scene is on its way to the GPU.
-    builder: Option<NativeSceneBuilder>,
+    builder: Option<Box<NativeSceneBuilder>>,
     revision: u64,
     /// Whether it follows one that came too late.
     again: bool,
@@ -83,7 +83,7 @@ impl SceneRenewal {
         let builder = NativeSceneBuilder::new(layout, metrics);
         builder.full_coverage.then(|| Self {
             layout: layout.clone(),
-            builder: Some(builder),
+            builder: Some(Box::new(builder)),
             revision,
             again: false,
         })

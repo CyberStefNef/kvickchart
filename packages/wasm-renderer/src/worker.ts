@@ -1,3 +1,4 @@
+import { loadRest, receiveModule, requestRest, workerModule, type WorkerModuleMessage } from "./worker-module.ts";
 import * as generated from "./generated/kvickchart.js";
 import { readWasmStream } from "./stream.ts";
 import type {
@@ -40,6 +41,35 @@ type WorkerGlobalLike = {
 };
 
 const workerGlobal = globalThis as unknown as WorkerGlobalLike;
+const ready = workerModule.then((module) => generated.initialize(module, loadRest));
+// Requests awaiting the same promise report any error to the page.
+ready.catch(() => {});
+async function loadWholeEngine(): Promise<void> {
+  const [rest] = await Promise.all([requestRest(), ready]);
+  // A page with the engine in one file has nothing to add.
+  if (rest) generated.installRest(rest);
+}
+let following: Promise<void> | undefined;
+let interrupted = false;
+/**
+ * Gets the second file for a chart that is on the screen. If the connection fails, the chart keeps
+ * its picture and its tooltip. What may need more waits for the next attempts, instead of failing.
+ */
+async function followUp(): Promise<void> {
+  for (const seconds of [1, 2, 4, 8, 16, 0]) {
+    try {
+      await loadWholeEngine();
+      break;
+    } catch {
+      interrupted = true;
+      await new Promise((resolve) => setTimeout(resolve, seconds * 1000));
+    }
+  }
+  interrupted = false;
+}
+const answeredByFirst = new Set<RendererWorkerRequest["type"]>(["pick", "axisTicks", "resolvedAxisDomains", "destroy"]);
+// Charts of these marks draw and answer the pointer with the first file of the engine.
+const firstMarks = new Set(["line", "area", "bar", "scatter"]);
 let loadedSource: { id: string; source: WasmStreamSource } | undefined;
 const renderer = createWasmRendererBridge({
   loadWasm: loadGeneratedWasmBindings,
@@ -77,7 +107,11 @@ workerGlobal.addEventListener("unhandledrejection", (event) => {
 });
 
 workerGlobal.addEventListener("message", (event) => {
-  const message = event.data as RendererWorkerRequest;
+  const message = event.data as RendererWorkerRequest | WorkerModuleMessage;
+  if (message.type === "wasm" || message.type === "wasmRest") {
+    receiveModule(message);
+    return;
+  }
   const receivedAt = performance.now();
   if (message.type === "initialize") {
     warmCanvasContext((message.payload as RendererSurface).canvas);
@@ -106,12 +140,15 @@ function shouldSerializeRequest(type: RendererWorkerRequest["type"]): boolean {
 async function handleMessage(message: RendererWorkerRequest, receivedAt: number): Promise<void> {
   const start = performance.now();
   try {
+    if (interrupted && !answeredByFirst.has(message.type)) await following;
     const result = await handleRequest(message, receivedAt);
     const handledMs = performance.now() - start;
     if ("error" in result && reportCrash(result.error.cause)) return;
     if (message.id !== 0) {
       workerGlobal.postMessage({ id: message.id, result, handledMs });
     }
+    // The chart is on the screen. Get what it may need later while nobody waits for it.
+    if (message.type === "setRenderInput" || message.type === "render") following ??= followUp();
   } catch (cause) {
     if (reportCrash(cause)) return;
     const handledMs = performance.now() - start;
@@ -146,7 +183,7 @@ async function handleRequest(message: RendererWorkerRequest, receivedAt: number)
         throw new Error(
           "A worker source is immutable; create a new source for another load",
         );
-      const factory = loadGeneratedWasmBindings().then((bindings) => {
+      const factory = loadWholeEngine().then(loadGeneratedWasmBindings).then((bindings) => {
         if (!bindings.WasmStreamSource)
           throw new Error("WASM stream decoder is unavailable");
         return (lengths: Uint32Array) =>
@@ -203,6 +240,9 @@ async function handleRequest(message: RendererWorkerRequest, receivedAt: number)
         };
       }
       currentSourceInput = hydrated;
+      if (hydrated.definition.series.some((series) => !firstMarks.has(series.type) || series.transforms?.length)) {
+        await loadWholeEngine();
+      }
       return await renderer.setRenderInput(hydrated);
     case "setSeriesStyles":
       return await renderer.setSeriesStyles(
@@ -445,7 +485,7 @@ function hydratedNumericField(options: {
 }
 
 async function loadGeneratedWasmBindings(): Promise<WasmRendererBindings> {
-  await generated.ready;
+  await ready;
   return {
     WasmStreamSource: generated.WasmStreamSource,
     create_chart: generated.create_chart,
@@ -455,8 +495,8 @@ async function loadGeneratedWasmBindings(): Promise<WasmRendererBindings> {
 
 /**
  * Creating the context blocks the worker for some milliseconds. Do it while the
- * module still downloads; the renderer then receives the same context. A failure
- * is reported there. The options must match `context_options` in src/gl.rs.
+ * page downloads and compiles the module. The renderer gets the same context
+ * and reports any failure. The options must match `context_options` in src/gl.rs.
  */
 function warmCanvasContext(canvas: unknown): void {
   if (typeof OffscreenCanvas === "undefined") return;

@@ -1,3 +1,4 @@
+import { createDefaultRendererWorker } from "./default-worker.ts";
 import {
   rangeField,
   residentNumericField,
@@ -275,11 +276,17 @@ export function createWorkerWasmRendererBridge(
   const contextListeners = new Set<() => void>();
   const frameListeners = new Set<() => void>();
 
+  let stopDefaultWorker: (() => void) | undefined;
+  const terminateWorker = () => {
+    if (stopDefaultWorker) stopDefaultWorker();
+    else worker?.terminate();
+    stopDefaultWorker = undefined;
+    worker = undefined;
+  };
   const stopFailedWorker = (failure: RendererBridgeFailure) => {
     workerFailure = failure;
     reset(failure);
-    worker?.terminate();
-    worker = undefined;
+    terminateWorker();
   };
 
   const ensureWorker = () => {
@@ -291,9 +298,14 @@ export function createWorkerWasmRendererBridge(
       return undefined;
     }
     try {
-      worker = options.createWorker
-        ? options.createWorker()
-        : createDefaultRendererWorker();
+      if (options.createWorker) {
+        worker = options.createWorker();
+      } else {
+        const started = createDefaultRendererWorker((cause) =>
+          stopFailedWorker(error("wasm_load_failed", "Failed to load the WASM renderer", cause)));
+        worker = started.worker;
+        stopDefaultWorker = started.terminate;
+      }
     } catch (cause) {
       // A Content-Security-Policy or a script on another origin blocks it.
       workerFailure = error(
@@ -406,8 +418,7 @@ export function createWorkerWasmRendererBridge(
       sourceDisposed = true;
       forgetInput();
       reset(error("renderer_not_initialized", "Source load cancelled or disposed"));
-      worker?.terminate();
-      worker = undefined;
+      terminateWorker();
     },
     initialize: async (surface) => {
       const initializeSequence = lifecycleSequence + 1;
@@ -582,8 +593,7 @@ export function createWorkerWasmRendererBridge(
         payload: undefined,
       } satisfies RendererWorkerRequest);
       if (!options.retainSource) {
-        worker?.terminate();
-        worker = undefined;
+        terminateWorker();
       }
     },
   };
@@ -702,12 +712,6 @@ type RendererWorkerResponse<T> = {
 
 const WORKER_LOAD_FAILURE =
   'The KvickChart worker script could not be loaded. With the Vite 6 or 7 development server, set optimizeDeps: { exclude: ["@kvickchart/wasm-renderer"] } in the Vite config. Otherwise check that the build serves the worker script and that the Content-Security-Policy allows it.';
-
-function createDefaultRendererWorker(): WasmRendererWorkerLike {
-  return new Worker(new URL("./worker.js", import.meta.url), {
-    type: "module",
-  });
-}
 
 function workerSurfacePayload(surface: RendererSurface): RendererSurface {
   return {

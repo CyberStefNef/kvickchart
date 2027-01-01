@@ -1294,7 +1294,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     };
   }, [pixelRatio, scheduleRendererSurfaceUpdate]);
 
-  useEffect(() => {
+  // Start the worker during the first commit. The plot, theme and axes can
+  // finish their layout while the worker and its WebAssembly load.
+  useLayoutEffect(() => {
     const canvas = localRef.current;
     if (!canvas) {
       return;
@@ -1322,18 +1324,19 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     };
   }, [diagnosticsRef, notifyDiagnosticsChanged, surfaceGeneration]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const canvas = localRef.current;
     if (!canvas || !renderer) {
       return;
     }
-    const surfaceConfig = measuredRendererSurfaceConfig(surfaceSize, pixelRatio);
+    const surfaceConfig = measuredRendererSurfaceConfig(latestSurfaceSizeRef.current, pixelRatio);
     if (!surfaceConfig) {
       return;
     }
 
     if (transferredGeneration.current === surfaceGeneration) {
-      if (rendererInitialized.current) {
+      // A replacement gets a fresh canvas after the previous renderer disconnects.
+      if (connectedRendererRef.current === renderer && rendererInitialized.current) {
         scheduleRendererSurfaceUpdate();
       }
       return;

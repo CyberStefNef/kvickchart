@@ -101,7 +101,7 @@ pub struct KvickChart {
     scene_is_partial: bool,
     partial_at_ms: f64,
     /// The scene with full coverage that replaces a partial one, prepared while nothing happens.
-    idle_scene: Option<(NativePreparedLayout, NativeSceneBuilder)>,
+    idle_scene: Option<(NativePreparedLayout, Box<NativeSceneBuilder>)>,
     /// The rows of each series that the resident scene itself has. Its tails have the later ones.
     resident_rows: Vec<usize>,
     tail: ResidentTail,
@@ -2074,7 +2074,7 @@ impl KvickChart {
             if !builder.full_coverage {
                 return Ok(None);
             }
-            self.idle_scene = Some((layout.clone(), builder));
+            self.idle_scene = Some((layout.clone(), Box::new(builder)));
         }
         let (layout, builder) = self.idle_scene.as_mut().unwrap();
         if builder.step(layout, &self.data_store).map_err(js_error)? {
@@ -2082,7 +2082,7 @@ impl KvickChart {
             self.scene_is_partial = false;
             self.native_scene_builder = None;
             self.bump_native_scene_revision();
-            self.stage_built_scene(self.native_scene_revision, layout, builder)?;
+            self.stage_built_scene(self.native_scene_revision, layout, *builder)?;
         }
         Ok(Some(0.0))
     }

@@ -20,13 +20,10 @@
       80.0
     ],
     "wheelGroupGapMs": 350,
-    "canvasNodeId": 13538,
     "omittedHandlers": {
       "wheel": 8,
       "move": 43
-    },
-    "trace": "Trace-20260904T222557.json.gz",
-    "sha256": "769be40fcca8c1b90ea71bb0efda2b4adcd64ccf9a363d58d351320f172f16c2"
+    }
   },
   "viewport": {
     "width": 1291,

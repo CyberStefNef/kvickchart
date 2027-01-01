@@ -415,6 +415,7 @@ export type PolarSectorAnnotation = {
 /** Polar bars: x is a continuous direction, y is the radial endpoint. */
 export type PolarBarSeriesDefinitionInput<Field extends string = string, Id extends string = string> = SeriesDefinitionCommon<Field, Id> & {
   readonly type: "polar-bar";
+  /** Unit of x, angularWidth, angularTicks and sectors. Defaults to degrees. */
   readonly angleUnit?: "degrees" | "radians";
   /** Screen-space clockwise radians from right for input angle zero. Default -pi/2 (north). */
   readonly zeroAngle?: number;
@@ -424,7 +425,9 @@ export type PolarBarSeriesDefinitionInput<Field extends string = string, Id exte
   readonly baseline?: number;
   /** Fraction of the pane radius, leaving room for angular labels. Default 0.8. */
   readonly outerRadius?: number;
+  /** Number of rings. Defaults to 5; zero hides them. */
   readonly gridLevels?: number;
+  /** Directions with a spoke and a label. Defaults to the four main ones. */
   readonly angularTicks?: readonly number[];
   readonly colorScale?: ColorScaleInput;
   readonly fill?: FillStyleInput;

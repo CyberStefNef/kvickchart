@@ -26,17 +26,15 @@ Where many rows share a pixel, they are drawn as one: bars and lines show the lo
 
 ## Add many points at once
 
-Collect new points and send them together: one big `appendData` costs less than many small ones. Zooming goes on while the chart works them in, unless a series has `transforms`.
-
-The call itself copies the values on the page. For two typed arrays of a million values, that takes some tens of milliseconds. Plain arrays take longer.
+Collect new points and send them together, in typed arrays: one big `appendData` costs less than many small ones. Zooming goes on while the chart works them in, unless a series has `transforms`.
 
 ## Know what fits
 
-Each chart has its own worker and memory, up to 4 GB. That is about 400 million values. A `rangeField` takes no room.
+Each chart holds up to 4 GB, which is about 400 million values. A `rangeField` takes no room.
 
-When the memory is full, the chart shows the first rows that fit and says how many. It stays usable, but points that you add later do not show. `chart.status.error.code` is then `"memory_full"`. Load a shorter period or fewer columns, or set `keepLast` for live data.
+When the memory is full, the chart shows the first rows that fit and says how many. Points that you add later do not show, and `chart.status.error.code` is `"memory_full"`. Load a shorter period or fewer columns, or set `keepLast` for live data.
 
-Arrays that you pass stay in the memory of the page, and so does the chart's copy of them. Count on up to 10 GB for each full chart with arrays. A stream needs none of that in the page, so use one for very large data.
+Arrays also stay in the memory of the page. A stream does not, so use one for very large data.
 
 ## With a million rows
 
@@ -57,8 +55,33 @@ State that changes with the pointer, such as `xRange`, renders everything below 
 
 Up to 20,000 points, `KvickChart` uses all pixels of a sharp screen. That is up to four times as many, so leave `pixelRatio` alone for larger data.
 
+## Show the first chart sooner
+
+The first chart on a page also loads the engine, in two files. Line, area, bar, and scatter charts draw with the first one. Later charts reuse both.
+
+- **Compress `.wasm` files** with Brotli or gzip, as your JavaScript. Look for `Content-Encoding` in the network tab.
+- **Serve them as `application/wasm`.** The browser then compiles them while they arrive.
+- **Cache them for long.** Their names change with their content.
+- **Load the chart together with its data**, not after it.
+
+If a route loads its chart lazily, start the engine at the same time:
+
+```ts
+import { preloadRenderer } from "@kvickchart/react/preload";
+
+export async function loadChart<Module>(load: () => Promise<Module>) {
+  const cancel = preloadRenderer();
+  try {
+    return await load(); // such as import("./ChartPanel")
+  } catch (error) {
+    cancel();
+    throw error;
+  }
+}
+```
+
+The next chart uses it. Without one, it stops after 30 seconds.
+
 ## Measure it
 
-Use a production build. The first chart on a page also starts a worker and loads WebAssembly, so measure a later one or a zoom.
-
-If zooming is slow, record it in the browser's performance panel. The time is most often in your own components.
+Use a production build, and measure the first chart, a second one, and a zoom separately. If zooming is slow, record it in the performance panel of the browser. The time is most often in your own components.

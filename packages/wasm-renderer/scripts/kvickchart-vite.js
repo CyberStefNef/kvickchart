@@ -1,30 +1,37 @@
 /* @ts-self-types="./kvickchart.d.ts" */
 import * as bindings from "./kvickchart_bg.js";
 
-// Bundlers recognize `new URL(..., import.meta.url)` and serve the file as an asset.
-async function loadWasm(imports) {
-  const response = await fetch(new URL("./kvickchart_bg.wasm", import.meta.url));
-  if (!response.ok) {
-    throw new Error(`Could not load ${response.url}: HTTP ${response.status}`);
-  }
-  // Streaming compilation rejects every other content type.
-  const { instance } =
-    response.headers.get("Content-Type")?.toLowerCase() === "application/wasm"
-      ? await WebAssembly.instantiateStreaming(response, imports)
-      : await WebAssembly.instantiate(await response.arrayBuffer(), imports);
-  return instance;
+// The published engine comes in two files, see scripts/wasm-split.mjs. The first calls functions of
+// the second through a table. Until the second is here, the places in that table lead back to this
+// script. Neither file has a copy of what is in the other.
+let engine;
+let loadRest;
+const placeholders = new Proxy({}, {
+  get: (_, place) => (...args) => {
+    if (loadRest) installRest(loadRest());
+    const table = Object.values(engine).find((value) =>
+      value instanceof WebAssembly.Table && value !== engine.__wbindgen_externrefs && value.get(0));
+    return table.get(+place)(...args);
+  },
+});
+
+/** `load` returns the second module at once. It is only called if a function of it is needed early. */
+export async function initialize(module, load) {
+  loadRest = load;
+  ({ exports: engine } = await WebAssembly.instantiate(module, {
+    "./kvickchart_bg.js": bindings,
+    "placeholder.deferred": placeholders,
+  }));
+  bindings.__wbg_set_wasm(engine);
+  engine.__wbindgen_start?.();
 }
 
-// Start the download when the worker starts, not when its first message arrives.
-export const ready = loadWasm({
-  "./kvickchart_bg.js": bindings,
-}).then(({ exports }) => {
-  bindings.__wbg_set_wasm(exports);
-  // wasm-bindgen only emits a start function when something needs one.
-  exports.__wbindgen_start?.();
-});
-// Callers that await it still see a failure.
-ready.catch(() => {});
+/** Puts the functions of the second module in their places, once. */
+export function installRest(module) {
+  if (!loadRest) return;
+  new WebAssembly.Instance(module, { primary: engine });
+  loadRest = undefined;
+}
 
 export const KvickChart = bindings.KvickChart;
 export const WasmStreamSource = bindings.WasmStreamSource;

@@ -1,16 +1,5 @@
-## Summary
+## What changes for the user
 
-Describe the problem and the solution.
+## How you checked it
 
-## Verification
-
-List the commands and manual checks you ran.
-
-## Checklist
-
-- [ ] The change is focused and linked to an issue when appropriate.
-- [ ] Tests cover the changed behavior, or the PR explains why they are not applicable.
-- [ ] Public behavior and APIs are documented.
-- [ ] Generated files were updated only when their source changed.
-- [ ] No local settings, secrets, build output, or debug artifacts are included.
-- [ ] `pnpm check` passes locally, or any unrun checks are identified above.
+<!-- `pnpm check`, plus what you tried by hand. Say what you did not run. -->

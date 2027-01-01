@@ -867,6 +867,7 @@ struct OrderedCells {
 /// Rows, and what they are sorted by before their place.
 type SortedCells = (Vec<u32>, Option<CellStrips>);
 
+#[inline(never)]
 fn order_cells(
     reader: &MarkReader<'_>,
     previous: Option<&MarkColumns>,
@@ -1215,6 +1216,7 @@ impl LaneBuilder {
     }
 
     /// Moves the rows that wait into their lanes.
+    #[inline(never)]
     fn take_in(&mut self, reader: &MarkReader<'_>) -> KvickResult<()> {
         self.waiting = 0;
         self.unsorted.resize(self.lanes.len(), false);
@@ -1248,6 +1250,7 @@ impl LaneBuilder {
         Ok(())
     }
 
+    #[inline(never)]
     fn finish(mut self, reader: &MarkReader<'_>) -> KvickResult<Vec<Arc<IntervalLane>>> {
         self.take_in(reader)?;
         for (lane, unsorted) in self.lanes.iter_mut().zip(self.unsorted) {

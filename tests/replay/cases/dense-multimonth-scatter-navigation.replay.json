@@ -8,7 +8,7 @@
   "provenance": {
     "kind": "authored",
     "inferred": [],
-    "workload": "Eight original paired series with 301021 minute slots each and periodic gaps, matching the scale of the supplied April\u2013October scatter route."
+    "workload": "Eight original paired series with 301021 minute slots each and periodic gaps."
   },
   "viewport": {
     "width": 1440,

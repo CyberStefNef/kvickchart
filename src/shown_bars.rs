@@ -194,6 +194,7 @@ pub(super) struct BarShape {
 impl ShownBars {
     /// `place` tells after how many turns a bar starts, and how far out it reaches. It is not a
     /// number where there is no bar.
+    #[inline(never)]
     pub(super) fn update(
         previous: Option<&Self>,
         length: usize,
