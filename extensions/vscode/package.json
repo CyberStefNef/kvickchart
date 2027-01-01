@@ -2,7 +2,7 @@
   "name": "kvickchart-viewer",
   "displayName": "KvickChart Viewer",
   "description": "Interactive KvickChart figures from Python scripts, using the existing Python Run and Debug workflows.",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "publisher": "kvickchart",
   "license": "MIT",
   "engines": {
