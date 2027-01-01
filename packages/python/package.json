@@ -6,6 +6,6 @@
   "dependencies": {
     "@kvickchart/core": "workspace:*",
     "@kvickchart/wasm-renderer": "workspace:*",
-    "html-to-image": "^2.3.8"
+    "html-to-image": "^2.3.77"
   }
 }
