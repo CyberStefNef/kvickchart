@@ -3,6 +3,18 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.3](https://github.com/CyberStefNef/kvickchart/compare/v0.6.2...v0.6.3) (2027-01-01)
+
+
+### Features
+
+* show the first chart sooner ([#33](https://github.com/CyberStefNef/kvickchart/issues/33)) ([41830d4](https://github.com/CyberStefNef/kvickchart/commit/41830d4ec740fa2e8419d431be2c9293068cdd3e))
+
+
+### Bug Fixes
+
+* **react:** show the focus ring only to the keyboard ([#31](https://github.com/CyberStefNef/kvickchart/issues/31)) ([ab9fe8f](https://github.com/CyberStefNef/kvickchart/commit/ab9fe8f118d5cdb39d0ac6c0e1f0b69dd3ecc5c4))
+
 ## [0.6.2](https://github.com/CyberStefNef/kvickchart/compare/v0.6.1...v0.6.2) (2026-12-27)
 
 
