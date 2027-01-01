@@ -79,6 +79,8 @@ export default function FirstChart() {
 - **Tooltip, legend, messages**: `KvickChartTooltip`, `KvickChartLegend`, and `KvickChartStatus` work here too, with `@kvickchart/react/styles.css`. For your own tooltip, give `Chart.Tooltip` a `content`; `useChartInspection()` returns what is under the pointer.
 - **Names at the ends of lines**: `useChartLineEnds` calls you with their positions in every frame.
 - **Look**: the parts draw plain marks and do not follow the page. Set the `theme` of the definition. `kvickTheme.light` and `kvickTheme.dark` are the look of `KvickChart`: `theme: { ...kvickTheme.dark, background: colorFromHex("#10151c") }`.
+- **Axes**: readers can drag and zoom the numbers of an axis. `navigation={false}` on `Chart.AxisTicks` and `Chart.AxisLabel` turns that off. `tickLaneSize="auto"` fits the numbers, and the same `tickLaneGroup` lines them up across plots.
+- **Range of one axis**: `useChartAxisDomain({ chart, axisId, domain, onDomainChange })` connects it to your state.
 - **Sharp lines**: `pixelRatio="device"` on `Chart.Surface` uses all pixels of a sharp screen. Leave it out above about 20,000 points.
 
 `Chart.Root` must be exactly as large as the canvas, so put everything else over it or outside.

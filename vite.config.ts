@@ -60,8 +60,8 @@ export default defineConfig({
     tasks: {
       // Builds. `wasm` is quick by default; CI builds the file that is published.
       wasm: task("bash scripts/package-wasm.sh", [
-        ...engine, "!src/native/**", "!src/bin/**", "scripts/{package-wasm.sh,wasm-bindgen.mjs}", "packages/wasm-renderer/scripts/kvickchart-vite.js",
-      ], { output: ["packages/wasm-renderer/src/generated/**"], env: ["CI", "KVICKCHART_WASM", "KVICKCHART_WASM_PROFILE"] }),
+        ...engine, "!src/native/**", "!src/bin/**", "scripts/{package-wasm.sh,shorten-wasm-names.mjs,wasm-bindgen.mjs,wasm-split.mjs,wasm-first.txt}", "packages/wasm-renderer/scripts/kvickchart-vite.js",
+      ], { output: ["packages/wasm-renderer/src/generated/**"], env: ["CI", "KVICKCHART_WASM", "KVICKCHART_WASM_NAMES", "KVICKCHART_WASM_PROFILE"] }),
       packages: task([
         "pnpm run generate:site",
         "node scripts/build-package-docs.mjs",
@@ -150,6 +150,6 @@ export default defineConfig({
     },
   },
   test: {
-    include: ["packages/{core,react,wasm-renderer}/tests/**/*.test.{ts,tsx}", "scripts/*.test.ts"],
+    include: ["packages/{core,react,wasm-renderer}/tests/**/*.test.{ts,tsx}", "{scripts,tests/startup}/*.test.ts"],
   },
 });

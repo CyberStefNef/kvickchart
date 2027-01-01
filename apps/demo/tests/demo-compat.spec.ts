@@ -21,7 +21,7 @@ test("loads the production worker and renders through WebGL", async ({
 
   context.on("response", (response) => {
     const url = response.url();
-    if (/\/(?:worker-[^/]+\.js|kvickchart_bg-[^/]+\.wasm)$/.test(new URL(url).pathname)) {
+    if (/\/(?:worker-[^/]+\.js|kvickchart_first-[^/]+\.wasm)$/.test(new URL(url).pathname)) {
       assetResponses.push({
         contentType: response.headers()["content-type"],
         status: response.status(),

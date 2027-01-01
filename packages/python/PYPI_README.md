@@ -23,8 +23,7 @@ chart = kc.plot(frame, x="time", y=["north", "south"])
 chart.save("chart.html")  # one self-contained interactive page
 ```
 
-When Claude Code, Codex or another coding agent runs a script, `show()` saves a
-PNG and prints its path, so the agent can show the chart in the conversation.
+When a coding agent runs a script, `show()` saves a PNG and prints its path instead.
 
 ## Supported platforms
 
@@ -36,16 +35,8 @@ Prebuilt wheels support CPython 3.10 or newer on:
 | macOS | Apple silicon, Intel | macOS 11 |
 | Windows | x64, ARM64 | Windows 10 (x64), Windows 11 (ARM64) |
 
-On Alpine and other systems, pip builds the package from source. That needs a C
-compiler, takes several minutes, and is untested. It uses an
-installed [Rust](https://rustup.rs) toolchain, which must be 1.96 or newer, or
-downloads one. Free-threaded Python and PyPy are not supported.
+Elsewhere, pip builds from source, which is untested and needs a C compiler and
+[Rust](https://rustup.rs) 1.96 or newer. Free-threaded Python and PyPy are not supported.
 
-## Status
-
-This is an alpha: the API may change between releases. `save()` never launches a
-browser; the older screenshot exporter is available through `backend="browser"`
-with the `browser-export` extra. Optional companions that embed script charts in
-VS Code and PyCharm are separate and not published yet.
-
-See the [Python documentation](https://kvickchart.com/docs/python/).
+This is an alpha, so the API may change between releases. See the
+[documentation](https://kvickchart.com/docs/python/).

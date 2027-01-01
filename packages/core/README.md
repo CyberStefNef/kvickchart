@@ -1,13 +1,9 @@
 # `@kvickchart/core`
 
-Framework-independent chart definitions, normalized data, state, commands, and
-events for [KvickChart](https://github.com/CyberStefNef/kvickchart).
-
-Most React applications should install
-[`@kvickchart/react`](https://www.npmjs.com/package/@kvickchart/react), which
-re-exports the definition helpers and connects this core to the worker renderer.
-Use this package directly when building another framework adapter or integrating
-the state model without React.
+The definitions, data, and state of [KvickChart](https://github.com/CyberStefNef/kvickchart), without
+a framework and without drawing. For React, install
+[`@kvickchart/react`](https://www.npmjs.com/package/@kvickchart/react) instead. Use this package to
+connect another framework.
 
 ```bash
 npm install @kvickchart/core
@@ -44,16 +40,9 @@ const data = normalizeChartData({
 })
 ```
 
-`normalizeChartData` prepares fields for the core; it does not draw a chart.
-`createKvickChartCore` manages atoms, commands, and events. A rendering adapter
-must supply measured layout and connect a renderer.
+`createKvickChartCore` holds the state and runs the commands. Your adapter measures the layout and
+connects [`@kvickchart/wasm-renderer`](https://www.npmjs.com/package/@kvickchart/wasm-renderer). The
+[architecture](https://github.com/CyberStefNef/kvickchart/blob/main/docs/architecture.md) shows how the
+parts fit together, and the [API reference](https://kvickchart.com/docs/api/) lists them.
 
-Use `defineSource` for named row accessors and original-row inspection. Use
-`readFieldValue` or `createChartDataView` for optional local reads. Native
-WASM fields expose handles, not JavaScript value arrays.
-
-- [Data](https://kvickchart.com/docs/data/)
-- [Commands](https://kvickchart.com/docs/options/#commands)
-- [Rendering architecture](https://github.com/CyberStefNef/kvickchart/blob/main/docs/architecture.md)
-
-Alpha APIs may change between releases.
+This is an alpha, so the API may change between releases.

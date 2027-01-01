@@ -12,7 +12,7 @@ dependencies = ["typing-extensions>=4.12; python_version < '3.13'"]
 license = "MIT"
 license-files = ["licenses/*.txt", "THIRD_PARTY_NOTICES.txt"]
 authors = [{name = "KvickChart contributors"}]
-# Only list platforms with a qualified wheel; see docs/native-release.md.
+# Only list platforms with a qualified wheel; see docs/releasing.md.
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Framework :: Jupyter",

@@ -51,4 +51,4 @@ chart = chart.add_series(type="scatter", x="day", y="north", marker={"radius": 4
 - Needs Python 3.10 or newer on Linux, macOS, or Windows.
 - One chart holds up to 20 million values.
 - Gradients work in notebooks, the browser, and HTML files. The window and PNG or SVG files raise an error.
-- Editors, styling, and display settings are in the [detailed notes](https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md).
+- Styling, many images at once, and display settings are in the [detailed notes](https://github.com/CyberStefNef/kvickchart/blob/main/docs/python.md).

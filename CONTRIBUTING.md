@@ -1,235 +1,74 @@
-# Contributing to KvickChart
+# Contributing
 
-Thanks for helping improve KvickChart. Contributions of code, tests,
-documentation, examples, performance investigations, and focused bug reports
-are welcome.
+Small fixes can go straight to a pull request. Open an issue first for a large feature, a change of
+the public API, or a new dependency. Please follow the [Code of Conduct](CODE_OF_CONDUCT.md), and
+report vulnerabilities [privately](SECURITY.md).
 
-By participating, you agree to follow the
-[Code of Conduct](CODE_OF_CONDUCT.md).
+## Set up
 
-## Before you start
-
-Use a GitHub Issue to discuss large features, public API changes, new
-dependencies, or architectural changes before investing in an implementation.
-Small fixes and documentation improvements can go directly to a pull request.
-
-Keep proposals within the existing product boundary unless the issue explicitly
-expands it. KvickChart focuses on interactive browser analysis. The
-[charts page](docs/guide/charts.md) and the
-[list of missing features](docs/guide/help.md#what-is-missing) describe
-the current scope.
-
-## Prerequisites
-
-- Linux, macOS, or WSL;
-- Node.js 26 or newer;
-- [pnpm](https://pnpm.io/installation);
-- [rustup](https://rustup.rs). It installs the Rust version in `rust-toolchain.toml` by itself;
-- Python 3.10 or newer and [uv](https://docs.astral.sh/uv/) when changing the
-  Python package.
-
-## Set up the workspace
+You need Linux, macOS, or WSL with Node.js 26, [pnpm](https://pnpm.io/installation), and
+[rustup](https://rustup.rs). For the Python package also Python 3.10 or newer and
+[uv](https://docs.astral.sh/uv/).
 
 ```bash
 pnpm install
 pnpm exec playwright install chromium
-pnpm build
+pnpm build      # a few minutes the first time
+pnpm dev:demo   # localhost:59607, to try changes
+pnpm dev:site   # localhost:59608, the website
 ```
 
-`pnpm build` compiles the Rust engine to WebAssembly and then builds the packages. The first
-time takes a few minutes; later it builds only what changed.
+## Where things are
 
-Run one of the development applications:
+| Path | What is in it |
+| --- | --- |
+| `packages/core` | Definitions, data, state, and commands |
+| `packages/react` | The `Chart.*` parts and `KvickChart` |
+| `packages/wasm-renderer` | The worker and the WebAssembly bridge |
+| `src` | The engine in Rust: scales, picking, geometry, and WebGL2 |
+| `packages/native-css`, `packages/python-native` | PNG, SVG, and windows without a browser, and their Python binding |
+| `packages/python` | The Python API and its viewer |
+| `extensions` | MCP server, VS Code, and PyCharm |
+| `registry` | The charts to copy |
+| `docs/guide`, `apps/site` | The guide, and the website made from it |
+| `apps/demo` | A playground that the browser tests use |
+| `tests/replay`, `tests/startup` | [Recorded gestures](tests/replay/README.md) and the [benchmark](tests/startup/README.md) |
 
-```bash
-pnpm dev:site
-pnpm dev:demo
-```
+Read the [rules of the architecture](docs/architecture.md#rules) before you move work between them.
 
-The documentation site uses port `59608`; the development demo uses port
-`59607`.
-
-## Repository structure
-
-| Path                     | Purpose                                                                    |
-| ------------------------ | -------------------------------------------------------------------------- |
-| `packages/core`          | Chart definitions, normalized data, state, commands, and events            |
-| `packages/react`         | React lifecycle, `Chart.*` parts, and the finished `KvickChart`             |
-| `packages/wasm-renderer` | Worker bridge and WASM runtime integration                                 |
-| `packages/python`        | Optional Python API and shared notebook/browser viewer                     |
-| `packages/native-css`    | PNG and SVG export and native windows without a browser                    |
-| `packages/python-native` | Python binding for the native export                                       |
-| `extensions/vscode`      | Optional chart panels for VS Code                                          |
-| `extensions/jetbrains`   | Optional chart panels for PyCharm                                          |
-| `extensions/mcp`         | MCP server that shows charts in Claude and other AI apps                   |
-| `src`                    | Rust layout, transforms, picking, scene construction, and WebGL2 rendering |
-| `registry`               | Charts to copy, each one `KvickChart` with a definition                    |
-| `apps/demo`              | Integrated development and performance workspace                           |
-| `apps/site`              | Documentation website, built from `docs/guide`                             |
-
-## Choose the right layer
-
-- Change definitions, data normalization, state, commands, or events in
-  `packages/core`.
-- Change React lifecycle, measurement, interactions, or headless components in
-  `packages/react`.
-- Change the worker protocol or WASM loading in `packages/wasm-renderer`.
-- Change transforms, scales, layout, picking, geometry, or GPU rendering in
-  `src`.
-- Change PNG/SVG export and native windows in `packages/native-css`, and their
-  Python binding in `packages/python-native`.
-- Change the finished chart in `packages/react/src/kvick-chart` and `packages/react/styles.css`, and
-  the charts to copy in `registry`.
-- Change user documentation and its examples in `docs/guide`.
-- Change the Python API and viewer in `packages/python`.
-- Change editor display discovery and panels in `extensions/vscode` and
-  `extensions/jetbrains`, and the MCP server in `extensions/mcp`.
-- Add integrated behavior and performance coverage in `apps/demo`.
-
-Read [docs/architecture.md](docs/architecture.md) before changing a boundary
-between those layers.
-
-## Generated files
-
-Do not hand-edit these files:
-
-- `apps/*/src/routeTree.gen.ts`;
-- `packages/wasm-renderer/src/generated/*`;
-- `apps/site/.generated/*`;
-- build output under `dist`, `target`, test results, or coverage directories.
-
-Route trees are generated by the TanStack Router plugin. `pnpm generate:site`
-generates the API reference and the installable chart blocks. Git ignores the WebAssembly
-file: `pnpm build` makes it from `src`.
-
-## Test your change
-
-Before requesting review, run the one command that checks everything:
+## Test
 
 ```bash
-pnpm check
-```
-
-It runs in parallel and skips every check whose files did not change since it last passed, so
-running it often is cheap. The Python checks need `pnpm setup:python` once.
-
-While you work, run a single task:
-
-```bash
-pnpm vp run test:rust     # or test:unit, test:types, test:docs, test:site, test:demo, ...
+pnpm check                # everything, except what did not change since it last passed
+pnpm vp run test:rust     # one task; vite.config.ts lists them
 pnpm test axis            # unit tests whose file name contains "axis"
+pnpm check:release        # also the packages as users install them
 ```
 
-`vite.config.ts` lists all tasks and what each needs first. A new check belongs there:
-[Vite+](https://viteplus.dev) then caches it, and CI runs the same tasks. Vite+ records by itself which
-files most checks read. Builds, Rust and browser tests have a list instead: if one was skipped although
-something it uses changed, that file is missing from its list.
+Python checks need `pnpm setup:python` once. A new check belongs in `vite.config.ts`, and CI then runs
+it too. If a check is skipped although a file that it uses changed, add that file to its list there.
 
-The WebAssembly file is a quick build that runs a little slower than the published one. Set
-`KVICKCHART_WASM_PROFILE=wasm` to measure speed. `pnpm check:release` builds that file and also checks the
-packages as users install them. `pnpm test:speed` measures frame times and needs an otherwise idle computer
-with a graphics card.
+Test rendering and interaction in a real browser, next to the layer that you changed. If charts there
+report "Failed to initialize the WASM renderer", Chromium may not reach your display: try
+`env -u DISPLAY`.
 
-GitHub CI runs the web, native or Python jobs that a change affects. A CI run on `main` keeps the
-tested packages and documentation, and publishing uses exactly those.
+`pnpm build` makes a quick engine that is slower than the published one. Set
+`KVICKCHART_WASM_PROFILE=wasm` before you measure anything.
 
-Browser, worker, GPU, CSP, asset-path, and WASM MIME behavior can differ from
-unit-test environments. Changes to rendering or interaction should include
-real-browser coverage.
+## Write documentation
 
-The browser checks run headless Chromium. If `DISPLAY` names an X server that
-the shell cannot reach (sandboxed shells, Wayland sessions without Xwayland),
-Chromium's GPU process exits, `chrome://gpu` reports "Could not open the default
-X display", WebGL is disabled, and charts report "Failed to initialize the WASM
-renderer". Unset `DISPLAY` for such runs, for example
-`env -u DISPLAY node packages/python/tests/check_wheel_render.mjs`.
+Guides are Markdown in `docs/guide` and must also read well on GitHub. Keep them short: a heading that
+names a task, a sentence or two, and the code. Settings belong in `options.md`. The API reference
+comes from doc comments, so every public export needs one.
 
-## Documentation
+- ` ```tsx my-example.tsx ` is a module that other examples can import. Add `live` to run it on the
+  website, and `show=9-15` to show only those lines at first.
+- `<!-- block: line -->` in `charts.md` shows a chart from `registry`.
+- After you rename a page, add its old address to `apps/site/build/redirects.ts`.
+- `docs/images/demo.png` and `social.png` are screenshots of the homepage.
 
-The guides are plain Markdown in `docs/guide`. They must read well on GitHub, where links
-between them are relative (`data.md#live-data`). `apps/site` turns them into the
-website with four additions:
+## Open a pull request
 
-- A code block that starts with ` ```tsx my-example.tsx ` is a module. Other examples can
-  import it as `./my-example`.
-- With ` ```tsx my-example.tsx live ` the website also runs it and shows the chart beside
-  the code. It needs a default export.
-- Add `show=9-15` to show only those lines at first. Show what the reader has to change.
-- `<!-- block: line -->` in `charts.md` shows a chart from `registry` with its install
-  command and fields. The build fails if a block other than `basic` is missing there.
-
-The pictures in the README and in shared links (`docs/images/demo.png` and `social.png`) are
-screenshots of the homepage chart; replace them when it changes.
-
-Keep the guides short: a heading that names a task, one or two sentences, and the lines that
-do it. Lists of settings belong in `options.md`, and everything else in the doc comments.
-
-The API reference comes from the doc comments in the packages, so every public export
-needs one.
-
-`pnpm dev:site` shows your changes while you write. The build checks links, headings and
-the redirects from old addresses (`apps/site/build/redirects.ts`); add one when you rename a
-page. `pnpm vp run test:docs` type-checks every example, and `pnpm vp run test:site` runs them in a
-browser.
-
-## Code and documentation conventions
-
-- Preserve the ownership boundaries and design invariants in the architecture
-  guide.
-- Prefer explicit, serializable contracts across the worker boundary.
-- Keep high-frequency interaction work bounded.
-- Do not retransmit unchanged resident data during viewport interaction.
-- Preserve visible extrema when changing line reduction.
-- Add tests beside the layer whose behavior changed.
-- Update the guides when changing public behavior.
-- Follow the existing TypeScript and Rust style; run rustfmt for Rust changes.
-- Avoid unrelated cleanup in a focused pull request.
-
-Developer-experience improvements must preserve performance, including the
-[direct WASM stream](docs/streaming-sources.md). Keep native source values out of
-JavaScript, retain bounded ingestion, and avoid new worker round trips or React
-updates on the interaction path. Changes affecting those paths require comparable
-before/after measurements with the existing replay budgets; do not weaken budgets
-to accommodate the change. Compile-time typing and documentation-only changes
-need their relevant checks, not unrelated GPU benchmarks.
-
-Keep the chart instance, atoms, commands, and composable `Chart.*` primitives as
-the public foundation. `KvickChart` uses only those parts, and the charts in `registry`
-use only `KvickChart`.
-
-## Pull requests
-
-A pull request should:
-
-- use a Conventional Commit title such as `feat: add stepped lines`,
-  `fix(core): preserve empty columns`, or `docs: clarify browser support`;
-- explain the user-visible problem and the chosen solution;
-- link the relevant issue when one exists;
-- include tests or explain why they are not applicable;
-- update public documentation for behavior or API changes;
-- contain no local settings, secrets, generated build directories, or debug
-  output;
-- pass the required CI checks.
-
-Maintainers may ask for a change to be split when it combines independent
-concerns. Reviews focus on correctness, API clarity, accessibility,
-performance, and maintainability.
-
-Squash merging uses the validated pull request title as the commit subject.
-Release Please uses those subjects to prepare one shared version of the npm
-and Python packages, the MCP server and the editor extensions. See [docs/releasing.md](docs/releasing.md) for the
-maintainer workflow.
-
-## Reporting problems
-
-Use the bug report template and include a minimal reproduction, browser and
-operating-system details, dataset scale, expected behavior, and actual
-behavior. Do not include private data.
-
-Report vulnerabilities privately according to [SECURITY.md](SECURITY.md).
-
-## Optional Python integration
-
-See [docs/python.md](docs/python.md) for build/test commands. Keep runtime code,
-shipped stubs and `_compatibility.json` aligned. Python and IDE dependencies must
-stay outside the shipping web path.
+Give it a title like `feat: add stepped lines` or `fix(core): keep empty columns`. It becomes the
+commit and the release note. Say what was wrong for the user and how you checked the fix. Leave
+unrelated cleanup out. [Releasing](docs/releasing.md) is for maintainers.

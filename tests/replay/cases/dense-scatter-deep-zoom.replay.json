@@ -8,7 +8,7 @@
   "provenance": {
     "kind": "authored",
     "inferred": [],
-    "workload": "Eight native paired measurement series over 301021 minute slots, with periodic gaps. Exercises precision cutover and recovery at the complete April-October route scale."
+    "workload": "Eight native paired measurement series over 301021 minute slots, with periodic gaps. Exercises precision cutover and recovery."
   },
   "viewport": {
     "width": 1280,

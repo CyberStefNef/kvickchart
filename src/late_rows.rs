@@ -20,7 +20,7 @@ pub(super) struct LateRows {
     /// The one with the rows that are being worked in.
     layout: NativePreparedLayout,
     /// Nothing once the scene is on its way to the GPU.
-    builder: Option<NativeSceneBuilder>,
+    builder: Option<Box<NativeSceneBuilder>>,
     /// The rows before them, if they become a tail of the resident scene and not a new one.
     tail_of: Option<Vec<usize>>,
     revision: u64,
@@ -113,7 +113,7 @@ impl KvickChart {
         self.late.rows = Some(LateRows {
             newest,
             layout,
-            builder: Some(builder),
+            builder: Some(Box::new(builder)),
             tail_of,
             revision,
             unfinished: false,

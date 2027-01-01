@@ -1263,6 +1263,8 @@ function syncSeriesTransforms(
   if (previous && !changed && previous.signatures.size === signatures.size) {
     return { signatures, results: previous.results };
   }
+  // An empty request clears old resident output. A new chart has none.
+  if (!previous && requests.length === 0) return { signatures, results: [] };
   const computed = chart.apply_series_transforms(requests);
   if (!Array.isArray(computed)) {
     throw new Error("WASM renderer returned an invalid transform result");

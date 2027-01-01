@@ -46,8 +46,10 @@ async function pack(directory) {
       bindgen,
     },
     wasm: {
-      defaultFeatures: false, binaryen: false,
-      sha256: createHash("sha256").update(await readFile(resolve(root, "packages/wasm-renderer/src/generated/kvickchart_bg.wasm"))).digest("hex"),
+      defaultFeatures: false,
+      // Published in two files, see scripts/wasm-split.mjs.
+      ...Object.fromEntries(await Promise.all(["first", "rest"].map(async (name) =>
+        [name, createHash("sha256").update(await readFile(resolve(root, `packages/wasm-renderer/src/generated/kvickchart_${name}.wasm`))).digest("hex")]))),
     },
     packages,
   };

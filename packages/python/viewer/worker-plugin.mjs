@@ -12,28 +12,30 @@ const root = resolve(import.meta.dirname, '../../..');
 const withoutDefaultWorker = {
   name: 'without-default-worker',
   enforce: 'pre',
-  transform(code, id) {
-    if (!/\/wasm-renderer\/(?:src|dist)\/index\.[jt]s$/.test(id)) return;
-    const result = code.replace(/new Worker\(new URL\("\.\/worker\.js", import\.meta\.url\), \{[^}]*\}\)/,
-      '(() => { throw new Error("This page supplies its own worker"); })()');
-    if (result === code) throw new Error('The default renderer worker has changed; update this build');
-    return {code: result, map: null};
+  load(id) {
+    if (/\/wasm-renderer\/(?:src|dist)\/default-worker\.[jt]s$/.test(id)) {
+      return 'export function createDefaultRendererWorker() { throw new Error("This page supplies its own worker"); }';
+    }
   },
 };
 
-// Compressed WASM is less than half the size, which matters in saved notebooks
-// and for hosts that limit the size of an embedded page.
+// The page has the whole engine in one file, so nothing has to follow. Compressed WASM
+// is less than half the size, which matters in saved notebooks and for hosts that limit
+// the size of an embedded page.
 const compressedWasm = {
   name: 'compressed-wasm',
   enforce: 'pre',
-  async transform(code, id) {
-    if (!id.endsWith('/generated/kvickchart.js')) return;
-    const data = gzipSync(await readFile(resolve(dirname(id), 'kvickchart_bg.wasm')), {level: 9}).toString('base64');
-    const result = code.replace('fetch(new URL("./kvickchart_bg.wasm", import.meta.url))', () => `new Response(
-      new Blob([Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0))]).stream()
-        .pipeThrough(new DecompressionStream('gzip')))`);
-    if (result === code) throw new Error('The WASM loader has changed; update this build');
-    return {code: result, map: null};
+  async load(id) {
+    if (!id.endsWith('/wasm-renderer/src/worker-module.ts')) return;
+    const data = gzipSync(await readFile(resolve(dirname(id), 'generated/kvickchart_bg.wasm')), {level: 9}).toString('base64');
+    return `
+      export function receiveModule() {}
+      export async function requestRest() {}
+      export function loadRest() {}
+      export const workerModule = WebAssembly.compileStreaming(new Response(
+        new Blob([Uint8Array.from(atob(${JSON.stringify(data)}), c => c.charCodeAt(0))]).stream()
+          .pipeThrough(new DecompressionStream('gzip')), { headers: { "Content-Type": "application/wasm" } }));
+    `;
   },
 };
 

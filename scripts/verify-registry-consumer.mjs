@@ -78,7 +78,7 @@ try {
   });
   page.on("response", (response) => {
     const path = new URL(response.url()).pathname;
-    if (/\/(?:worker-[^/]+\.js|kvickchart_bg-[^/]+\.wasm)$/.test(path)) {
+    if (/\/(?:worker-[^/]+\.js|kvickchart_first-[^/]+\.wasm)$/.test(path)) {
       assetResponses.push({
         path,
         status: response.status(),

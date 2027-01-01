@@ -1,8 +1,7 @@
 //! Regression guard for nearest-mode picking across many dense traces.
 //!
-//! The shape mirrors the raw sensor timeline that regressed: one shared
-//! implicit range x-axis at one-minute resolution over seven days, and a
-//! nullable numeric y column per inverter trace.
+//! One shared range x-axis with a row per minute over seven days, and a
+//! nullable numeric y column per trace.
 
 use super::*;
 use crate::data_store_tests::{native_render_input, set_fixed_axis_domain};
@@ -18,14 +17,12 @@ const TOP: f64 = 4_000.0;
 const PLOT: [f64; 4] = [80.0, 40.0, 1_480.0, 700.0];
 
 fn series_id(index: usize) -> String {
-    format!("inverter{index:03}")
+    format!("trace{index:03}")
 }
 
 /// Nullable one-minute samples for one trace.
 ///
-/// Traces drop out in runs rather than at isolated samples, matching how the
-/// raw feed reports inverter downtime, so the finite-run structure the picker
-/// walks is representative.
+/// Traces drop out in runs rather than at isolated samples, as sensors do.
 fn series_values(series_index: usize) -> Vec<f64> {
     let phase = series_index as f64 * 0.137;
     let gap_period = 320 + (series_index % 47) * 13;

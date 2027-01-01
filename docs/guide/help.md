@@ -21,9 +21,9 @@ In a chart you [built yourself](build-your-own.md), every pane needs a `Chart.Pa
 
 Browsers keep about 16 WebGL charts alive. Show only the ones in view, or put plots into [one chart](customize.md#stack-two-plots).
 
-## The chart lags
+## The chart lags or keeps loading
 
-See [Keep it fast](performance.md). The most common cause is `data` that is created again on every render.
+Most often, `data` is a new array on every render, so the chart loads it again and again. Create it outside the component or in `useMemo`. [Keep it fast](performance.md) has the other causes.
 
 ## Dragging and hovering do nothing
 
@@ -51,10 +51,6 @@ export default {
 
 Check that the `.wasm` and worker files load in the network tab. With a content security policy, allow `'wasm-unsafe-eval'` in `script-src` and `'self'` in `worker-src`.
 
-## It keeps loading again
-
-`data` is a new object on every render. Move it outside the component or into `useMemo`.
-
 ## The colors do not fit the page
 
 The chart uses the background color behind it. Over an image or a gradient, set `--kvick-background` and `--kvick-foreground` [yourself](customize.md#match-your-page).
@@ -69,7 +65,7 @@ Look at its result. `blocked` means that React owns this part, so change the pro
 
 ## Browsers and Next.js
 
-Current Chrome, Edge, Firefox, and Safari work. Every release is tested in Chromium, Firefox, and WebKit, but not yet on real phones or with mobile screen readers. The chart needs WebGL2 and draws in the browser only, so use a client component in Next.js.
+Current Chrome, Edge, Firefox, and Safari work. It is not yet tested on real phones or with their screen readers. The chart needs WebGL2 and draws in the browser only, so use a client component in Next.js.
 
 ## Still stuck?
 

@@ -8,7 +8,7 @@
   "provenance": {
     "kind": "authored",
     "inferred": [],
-    "workload": "Eight unsorted measurement series with 10080 original paired samples and periodic gaps, matching a one-week minute scatter workload."
+    "workload": "Eight unsorted measurement series with 10080 original paired samples and periodic gaps."
   },
   "viewport": {
     "width": 1440,

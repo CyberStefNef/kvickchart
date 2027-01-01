@@ -417,87 +417,26 @@ pub(super) fn prepare_native_marks(
     if sources.is_empty() {
         return Ok(None);
     }
+    prepare_extended_marks(input, store, previous, sources)
+}
+
+// Keep the extended mark implementations outside the startup path of charts
+// that only use the ordinary line, area, scatter and bar geometry.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
+fn prepare_extended_marks(
+    input: &NativeRenderInput,
+    store: &DataStore,
+    previous: Option<&NativePreparedLayout>,
+    sources: Vec<&NativeRenderSeries>,
+) -> KvickResult<Option<Arc<NativeMarkData>>> {
     let default = NativeMarkOptions::default();
-    for s in sources
-        .iter()
-        .filter(|s| matches!(s.mark, MarkKind::Radar | MarkKind::Radial))
-    {
-        let o = s.options.as_ref().unwrap_or(&default);
-        let x = input.axes.iter().find(|a| a.id == s.x_axis);
-        let y = input.axes.iter().find(|a| a.id == s.y_axis);
-        if x.is_none_or(|a| a.kind != crate::axis_ticks::AxisKind::Category)
-            || y.is_none_or(|a| {
-                a.kind == crate::axis_ticks::AxisKind::Category
-                    || a.scale.kind != NativeScaleType::Linear
-            })
-        {
-            return Err(KvickError::message(
-                "Polar charts require category x and linear numeric y axes",
-            ));
-        }
-        validate_polar_options(s.mark, o, x.and_then(|a| a.category_count))?;
-        for other in input
-            .series
-            .iter()
-            .filter(|other| other.pane == s.pane && other.id != s.id)
-        {
-            let b = other.options.as_ref().unwrap_or(&default);
-            if s.mark == MarkKind::Radial
-                || other.mark != MarkKind::Radar
-                || other.x_axis != s.x_axis
-                || other.y_axis != s.y_axis
-                || o.start_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
-                    != b.start_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
-                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
-                || o.grid_shape.as_deref().unwrap_or("polygon")
-                    != b.grid_shape.as_deref().unwrap_or("polygon")
-                || o.grid_levels.unwrap_or(4) != b.grid_levels.unwrap_or(4)
-            {
-                return Err(KvickError::message(
-                    "Polar panes require shared radar axes/grid or one radial series",
-                ));
-            }
-        }
-    }
-    for s in sources.iter().filter(|s| s.mark == MarkKind::PolarBar) {
-        let o = s.options.as_ref().unwrap_or(&default);
-        validate_polar_bar_options(o)?;
-        if input
-            .axes
-            .iter()
-            .filter(|a| a.id == s.x_axis || a.id == s.y_axis)
-            .any(|a| {
-                a.kind != crate::axis_ticks::AxisKind::Number
-                    || a.scale.kind != NativeScaleType::Linear
-            })
-        {
-            return Err(KvickError::message(
-                "Polar bars require numeric, linear angle and radius axes",
-            ));
-        }
-        for other in input
-            .series
-            .iter()
-            .filter(|other| other.pane == s.pane && other.id != s.id)
-        {
-            let b = other.options.as_ref().unwrap_or(&default);
-            if other.mark != MarkKind::PolarBar
-                || other.x_axis != s.x_axis
-                || other.y_axis != s.y_axis
-                || o.angle_unit.as_deref().unwrap_or("degrees")
-                    != b.angle_unit.as_deref().unwrap_or("degrees")
-                || o.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
-                    != b.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
-                || o.clockwise.unwrap_or(true) != b.clockwise.unwrap_or(true)
-                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
-                || o.grid_levels.unwrap_or(5) != b.grid_levels.unwrap_or(5)
-                || o.angular_ticks != b.angular_ticks
-            {
-                return Err(KvickError::message(
-                    "Polar bars in a pane must share axes and polar frame settings",
-                ));
-            }
-        }
+    if sources.iter().any(|s| {
+        matches!(
+            s.mark,
+            MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+        )
+    }) {
+        validate_polar_panes(input, &sources)?;
     }
     let known_positions = previous.and_then(|layout| layout.mark_data.as_ref());
     let theme = &input.theme.marks.bar;
@@ -681,63 +620,19 @@ pub(super) fn prepare_native_marks(
         let horizontal = o.orientation.as_deref() == Some("horizontal");
         let x = &store.columns[&s.x];
         let y = &store.columns[&s.y];
-        let required = match s.mark {
-            MarkKind::Interval => vec![&o.x2],
-            MarkKind::Heatmap => vec![&o.value],
-            MarkKind::Candlestick | MarkKind::Ohlc => vec![&o.open, &o.low, &o.high],
-            MarkKind::Boxplot => vec![&o.low, &o.q1, &o.q3, &o.high],
-            MarkKind::Errorbar => vec![&o.low, &o.high],
-            _ => vec![],
-        };
-        if required
-            .iter()
-            .any(|name| name.as_ref().is_none_or(String::is_empty))
-        {
-            return Err(KvickError::message(format!(
-                "Missing required channels for {}",
-                s.id
-            )));
-        }
         let axes = [&s.x_axis, &s.y_axis].map(|id| input.axes.iter().find(|a| a.id == *id));
         let [category_x, category_y] =
             axes.map(|a| a.is_some_and(|a| a.kind == crate::axis_ticks::AxisKind::Category));
         let [x_count, y_count] = axes.map(|a| a.and_then(|a| a.category_count));
-        if s.mark == MarkKind::Interval {
-            if category_x {
-                return Err(KvickError::message("Interval x axis must be continuous"));
-            }
-            let height = o.cell_height.unwrap_or(0.8);
-            let min_width = o.min_width.unwrap_or(1.0);
-            if !height.is_finite() || height <= 0.0 {
-                return Err(KvickError::message("Interval height must be positive"));
-            }
-            if !min_width.is_finite() || min_width < 0.0 {
-                return Err(KvickError::message(
-                    "Interval minimum width must be nonnegative",
-                ));
-            }
-        }
-        if s.mark == MarkKind::Heatmap
-            && ((!category_x && o.cell_width.is_none()) || (!category_y && o.cell_height.is_none()))
-        {
-            return Err(KvickError::message(
-                "Heatmap continuous axes require cellWidth/cellHeight",
-            ));
-        }
-        if s.mark == MarkKind::Heatmap
-            && [o.cell_width.unwrap_or(1.0), o.cell_height.unwrap_or(1.0)]
-                .iter()
-                .any(|v| !v.is_finite() || *v <= 0.0)
-        {
-            return Err(KvickError::message(
-                "Heatmap cell dimensions must be positive",
-            ));
+        if s.mark != MarkKind::Bar {
+            validate_mark(s, &o, category_x, category_y)?;
         }
         let bar_slot = bar_slots
             .get(s.id.as_str())
             .map(|(key, slot)| (*slot, bar_groups[key].clone()));
-        if let Some((grid, bounds)) =
-            super::native_heatmap::HeatmapGrid::prepare(s, &o, input, store)?
+        if s.mark == MarkKind::Heatmap
+            && let Some((grid, bounds)) =
+                super::native_heatmap::HeatmapGrid::prepare(s, &o, input, store)?
         {
             result.insert(
                 s.id.clone(),
@@ -823,113 +718,8 @@ pub(super) fn prepare_native_marks(
             );
             continue;
         }
-        let mut rows = Vec::with_capacity(s.length);
-        let mut bounds = DataBounds::empty();
-        let mut pie_total = 0.0;
-        if s.mark == MarkKind::Pie {
-            for i in 0..s.length {
-                let value = y.value_at(i);
-                if value.is_finite() && value < 0.0 {
-                    return Err(KvickError::message("Pie values must be nonnegative"));
-                }
-                if x.value_at(i).is_finite() && value.is_finite() {
-                    pie_total += value;
-                }
-            }
-            if !pie_total.is_finite() {
-                return Err(KvickError::message("Pie total overflowed"));
-            }
-        }
-        let mut angle = -std::f64::consts::FRAC_PI_2;
-        // One bit for each category.
-        let mut seen_categories = vec![0_u64; x_count.unwrap_or(0).div_ceil(64)];
-        let mut seen_numbers = HashSet::new();
-        let mut is_new = |category: f64| {
-            if x_count.is_none() {
-                return seen_numbers.insert(category.to_bits());
-            }
-            let category = category as usize;
-            let seen = &mut seen_categories[category / 64];
-            let new = *seen & (1 << (category % 64)) == 0;
-            *seen |= 1 << (category % 64);
-            new
-        };
-        for i in 0..s.length {
-            let px = x.value_at(i);
-            let py = y.value_at(i);
-            if !px.is_finite() || !py.is_finite() {
-                continue;
-            }
-            for (count, value) in [(x_count, px), (y_count, py)] {
-                if let Some(count) = count
-                    && (value.fract() != 0.0 || value < 0.0 || value >= count as f64)
-                {
-                    return Err(KvickError::message(format!(
-                        "Category code outside dictionary in {} row {i}",
-                        s.id
-                    )));
-                }
-            }
-            let mut row = NativeMarkRow {
-                index: i,
-                x: px,
-                y: py,
-                rect: [px, py, px, py],
-                values: [0.0; 5],
-            };
-            match s.mark {
-                MarkKind::Radar | MarkKind::Radial => {
-                    if py < 0.0 {
-                        return Err(KvickError::message("Polar values must be nonnegative"));
-                    }
-                    if !is_new(px) {
-                        return Err(KvickError::message(
-                            "Duplicate polar category; aggregate explicitly",
-                        ));
-                    }
-                    row.rect = [px, 0.0, px, py];
-                }
-                MarkKind::Pie => {
-                    if !is_new(px) {
-                        return Err(KvickError::message(
-                            "Duplicate pie category; aggregate explicitly",
-                        ));
-                    }
-                    if py == 0.0 || pie_total == 0.0 {
-                        continue;
-                    }
-                    let end = angle + py / pie_total * std::f64::consts::TAU;
-                    row.values = [py / pie_total, 0.0, 0.0, angle, end];
-                    angle = end;
-                }
-                _ => unreachable!("the other marks stay in their columns"),
-            }
-            bounds.x_min = bounds.x_min.min(row.rect[0]);
-            bounds.y_min = bounds.y_min.min(row.rect[1]);
-            bounds.x_max = bounds.x_max.max(row.rect[2]);
-            bounds.y_max = bounds.y_max.max(row.rect[3]);
-            rows.push(row);
-        }
-        let mut order: Vec<_> = (0..rows.len()).collect();
-        order.sort_unstable_by(|a, b| {
-            let (a, b) = (&rows[*a], &rows[*b]);
-            a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y))
-        });
-        result.insert(
-            s.id.clone(),
-            NativeMarkSeriesData {
-                grid: None,
-                columns: None,
-                bar_slot: None,
-                rows,
-                order,
-                horizontal,
-                category_count: x_count.unwrap_or(0),
-                bounds: bounds.is_valid().then_some(bounds),
-                color_domain: [f64::INFINITY, f64::NEG_INFINITY],
-                options: o,
-            },
-        );
+        let data = prepare_round_mark(s, o, [x, y], [x_count, y_count])?;
+        result.insert(s.id.clone(), data);
     }
     static LINEAGES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let new_lineage = || LINEAGES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -941,6 +731,271 @@ pub(super) fn prepare_native_marks(
         bar_positions,
         series: result,
     })))
+}
+
+// The functions below serve marks that most charts do not have. They stay out of line, so that the
+// browser can get them after the first picture, see scripts/wasm-split.mjs.
+
+#[inline(never)]
+fn validate_polar_panes(
+    input: &NativeRenderInput,
+    sources: &[&NativeRenderSeries],
+) -> KvickResult<()> {
+    let default = NativeMarkOptions::default();
+    for s in sources
+        .iter()
+        .filter(|s| matches!(s.mark, MarkKind::Radar | MarkKind::Radial))
+    {
+        let o = s.options.as_ref().unwrap_or(&default);
+        let x = input.axes.iter().find(|a| a.id == s.x_axis);
+        let y = input.axes.iter().find(|a| a.id == s.y_axis);
+        if x.is_none_or(|a| a.kind != crate::axis_ticks::AxisKind::Category)
+            || y.is_none_or(|a| {
+                a.kind == crate::axis_ticks::AxisKind::Category
+                    || a.scale.kind != NativeScaleType::Linear
+            })
+        {
+            return Err(KvickError::message(
+                "Polar charts require category x and linear numeric y axes",
+            ));
+        }
+        validate_polar_options(s.mark, o, x.and_then(|a| a.category_count))?;
+        for other in input
+            .series
+            .iter()
+            .filter(|other| other.pane == s.pane && other.id != s.id)
+        {
+            let b = other.options.as_ref().unwrap_or(&default);
+            if s.mark == MarkKind::Radial
+                || other.mark != MarkKind::Radar
+                || other.x_axis != s.x_axis
+                || other.y_axis != s.y_axis
+                || o.start_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                    != b.start_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
+                || o.grid_shape.as_deref().unwrap_or("polygon")
+                    != b.grid_shape.as_deref().unwrap_or("polygon")
+                || o.grid_levels.unwrap_or(4) != b.grid_levels.unwrap_or(4)
+            {
+                return Err(KvickError::message(
+                    "Polar panes require shared radar axes/grid or one radial series",
+                ));
+            }
+        }
+    }
+    for s in sources.iter().filter(|s| s.mark == MarkKind::PolarBar) {
+        let o = s.options.as_ref().unwrap_or(&default);
+        validate_polar_bar_options(o)?;
+        if input
+            .axes
+            .iter()
+            .filter(|a| a.id == s.x_axis || a.id == s.y_axis)
+            .any(|a| {
+                a.kind != crate::axis_ticks::AxisKind::Number
+                    || a.scale.kind != NativeScaleType::Linear
+            })
+        {
+            return Err(KvickError::message(
+                "Polar bars require numeric, linear angle and radius axes",
+            ));
+        }
+        for other in input
+            .series
+            .iter()
+            .filter(|other| other.pane == s.pane && other.id != s.id)
+        {
+            let b = other.options.as_ref().unwrap_or(&default);
+            if other.mark != MarkKind::PolarBar
+                || other.x_axis != s.x_axis
+                || other.y_axis != s.y_axis
+                || o.angle_unit.as_deref().unwrap_or("degrees")
+                    != b.angle_unit.as_deref().unwrap_or("degrees")
+                || o.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                    != b.zero_angle.unwrap_or(-std::f64::consts::FRAC_PI_2)
+                || o.clockwise.unwrap_or(true) != b.clockwise.unwrap_or(true)
+                || o.outer_radius.unwrap_or(0.8) != b.outer_radius.unwrap_or(0.8)
+                || o.grid_levels.unwrap_or(5) != b.grid_levels.unwrap_or(5)
+                || o.angular_ticks != b.angular_ticks
+            {
+                return Err(KvickError::message(
+                    "Polar bars in a pane must share axes and polar frame settings",
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[inline(never)]
+fn validate_mark(
+    s: &NativeRenderSeries,
+    o: &NativeMarkOptions,
+    category_x: bool,
+    category_y: bool,
+) -> KvickResult<()> {
+    let required = match s.mark {
+        MarkKind::Interval => vec![&o.x2],
+        MarkKind::Heatmap => vec![&o.value],
+        MarkKind::Candlestick | MarkKind::Ohlc => vec![&o.open, &o.low, &o.high],
+        MarkKind::Boxplot => vec![&o.low, &o.q1, &o.q3, &o.high],
+        MarkKind::Errorbar => vec![&o.low, &o.high],
+        _ => vec![],
+    };
+    if required
+        .iter()
+        .any(|name| name.as_ref().is_none_or(String::is_empty))
+    {
+        return Err(KvickError::message(format!(
+            "Missing required channels for {}",
+            s.id
+        )));
+    }
+    if s.mark == MarkKind::Interval {
+        if category_x {
+            return Err(KvickError::message("Interval x axis must be continuous"));
+        }
+        let height = o.cell_height.unwrap_or(0.8);
+        let min_width = o.min_width.unwrap_or(1.0);
+        if !height.is_finite() || height <= 0.0 {
+            return Err(KvickError::message("Interval height must be positive"));
+        }
+        if !min_width.is_finite() || min_width < 0.0 {
+            return Err(KvickError::message(
+                "Interval minimum width must be nonnegative",
+            ));
+        }
+    }
+    if s.mark == MarkKind::Heatmap
+        && ((!category_x && o.cell_width.is_none()) || (!category_y && o.cell_height.is_none()))
+    {
+        return Err(KvickError::message(
+            "Heatmap continuous axes require cellWidth/cellHeight",
+        ));
+    }
+    if s.mark == MarkKind::Heatmap
+        && [o.cell_width.unwrap_or(1.0), o.cell_height.unwrap_or(1.0)]
+            .iter()
+            .any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err(KvickError::message(
+            "Heatmap cell dimensions must be positive",
+        ));
+    }
+    Ok(())
+}
+
+/// Pies, radars and radial bars keep their rows instead of columns.
+#[inline(never)]
+fn prepare_round_mark(
+    s: &NativeRenderSeries,
+    o: NativeMarkOptions,
+    [x, y]: [&StoredColumn; 2],
+    [x_count, y_count]: [Option<usize>; 2],
+) -> KvickResult<NativeMarkSeriesData> {
+    let mut rows = Vec::with_capacity(s.length);
+    let mut bounds = DataBounds::empty();
+    let mut pie_total = 0.0;
+    if s.mark == MarkKind::Pie {
+        for i in 0..s.length {
+            let value = y.value_at(i);
+            if value.is_finite() && value < 0.0 {
+                return Err(KvickError::message("Pie values must be nonnegative"));
+            }
+            if x.value_at(i).is_finite() && value.is_finite() {
+                pie_total += value;
+            }
+        }
+        if !pie_total.is_finite() {
+            return Err(KvickError::message("Pie total overflowed"));
+        }
+    }
+    let mut angle = -std::f64::consts::FRAC_PI_2;
+    // One bit for each category.
+    let mut seen_categories = vec![0_u64; x_count.unwrap_or(0).div_ceil(64)];
+    let mut seen_numbers = HashSet::new();
+    let mut is_new = |category: f64| {
+        if x_count.is_none() {
+            return seen_numbers.insert(category.to_bits());
+        }
+        let category = category as usize;
+        let seen = &mut seen_categories[category / 64];
+        let new = *seen & (1 << (category % 64)) == 0;
+        *seen |= 1 << (category % 64);
+        new
+    };
+    for i in 0..s.length {
+        let px = x.value_at(i);
+        let py = y.value_at(i);
+        if !px.is_finite() || !py.is_finite() {
+            continue;
+        }
+        for (count, value) in [(x_count, px), (y_count, py)] {
+            if let Some(count) = count
+                && (value.fract() != 0.0 || value < 0.0 || value >= count as f64)
+            {
+                return Err(KvickError::message(format!(
+                    "Category code outside dictionary in {} row {i}",
+                    s.id
+                )));
+            }
+        }
+        let mut row = NativeMarkRow {
+            index: i,
+            x: px,
+            y: py,
+            rect: [px, py, px, py],
+            values: [0.0; 5],
+        };
+        match s.mark {
+            MarkKind::Radar | MarkKind::Radial => {
+                if py < 0.0 {
+                    return Err(KvickError::message("Polar values must be nonnegative"));
+                }
+                if !is_new(px) {
+                    return Err(KvickError::message(
+                        "Duplicate polar category; aggregate explicitly",
+                    ));
+                }
+                row.rect = [px, 0.0, px, py];
+            }
+            MarkKind::Pie => {
+                if !is_new(px) {
+                    return Err(KvickError::message(
+                        "Duplicate pie category; aggregate explicitly",
+                    ));
+                }
+                if py == 0.0 || pie_total == 0.0 {
+                    continue;
+                }
+                let end = angle + py / pie_total * std::f64::consts::TAU;
+                row.values = [py / pie_total, 0.0, 0.0, angle, end];
+                angle = end;
+            }
+            _ => unreachable!("the other marks stay in their columns"),
+        }
+        bounds.x_min = bounds.x_min.min(row.rect[0]);
+        bounds.y_min = bounds.y_min.min(row.rect[1]);
+        bounds.x_max = bounds.x_max.max(row.rect[2]);
+        bounds.y_max = bounds.y_max.max(row.rect[3]);
+        rows.push(row);
+    }
+    let mut order: Vec<_> = (0..rows.len()).collect();
+    order.sort_unstable_by(|a, b| {
+        let (a, b) = (&rows[*a], &rows[*b]);
+        a.x.total_cmp(&b.x).then_with(|| a.y.total_cmp(&b.y))
+    });
+    Ok(NativeMarkSeriesData {
+        grid: None,
+        columns: None,
+        bar_slot: None,
+        rows,
+        order,
+        horizontal: o.orientation.as_deref() == Some("horizontal"),
+        category_count: x_count.unwrap_or(0),
+        bounds: bounds.is_valid().then_some(bounds),
+        color_domain: [f64::INFINITY, f64::NEG_INFINITY],
+        options: o,
+    })
 }
 
 /// What bars around a circle look like, for finding those that later ones cover.
@@ -1111,7 +1166,7 @@ pub(super) fn render_native_mark(
         render_pie(layout, series, data, pane, metrics, solids);
         return;
     }
-    let draw = |row: &NativeMarkRow, mut rect: [f64; 4]| {
+    let mut draw = |row: &NativeMarkRow, mut rect: [f64; 4]| {
         if matches!(series.mark, MarkKind::Bar | MarkKind::Interval) {
             // Edges are not antialiased. A bar that is thinner than a device pixel would disappear
             // wherever it lies between two pixel centers.
@@ -1259,98 +1314,132 @@ pub(super) fn render_native_mark(
             }
             return;
         }
-        let ys = &layout.scales[series.y_scale_index];
-        let y = |v| interpolate_scale_position(v, ys);
-        let center = (left + right) * 0.5;
-        let mut color = base;
-        if matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc) {
-            color = candle_color(&data.options, row);
-            color[3] *= series.opacity.unwrap_or(1.0);
-        }
-        let mut wide_line = |a: [f64; 2], b: [f64; 2], width: f32| {
-            let mut a = point(a[0], a[1]);
-            let mut b = point(b[0], b[1]);
-            // Upright and level lines cover whole pixels, so that all of them look equally strong.
-            for axis in 0..2 {
-                if a[axis] == b[axis] {
-                    a[axis] = native_snap_stroke_center(a[axis], width * dpr);
-                    b[axis] = a[axis];
-                }
-            }
-            if let Some(segment) = native_clip_line_segment_to_rect(a, b, clip) {
-                native_add_line_segment_pixels(
-                    lines,
-                    segment.start,
-                    segment.start,
-                    segment.end,
-                    segment.end,
-                    width * dpr,
-                    color,
-                    [1.0, 1.0],
-                    LineJoin::Miter,
-                );
-            }
-        };
-        let mut line = |a: [f64; 2], b: [f64; 2]| wide_line(a, b, 1.0);
-        if series.mark != MarkKind::Boxplot {
-            line([center, top], [center, bottom]);
-        }
-        match series.mark {
-            MarkKind::Candlestick => {
-                let a = y(row.values[0]);
-                let b = y(row.y);
-                native_add_shaped_rect(
-                    fills,
-                    metrics,
-                    point(left, a.min(b)),
-                    point(right, a.max(b).max(a.min(b) + 1.0)),
-                    clip,
-                    color,
-                    series.corner_radius * dpr,
-                );
-            }
-            MarkKind::Ohlc => {
-                line([left, y(row.values[0])], [center, y(row.values[0])]);
-                line([center, y(row.y)], [right, y(row.y)]);
-            }
-            MarkKind::Boxplot => {
-                let a = y(row.values[3]);
-                let b = y(row.values[4]);
-                let mut fill = color;
-                fill[3] *= 0.35;
-                let [x0, y0] = point(left, a.min(b));
-                let [x1, y1] = point(right, a.max(b));
-                native_add_bar(
-                    solids,
-                    fills,
-                    metrics,
-                    [x0, y0, x1, y1],
-                    [series.corner_radius * dpr; 4],
-                    clip,
-                    fill,
-                    Some((dpr, color)),
-                );
-                let end = (right - left) * 0.25;
-                for (whisker, edge) in [(row.values[1], a), (row.values[2], b)] {
-                    line([center, edge], [center, y(whisker)]);
-                    line([center - end, y(whisker)], [center + end, y(whisker)]);
-                }
-                // Its ends reach half of its width further.
-                wide_line([left + 1.0, y(row.y)], [right - 1.0, y(row.y)], 2.0);
-            }
-            _ => {
-                line([left, top], [right, top]);
-                line([left, bottom], [right, bottom]);
-                line(
-                    [center - (right - left) * 0.3, y(row.y)],
-                    [center + (right - left) * 0.3, y(row.y)],
-                );
-            }
-        }
+        render_range_mark(
+            layout,
+            series,
+            data,
+            row,
+            metrics,
+            [left, top, right, bottom],
+            clip,
+            base,
+            solids,
+            fills,
+            lines,
+        );
     };
-    visit_shapes(layout, series, data, pane, f64::from(dpr), draw);
+    visit_shapes(layout, series, data, pane, f64::from(dpr), &mut draw);
 }
 
+/// Candles, OHLC bars, box plots and error bars.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn render_range_mark(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    data: &NativeMarkSeriesData,
+    row: &NativeMarkRow,
+    metrics: RenderMetrics,
+    [left, top, right, bottom]: [f64; 4],
+    clip: [f32; 4],
+    base: Color,
+    solids: &mut Vec<SolidVertex>,
+    fills: &mut Vec<FillInstance>,
+    lines: &mut Vec<LineSegmentInstance>,
+) {
+    let dpr = metrics.device_pixel_ratio;
+    let point = |x: f64, y: f64| [(x * dpr as f64) as f32, (y * dpr as f64) as f32];
+    let ys = &layout.scales[series.y_scale_index];
+    let y = |v| interpolate_scale_position(v, ys);
+    let center = (left + right) * 0.5;
+    let mut color = base;
+    if matches!(series.mark, MarkKind::Candlestick | MarkKind::Ohlc) {
+        color = candle_color(&data.options, row);
+        color[3] *= series.opacity.unwrap_or(1.0);
+    }
+    let mut wide_line = |a: [f64; 2], b: [f64; 2], width: f32| {
+        let mut a = point(a[0], a[1]);
+        let mut b = point(b[0], b[1]);
+        // Upright and level lines cover whole pixels, so that all of them look equally strong.
+        for axis in 0..2 {
+            if a[axis] == b[axis] {
+                a[axis] = native_snap_stroke_center(a[axis], width * dpr);
+                b[axis] = a[axis];
+            }
+        }
+        if let Some(segment) = native_clip_line_segment_to_rect(a, b, clip) {
+            native_add_line_segment_pixels(
+                lines,
+                segment.start,
+                segment.start,
+                segment.end,
+                segment.end,
+                width * dpr,
+                color,
+                [1.0, 1.0],
+                LineJoin::Miter,
+            );
+        }
+    };
+    let mut line = |a: [f64; 2], b: [f64; 2]| wide_line(a, b, 1.0);
+    if series.mark != MarkKind::Boxplot {
+        line([center, top], [center, bottom]);
+    }
+    match series.mark {
+        MarkKind::Candlestick => {
+            let a = y(row.values[0]);
+            let b = y(row.y);
+            native_add_shaped_rect(
+                fills,
+                metrics,
+                point(left, a.min(b)),
+                point(right, a.max(b).max(a.min(b) + 1.0)),
+                clip,
+                color,
+                series.corner_radius * dpr,
+            );
+        }
+        MarkKind::Ohlc => {
+            line([left, y(row.values[0])], [center, y(row.values[0])]);
+            line([center, y(row.y)], [right, y(row.y)]);
+        }
+        MarkKind::Boxplot => {
+            let a = y(row.values[3]);
+            let b = y(row.values[4]);
+            let mut fill = color;
+            fill[3] *= 0.35;
+            let [x0, y0] = point(left, a.min(b));
+            let [x1, y1] = point(right, a.max(b));
+            native_add_bar(
+                solids,
+                fills,
+                metrics,
+                [x0, y0, x1, y1],
+                [series.corner_radius * dpr; 4],
+                clip,
+                fill,
+                Some((dpr, color)),
+            );
+            let end = (right - left) * 0.25;
+            for (whisker, edge) in [(row.values[1], a), (row.values[2], b)] {
+                line([center, edge], [center, y(whisker)]);
+                line([center - end, y(whisker)], [center + end, y(whisker)]);
+            }
+            // Its ends reach half of its width further.
+            wide_line([left + 1.0, y(row.y)], [right - 1.0, y(row.y)], 2.0);
+        }
+        _ => {
+            line([left, top], [right, top]);
+            line([left, bottom], [right, bottom]);
+            line(
+                [center - (right - left) * 0.3, y(row.y)],
+                [center + (right - left) * 0.3, y(row.y)],
+            );
+        }
+    }
+}
+
+#[inline(never)]
 fn render_pie(
     layout: &NativePreparedLayout,
     series: &NativePreparedSeries,
@@ -1543,6 +1632,7 @@ pub(super) fn native_extended_point(
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn native_extended_pick(
     layout: &NativePreparedLayout,
     pane: &NativePreparedPane,
@@ -1761,7 +1851,7 @@ fn visit_shapes(
     data: &NativeMarkSeriesData,
     pane: &NativePreparedPane,
     device_pixel_ratio: f64,
-    mut draw: impl FnMut(&NativeMarkRow, [f64; 4]),
+    draw: &mut dyn FnMut(&NativeMarkRow, [f64; 4]),
 ) {
     let Some(columns) = &data.columns else {
         return;
@@ -1776,65 +1866,17 @@ fn visit_shapes(
         [a.min(b), a.max(b)]
     });
     let place = |row: &NativeMarkRow| mark_rect(layout, series, data, row);
-    match series.mark {
-        MarkKind::Interval => {
-            for lane in reader.lanes(y_domain[0], y_domain[1]) {
-                match reader.dense_lane_rows(lane, scales[0], x_domain, device_pixel_ratio) {
-                    Some((rows, newest)) => {
-                        let positions = scale::ScalePositions::new(scales[0]);
-                        let width = interval_pixels(data, device_pixel_ratio);
-                        let mut rows = rows.iter().chain(&newest).copied().peekable();
-                        let Some((any, _)) = rows.peek() else {
-                            continue;
-                        };
-                        let [_, top, _, bottom] = place(any);
-                        // Neighbors that touch and look the same become one.
-                        let mut last: Option<(NativeMarkRow, [f64; 4])> = None;
-                        for (row, first) in rows {
-                            let [start, end] = [row.rect[0], row.rect[2]].map(|x| positions.at(x));
-                            let first = positions.at(first);
-                            let left = start.min(end);
-                            let right = start.max(end).max(left + width).max(first);
-                            let left = left.min(first);
-                            if let Some((old, rect)) = &mut last
-                                && series.stroke_color.is_none()
-                                && old.values[4] == row.values[4]
-                                && left <= rect[2]
-                                && right >= rect[0]
-                            {
-                                rect[0] = rect[0].min(left);
-                                rect[2] = rect[2].max(right);
-                                continue;
-                            }
-                            if let Some((row, rect)) =
-                                last.replace((row, [left, top, right, bottom]))
-                            {
-                                draw(&row, rect);
-                            }
-                        }
-                        if let Some((row, rect)) = last {
-                            draw(&row, rect);
-                        }
-                    }
-                    None => reader
-                        .lane_rows(lane, x_domain[0], x_domain[1])
-                        .filter_map(|index| reader.row(index))
-                        .for_each(|row| draw(&row, place(&row))),
-                }
-            }
-            return;
-        }
-        MarkKind::Heatmap => {
-            // A later cell covers an earlier one.
-            let mut cells: Vec<_> = reader.cells(x_domain, y_domain).collect();
-            cells.sort_unstable();
-            cells
-                .into_iter()
-                .filter_map(|index| reader.row(index))
-                .for_each(|row| draw(&row, place(&row)));
-            return;
-        }
-        _ => {}
+    if matches!(series.mark, MarkKind::Interval | MarkKind::Heatmap) {
+        visit_cells(
+            layout,
+            series,
+            data,
+            &reader,
+            [x_domain, y_domain],
+            device_pixel_ratio,
+            draw,
+        );
+        return;
     }
 
     let along = usize::from(data.horizontal);
@@ -1901,6 +1943,79 @@ fn visit_shapes(
     }
     for row in places.filter_map(|place| reader.row_at(place)) {
         draw(&row, place(&row));
+    }
+}
+
+/// The shapes of intervals and heatmap cells, which fill both axes.
+#[inline(never)]
+fn visit_cells(
+    layout: &NativePreparedLayout,
+    series: &NativePreparedSeries,
+    data: &NativeMarkSeriesData,
+    reader: &MarkReader<'_>,
+    [x_domain, y_domain]: [[f64; 2]; 2],
+    device_pixel_ratio: f64,
+    draw: &mut dyn FnMut(&NativeMarkRow, [f64; 4]),
+) {
+    let scale = &layout.scales[series.x_scale_index];
+    let place = |row: &NativeMarkRow| mark_rect(layout, series, data, row);
+    match series.mark {
+        MarkKind::Interval => {
+            for lane in reader.lanes(y_domain[0], y_domain[1]) {
+                match reader.dense_lane_rows(lane, scale, x_domain, device_pixel_ratio) {
+                    Some((rows, newest)) => {
+                        let positions = scale::ScalePositions::new(scale);
+                        let width = interval_pixels(data, device_pixel_ratio);
+                        let mut rows = rows.iter().chain(&newest).copied().peekable();
+                        let Some((any, _)) = rows.peek() else {
+                            continue;
+                        };
+                        let [_, top, _, bottom] = place(any);
+                        // Neighbors that touch and look the same become one.
+                        let mut last: Option<(NativeMarkRow, [f64; 4])> = None;
+                        for (row, first) in rows {
+                            let [start, end] = [row.rect[0], row.rect[2]].map(|x| positions.at(x));
+                            let first = positions.at(first);
+                            let left = start.min(end);
+                            let right = start.max(end).max(left + width).max(first);
+                            let left = left.min(first);
+                            if let Some((old, rect)) = &mut last
+                                && series.stroke_color.is_none()
+                                && old.values[4] == row.values[4]
+                                && left <= rect[2]
+                                && right >= rect[0]
+                            {
+                                rect[0] = rect[0].min(left);
+                                rect[2] = rect[2].max(right);
+                                continue;
+                            }
+                            if let Some((row, rect)) =
+                                last.replace((row, [left, top, right, bottom]))
+                            {
+                                draw(&row, rect);
+                            }
+                        }
+                        if let Some((row, rect)) = last {
+                            draw(&row, rect);
+                        }
+                    }
+                    None => reader
+                        .lane_rows(lane, x_domain[0], x_domain[1])
+                        .filter_map(|index| reader.row(index))
+                        .for_each(|row| draw(&row, place(&row))),
+                }
+            }
+        }
+        MarkKind::Heatmap => {
+            // A later cell covers an earlier one.
+            let mut cells: Vec<_> = reader.cells(x_domain, y_domain).collect();
+            cells.sort_unstable();
+            cells
+                .into_iter()
+                .filter_map(|index| reader.row(index))
+                .for_each(|row| draw(&row, place(&row)));
+        }
+        _ => {}
     }
 }
 
@@ -2233,6 +2348,7 @@ pub(super) fn native_mark_axis_domain(
 
 // Category dictionaries and per-series order indexes are prepared once. Hover only
 // visits visible series and binary-searches the requested category, never the data columns.
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn native_category_bar_pick(
     layout: &NativePreparedLayout,
     pane: &NativePreparedPane,

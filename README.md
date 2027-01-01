@@ -76,22 +76,11 @@ The [Python package](https://kvickchart.com/docs/python/) uses the same
 renderer. PNG and SVG export needs no browser. Prebuilt wheels support Linux, macOS and
 Windows on x86-64 and ARM64.
 
-Companions for VS Code and PyCharm and an [MCP server](extensions/mcp/README.md) for charts in
-AI apps are in progress.
+[Extensions](extensions/README.md) for VS Code, PyCharm, and AI apps are in progress.
 
-## Browsers
+## More
 
-Charts need WebAssembly, Web Workers, `OffscreenCanvas`, and WebGL2. Current versions of
-Chrome, Edge, Firefox, and Safari have them. See
-[browsers and limits](https://kvickchart.com/docs/help/#browsers-and-nextjs).
-
-## Contributing
-
-Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the structure of
-this repository, and tests; [docs](docs/README.md) has the guides and technical notes. Please
-report bugs and ideas as GitHub Issues, and security problems as described in
-[SECURITY.md](SECURITY.md).
-
-## License
-
-KvickChart is available under the [MIT License](LICENSE).
+Charts work in current versions of Chrome, Edge, Firefox, and Safari
+([details](https://kvickchart.com/docs/help/#browsers-and-nextjs)). Bugs and ideas are welcome as
+GitHub Issues, and code as described in [CONTRIBUTING.md](CONTRIBUTING.md). KvickChart has the
+[MIT License](LICENSE).

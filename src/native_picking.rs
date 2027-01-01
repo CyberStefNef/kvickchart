@@ -102,6 +102,7 @@ pub(super) fn native_pick(
         }
     }
     if options.mode == "x"
+        && layout.mark_data.is_some()
         && let Some(result) = native_category_bar_pick(
             layout,
             hovered_pane,
@@ -139,8 +140,9 @@ pub(super) fn native_pick(
             options.mode == "x-interpolate",
         )
     };
-    if let Some(candidate) =
-        native_extended_pick(layout, hovered_pane, canvas_x, canvas_y, tolerance_px)
+    if layout.mark_data.is_some()
+        && let Some(candidate) =
+            native_extended_pick(layout, hovered_pane, canvas_x, canvas_y, tolerance_px)
         && (!ordinary.active
             || ordinary
                 .items
@@ -517,6 +519,7 @@ pub(super) fn native_pick_x_mode_series_matches_scope(
     }
 }
 
+#[cfg_attr(target_arch = "wasm32", inline(never))]
 pub(super) fn native_pick_nearest_mode(
     layout: &NativePreparedLayout,
     data_store: &DataStore,

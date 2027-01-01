@@ -9,7 +9,8 @@ const generatedFiles = [
   "kvickchart.d.ts",
   "kvickchart.js",
   "kvickchart_bg.js",
-  "kvickchart_bg.wasm",
+  "kvickchart_first.wasm",
+  "kvickchart_rest.wasm",
 ];
 
 mkdirSync(outputDirectory, { recursive: true });

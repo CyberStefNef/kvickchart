@@ -1,0 +1,79 @@
+name: Benchmark
+
+# Compares a pull request with the last release. A workflow of its own, so that a slower chart
+# neither blocks a merge nor a release. See tests/startup/README.md.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/benchmark.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'pnpm-lock.yaml'
+      - 'src/**'
+      - 'packages/core/**'
+      - 'packages/react/**'
+      - 'packages/wasm-renderer/**'
+      - 'scripts/bench-engine.mjs'
+      - 'scripts/package-wasm.sh'
+      - 'scripts/wasm-*'
+      - 'tests/startup/**'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: benchmark-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  engine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The tags say which release is the last one.
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Set up Rust
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: . -> target/bench
+          cache-bin: false
+      - name: Install valgrind
+        run: sudo apt-get update && sudo apt-get install --yes --no-install-recommends valgrind
+      - name: Count instructions
+        run: node scripts/bench-engine.mjs
+
+  page:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Match pnpm-lock.yaml; the official image contains the browser.
+    container:
+      image: mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
+      options: --ipc=host --init
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Trust the container workspace
+        run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          cache: true
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
+        with:
+          toolchain: 1.101.0
+          components: rust-src
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-bin: false
+      - name: Compare the first chart
+        run: pnpm bench:page control release
+        env:
+          RUNS: 40

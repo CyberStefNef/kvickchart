@@ -35,7 +35,7 @@
   "provenance": {
     "kind": "authored",
     "inferred": [],
-    "workload": "Automated reproduction of the observed missing right edge during held pan on the deterministic 623-series fixture. Uses packed nullable columns with periodic missing samples, exercising the dashboard projection path."
+    "workload": "The right edge must not be missing during a held pan. 623 generated series with gaps."
   },
   "phases": [
     {

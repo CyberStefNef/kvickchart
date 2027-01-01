@@ -1,16 +1,12 @@
 # KvickChart Viewer for VS Code
 
-Embeds Python script charts using standard Run/Debug configurations. Install
-`dist/extensions/kvickchart-viewer-VERSION.vsix` through **Extensions: Install from VSIX**,
-then reload. Notebooks do not require this companion. This alpha is unpublished.
+Shows the charts of Python scripts inside VS Code when you run or debug them. Notebooks do not need it.
+[Install it](https://github.com/CyberStefNef/kvickchart/blob/main/docs/ide-extensions.md) from this
+repository; it is not in the Marketplace yet.
 
-Build and test from the repository root:
+To test the packed file:
 
 ```sh
 pnpm pack:vscode
-pnpm vp run test:python
 KVICKCHART_TEST_VSIX=dist/extensions/kvickchart-viewer-VERSION.vsix node extensions/vscode/tests/check-ui.mjs
 ```
-
-Editor tests use isolated profiles. `tests/check-notebook.mjs` tests standard
-notebook output. See the [Python guide](../../docs/python.md) for usage and limits.

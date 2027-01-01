@@ -35,7 +35,8 @@ async function startWorker() {
   const replies = new Map<number, (value: any) => void>();
   const notices: unknown[] = [];
   vi.stubGlobal("postMessage", (message: any) => {
-    if (message.id === undefined) notices.push(message);
+    // The mocked engine has no second file, and nobody answers this.
+    if (message.id === undefined && message.type !== "needRest") notices.push(message);
     replies.get(message.id)?.(message);
   });
   let id = 0;

@@ -66,13 +66,14 @@ pub(crate) struct HeatmapGrid {
 }
 
 impl HeatmapGrid {
+    #[inline(never)]
     pub(super) fn prepare(
         source: &NativeRenderSeries,
         options: &native_marks::NativeMarkOptions,
         input: &NativeRenderInput,
         store: &DataStore,
     ) -> KvickResult<Option<(Arc<Self>, Option<DataBounds>)>> {
-        if source.mark != MarkKind::Heatmap || source.length == 0 || options.color_field.is_some() {
+        if source.length == 0 || options.color_field.is_some() {
             return Ok(None);
         }
         // Preserve the established draw order in mixed-mark panes.
