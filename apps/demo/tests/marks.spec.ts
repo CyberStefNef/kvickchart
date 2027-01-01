@@ -320,6 +320,52 @@ test("native examples keep dark backgrounds, visible legends, and compact mobile
   expect(inner.x + inner.width).toBeLessThanOrEqual(outer.x + outer.width);
 });
 
+test("a key pressed right after the chart changed reads the new chart", async ({ page }) => {
+  await page.goto("/marks?switch=1");
+  const example = page.locator('[data-mark="switch"]');
+  const chart = example.locator('[data-slot="kvick-chart"]');
+  const tooltip = chart.locator('[data-slot="kvick-chart-tooltip"]');
+  for (const [before, after, reading] of [
+    ["heatmap", "candlestick", "Open"],
+    ["candlestick", "boxplot", "Lower quartile"],
+    ["boxplot", "interval", "Start"],
+  ] as const) {
+    await example.getByRole("combobox").selectOption(before);
+    await expect(chart.getByRole("group", { name: "x axis" })).toBeVisible();
+    await expect(chart).toHaveAttribute("data-render-status", "rendered");
+    await page.waitForTimeout(300);
+    // In one task, so that the renderer still has the chart before.
+    await example.evaluate(async (section, kind) => {
+      const select = section.querySelector("select")!;
+      const canvas = section.querySelector("canvas")!;
+      canvas.focus();
+      select.value = kind;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      while (!section.querySelector(`[data-kind="${kind}"]`)) await Promise.resolve();
+      canvas.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+    }, after);
+    await expect(tooltip.getByText(reading, { exact: true })).toBeVisible({ timeout: 3000 });
+    await page.keyboard.press("Escape");
+    await expect(tooltip).toHaveCount(0);
+  }
+});
+
+test("an open reading goes away when its series gets another mark", async ({ page }) => {
+  await page.goto("/marks?switch=1");
+  const example = page.locator('[data-mark="switch"]');
+  const chart = example.locator('[data-slot="kvick-chart"]');
+  const tooltip = chart.locator('[data-slot="kvick-chart-tooltip"]');
+  await example.getByRole("combobox").selectOption("candlestick");
+  await chart.locator("canvas").focus();
+  await page.keyboard.press("Enter");
+  await expect(tooltip.getByText("Open", { exact: true })).toBeVisible();
+  await example.getByRole("combobox").selectOption("boxplot");
+  await expect(tooltip).toHaveCount(0);
+  await chart.locator("canvas").focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(tooltip.getByText("Lower quartile", { exact: true })).toBeVisible();
+});
+
 test("pie shared edges stay collinear and chart switches clear outside the plot", async ({ page }) => {
   await page.goto("/marks?switch=1");
   const example = page.locator('[data-mark="switch"]');

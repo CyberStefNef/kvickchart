@@ -69,7 +69,7 @@ import {
   type SelectionInterval,
   type SelectionState,
 } from "@kvickchart/core";
-import { keepsReading, moveReading, sameFixedDomains, sameReadingPlace, type ActivePickResult } from "./internal/inspection.ts";
+import { keepsReading, moveReading, sameFixedDomains, sameMarks, sameReadingPlace, type ActivePickResult } from "./internal/inspection.ts";
 import {
   createLatestTaskController,
   type LatestTaskController,
@@ -2245,7 +2245,9 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
     const hover = chart.resolvedStore.state.hover;
     const from = keyboardReadingInputRef.current;
     keyboardReadingInputRef.current = to;
-    if (!hover.active || !from || !to || from === to || sameReadingPlace(hover, from, to)) return;
+    if (!hover.active || !from || !to || from === to) return;
+    if (!sameMarks(hover, from, to)) return clearKeyboardCursor();
+    if (sameReadingPlace(hover, from, to)) return;
     const moved = moveReading(hover, from, to);
     const rect = to.plotRects.find((candidate) => candidate.paneId === hover.paneId);
     // Rounding may put a mark at the edge of the view a little outside.
@@ -2272,8 +2274,15 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
   const navigateKeyboardCursor = useCallback(
     (action: Extract<KvickChartKeyboardAction, { readonly type: "navigate" }>) => {
       const requestSequence = keyboardRequestSequenceRef.current;
-      const step = async () => {
+      const step = async (): Promise<void> => {
         const cancelled = () => !mountedRef.current || keyboardRequestSequenceRef.current !== requestSequence;
+        // Until the current chart is drawn, the renderer would read the one before it.
+        const drawn = () => renderedInputStore.get()?.definition === latestRenderInputRef.current?.definition;
+        while (!cancelled() && !drawn()) {
+          await new Promise<void>((resolve) => {
+            const next = renderedInputStore.subscribe(() => { next.unsubscribe(); resolve(); });
+          });
+        }
         const renderer = chart.renderer;
         const input = latestRenderInputRef.current;
         if (cancelled() || !renderer || !input) {
@@ -2289,6 +2298,8 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
         if (cancelled()) {
           return;
         }
+        // The chart changed meanwhile, so this answer may be about the one before.
+        if (latestRenderInputRef.current?.definition !== input.definition) return step();
         if (result.status !== "ok") {
           chart.setStatus({ renderStatus: "failed", error: result.error });
           announceKeyboardMessage("Chart navigation failed");
@@ -2317,7 +2328,7 @@ const ChartSurface = forwardRef<HTMLCanvasElement, ChartSurfaceProps>(function C
       // Each key starts from where the one before it led, however fast they come.
       keyboardStepsRef.current = keyboardStepsRef.current.then(step, step);
     },
-    [announceKeyboardMessage, chart, keyboardAnnouncementFormatter, keyboardCursorStore],
+    [announceKeyboardMessage, chart, keyboardAnnouncementFormatter, keyboardCursorStore, renderedInputStore],
   );
 
   const applyKeyboardViewportAction = useCallback(

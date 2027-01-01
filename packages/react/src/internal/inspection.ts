@@ -57,6 +57,14 @@ type Rect = { readonly x: number; readonly y: number; readonly width: number; re
 const sameRect = (left: Rect, right: Rect) =>
   left.x === right.x && left.y === right.y && left.width === right.width && left.height === right.height;
 
+/** Whether the series of a reading still draw the same kind of mark. */
+export function sameMarks(reading: ActivePickResult, previous: RendererInput, next: RendererInput): boolean {
+  return reading.items.every(({ seriesId }) => {
+    const [from, to] = [previous, next].map(({ definition }) => definition.series.find(({ id }) => id === seriesId)?.type);
+    return from === to;
+  });
+}
+
 /** Whether the axes of a reading show the same in the same place. */
 export function sameReadingPlace(reading: ActivePickResult, previous: RendererInput, next: RendererInput): boolean {
   const [rect, into] = [previous, next].map(({ plotRects }) => plotRects?.find(({ paneId }) => paneId === reading.paneId));
