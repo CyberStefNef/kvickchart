@@ -64,6 +64,8 @@ jobs:
       - uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
         with:
           cache: true
+      - name: Install the linker for Rust
+        run: apt-get update && apt-get install --yes --no-install-recommends gcc libc6-dev
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@4cda84d5c5c54efe2404f9d843567869ab1699d4 # stable
         with:
