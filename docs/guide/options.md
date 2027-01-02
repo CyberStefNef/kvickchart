@@ -1,6 +1,8 @@
 ---
 title: Options
 description: Every setting in one place, to look up when you need it.
+search-title: React chart options
+search-description: Every setting of a KvickChart: axes, chart types, series, theme, transforms, props, CSS colors, interaction, and commands.
 ---
 
 ## Axes

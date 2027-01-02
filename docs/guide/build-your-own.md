@@ -1,6 +1,8 @@
 ---
 title: Build your own
 description: When a different legend or tooltip is not enough and you want your own layout.
+search-title: Headless React chart components
+search-description: Build your own chart layout, legend, and tooltip from headless React parts, drawn by the same WebGL2 engine.
 ---
 
 `KvickChart` consists of smaller parts, and you can arrange them yourself. For a different legend, tooltip, or toolbar, [its props](options.md#the-chart) are enough.

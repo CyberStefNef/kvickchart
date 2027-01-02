@@ -55,14 +55,14 @@ try {
   await page.getByRole("button", { name: /^Search/ }).click();
   await page.getByRole("searchbox", { name: "Search" }).fill("remote signal");
   await page.locator(".search li a").first().click();
-  await expect(page).toHaveURL(`${origin}/docs/charts/#remote-signal`);
+  await expect(page).toHaveURL(`${origin}/docs/charts/remote-signal/`);
   // The remote chart needs the worker, the WASM file, and a data file.
   const chart = page.locator('[data-block="remote"] [data-slot="kvick-chart"]');
   await expect(chart).toHaveAttribute("data-render-status", "rendered", { timeout: 30_000 });
 
   // Published packages link to the old addresses.
   await page.goto(`${origin}/docs/components/candlestick`);
-  await expect(page).toHaveURL(`${origin}/docs/charts/#candlestick`);
+  await expect(page).toHaveURL(`${origin}/docs/charts/candlestick/`);
 
   for (const path of ["llms.txt", "llms-full.txt", "docs/charts/index.md", "r/kvick-chart-line.json"]) {
     const response = await fetch(`${origin}/${path}`);

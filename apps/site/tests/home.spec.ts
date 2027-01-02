@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { readGuides, sectionsOf } from "../build/markdown.ts";
 import { POINTS } from "../src/home/signal.ts";
 import { collectErrors, coloredPixels } from "./charts.ts";
 
@@ -47,10 +48,13 @@ test("the homepage draws its live chart, which can be zoomed, dragged, and read"
 test("the homepage links to every chart", async ({ page }) => {
   await page.goto("/");
   const links = page.locator(".kinds a");
-  await expect(links).toHaveCount(22);
-  const hrefs = await links.evaluateAll((all) => all.map((link) => (link as HTMLAnchorElement).hash.slice(1)));
-  await page.goto("/docs/charts/");
-  for (const id of hrefs) await expect(page.locator(`h2#${id}`)).toHaveCount(1);
+  await expect(links).toHaveCount(sectionsOf(readGuides().find((guide) => guide.file === "charts.md")!).length);
+  // A tile leads to the page of its chart, or to its heading if it has none.
+  for (const link of await links.evaluateAll((all) => all.map((tile) => ({ href: tile.getAttribute("href")!, name: tile.textContent!.trim() })))) {
+    await page.goto(link.href, { waitUntil: "domcontentloaded" });
+    const { hash } = new URL(page.url());
+    await expect(page.locator(hash ? `h2${hash}` : "h1"), link.name).toBeVisible();
+  }
 });
 
 test("only the keyboard shows a ring around the chart", async ({ page }) => {

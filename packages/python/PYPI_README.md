@@ -1,6 +1,7 @@
 # KvickChart for Python
 
-Interactive charts for scripts and notebooks, with browser-free PNG and SVG export.
+Interactive charts for scripts and notebooks that stay fast with millions of points, with browser-free
+PNG and SVG export. [See a live chart with 10 million points](https://kvickchart.com/).
 
 ```sh
 pip install kvickchart

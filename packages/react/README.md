@@ -1,7 +1,9 @@
 # @kvickchart/react
 
-Interactive charts for React that stay fast with millions of points.
-[See them live](https://kvickchart.com/).
+An open-source React chart library that stays fast with millions of points. Line, area, scatter, bar,
+heatmap, candlestick, and more, drawn with Rust, WebAssembly, and WebGL2 in a Web Worker.
+[See them live](https://kvickchart.com/) or
+[compare it with other libraries](https://kvickchart.com/docs/compare/).
 
 ```bash
 npm install @kvickchart/react
@@ -46,6 +48,7 @@ This is an alpha, so the API may change between releases.
 ## Documentation
 
 - [Guides](https://kvickchart.com/docs/)
+- [Charts](https://kvickchart.com/docs/charts/), each with its source
 - [Options](https://kvickchart.com/docs/options/)
 - [API reference](https://kvickchart.com/docs/api/react/)
 - Coding agents: read `node_modules/@kvickchart/react/AGENTS.md`. It comes with the guides

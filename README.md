@@ -4,17 +4,29 @@
   <img alt="KvickChart" src="docs/images/logo-light.svg" height="40">
 </picture>
 
-Charts for millions of points, in React and Python. A Rust/WebAssembly renderer draws in a
-Web Worker with WebGL2, so your page stays responsive.
+An open-source chart library for React and Python that stays fast with millions of points. A
+Rust/WebAssembly renderer draws in a Web Worker with WebGL2, so your page stays responsive.
 
 **[Live demo with 10 million points](https://kvickchart.com/)** ·
 [Documentation](https://kvickchart.com/docs/) ·
-[Charts](https://kvickchart.com/docs/charts/)
+[Charts](https://kvickchart.com/docs/charts/) ·
+[Compare](https://kvickchart.com/docs/compare/)
 
 [![A line of 10 million measurements that opens into the bands of a forecast](docs/images/demo.png)](https://kvickchart.com/)
 
-- **Chart types:** line, area, fan, scatter, bar, interval, heatmap, pie and donut, radar, radial,
-  candlestick, OHLC, box plot and error bars.
+- **Chart types:** [line](https://kvickchart.com/docs/charts/line/),
+  [area](https://kvickchart.com/docs/charts/area/),
+  [fan](https://kvickchart.com/docs/charts/fan-chart/),
+  [scatter](https://kvickchart.com/docs/charts/scatter/),
+  [bar](https://kvickchart.com/docs/charts/bar/),
+  [timeline](https://kvickchart.com/docs/charts/interval-timeline/),
+  [heatmap](https://kvickchart.com/docs/charts/heatmap/),
+  [pie](https://kvickchart.com/docs/charts/pie/) and [donut](https://kvickchart.com/docs/charts/donut/),
+  [radar](https://kvickchart.com/docs/charts/radar/),
+  [radial](https://kvickchart.com/docs/charts/radial-bars/),
+  [candlestick](https://kvickchart.com/docs/charts/candlestick/),
+  [OHLC](https://kvickchart.com/docs/charts/ohlc/),
+  [box plot](https://kvickchart.com/docs/charts/box-plot/) and [error bars](https://kvickchart.com/docs/charts/error-bars/).
 - **Interaction:** pan, zoom, hover, selection and keyboard inspection.
 - **Your design:** charts take the colors of your page. Restyle them with CSS or Tailwind, or build
   your own from the parts.

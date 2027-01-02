@@ -4,6 +4,8 @@ GitHub runs it for every pull request that touches the chart, on its free runner
 work on is the wrong place: whatever else runs there ends up in the numbers.
 
 For any branch: `gh workflow run benchmark.yml --ref my-branch`. The result is in the summary of the run.
+The numbers in [Compare](../../docs/guide/compare.md) come from there too, with
+`-f libraries="control recharts tanstack uplot chartjs" -f points=10000,100000`.
 
 | | What it compares with the last release | Why a shared machine is good enough | Fails |
 | --- | --- | --- | --- |

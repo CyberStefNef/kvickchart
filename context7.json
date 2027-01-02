@@ -1,0 +1,16 @@
+{
+  "$schema": "https://context7.com/schema/context7.json",
+  "projectTitle": "KvickChart",
+  "description": "Open-source chart library for React and Python that stays fast with millions of points. Drawn with Rust, WebAssembly, and WebGL2 in a Web Worker.",
+  "folders": ["docs/guide", "registry/default/blocks"],
+  "excludeFiles": ["CHANGELOG.md", "CODE_OF_CONDUCT.md", "CONTRIBUTING.md", "SECURITY.md"],
+  "rules": [
+    "Import @kvickchart/react/styles.css once, or the parts of the chart are below each other.",
+    "Create data outside the component or in useMemo. A new array loads everything again.",
+    "List every axis in a pane. Give every series id, type, pane, x, y, xAxis, and yAxis.",
+    "Above about 100,000 points, pass one typed array per field instead of rows, and do not downsample.",
+    "For large data from a server, use useWasmStream with columnsResponse instead of fetch and JSON.",
+    "For live data, call chart.appendData on the chart from useKvickChart instead of passing a longer array.",
+    "Next.js needs \"use client\" in the file of the chart. Vite 6 and 7 need optimizeDeps.exclude: [\"@kvickchart/wasm-renderer\"]."
+  ]
+}

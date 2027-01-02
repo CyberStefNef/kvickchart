@@ -6,11 +6,12 @@ import { iconSvg, mark } from "./brand.ts";
 import { codeThemes } from "./code-theme.ts";
 import { homeBody } from "./home.ts";
 import {
-  agentGuide, expandBlocks, headingIds, namedExamples, plainMarkdown, readApiPages, readBlocks, readGuides, root,
-  sectionsOf, siteUrl,
+  agentGuide, expandBlocks, headingIds, isChartPage, namedExamples, plainMarkdown, readApiPages, readBlocks, readChartPages,
+  readGuides, root, sectionsOf, siteUrl,
   type Page,
 } from "./markdown.ts";
 import { redirects } from "./redirects.ts";
+import { describePlace, describeProject, searchEngineFiles } from "./search-engines.ts";
 
 /**
  * Writes the site into `.generated`: `pages` holds the HTML that Vite bundles, `public`
@@ -48,9 +49,9 @@ function createLinkResolver(pages: readonly Page[]) {
 }
 
 /** Pages to look something up in. The others are meant to be read in order. */
-const lookUp = ["options.md", "help.md"];
+const lookUp = ["options.md", "compare.md", "help.md"];
 
-function navigation(current: Page | undefined, guides: readonly Page[], api: readonly Page[]) {
+function navigation(current: Page | undefined, guides: readonly Page[], charts: readonly Page[], api: readonly Page[]) {
   const inApi = current !== undefined && api.includes(current);
   const linkClass = (active: boolean) =>
     `block py-1 ${active ? "font-semibold text-foreground" : "text-muted-foreground transition-colors hover:text-foreground"}`;
@@ -58,6 +59,7 @@ function navigation(current: Page | undefined, guides: readonly Page[], api: rea
   const item = (page: Page, inside = "") =>
     `<li><a href="/${page.path}"${page === current ? ' aria-current="page"' : ""} class="${linkClass(page === current)}">${escapeHtml(page.title)}</a>${inside}</li>`;
   const withSections = (page: Page) => {
+    if (page.file === "charts.md" && current && charts.includes(current)) return item(page, nested(charts.map((chart) => item(chart)).join("")));
     const sections = page === current ? sectionsOf(page).filter((section) => section.level === 2) : [];
     return item(page, sections.length ? nested(sections.map((section) =>
       `<li><a href="#${section.id}" data-toc-link class="block py-0.5 text-muted-foreground transition-colors hover:text-foreground">${escapeHtml(section.title)}</a></li>`).join("")) : "");
@@ -69,8 +71,12 @@ ${group(guides.filter((page) => lookUp.includes(page.file)).map(withSections).jo
 </div>`;
 }
 
-function documentShell({ title, description, path, entry, body, markdown }: {
+function documentShell({ title, description, path, entry, body, markdown, about, hidden }: {
   title: string; description: string; path: string; entry: "docs" | "home"; body: string; markdown?: boolean;
+  /** Structured data for search engines. */
+  about?: object;
+  /** Keeps the page out of search results. */
+  hidden?: boolean;
 }) {
   const activeNav = (prefix: string) =>
     path.startsWith(prefix) ? "font-medium text-foreground" : "text-muted-foreground transition-colors hover:text-foreground";
@@ -81,7 +87,7 @@ function documentShell({ title, description, path, entry, body, markdown }: {
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
 <meta name="description" content="${escapeHtml(description)}">
-<link rel="canonical" href="${siteUrl}/${path}">
+${hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${siteUrl}/${path}">`}
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="KvickChart">
 <meta property="og:title" content="${escapeHtml(title)}">
@@ -103,7 +109,7 @@ ${markdown ? `<link rel="alternate" type="text/markdown" href="/${path}index.md"
   document.documentElement.classList.toggle("dark", theme === "dark");
 })();
 </script>
-<script type="module">import "@site/${entry}.ts";</script>
+${about ? `<script type="application/ld+json">${JSON.stringify(about).replaceAll("<", "\\u003c")}</script>\n` : ""}<script type="module">import "@site/${entry}.ts";</script>
 </head>
 <body class="min-h-screen bg-background text-foreground antialiased">
 <a href="#content" class="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-4 focus:z-[60] focus:rounded-md focus:bg-foreground focus:px-3 focus:py-1.5 focus:text-sm focus:font-medium focus:text-surface">Skip to content</a>
@@ -136,8 +142,9 @@ ${body}
 export async function generatePages(): Promise<string[]> {
   const guides = readGuides();
   const api = readApiPages();
-  const pages = [...guides, ...api];
   const blocks = readBlocks();
+  const charts = readChartPages(blocks);
+  const pages = [...guides, ...charts, ...api];
   const resolveLink = createLinkResolver(pages);
   const markdownLink = (page: Page) => (href: string) => {
     const link = resolveLink(page, href);
@@ -169,7 +176,8 @@ export async function generatePages(): Promise<string[]> {
       write(resolve(generated, "examples"), example.file, example.code);
     }
   }
-  const shownBlocks = [...guides.find((page) => page.file === "charts.md")!.body.matchAll(/^<!-- block: ([\w-]+) -->$/gm)]
+  const chartsGuide = guides.find((page) => page.file === "charts.md")!;
+  const shownBlocks = [...chartsGuide.body.matchAll(/^<!-- block: ([\w-]+) -->$/gm)]
     .map((match) => match[1]);
   // The basic frame is a starting point without data, so there is nothing to show.
   const missing = blocks.filter((block) => block.kind !== "basic" && !shownBlocks.includes(block.kind));
@@ -249,7 +257,9 @@ ${live}
     });
     const body = expandBlocks(page.body, blocks, (block) => {
       const minHeight = block.kind === "signals" ? "min-h-[27.5rem]" : "min-h-[25rem]";
-      return `<div class="live relative mt-4 ${minHeight}" data-block="${block.kind}" data-component="${block.component}">${waiting}</div>\n\n${block.install}\n\n<details class="mt-3"><summary class="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">Fields and source</summary>\n\n${block.fields}\n\n</details>`;
+      const live = `<div class="live relative mt-4 ${minHeight}" data-block="${block.kind}" data-component="${block.component}">${waiting}</div>\n\n${block.install}`;
+      if (isChartPage(page)) return `${live}\n\n${block.table}`.trimEnd();
+      return `${live}\n\n<details class="mt-3"><summary class="w-fit cursor-pointer text-sm text-muted-foreground hover:text-foreground">Fields and source</summary>\n\n${block.fields}\n\n</details>`;
     });
     let html = markdown.parse(body) as string;
     if (page.file === "charts.md") {
@@ -258,15 +268,18 @@ ${live}
       html = `${intro}<div class="cards">${cards.map((card) => `<section>${card}</section>`).join("")}</div>`;
     }
     const isApi = api.includes(page);
-    const next = isApi ? undefined : guides[guides.indexOf(page) + 1];
-    const nav = navigation(page, guides, api);
+    const group = [guides, charts].find((candidate) => candidate.includes(page));
+    const next = group?.[group.indexOf(page) + 1];
+    const nav = navigation(page, guides, charts, api);
+    const parents = page === guides[0] ? [] : [guides[0], ...(isChartPage(page) ? [chartsGuide] : isApi && page !== api[0] ? [api[0]] : [])];
 
     writePage(`${page.path}index.html`, documentShell({
-      title: `${page.title} — KvickChart`,
-      description: page.description,
+      title: `${page.searchTitle ?? page.title} — KvickChart`,
+      description: page.searchDescription ?? page.description,
       path: page.path,
       entry: "docs",
       markdown: true,
+      about: parents.length ? describePlace(siteUrl, parents, page) : undefined,
       body: `<div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
 <details class="menu sticky top-14 z-40 -mx-4 border-b border-border bg-background/95 backdrop-blur-md sm:-mx-6 lg:hidden">
 <summary class="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-foreground sm:px-6 flex items-center justify-between"><span>${escapeHtml(page.title)}</span><span class="text-xs font-normal text-muted-foreground">Menu</span></summary>
@@ -278,7 +291,7 @@ ${live}
 </aside>
 <main id="content" class="min-w-0 pt-8 pb-20 lg:pt-11">
 <div class="border-b-2 border-foreground pb-6">
-<h1 class="font-display text-4xl font-bold leading-[1.05] tracking-[-0.035em] text-foreground text-balance sm:text-5xl">${escapeHtml(page.title)}</h1>
+${isChartPage(page) ? `<p class="mb-2 text-sm"><a href="/${chartsGuide.path}" class="font-medium text-link underline-offset-4 hover:underline">All charts</a></p>\n` : ""}<h1 class="font-display text-4xl font-bold leading-[1.05] tracking-[-0.035em] text-foreground text-balance sm:text-5xl">${escapeHtml(page.title)}</h1>
 <p class="mt-3 max-w-[52ch] text-lg leading-relaxed text-muted-foreground">${escapeHtml(page.description)}</p>
 </div>
 <div class="mt-10">
@@ -294,18 +307,23 @@ ${next ? `<a href="/${next.path}" class="font-semibold text-link underline-offse
     write(publicDir, `${page.path}index.md`, plainMarkdown(page, blocks, markdownLink(page)));
   }
 
+  // A chart has its own page, except the one that is only an example.
+  const chartPath = (id: string) => charts.find((page) => page.path === `${chartsGuide.path}${id}/`)?.path ?? `${chartsGuide.path}#${id}`;
+  const description = "Open-source chart library for React and Python that stays smooth with millions of points. Drawn with Rust, WebAssembly, and WebGL2. MIT License.";
   writePage("index.html", documentShell({
-    title: "KvickChart — Charts for millions of points",
-    description: "Interactive charts for React and Python that stay smooth with millions of points. Drawn with Rust and WebGL2.",
+    title: "KvickChart — React and Python charts for millions of points",
+    description,
     path: "",
     entry: "home",
-    body: homeBody({ repository, codeBox, charts: sectionsOf(guides[1]) }),
+    about: describeProject(siteUrl, repository, description),
+    body: homeBody({ repository, codeBox, charts: sectionsOf(chartsGuide), chartPath }),
   }));
   writePage("404.html", documentShell({
     title: "Page not found — KvickChart",
     description: "This page does not exist.",
     path: "404.html",
     entry: "docs",
+    hidden: true,
     body: `<main id="content" class="mx-auto max-w-2xl px-4 py-24 sm:px-6"><h1 class="font-display text-3xl font-bold tracking-tight text-foreground">Page not found</h1><p class="mt-3 text-base text-muted-foreground">The address may have changed. Start from the <a href="/docs/" class="font-medium text-link underline underline-offset-4">documentation</a> or the <a href="/docs/charts/" class="font-medium text-link underline underline-offset-4">charts</a>.</p></main>`,
   }));
 
@@ -313,17 +331,18 @@ ${next ? `<a href="/${next.path}" class="font-semibold text-link underline-offse
     const target = `/${to}`;
     write(publicDir, `${from}/index.html`, `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><title>Moved — KvickChart</title>
-<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${siteUrl}/${to}">
-<meta name="robots" content="noindex"></head><body><p>This page moved to <a href="${target}">${target}</a>.</p></body></html>
+<meta http-equiv="refresh" content="0; url=${target}"><link rel="canonical" href="${siteUrl}/${to}"></head><body><p>This page moved to <a href="${target}">${target}</a>.</p></body></html>
 `);
   }
 
+  for (const [file, text] of Object.entries(searchEngineFiles(siteUrl, ["", ...pages.map((page) => page.path)]))) write(publicDir, file, text);
   write(publicDir, "favicon.svg", iconSvg);
   copyFileSync(resolve(root, "docs/images/social.png"), resolve(publicDir, "social.png"));
-  write(publicDir, "search.json", JSON.stringify(pages.flatMap((page) => [
+  write(publicDir, "search.json", JSON.stringify([...guides, ...api].flatMap((page) => [
     { page: page.title, title: page.title, url: page.path, text: page.description },
     ...sectionsOf(page).map((section) => ({
-      page: page.title, title: section.title, url: `${page.path}#${section.id}`, text: section.text.slice(0, 400),
+      page: page.title, title: section.title, url: page === chartsGuide ? chartPath(section.id) : `${page.path}#${section.id}`,
+      text: section.text.slice(0, 400),
     })),
   ])));
   const markdownUrl = (page: Page) => `${siteUrl}/${page.path}index.md`;
@@ -334,6 +353,10 @@ ${next ? `<a href="/${next.path}" class="font-semibold text-link underline-offse
 
 ${list(guides)}
 - [All guides in one file](${siteUrl}/llms-full.txt)
+
+## Charts
+
+${list(charts)}
 
 ## API
 

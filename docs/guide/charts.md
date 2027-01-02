@@ -1,133 +1,135 @@
 ---
 title: Charts
 description: Every chart type, ready to copy.
+search-title: React chart examples with source code
+search-description: Line, area, candlestick, heatmap, radar, box plot, and more React charts. Each has a live example and a shadcn command that copies its source into your project.
 ---
 
 Copy the source of a chart into your project. With [shadcn](https://ui.shadcn.com/docs/installation), the command below it does that for you.
 
 ## Line
 
-Values over time.
+Values over time. [More about line charts](charts/line.md)
 
 <!-- block: line -->
 
 ## Area
 
-A line with its size filled in.
+A line with its size filled in. [More about area charts](charts/area.md)
 
 <!-- block: area -->
 
 ## Fan chart
 
-A forecast and how sure it is.
+A forecast and how sure it is. [More about fan charts](charts/fan-chart.md)
 
 <!-- block: fan -->
 
 ## Scatter
 
-Two values per point.
+Two values per point. [More about scatter plots](charts/scatter.md)
 
 <!-- block: scatter -->
 
 ## Bar
 
-Compare a few items.
+Compare a few items. [More about bar charts](charts/bar.md)
 
 <!-- block: bar -->
 
 ## Grouped bars
 
-Compare several values per item.
+Compare several values per item. [More about grouped bars](charts/grouped-bars.md)
 
 <!-- block: grouped -->
 
 ## Stacked bars
 
-Parts that add up.
+Parts that add up. [More about stacked bars](charts/stacked-bars.md)
 
 <!-- block: stacked -->
 
 ## Percent stacked bars
 
-Shares of a total, per item.
+Shares of a total, per item. [More about 100% stacked bars](charts/percent-stacked-bars.md)
 
 <!-- block: percent -->
 
 ## Horizontal bars
 
-Bars with room for long names.
+Bars with room for long names. [More about horizontal bars](charts/horizontal-bars.md)
 
 <!-- block: horizontal -->
 
 ## Interval timeline
 
-What happened when, per lane.
+What happened when, per lane. [More about timelines](charts/interval-timeline.md)
 
 <!-- block: interval -->
 
 ## Heatmap
 
-A value for every cell of a grid.
+A value for every cell of a grid. [More about heatmaps](charts/heatmap.md)
 
 <!-- block: heatmap -->
 
 ## Pie
 
-Shares of one total.
+Shares of one total. [More about pie charts](charts/pie.md)
 
 <!-- block: pie -->
 
 ## Donut
 
-A pie with room for a label.
+A pie with room for a label. [More about donut charts](charts/donut.md)
 
 <!-- block: donut -->
 
 ## Radar
 
-One shape across several scores.
+One shape across several scores. [More about radar charts](charts/radar.md)
 
 <!-- block: radar -->
 
 ## Radial bars
 
-Bars as rings.
+Bars as rings. [More about radial bars](charts/radial-bars.md)
 
 <!-- block: radial -->
 
 ## Candlestick
 
-Open, high, low, and close.
+Open, high, low, and close. [More about candlestick charts](charts/candlestick.md)
 
 <!-- block: candlestick -->
 
 ## OHLC
 
-The same prices as thin lines.
+The same prices as thin lines. [More about OHLC charts](charts/ohlc.md)
 
 <!-- block: ohlc -->
 
 ## Box plot
 
-Median, quartiles, and range.
+Median, quartiles, and range. [More about box plots](charts/box-plot.md)
 
 <!-- block: boxplot -->
 
 ## Error bars
 
-An estimate and its bounds.
+An estimate and its bounds. [More about error bars](charts/error-bars.md)
 
 <!-- block: errorbar -->
 
 ## Many signals
 
-Hundreds of lines with search.
+Hundreds of lines with search. [More about many lines](charts/many-signals.md)
 
 <!-- block: signals -->
 
 ## Remote signal
 
-Data streamed from a server.
+Data streamed from a server. [More about remote data](charts/remote-signal.md)
 
 <!-- block: remote -->
 

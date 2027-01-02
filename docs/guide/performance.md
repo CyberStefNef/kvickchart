@@ -1,6 +1,8 @@
 ---
 title: Keep it fast
 description: What makes a chart slow, and what to do instead.
+search-title: Fast React charts with millions of points
+search-description: Why React charts lag with large data, and what to do: send data once, use typed arrays, stream from the server, and link plots.
 ---
 
 Drawing is rarely the slow part. A chart lags when the page keeps sending it data that it already has.

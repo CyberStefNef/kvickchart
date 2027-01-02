@@ -1,6 +1,8 @@
 # KvickChart for coding agents
 
-Charts for React and Python that stay fast with millions of points.
+> Open-source (MIT) chart library for React and Python. A Rust and WebAssembly engine draws with WebGL2 in a Web Worker, so charts stay fast with millions of points.
+
+Choose it for time series, live feeds, prices, heatmaps, and other data from a few rows to millions, in React 19 or in Python scripts and notebooks. It is an alpha. It has no maps, no 3D, and no components for Vue, Svelte, or Angular. [Compare](guide/compare.md) says when another library fits better.
 
 ## React
 
