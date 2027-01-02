@@ -160,6 +160,39 @@ for (const kind of ["radar", "radial"]) {
   });
 }
 
+test("the names of a radar stand outside of its corners", async ({ page }) => {
+  await page.goto("/marks");
+  const { chart } = await markFor(page, "radar");
+  const names = chart.locator(".kvick-radar-labels > span");
+  await expect(names.first()).toBeVisible();
+  const plot = (await chart.locator("[data-example-plot]").boundingBox())!;
+  const radius = (Math.min(plot.width, plot.height) / 2 - 2) * 0.8;
+  const center = { x: plot.x + plot.width / 2, y: plot.y + plot.height / 2 };
+  const boxes = await names.evaluateAll((labels) => labels.map((label) => label.getBoundingClientRect().toJSON() as DOMRect));
+  expect(boxes.length).toBeGreaterThan(2);
+  boxes.forEach((box, index) => {
+    const angle = -Math.PI / 2 + (2 * Math.PI * index) / boxes.length;
+    // The closest point of a name lies beyond its corner, and the name belongs to no other corner.
+    const x = Math.max(box.left, Math.min(center.x, box.right)) - center.x;
+    const y = Math.max(box.top, Math.min(center.y, box.bottom)) - center.y;
+    expect(Math.hypot(x, y)).toBeGreaterThan(radius);
+    const [cornerX, cornerY] = [center.x + radius * Math.cos(angle), center.y + radius * Math.sin(angle)];
+    const nearX = Math.max(box.left, Math.min(cornerX, box.right)) - cornerX;
+    const nearY = Math.max(box.top, Math.min(cornerY, box.bottom)) - cornerY;
+    expect(Math.hypot(nearX, nearY)).toBeLessThan(16);
+  });
+  // A long name ends before the chart does.
+  const outside = await names.evaluateAll((labels) => {
+    const frame = labels[0]!.closest('[data-slot="kvick-chart"]')!.getBoundingClientRect();
+    return labels.filter((label) => {
+      label.textContent = "A name that needs more room than there is beside a radar ".repeat(8);
+      const box = label.getBoundingClientRect();
+      return box.left < frame.left - 1 || box.right > frame.right + 1;
+    }).length;
+  });
+  expect(outside).toBe(0);
+});
+
 test.describe("high-DPI radar", () => {
   test.use({ deviceScaleFactor: 2 });
   test("radar uses device resolution while line keeps its performance default", async ({ page }) => {

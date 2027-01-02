@@ -2,13 +2,16 @@ import {
   Fragment, memo, useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode,
 } from "react";
 import { useSelector } from "@tanstack/react-store";
-import type { AxisCategory, AxisId, ChartData, ChartDefinitionInput, ChartRowOf } from "@kvickchart/core";
-import { Chart, useChartRendererInput, useChartSeries } from "../chart.tsx";
+import {
+  categoryNames, coloredCategories, formatAxisTickValues, paletteColor, type AxisId, type ChartData, type ChartDefinitionInput, type ChartRowOf, type PaneId,
+} from "@kvickchart/core";
+import { Chart, useChartAxisTicks, useChartRendererInput, useChartSeries } from "../chart.tsx";
+import { besideCorner } from "../internal/axis-tick-layout.ts";
 import { shouldRunDevelopmentDiagnostics } from "../internal/runtime-status.ts";
 import { useChartAxisDomain } from "../axis-domain.ts";
 import { useKvickChart, type KvickChartReactInstance, type UseKvickChartOptions } from "../runtime.ts";
 import { useAxisLane } from "./axis-lane.ts";
-import { categoryColors, KvickChartCategoryLegend, KvickChartColorLegend, KvickChartLegend } from "./legend.tsx";
+import { KvickChartCategoryLegend, KvickChartColorLegend, KvickChartLegend } from "./legend.tsx";
 import { KvickChartLineNames, namedLines, useNameLane } from "./line-names.tsx";
 import { useSurroundingColors } from "./page-theme.ts";
 import { KvickChartDataTable, KvickChartSeriesPanel, Panel, type SeriesVisibility } from "./panels.tsx";
@@ -387,15 +390,15 @@ function Legend({ kind, chart, openPanel }: {
   const styles = useChartSeries();
   if (typeof kind === "object") return kind;
   if (kind === false) return null;
-  const { series, axes } = chart.model.definition;
+  const { series } = chart.model.definition;
   if (kind === "panel" || (kind === "auto" && series.length > longestLegend)) {
     return <button type="button" className="kvick-button kvick-series-button" onClick={openPanel}>Series</button>;
   }
   if (kind === "compact" || series.length > 1) return <KvickChartLegend />;
   const only = series[0];
   if (only?.type === "pie" || only?.type === "radial") {
-    const categories: readonly AxisCategory[] = axes.find(({ id }) => id === only.xAxis)?.categories ?? [];
-    const colors = only.colors?.length ? only.colors : palette && categoryColors(categories.length, palette);
+    const categories = coloredCategories(chart.model.definition) ?? [];
+    const colors = only.colors?.length ? only.colors : palette && categoryNames(categories).names.map((_, index) => paletteColor(index, palette));
     return colors ? <KvickChartCategoryLegend categories={categories} colors={colors} /> : null;
   }
   if (only?.type === "heatmap" && only.colorScale?.domain) {
@@ -408,36 +411,25 @@ function Legend({ kind, chart, openPanel }: {
 
 /** The names of the categories around a radar chart. `KvickChart` adds them itself. */
 export function KvickChartRadarLabels({ seriesId }: { readonly seriesId: string }) {
-  const definition = useChartRendererInput((input) => input?.definition);
-  const plotRects = useChartRendererInput((input) => input?.plotRects);
-  const series = definition?.series.find(({ id }) => id === seriesId);
-  if (series?.type !== "radar") return null;
-  const plot = plotRects?.find(({ paneId }) => paneId === series.pane);
-  const categories = definition?.axes.find(({ id }) => id === series.xAxis)?.categories ?? [];
-  if (!plot) return null;
-  const radius = Math.max(0, Math.min(plot.width, plot.height) / 2 - 2) * (series.outerRadius ?? 0.8) + 12;
-  // Names that lie on top of each other help nobody.
-  const room = (2 * Math.PI * radius) / categories.length;
-  const every = room < 24 ? Math.ceil(48 / room) : 1;
-  const shown = Number.isFinite(every) ? Math.floor(categories.length / every) : 0;
+  const series = useChartRendererInput((input) => input?.definition.series.find(({ id }) => id === seriesId));
+  return series?.type === "radar" ? <RadarLabels axisId={series.xAxis as AxisId} paneId={series.pane as PaneId} /> : null;
+}
+
+function RadarLabels({ axisId, paneId }: { readonly axisId: AxisId; readonly paneId: PaneId }) {
+  const ticks = useChartAxisTicks({ axisId, paneId });
+  const axis = useChartRendererInput((input) => input?.definition.axes.find(({ id }) => id === axisId));
+  const plot = useChartRendererInput((input) => input?.plotRects.find((rect) => rect.paneId === paneId));
+  if (!axis || !plot) return null;
+  const names = formatAxisTickValues(ticks.map(({ value }) => value), axis);
   return (
     <div className="kvick-radar-labels">
-      {Array.from({ length: shown }, (_, place) => {
-        const index = place * every;
-        const category = categories[index]!;
-        const angle = (series.startAngle ?? -Math.PI / 2) + (Math.PI * 2 * index) / categories.length;
-        const cosine = Math.cos(angle);
-        const shift = Math.abs(cosine) < 0.01 ? -50 : cosine > 0 ? 0 : -100;
+      {ticks.map(({ value, x, y }, index) => {
+        const beside = besideCorner(x - plot.x - plot.width / 2);
+        // A long name ends before the chart does.
+        const maxWidth = beside === "0%" ? `calc(100% - ${x}px)` : beside === "-100%" ? x : `min(${2 * x}px, 200% - ${2 * x}px)`;
         return (
-          <span
-            key={index}
-            style={{
-              left: plot.x + plot.width / 2 + radius * cosine,
-              top: plot.y + plot.height / 2 + radius * Math.sin(angle),
-              transform: `translate(${shift}%, -50%)`,
-            }}
-          >
-            {typeof category === "string" ? category : category.label ?? category.id}
+          <span key={value} style={{ left: x, top: y, maxWidth, transform: `translate(${beside}, -50%)` }}>
+            {names[index]}
           </span>
         );
       })}

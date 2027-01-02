@@ -80,6 +80,7 @@ export default function FirstChart() {
 - **Axis title**: `Chart.AxisLabel` takes the same IDs as the ticks. Give the pane more padding: ticks take 64 pixels beside a vertical axis and 28 below, a title 24 more. Turn a vertical title with `writingMode: "vertical-rl"`.
 - **Tooltip, legend, messages**: `KvickChartTooltip`, `KvickChartLegend`, and `KvickChartStatus` work here too, with `@kvickchart/react/styles.css`. For your own tooltip, give `Chart.Tooltip` a `content`; `useChartInspection()` returns what is under the pointer.
 - **Names at the ends of lines**: `useChartLineEnds` calls you with their positions in every frame.
+- **Your own names and numbers**: `useChartAxisTicks({ axisId, paneId })` returns where the ticks of an axis are: a `value` with `x` and `y` in pixels. Around a radar, these are the places outside of its corners. What you draw there, and how it looks, is up to you.
 - **Look**: the parts draw plain marks and do not follow the page. Set the `theme` of the definition. `kvickTheme.light` and `kvickTheme.dark` are the look of `KvickChart`: `theme: { ...kvickTheme.dark, background: colorFromHex("#10151c") }`.
 - **Axes**: readers can drag and zoom the numbers of an axis. `navigation={false}` on `Chart.AxisTicks` and `Chart.AxisLabel` turns that off. `tickLaneSize="auto"` fits the numbers, and the same `tickLaneGroup` lines them up across plots.
 - **Range of one axis**: `useChartAxisDomain({ chart, axisId, domain, onDomainChange })` connects it to your state.

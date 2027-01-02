@@ -49,7 +49,7 @@ try{
   }
   if(['pie','radial','radar'].includes(item.name)) {
    // Round charts have no axes: a legend names their parts, or names stand at the corners.
-   assert.equal(await page.locator('.kvick-axis-ticks, .kvick-axis-label').count(),0,item.name+' has no axes');
+   assert.equal(await page.locator('.kvick-axis-ticks:not(.kvick-radar-labels), .kvick-axis-label').count(),0,item.name+' has no axes');
    const names=page.locator(item.name==='radar' ? '.kvick-radar-labels .kvick-axis-tick-label' : '.kvick-legend .kvick-legend-label');
    assert.deepEqual(await names.allTextContents(),['A','B','C'],item.name+' names its parts');
    if(item.name==='radar') {

@@ -27,3 +27,7 @@ export function fittedAxisTickLaneSize(
   }
   return size || undefined;
 }
+
+/** How far a name at the corner of a radar moves to stand outside of it, for its distance from the middle. */
+export const besideCorner = (distance: number): string =>
+  Math.abs(distance) < 1 ? "-50%" : distance > 0 ? "0%" : "-100%";

@@ -1,5 +1,5 @@
 import { numericMarkFields, type WithoutId } from "./mark-fields.ts";
-import { DEFAULT_SERIES_PALETTE } from "./look.ts";
+import { paletteColor } from "./legend.ts";
 import { invertScaleAxisValue, scaleAxisValue, type AxisScale } from "./scale.ts";
 import {
   batch,
@@ -4161,18 +4161,15 @@ function resolveSeriesStyle(
 ): SeriesStyle {
   const series = model.seriesById.get(seriesId);
   const seriesIndex = Math.max(0, model.seriesOrder.indexOf(seriesId));
-  const palette = theme?.palette;
-  const paletteColor =
-    palette?.[seriesIndex] ??
-    DEFAULT_SERIES_PALETTE[seriesIndex % DEFAULT_SERIES_PALETTE.length]!;
+  const fallback = paletteColor(seriesIndex, theme?.palette);
   if (!series) {
-    return { color: paletteColor };
+    return { color: fallback };
   }
   return {
     color:
       overrides[seriesId]?.color ??
       primarySeriesColor(series, theme) ??
-      paletteColor,
+      fallback,
   };
 }
 

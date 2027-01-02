@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentType } from "react";
-import { DEFAULT_SERIES_PALETTE, type AxisCategory, type Color } from "@kvickchart/core";
+import { categoryNames, type AxisCategory, type Color } from "@kvickchart/core";
 import { useSelector } from "@tanstack/react-store";
 import { useChartInspection, useChartSeries, useKvickChartInstance } from "../chart.tsx";
 import { cssColor, cx } from "./shared.ts";
@@ -68,38 +68,25 @@ export type KvickChartCategoryLegendProps = ComponentProps<"ul"> & {
   readonly colors: readonly Color[];
 };
 
-/** Nobody reads more names than that, and thousands of them would keep the page busy. */
-const mostCategories = 40;
-
-/** The colors that the renderer gives to categories. After the last color of a palette, it goes on with the default one. */
-export function categoryColors(count: number, palette: readonly Color[]): readonly Color[] {
-  return Array.from({ length: Math.min(count, mostCategories) }, (_, index) =>
-    palette[index] ?? DEFAULT_SERIES_PALETTE[index % DEFAULT_SERIES_PALETTE.length]!);
-}
-
 /**
  * Names and colors of the categories in a pie or another chart that colors its categories. Shows
  * the first 40 and how many more there are.
  */
 export function KvickChartCategoryLegend({ categories, colors, className, ...props }: KvickChartCategoryLegendProps) {
+  const { names, more } = categoryNames(categories);
   return (
     <ul aria-label="Chart categories" {...props} className={cx("kvick-legend", className)}>
-      {categories.slice(0, mostCategories).map((category, index) => {
-        const { id, label = id } = typeof category === "string" ? { id: category } : category;
-        return (
-          <li key={id} className="kvick-legend-item">
-            <span
-              aria-hidden="true"
-              className="kvick-swatch"
-              style={{ backgroundColor: cssColor(colors[index % colors.length]) }}
-            />
-            {label}
-          </li>
-        );
-      })}
-      {categories.length > mostCategories && (
-        <li className="kvick-legend-item">and {(categories.length - mostCategories).toLocaleString("en-US")} more</li>
-      )}
+      {names.map(({ id, label }, index) => (
+        <li key={id} className="kvick-legend-item">
+          <span
+            aria-hidden="true"
+            className="kvick-swatch"
+            style={{ backgroundColor: cssColor(colors[index % colors.length]) }}
+          />
+          {label}
+        </li>
+      ))}
+      {more > 0 && <li className="kvick-legend-item">and {more.toLocaleString("en-US")} more</li>}
     </ul>
   );
 }

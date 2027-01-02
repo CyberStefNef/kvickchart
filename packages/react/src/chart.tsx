@@ -101,7 +101,7 @@ import { capturePointer, releasePointerCapture } from "./internal/pointer-captur
 import { useAxisNavigation, type AxisNavigationActions } from "./internal/axis-navigation.ts";
 import { useTouchNavigation, type TouchNavigationMode, type TouchNavigationGesture } from "./internal/touch-navigation.ts";
 import { axisTickRequestKey } from "./internal/axis-tick-request.ts";
-import { fittedAxisTickLaneSize, type AxisTickMeasurement } from "./internal/axis-tick-layout.ts";
+import { besideCorner, fittedAxisTickLaneSize, type AxisTickMeasurement } from "./internal/axis-tick-layout.ts";
 import type { KvickChartReactInstance } from "./runtime.ts";
 export type { KvickChartInteractionMode } from "./controllers/interaction-controller.ts";
 export type { TouchNavigationMode } from "./internal/touch-navigation.ts";
@@ -236,6 +236,8 @@ type ReactDiagnosticsRegistry = {
 
 type AxisTickSnapshot = {
   readonly polarFrame?: readonly unknown[];
+  /** The ticks are the names at the corners of a radar. */
+  readonly radar?: boolean;
   readonly axis: NormalizedAxisDefinition;
   readonly domain: readonly [number, number];
   readonly paneId: string;
@@ -3111,32 +3113,9 @@ export type ChartAxisTicksProps = Omit<HTMLAttributes<HTMLDivElement>, "children
   readonly format?: KvickChartAxisTickFormatter;
 };
 
-const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function ChartAxisTicks(
-  {
-    axisId,
-    className,
-    format,
-    labelLaneSize = 0,
-    liveDuringInteraction = true,
-    navigation = true,
-    paneId,
-    side,
-    style,
-    tickLaneSize,
-    tickLaneGroup,
-    ...props
-  },
-  ref,
-) {
-  const {
-    axisDomainPreviewStore,
-    axisTickLayoutStore,
-    chart,
-    interactionActionsRef,
-    rootElementRef,
-    renderedInputStore,
-  } = useRequiredChartContext();
-  const targetPaneId = useRequiredPane("Chart.AxisTicks", paneId);
+/** Asks the renderer for the ticks of an axis, also while its view moves. */
+function useRendererTicks(axisId: AxisId, targetPaneId: string, side: AxisSide | undefined, liveDuringInteraction: boolean) {
+  const { axisDomainPreviewStore, chart, renderedInputStore } = useRequiredChartContext();
   const [received, setReceived] = useState<{ readonly key: string; readonly ticks: readonly RendererAxisTick[] } | undefined>(
     undefined,
   );
@@ -3149,17 +3128,9 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
   const tickRequestKey = snapshot && axisTickRequestKey(snapshot);
   const previewDomain = useSelector(axisDomainPreviewStore, (state) => {
     const domain = liveDuringInteraction && state.active ? state.domains[axisId] : undefined;
-    // Nothing moves on an axis that is there already, with the numbers for it.
-    return received?.key === tickRequestKey && sameDomain(domain, snapshot?.domain) ? undefined : domain;
+    // Nothing moves on an axis that is there already, with the numbers for it, or around a radar.
+    return snapshot?.radar || received?.key === tickRequestKey && sameDomain(domain, snapshot?.domain) ? undefined : domain;
   }, { compare: sameDomain });
-  const axisNavigation = useAxisNavigation({
-    enabled: navigation && !!snapshot && !snapshot.polarFrame?.length,
-    label: snapshot?.axis.label ?? axisId,
-    target: { axisId, paneId: targetPaneId },
-    rootElementRef,
-    actionsRef: interactionActionsRef,
-    props,
-  });
   const renderedTickRequestKey = useSelector(renderedInputStore, (input) => {
     const rendered = axisTickSnapshot(input, targetPaneId, axisId, side);
     return rendered && axisTickRequestKey(rendered);
@@ -3215,6 +3186,53 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
     };
     refresh();
   }, [axisId, chart.renderer, displayTickRequestKey, renderedTickRequestKey, tickRequestKey, surfaceReady, targetPaneId, previewDomain?.[0], previewDomain?.[1], nameCount]);
+  return { displaySnapshot, previewDomain, rendererTicks, snapshot };
+}
+
+/** An axis in a pane. Inside of a `Chart.Pane`, that one is the default. */
+export type UseChartAxisTicksOptions = { readonly axisId: AxisId; readonly paneId?: PaneId };
+
+const noTicks: readonly RendererAxisTick[] = [];
+
+/**
+ * Where the ticks of an axis are, in pixels from the corner of the chart, for names and numbers that you draw
+ * yourself. Around a radar these are the places outside of its corners, with the index of the category as `value`.
+ * Empty until the renderer has answered. `Chart.AxisTicks` is the finished part.
+ */
+export function useChartAxisTicks({ axisId, paneId }: UseChartAxisTicksOptions): readonly RendererAxisTick[] {
+  return useRendererTicks(axisId, useRequiredPane("useChartAxisTicks", paneId), undefined, true).rendererTicks ?? noTicks;
+}
+
+const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function ChartAxisTicks(
+  {
+    axisId,
+    className,
+    format,
+    labelLaneSize = 0,
+    liveDuringInteraction = true,
+    navigation = true,
+    paneId,
+    side,
+    style,
+    tickLaneSize,
+    tickLaneGroup,
+    ...props
+  },
+  ref,
+) {
+  const { axisTickLayoutStore, interactionActionsRef, rootElementRef } = useRequiredChartContext();
+  const targetPaneId = useRequiredPane("Chart.AxisTicks", paneId);
+  const { displaySnapshot, previewDomain, rendererTicks, snapshot } = useRendererTicks(
+    axisId, targetPaneId, side, liveDuringInteraction,
+  );
+  const axisNavigation = useAxisNavigation({
+    enabled: navigation && !!snapshot && !snapshot.polarFrame?.length,
+    label: snapshot?.axis.label ?? axisId,
+    target: { axisId, paneId: targetPaneId },
+    rootElementRef,
+    actionsRef: interactionActionsRef,
+    props,
+  });
 
   const resolvedTickValues =
     snapshot && rendererTicks
@@ -3223,7 +3241,8 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
         ? axisTicks(snapshot.domain, snapshot.axis.tickCount ?? 5)
         : [];
   const polarTicks = rendererTicks?.some((tick) => tick.polar) ?? false;
-  const tickItems = !displaySnapshot
+  // Only the renderer knows the places around a round plot.
+  const tickItems = !displaySnapshot || (displaySnapshot.polarFrame?.length && !rendererTicks)
     ? []
     : rendererTicks && !previewDomain
       ? rendererTicks.map((tick) => ({
@@ -3316,7 +3335,7 @@ const ChartAxisTicks = forwardRef<HTMLDivElement, ChartAxisTicksProps>(function 
             >
               <span className="kvick-axis-tick-label" data-axis-id={axisId} data-pane-id={targetPaneId} data-side={displaySnapshot.side} style={{
                 position: "absolute", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap",
-                ...(polarTicks ? {transform:"translate(-50%, -50%)",textAlign:"center",width:"max-content"} : displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
+                ...(polarTicks ? {transform:`translate(${displaySnapshot.radar ? besideCorner(Number(tick.style.left) - displaySnapshot.plotRect.width / 2) : "-50%"}, -50%)`,textAlign:"center",width:"max-content"} : displaySnapshot.side === "bottom" || displaySnapshot.side === "top"
                   ? { left: "50%", width: 116, ...tickLabelAlignment(tick.style.left, displaySnapshot), ...(displaySnapshot.side === "bottom" ? { top: 8 } : { bottom: 8 }) }
                   : { top: 0, transform: "translateY(-50%)", width: "calc(100% - 5px)", fontVariantNumeric: "tabular-nums", ...(displaySnapshot.side === "left" ? { right: 5, textAlign: "right" } : { left: 5 }) }),
               }}>
@@ -4663,7 +4682,8 @@ function axisTickSnapshot(
     plotRect,
     side,
     offsetIndex: axisOffsetIndex(input, paneAxisIds, axisId, side),
-    polarFrame: input.definition.series.filter(s=>s.pane===paneId && s.type==="polar-bar").map(s=>s.type==="polar-bar" ? [s.angleUnit,s.zeroAngle,s.clockwise,s.outerRadius,s.gridLevels,s.angularTicks] : []),
+    polarFrame: input.definition.series.flatMap(s=>s.pane!==paneId ? [] : s.type==="polar-bar" ? [[s.angleUnit,s.zeroAngle,s.clockwise,s.outerRadius,s.gridLevels,s.angularTicks]] : s.type==="radar" ? [[s.startAngle,s.outerRadius]] : []),
+    radar: input.definition.series.some(s=>s.pane===paneId && s.type==="radar"),
   };
 }
 

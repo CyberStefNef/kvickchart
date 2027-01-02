@@ -798,6 +798,13 @@ fn the_names_of_a_radar_stand_at_its_corners() {
         .labels;
     assert!((8..40).contains(&labels.len()), "{}", labels.len());
 
+    // An axis can choose among its names.
+    let some = |chart: &mut Value| chart["definition"]["axes"][0]["tickValues"] = json!([0, 2]);
+    let mut chart = round_chart("radar", names.clone(), &some);
+    let labels = chart.presentation().unwrap().labels;
+    let texts: Vec<_> = labels.iter().map(|label| label.text.as_str()).collect();
+    assert_eq!(texts, ["North", "South"]);
+
     // Whoever draws the names elsewhere can turn them off.
     let silent = |chart: &mut Value| chart["definition"]["axes"][0]["tickValues"] = json!([]);
     let mut chart = round_chart("radar", names, &silent);
@@ -835,5 +842,49 @@ fn no_thin_lines_run_through_the_ends_of_slices_and_rings() {
             }
         }
         assert!(triangles > 100, "{kind}: {triangles}");
+    }
+}
+
+#[test]
+fn a_legend_lists_the_same_names_as_on_a_page() {
+    // packages/core/tests/legend.test.ts reads the same file.
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../packages/core/tests/category-legend.json"
+    ))
+    .unwrap();
+    for case in cases.as_array().unwrap() {
+        let parts = match case["categories"].as_u64() {
+            Some(count) => json!((0..count).map(|i| format!("Part {i}")).collect::<Vec<_>>()),
+            None => case["categories"].clone(),
+        };
+        let legend = NativeChart::category_legend(
+            &json!({"axes":[{"id":"x","categories":parts}],"series":case["series"]}),
+        );
+        let names = legend.as_ref().map(|legend| {
+            let names = legend.entries.iter().map(|(name, _)| name.as_str());
+            names.collect::<Vec<_>>()
+        });
+        match case["names"].as_u64() {
+            Some(count) => assert_eq!(names.unwrap().len() as u64, count, "{}", case["name"]),
+            None => assert_eq!(json!(names), case["names"], "{}", case["name"]),
+        }
+        let more = legend.map(|legend| legend.more);
+        assert_eq!(json!(more), case["more"], "{}", case["name"]);
+    }
+}
+
+#[test]
+fn an_axis_without_ticks_still_answers_with_a_list() {
+    for (kind, ticks) in [("pie", 0), ("radial", 0), ("radar", 4)] {
+        let mut chart = round_chart(kind, json!(["A", "B", "C", "D"]), &|_| {});
+        chart.presentation().unwrap();
+        let layout = chart.layout.as_ref().unwrap();
+        for (axis, count) in [("x", ticks), ("y", 0)] {
+            let answer = native_layout::native_axis_ticks(layout, "main", axis, None);
+            let answer = serde_json::to_value(answer).unwrap();
+            assert_eq!(answer["active"], true, "{kind} {axis}");
+            let listed = answer["ticks"].as_array().expect(kind);
+            assert_eq!(listed.len(), count, "{kind} {axis}");
+        }
     }
 }
