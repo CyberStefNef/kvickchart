@@ -3,6 +3,13 @@
 Every part of KvickChart shares one version: the npm packages, the Python package,
 the MCP server and the editor extensions.
 
+## [0.6.5](https://github.com/CyberStefNef/kvickchart/compare/v0.6.4...v0.6.5) (2027-01-02)
+
+
+### Features
+
+* give every chart its own page, and help search engines find the site ([#37](https://github.com/CyberStefNef/kvickchart/issues/37)) ([b603cf8](https://github.com/CyberStefNef/kvickchart/commit/b603cf82c6256eb3e5ee22ccaf16ee8ff95ec539))
+
 ## [0.6.4](https://github.com/CyberStefNef/kvickchart/compare/v0.6.3...v0.6.4) (2027-01-01)
 
 

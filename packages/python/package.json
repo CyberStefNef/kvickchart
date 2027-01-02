@@ -1,6 +1,6 @@
 {
   "name": "@kvickchart/python-viewer",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "private": true,
   "description": "Optional assets for Python chart frontends",
   "dependencies": {
