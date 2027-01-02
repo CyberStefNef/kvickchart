@@ -520,20 +520,7 @@ fn axis_labels(
     let mut labels = Vec::new();
     let definition = &chart.metadata["definition"];
     for pane in &input.panes {
-        if let Some(series) = round::round_series(definition, &pane.id) {
-            if series["type"] == "radar" {
-                let plot = layout.panes.iter().find(|p| p.pane_id == pane.id);
-                labels.extend(round::radar_names(
-                    definition,
-                    series,
-                    plot.ok_or("Unknown radar pane")?.rect,
-                    f64::from(chart.width),
-                    font,
-                    foreground,
-                ));
-            }
-            continue;
-        }
+        let round = round::round_series(definition, &pane.id).is_some();
         for id in pane.x_axes.iter().chain(&pane.y_axes) {
             let axis = input.axes.iter().find(|a| &a.id == id).unwrap();
             let raw = chart.metadata["definition"]["axes"]
@@ -545,7 +532,7 @@ fn axis_labels(
             let mut ticks = native_layout::native_axis_ticks(layout, &pane.id, id, None);
             if let Some(values) = raw["tickValues"]
                 .as_array()
-                .filter(|_| !ticks.ticks.iter().any(|t| t.polar))
+                .filter(|_| !round && !ticks.ticks.iter().any(|t| t.polar))
             {
                 let scale = native_scale(layout, &pane.id, id).ok_or("Unknown tick axis")?;
                 let values = values
@@ -605,6 +592,24 @@ fn axis_labels(
                 if raw["showTickLabels"] == false {
                     continue;
                 }
+                let text = super::format::format_tick(raw, tick.value, step, layout)?;
+                if round {
+                    let canvas = f64::from(chart.width);
+                    let (anchor, room) = round::corner(tick.x, context.plot, canvas);
+                    labels.push(PresentationLabel {
+                        x: tick.x,
+                        y: tick.y + font * 0.35,
+                        text: round::shortened(&text, room / (font * 0.6)),
+                        size: font,
+                        anchor,
+                        angle: 0.0,
+                        color: foreground,
+                        kind: LabelKind::Tick,
+                        // It belongs to a corner, not to the lane of an axis.
+                        axis: None,
+                    });
+                    continue;
+                }
                 let (dx, dy, anchor) = match (tick.polar, horizontal, negative) {
                     (true, _, _) => (0.0, 0.0, TextAnchor::Middle),
                     (_, true, true) => (0.0, -font * 0.5 - offset, TextAnchor::Middle),
@@ -615,7 +620,7 @@ fn axis_labels(
                 labels.push(PresentationLabel {
                     x: tick.x + dx,
                     y: tick.y + dy,
-                    text: super::format::format_tick(raw, tick.value, step, layout)?,
+                    text,
                     size: font,
                     anchor,
                     angle: 0.0,
@@ -627,7 +632,11 @@ fn axis_labels(
                     }),
                 });
             }
-            if let Some(label) = axis.label.as_ref().filter(|label| !label.is_empty()) {
+            if let Some(label) = axis
+                .label
+                .as_ref()
+                .filter(|label| !round && !label.is_empty())
+            {
                 let rect = context.plot;
                 let x = if horizontal {
                     rect[0] + rect[2] * 0.5

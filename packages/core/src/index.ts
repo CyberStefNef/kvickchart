@@ -55,6 +55,7 @@ export {
   type TemporalInstantLike,
 } from "./data.ts";
 export { colorFromHex, colorToHex } from "./color.ts";
+export { categoryNames, coloredCategories, paletteColor, type CategoryNames } from "./legend.ts";
 export { DEFAULT_SERIES_PALETTE, kvickTheme } from "./look.ts";
 export {
   axisValueFraction,

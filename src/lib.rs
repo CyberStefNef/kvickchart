@@ -818,7 +818,6 @@ struct NativeAxisTicksResult {
     dimension: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     side: Option<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     ticks: Vec<NativeAxisTick>,
 }
 

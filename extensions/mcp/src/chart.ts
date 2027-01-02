@@ -232,22 +232,17 @@ export function buildChart(input: unknown, options: {background?: string; height
   if (!Number.isInteger(height) || height < 160 || height > 2000) throw new Error('height must be a whole number from 160 to 2000');
   const title = chart.title == null ? '' : String(chart.title).slice(0, 1000);
   let names: Names | undefined, margin: Record<string, number> | undefined;
-  if (polar && series[0].type !== 'polar-bar') {
+  if (series[0].type === 'pie' || series[0].type === 'radial') {
     const {type} = series[0], ids = [...xAxis.categories], values = column(series[0].y, 'y').map(Number);
     const total = values.reduce((sum, value) => sum + value, 0);
     const colors = series[0].colors?.map(value => hex(value, 'colors')) ?? palette;
-    names = {
-      spokes: type === 'radar' ? ids.map(shorten) : [],
-      entries: type !== 'radar' ? ids.map((id, i) => {
-        const value = values[column(series[0].x, 'x').findIndex(cell => String(cell) === id)];
-        return {name: shorten(id), color: paletteColor(i, colors),
-          value: type === 'pie' ? total ? percent.format(value / total) : '' : chart.y_format === 'percent' ? percent.format(value) : plain.format(value)};
-      }) : series.length > 1 ? series.map((item, i) => ({name: shorten(item.label ?? item.y), value: '', color: item.color ?? paletteColor(i, palette)})) : [],
-    };
-    // Names replace the axes, which mean nothing here.
-    for (const axis of definition.axes) Object.assign(axis, {tickValues: []});
+    names = ids.map((id, i) => {
+      const value = values[column(series[0].x, 'x').findIndex(cell => String(cell) === id)];
+      return {name: shorten(id), color: paletteColor(i, colors),
+        value: type === 'pie' ? total ? percent.format(value / total) : '' : chart.y_format === 'percent' ? percent.format(value) : plain.format(value)};
+    });
     margin = {left: 16, right: 16 + legendWidth(names, width), top: 8, bottom: 12};
-  } else {
+  } else if (series[0].type !== 'radar') {
     margin = {};
     const list = horizontal ? xAxis : yAxis;
     if (list.kind === 'category') margin.left = Math.round(Math.min(width * .4, 20 + 7.4 * Math.max(4, ...[...list.categories].map(id => shorten(id).length)))) + ((horizontal ? chart.x_label : chart.y_label) ? 24 : 0);

@@ -958,6 +958,38 @@ fn render_polar_bars(
         }
     }
 }
+/// A place outside of each corner. Names on top of each other help nobody, so many corners share one.
+fn radar_ticks(
+    data: &NativeMarkSeriesData,
+    pane: &NativePreparedPane,
+    wanted: Option<&[f64]>,
+) -> Vec<NativeAxisTick> {
+    let (center, radius) = frame(pane);
+    let radius = radius * data.options.outer_radius.unwrap_or(0.8) + 12.0;
+    let start = data.options.start_angle.unwrap_or(-FRAC_PI_2);
+    let count = data.category_count;
+    let space = TAU * radius / count as f64;
+    let every = if space < 24.0 {
+        (48.0 / space).ceil() as usize
+    } else {
+        1
+    };
+    (0..count / every)
+        .map(|place| place * every)
+        .filter(|index| wanted.is_none_or(|wanted| wanted.contains(&(*index as f64))))
+        .map(|index| {
+            let angle = start + TAU * index as f64 / count as f64;
+            let [x, y] = point(center, radius, angle);
+            NativeAxisTick {
+                value: index as f64,
+                position: index as f64,
+                x,
+                y,
+                polar: true,
+            }
+        })
+        .collect()
+}
 fn polar_angles(o: &NativeMarkOptions) -> Vec<f64> {
     o.angular_ticks.clone().unwrap_or_else(|| {
         vec![0.0_f64, 90.0, 180.0, 270.0]
@@ -972,17 +1004,33 @@ fn polar_angles(o: &NativeMarkOptions) -> Vec<f64> {
             .collect()
     })
 }
-pub(super) fn polar_bar_ticks(
+/// The ticks of a round pane, which has no lanes beside it: the angles and values of polar bars, and
+/// the corners of a radar. Slices and rings have none. `None` for any other pane.
+pub(super) fn round_ticks(
     layout: &NativePreparedLayout,
     pane_id: &str,
     axis_id: &str,
 ) -> Option<Vec<NativeAxisTick>> {
-    let s = layout
-        .series
-        .iter()
-        .find(|s| s.pane_id == pane_id && s.mark == MarkKind::PolarBar)?;
+    let s = layout.series.iter().find(|s| {
+        s.pane_id == pane_id
+            && matches!(
+                s.mark,
+                MarkKind::Pie | MarkKind::Radar | MarkKind::Radial | MarkKind::PolarBar
+            )
+    })?;
     let data = super::native_marks::native_mark_series(layout, s)?;
     let pane = layout.panes.iter().find(|p| p.pane_id == pane_id)?;
+    if s.mark == MarkKind::Radar && axis_id == s.x_axis_id {
+        let wanted = layout
+            .scales
+            .iter()
+            .find(|scale| scale.pane_id == pane_id && scale.axis_id == axis_id)
+            .and_then(|scale| scale.tick_values.as_deref());
+        return Some(radar_ticks(data, pane, wanted));
+    }
+    if s.mark != MarkKind::PolarBar {
+        return Some(Vec::new());
+    }
     let (center, radius) = polar_bar_frame(pane, &data.options);
     if axis_id == s.x_axis_id {
         return Some(

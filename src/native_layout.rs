@@ -827,7 +827,7 @@ pub(super) fn native_axis_ticks(
         axis_id: Some(scale.axis_id.clone()),
         dimension: Some(scale.dimension.clone()),
         side: Some(scale.side.clone()),
-        ticks: super::native_polar::polar_bar_ticks(layout, pane_id, axis_id).unwrap_or(ticks),
+        ticks: super::native_polar::round_ticks(layout, pane_id, axis_id).unwrap_or(ticks),
     }
 }
 

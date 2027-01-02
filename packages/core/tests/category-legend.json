@@ -1,0 +1,9 @@
+[
+  { "name": "slices", "series": [{ "type": "pie", "xAxis": "x" }], "categories": ["Direct", { "id": "b", "label": "Search" }, { "id": "Mail" }], "names": ["Direct", "Search", "Mail"], "more": 0 },
+  { "name": "rings", "series": [{ "type": "radial", "xAxis": "x" }], "categories": ["A", "B"], "names": ["A", "B"], "more": 0 },
+  { "name": "many slices", "series": [{ "type": "pie", "xAxis": "x" }], "categories": 1200, "names": 40, "more": 1160 },
+  { "name": "two pies, whose series have names", "series": [{ "type": "pie", "xAxis": "x" }, { "type": "pie", "xAxis": "x" }], "categories": ["A", "B"] },
+  { "name": "a radar, whose corners have names", "series": [{ "type": "radar", "xAxis": "x" }], "categories": ["A", "B"] },
+  { "name": "bars, whose axis has names", "series": [{ "type": "bar", "xAxis": "x" }], "categories": ["A", "B"] },
+  { "name": "a pie without categories", "series": [{ "type": "pie", "xAxis": "x" }], "categories": [] }
+]

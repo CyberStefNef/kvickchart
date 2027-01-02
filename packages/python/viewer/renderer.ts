@@ -1,4 +1,4 @@
-import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue,
+import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue, categoryNames, coloredCategories, paletteColor,
   type RendererInput, type RendererPlotRect, type RendererPickResult,
   type RendererBridgeResult} from '@kvickchart/core';
 import {createWorkerWasmRendererBridge} from '@kvickchart/wasm-renderer';
@@ -6,7 +6,6 @@ import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
 import {observePreviewColors, backdrop, inkOn, lookFor, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
-import {categoryLegend, radarNames, roundMargin, roundSeries} from './round';
 
 type Style = Partial<CSSStyleDeclaration>;
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, parent: HTMLElement, style: Style = {}, text = '') {
@@ -37,7 +36,8 @@ export function mount(element: HTMLElement, payload: Payload) {
     const renderer = createWorkerWasmRendererBridge({createWorker:startWorker});
     const model = chart.model;
     const layout = payload.layout ?? {};
-    const slices = categoryLegend(model.definition);
+    // Round charts have no axes. A legend names slices and rings, and the names of a radar stand at its corners.
+    const categories = coloredCategories(model.definition), slices = categories && categoryNames(categories);
     const showLegend = layout.legend ?? (model.definition.series.length > 1 || slices !== undefined);
     const header = (payload.title ? 30 : 8) + (showLegend ? 32 : 0);
     const gap = layout.gap ?? 20;
@@ -50,7 +50,7 @@ export function mount(element: HTMLElement, payload: Payload) {
       consumed += weights[index];
       const sides = {left:0,right:0,top:0,bottom:0}, labels = {left:false,right:false,top:false,bottom:false};
       for (const id of [...pane.xAxes,...pane.yAxes]) {const axis=model.axesById.get(id)!;sides[axis.side]++;labels[axis.side] ||= Boolean(axis.label);}
-      const round = roundSeries(model.definition,pane.id), edge = round && roundMargin(round);
+      const round = model.definition.series.find(s=>s.pane===pane.id&&['pie','radar','radial'].includes(s.type))?.type, edge = round && (round==='radar' ? 48 : 12);
       const margin = {...(edge!==undefined ? {left:edge,right:edge,top:edge,bottom:edge} : {left:16+sides.left*(64+(labels.left?24:0)),right:20+sides.right*(64+(labels.right?24:0)),top:12+sides.top*(28+(labels.top?24:0)),bottom:16+sides.bottom*(28+(labels.bottom?24:0))}),...layout.margin};
       if (Object.values(margin).some(v=>!Number.isFinite(v)||v<0||v>500)) throw new Error('Invalid pane margin');
       return {pane,start,size,index,margin,labels,round};
@@ -124,7 +124,8 @@ export function mount(element: HTMLElement, payload: Payload) {
     function updateLegend() {
       if (!legend) return;
       const palette=chart.resolvedAtoms.renderInput!.get()?.definition.theme?.palette;
-      swatches.forEach((swatch,i)=>{swatch.style.background=cssColor(slices!.color(i,palette));});
+      const [series]=model.definition.series, own=series.type==='pie'||series.type==='radial' ? series.colors : undefined;
+      swatches.forEach((swatch,i)=>{swatch.style.background=cssColor(own?.length ? own[i%own.length] : paletteColor(i,palette));});
       const state=chart.store.state.seriesVisibility;
       for (const button of legend.querySelectorAll('button')) {
         const id=button.dataset.series!;
@@ -134,10 +135,10 @@ export function mount(element: HTMLElement, payload: Payload) {
       }
     }
     if (legend && slices) {
-      for (const name of slices.names) {
+      for (const {label} of slices.names) {
         const item=node('span',legend,{display:'inline-flex',alignItems:'center',gap:'6px',whiteSpace:'nowrap',fontSize:'12px'});item.className='kvick-legend-item';
         swatches.push(node('span',item,{width:'10px',height:'10px',borderRadius:'2px'}));
-        node('span',item,{},name).className='kvick-legend-label';
+        node('span',item,{},label).className='kvick-legend-label';
       }
       if (slices.more) node('span',legend,{alignSelf:'center',whiteSpace:'nowrap',fontSize:'12px'},`and ${slices.more.toLocaleString('en-US')} more`);
     } else for (const series of model.definition.series) {
@@ -154,35 +155,29 @@ export function mount(element: HTMLElement, payload: Payload) {
       for (const {pane,labels,round} of panes) {
         const rect=input.plotRects.find(r=>r.paneId===pane.id);
         if (!rect) continue;
-        if (round?.type==='radar') {
-          const group=node('div',fragment,{position:'absolute',inset:'0',pointerEvents:'none'});
-          group.className='kvick-radar-labels';group.dataset.axisId=round.xAxis;group.dataset.paneId=pane.id;
-          for (const name of radarNames(input.definition,round,rect,width)) {
-            const label=node('span',group,{position:'absolute',left:`${name.left}px`,top:`${name.top}px`,maxWidth:`${name.room}px`,overflow:'hidden',textOverflow:'ellipsis',fontSize:'11px',whiteSpace:'nowrap',transform:`translate(${name.shift}%,-50%)`},name.text);
-            label.className='kvick-axis-tick-label';label.dataset.axisId=round.xAxis;
-          }
-        }
-        if (round) continue;
         for (const id of [...pane.xAxes,...pane.yAxes]) {
           const axis=model.axesById.get(id)!;
           const result=checked(await renderer.axisTicks({paneId:pane.id,axisId:id}));
           if (disposed) return;
-          if (!result.active) continue;
+          if (!result.active || round&&!result.ticks.length) continue;
           const sameSide=[...pane.xAxes,...pane.yAxes].filter(key=>model.axesById.get(key)!.side===axis.side);
           const index=sameSide.indexOf(id), horizontal=axis.dimension==='x', negative=axis.side==='left'||axis.side==='top';
           const tickLane=horizontal?28:64, labelLane=labels[axis.side]?24:0;
           const offset=index*(tickLane+labelLane);
           const group=node('div',fragment,{position:'absolute',inset:'0',pointerEvents:'none'});
-          group.className='kvick-axis-ticks';group.dataset.axisId=id;group.dataset.paneId=pane.id;group.dataset.side=axis.side;if(result.ticks.some(t=>t.polar))group.dataset.polar='';
+          group.className=`kvick-axis-ticks${round ? ' kvick-radar-labels' : ''}`;group.dataset.axisId=id;group.dataset.paneId=pane.id;group.dataset.side=axis.side;if(result.ticks.some(t=>t.polar))group.dataset.polar='';
           const texts=formatAxisTickValues(result.ticks.map(t=>t.value),axis,{domain:input.axisDomains[id]?.domain});
           result.ticks.forEach((tick,i)=>{
+            // Names stand outside of the corners of a radar, and end before the chart does.
+            const beside=round ? tick.x-rect.x-rect.width/2 : 0, middle=Math.abs(beside)<1;
+            const corner=round ? {maxWidth:middle ? `min(${2*tick.x}px,200% - ${2*tick.x}px)` : beside>0 ? `calc(100% - ${tick.x}px)` : `${tick.x}px`,overflow:'hidden',textOverflow:'ellipsis'} : {};
             const x=tick.polar?tick.x:horizontal?tick.x:negative?rect.x-8-offset:rect.x+rect.width+8+offset;
             const y=tick.polar?tick.y:!horizontal?tick.y:negative?rect.y-8-offset:rect.y+rect.height+8+offset;
             // Text at the ends of a plot stays above it, as in React. The name of a category belongs to its middle.
             const along=axis.type==='category'?'-50%':tick.x-rect.x<24?'0':rect.x+rect.width-tick.x<48?'-100%':'-50%';
-            const label=node('span',group,{position:'absolute',left:`${x}px`,top:`${y}px`,fontSize:'11px',whiteSpace:'nowrap',pointerEvents:tick.polar?'none':'auto',transform:tick.polar?'translate(-50%,-50%)':horizontal?`translate(${along},${negative?'-100%':'0'}) rotate(var(--kvick-tick-angle,0deg))`:`translate(${negative?'-100%':'0'},-50%)`},texts[i]);label.className='kvick-axis-tick-label';label.dataset.axisId=id;label.dataset.paneId=pane.id;label.dataset.side=axis.side;
+            const label=node('span',group,{position:'absolute',left:`${x}px`,top:`${y}px`,fontSize:'11px',whiteSpace:'nowrap',pointerEvents:tick.polar?'none':'auto',...corner,transform:tick.polar?`translate(${middle ? '-50%' : beside>0 ? '0' : '-100%'},-50%)`:horizontal?`translate(${along},${negative?'-100%':'0'}) rotate(var(--kvick-tick-angle,0deg))`:`translate(${negative?'-100%':'0'},-50%)`},texts[i]);label.className='kvick-axis-tick-label';label.dataset.axisId=id;label.dataset.paneId=pane.id;label.dataset.side=axis.side;
           });
-          if (axis.label) {
+          if (axis.label && !round) {
             const distance=tickLane+labelLane/2+offset;
             const x=horizontal?rect.x+rect.width/2:negative?rect.x-distance:rect.x+rect.width+distance;
             const y=!horizontal?rect.y+rect.height/2:negative?rect.y-distance:rect.y+rect.height+distance;

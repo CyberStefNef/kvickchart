@@ -1,8 +1,7 @@
 //! Pies, radars and rings have no axes. A legend names their slices and rings, and the names of a
 //! radar stand at its corners. `KvickChart` in packages/react does the same on a page.
-use super::presentation::{LabelKind, PresentationLabel, TextAnchor};
+use super::presentation::TextAnchor;
 use super::*;
-use std::f64::consts::{FRAC_PI_2, TAU};
 
 /// Nobody reads more names than that.
 const MOST_NAMES: usize = 40;
@@ -99,65 +98,20 @@ impl NativeChart {
     }
 }
 
-/// The names of the categories around a radar. An axis with an empty list of ticks has none.
-pub(super) fn radar_names(
-    definition: &Value,
-    series: &Value,
-    [x, y, width, height]: [f64; 4],
-    canvas_width: f64,
-    font: f64,
-    color: [f32; 4],
-) -> Vec<PresentationLabel> {
-    let axis = definition["axes"]
-        .as_array()
-        .and_then(|axes| axes.iter().find(|axis| axis["id"] == series["xAxis"]));
-    let silent = axis.is_none_or(|axis| {
-        axis["showTickLabels"] == false || axis["tickValues"].as_array().is_some_and(Vec::is_empty)
-    });
-    let Some(categories) = categories(definition, series).filter(|_| !silent) else {
-        return Vec::new();
-    };
-    let outer = series["outerRadius"].as_f64().unwrap_or(0.8);
-    let start = series["startAngle"].as_f64().unwrap_or(-FRAC_PI_2);
-    let radius = (width.min(height) * 0.5 - 2.0).max(0.0) * outer + 12.0;
-    // Names that lie on top of each other help nobody.
-    let room = TAU * radius / categories.len() as f64;
-    let every = if room < 24.0 {
-        (48.0 / room).ceil() as usize
+/// How a name at the corner of a radar stands beside it, and how much room it has in the picture.
+pub(super) fn corner(x: f64, [left, _, width, _]: [f64; 4], canvas: f64) -> (TextAnchor, f64) {
+    let side = x - left - width * 0.5;
+    if side.abs() < 1.0 {
+        (TextAnchor::Middle, 2.0 * x.min(canvas - x))
+    } else if side > 0.0 {
+        (TextAnchor::Start, canvas - x)
     } else {
-        1
-    };
-    let shown = categories.len() / every;
-    (0..shown)
-        .map(|place| {
-            let index = place * every;
-            let (sin, cos) = (start + TAU * index as f64 / categories.len() as f64).sin_cos();
-            let at = x + width * 0.5 + radius * cos;
-            let (anchor, free) = if cos.abs() < 0.01 {
-                (TextAnchor::Middle, 2.0 * at.min(canvas_width - at))
-            } else if cos > 0.0 {
-                (TextAnchor::Start, canvas_width - at)
-            } else {
-                (TextAnchor::End, at)
-            };
-            PresentationLabel {
-                x: at,
-                y: y + height * 0.5 + radius * sin + font * 0.35,
-                text: shortened(category_name(&categories[index]), free / (font * 0.6)),
-                size: font,
-                anchor,
-                angle: 0.0,
-                color,
-                kind: LabelKind::Tick,
-                // It belongs to a corner, not to the lane of an axis.
-                axis: None,
-            }
-        })
-        .collect()
+        (TextAnchor::End, x)
+    }
 }
 
 /// A name that ends before the picture does.
-fn shortened(name: &str, most: f64) -> String {
+pub(super) fn shortened(name: &str, most: f64) -> String {
     let most = (most as usize).max(2);
     if name.chars().count() <= most {
         return name.to_owned();
