@@ -86,8 +86,10 @@ jobs:
         with:
           cache-bin: false
       - name: Compare the first chart
-        # The names are split into words on purpose.
-        run: pnpm bench:page $LIBRARIES
+        shell: bash
+        run: |
+          read -ra libraries <<< "$LIBRARIES"
+          pnpm bench:page "${libraries[@]}"
         env:
           LIBRARIES: ${{ inputs.libraries || 'control release' }}
           POINTS: ${{ inputs.points || '100,10000' }}
