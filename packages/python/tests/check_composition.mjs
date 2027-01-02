@@ -7,6 +7,17 @@ import {settled} from './settled.mjs';
 const root=resolve(import.meta.dirname,'../../..');
 const directory=resolve(root,'output/python-native/composition');
 const manifest=JSON.parse(await readFile(resolve(directory,'manifest.json'),'utf8'));
+/** How many pixels of the background show between the first two cells of a row. */
+async function gap(page) {
+ const plot=await page.locator('[data-pane]').boundingBox();
+ const shot=(await page.screenshot({clip:{x:plot.x+plot.width/2-4,y:Math.round(plot.y+plot.height/8),width:8,height:1}})).toString('base64');
+ return page.evaluate(async shot=>{
+  const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+shot)).blob());
+  const context=new OffscreenCanvas(image.width,1).getContext('2d');context.drawImage(image,0,0);
+  const {data}=context.getImageData(0,0,image.width,1);
+  return [...Array(image.width).keys()].filter(i=>data[4*i]>240).length;
+ },shot);
+}
 const browser=await chromium.launch({channel:'chromium',args:['--enable-gpu']});
 try{
  for(const item of manifest){
@@ -61,16 +72,16 @@ try{
   }
   const canvas=page.locator('canvas');
   if(item.name==='heatmap') {
-   // The cells meet exactly between two pixels here. They still have a gap, as in an exported picture.
-   const plot=await page.locator('[data-pane]').boundingBox();
-   const shot=(await page.screenshot({clip:{x:plot.x+plot.width/2-4,y:Math.round(plot.y+plot.height/8),width:8,height:1}})).toString('base64');
-   const light=await page.evaluate(async shot=>{
-    const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+shot)).blob());
-    const context=new OffscreenCanvas(image.width,1).getContext('2d');context.drawImage(image,0,0);
-    const {data}=context.getImageData(0,0,image.width,1);
-    return [...Array(image.width).keys()].filter(i=>data[4*i]>240).length;
-   },shot);
-   assert.equal(light,1,'one pixel between the cells of a heatmap');
+   // The cells meet exactly between two pixels here. They still have a gap, as in an exported picture,
+   // also where a computer without a graphics card rounds differently.
+   assert.equal(await gap(page),1,'one pixel between the cells of a heatmap');
+   const software=await chromium.launch({channel:'chromium',args:['--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+   const plain=await software.newPage({viewport:{width:1100,height:750}});
+   await plain.route('http://composition.test/**',route=>route.fulfill({contentType:'text/html',body:'<div id="output">'+html+'</div>'}));
+   await plain.goto('http://composition.test/');
+   await plain.locator('[data-status="rendered"]').waitFor({timeout:30000});
+   assert.equal(await gap(plain),1,'one pixel between the cells of a heatmap without a graphics card');
+   await software.close();
   }
   await canvas.screenshot({path:resolve(directory,item.name+'.png')});
   if(item.name==='mixed-panes'){
