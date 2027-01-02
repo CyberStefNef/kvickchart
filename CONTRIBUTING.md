@@ -63,7 +63,10 @@ comes from doc comments, so every public export needs one.
 
 - ` ```tsx my-example.tsx ` is a module that other examples can import. Add `live` to run it on the
   website, and `show=9-15` to show only those lines at first.
-- `<!-- block: line -->` in `charts.md` shows a chart from `registry`.
+- `<!-- block: line -->` in `charts.md` shows a chart from `registry`. Each of those also has a page of its own in
+  `docs/guide/charts`, named like its heading. Its source is added when the site is built.
+- `search-title` and `search-description` at the top of a guide are what search results show. Say what someone would
+  type, such as "React candlestick chart", and keep the title below 60 characters with " — KvickChart".
 - After you rename a page, add its old address to `apps/site/build/redirects.ts`.
 - `docs/images/demo.png` and `social.png` are screenshots of the homepage.
 

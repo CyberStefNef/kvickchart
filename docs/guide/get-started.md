@@ -1,6 +1,8 @@
 ---
 title: Get started
 description: Your first chart in two steps.
+search-title: Get started with React charts
+search-description: Install @kvickchart/react and draw your first interactive chart in two steps, with axes, tooltip, zoom, and keyboard control.
 ---
 
 ## 1. Install

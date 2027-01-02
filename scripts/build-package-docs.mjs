@@ -15,7 +15,8 @@ mkdirSync(resolve(docs, "charts"), { recursive: true });
 const link = (href) => {
   if (href.startsWith("/")) return `${siteUrl}${href}`;
   const [file, hash] = href.split("#");
-  if (!file.startsWith("api/")) return href;
+  // The package has the source of each chart, and the website the page around it.
+  if (!/^(api|charts)\//.test(file)) return href;
   return `${siteUrl}/docs/${file.replace(/\.md$/, "/index.md")}${hash ? `#${hash}` : ""}`;
 };
 // The source of every chart type comes along, so that it can be read without a network.

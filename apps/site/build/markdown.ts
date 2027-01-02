@@ -10,7 +10,7 @@ export const siteUrl = "https://kvickchart.com";
 
 /** Navigation order. The first guide is `/docs/`, the others `/docs/<slug>/`. */
 export const guideSlugs = [
-  "get-started", "charts", "customize", "data", "performance", "python", "build-your-own", "options", "help",
+  "get-started", "charts", "customize", "data", "performance", "python", "build-your-own", "options", "compare", "help",
 ] as const;
 export const apiSlugs = ["index", "react", "core", "wasm-renderer"] as const;
 
@@ -21,14 +21,20 @@ export type Page = {
   readonly path: string;
   readonly title: string;
   readonly description: string;
+  /** What search engines show instead, where the title alone does not say what the page is about. */
+  readonly searchTitle?: string;
+  readonly searchDescription?: string;
   readonly body: string;
 };
 
 function readPage(directory: string, name: string, file: string, path: string): Page {
   const text = readFileSync(resolve(directory, `${name}.md`), "utf8");
-  const match = /^---\ntitle: (.+)\ndescription: (.+)\n---\n+/.exec(text);
+  const match = /^---\ntitle: (.+)\ndescription: (.+)\n(?:search-title: (.+)\nsearch-description: (.+)\n)?---\n+/.exec(text);
   if (!match) throw new Error(`${file}: expected a title and a description at the top.`);
-  return { file, path, title: match[1], description: match[2], body: text.slice(match[0].length) };
+  return {
+    file, path, title: match[1], description: match[2], searchTitle: match[3], searchDescription: match[4],
+    body: text.slice(match[0].length),
+  };
 }
 
 export function readGuides(): Page[] {
@@ -40,6 +46,21 @@ export function readApiPages(): Page[] {
   return apiSlugs.map((slug) =>
     readPage(apiDir, slug, `api/${slug}.md`, slug === "index" ? "docs/api/" : `docs/api/${slug}/`));
 }
+
+/** The page of each chart in `charts.md`, in its order. Its address ends like the one of the heading there. */
+export function readChartPages(blocks: readonly Block[]): Page[] {
+  const { body } = readPage(guideDir, "charts", "charts.md", "docs/charts/");
+  return body.split(/^(?=## )/m).flatMap((section) => {
+    const [marker, kind] = /^<!-- block: ([\w-]+) -->$/m.exec(section) ?? [];
+    if (!marker) return [];
+    const slug = headingId(section.split("\n", 1)[0].slice(3));
+    const page = readPage(guideDir, `charts/${slug}`, `charts/${slug}.md`, `docs/charts/${slug}/`);
+    if (!page.body.includes(marker)) throw new Error(`${page.file}: expected ${marker}.`);
+    const { name, code } = blocks.find((block) => block.kind === kind)!;
+    return [{ ...page, body: `${page.body}\n## Source\n\n\`\`\`tsx ${name}.tsx\n${code}\`\`\`\n` }];
+  });
+}
+export const isChartPage = (page: Page) => page.file.startsWith("charts/");
 
 export type Example = {
   readonly file: string;
@@ -63,6 +84,7 @@ type RegistryItem = {
   readonly files: readonly { readonly path: string }[];
 };
 export type Block = {
+  readonly name: string;
   readonly kind: string;
   /** Name of the component that the block file exports. */
   readonly component: string;
@@ -70,7 +92,11 @@ export type Block = {
   readonly source: string;
   /** Markdown of the install command. */
   readonly install: string;
-  /** Markdown of the fields that the chart reads, and a link to its source. */
+  /** What that file contains. */
+  readonly code: string;
+  /** Markdown of the fields that the chart reads, if it has sample data. */
+  readonly table: string;
+  /** The same with a link to its source. */
   readonly fields: string;
 };
 
@@ -116,10 +142,13 @@ export function readBlocks(): Block[] {
     });
     const table = fields ? `| Field | Type | Meaning |\n| --- | --- | --- |\n${fields.join("\n")}\n\n` : "";
     return {
+      name: item.name,
       kind,
       component,
       source: item.files[0].path,
       install: `\`\`\`bash\nnpx shadcn@latest add ${siteUrl}/r/${item.name}.json\n\`\`\``,
+      code: source,
+      table,
       fields: `${table}[Source of ${component}](https://github.com/CyberStefNef/kvickchart/blob/main/${item.files[0].path})`,
     };
   });
@@ -174,7 +203,7 @@ export function sectionsOf(page: Page): Section[] {
 
 /** Plain Markdown version of a page for tools and AI agents. */
 export function plainMarkdown(page: Page, blocks: readonly Block[], link: (href: string) => string): string {
-  const body = expandBlocks(page.body, blocks, (block) => `${block.install}\n\n${block.fields}`)
+  const body = expandBlocks(page.body, blocks, (block) => `${block.install}\n\n${isChartPage(page) ? block.table : block.fields}`.trimEnd())
     .replace(/^```tsx ([\w-]+\.tsx)(?: live)?(?: show=\d+-\d+)?$/gm, "```tsx\n// $1")
     .replace(/\]\(([^)\s]+)\)/g, (_, href: string) => `](${link(href)})`);
   return `# ${page.title}\n\n${page.description}\n\n${body}`;

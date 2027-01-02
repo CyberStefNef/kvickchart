@@ -69,5 +69,7 @@ No secret is needed.
 - **npm** trusts `release.yml` with the environment `npm`, for each package. It knows the repository
   by its ID: if that is ever created again, renew the entries with `npm trust`, or publishing fails
   with `404 Not Found`.
+- **Google Search Console** and **Bing Webmaster Tools** know the site through two files that the build adds
+  (`apps/site/build/search-engines.ts`). After a release, the workflow reports the pages to Bing through IndexNow.
 - **GitHub Pages** builds from Actions with the domain `kvickchart.com`. Its DNS records at
   Cloudflare must stay "DNS only", or the certificate cannot be renewed.

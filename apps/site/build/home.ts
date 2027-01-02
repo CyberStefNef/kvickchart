@@ -53,9 +53,11 @@ chart.save("chart.png")  # needs no browser`;
 
 let poster: string | undefined;
 
-export function homeBody({ repository, charts, codeBox }: {
+export function homeBody({ repository, charts, chartPath, codeBox }: {
   repository: string;
   charts: readonly Section[];
+  /** Address of a chart below the site root. */
+  chartPath: (id: string) => string;
   codeBox: (label: string, code: string, lang: string) => string;
 }): string {
   const kinds = charts.filter((section) => section.level === 2);
@@ -70,7 +72,7 @@ export function homeBody({ repository, charts, codeBox }: {
 <section class="hero bg-hero">
 <div class="hero-text">
 <h1 class="font-display text-[2.9rem] font-bold leading-[.98] tracking-[-0.04em] text-balance sm:text-6xl xl:text-7xl">Charts for millions of points</h1>
-<p class="mt-5 max-w-[34ch] text-lg leading-relaxed sm:text-xl">For React and Python, drawn with Rust and WebGL2. This one has 10 million points: drag it, or zoom in.</p>
+<p class="mt-5 max-w-[34ch] text-lg leading-relaxed text-pretty sm:text-xl">An open-source chart library for React and Python, drawn with Rust and WebGL2. This one has 10 million points: drag it, or zoom in.</p>
 <p class="mt-8 flex flex-wrap gap-3 font-semibold">
 <a href="/docs/" class="rounded-md bg-brand px-5 py-2.5 text-brand-foreground transition-opacity hover:opacity-90">Get started</a>
 <a href="/docs/charts/" class="rounded-md border border-foreground/40 px-5 py-2.5 transition-colors hover:border-foreground">See all charts</a>
@@ -101,7 +103,7 @@ ${strengths.map(([title, path, text]) => `<li class="border-t-2 border-foregroun
 <section class="mx-auto max-w-7xl px-4 pb-20 sm:px-6 md:pb-28 lg:px-8">
 <h2 class="${heading}">${kinds.length} charts</h2>
 <ul class="kinds mt-8 grid grid-cols-2 gap-x-6 gap-y-9 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6">
-${kinds.map((section) => `<li><a href="/docs/charts/#${section.id}" class="group block">
+${kinds.map((section) => `<li><a href="/${chartPath(section.id)}" class="group block">
 ${chartThumbnail(section.id)}
 <span class="mt-2 block text-sm font-medium underline-offset-4 group-hover:underline">${section.title}</span>
 </a></li>`).join("\n")}
@@ -115,6 +117,7 @@ ${mark("size-6 text-foreground")}
 <nav aria-label="Footer" class="flex flex-wrap gap-5 sm:ml-auto">
 <a href="/docs/" class="transition-colors hover:text-foreground">Docs</a>
 <a href="/docs/python/" class="transition-colors hover:text-foreground">Python</a>
+<a href="/docs/compare/" class="transition-colors hover:text-foreground">Compare</a>
 <a href="${repository}" class="transition-colors hover:text-foreground">GitHub</a>
 </nav>
 </div>

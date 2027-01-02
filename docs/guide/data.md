@@ -1,6 +1,8 @@
 ---
 title: Data
 description: Pass rows, add points live, load millions at once, or stream from a server.
+search-title: Real-time and streaming data in React charts
+search-description: Add live points to a React chart, load millions of points from typed arrays, or stream them from a server without JSON.
 ---
 
 ## Rows

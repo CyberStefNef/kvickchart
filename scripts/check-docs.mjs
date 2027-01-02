@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { namedExamples, readGuides } from "../apps/site/build/markdown.ts";
+import { namedExamples, readBlocks, readChartPages, readGuides } from "../apps/site/build/markdown.ts";
 
 /**
  * Type-checks the code in the guides and the package READMEs.
@@ -17,7 +17,7 @@ const files = new Map();
 const unnamedSnippets = (text) =>
   [...text.matchAll(/^```(?:tsx?|typescript)[ \t]*\n([\s\S]*?)^```/gm)].map((match) => match[1]);
 
-const guides = readGuides();
+const guides = [...readGuides(), ...readChartPages(readBlocks())];
 let named = 0;
 let snippets = 0;
 for (const guide of guides) {

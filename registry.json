@@ -1,7 +1,7 @@
 {
   "$schema": "https://ui.shadcn.com/schema/registry.json",
   "name": "kvickchart",
-  "homepage": "https://github.com/CyberStefNef/kvickchart",
+  "homepage": "https://kvickchart.com",
   "items": [
     {
       "name": "kvick-chart-basic",

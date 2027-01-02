@@ -1,6 +1,8 @@
 ---
 title: Help
 description: Something does not work? Look in the browser console first.
+search-title: React chart is blank, slow, or does not load
+search-description: Blank charts, lag, Vite and Next.js setup, content security policy, and memory errors in KvickChart, each with its fix.
 ---
 
 ## The parts are below each other

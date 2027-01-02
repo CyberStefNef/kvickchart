@@ -6,7 +6,11 @@
   "license": "MIT",
   "keywords": [
     "chart",
+    "charts",
+    "charting-library",
     "data-visualization",
+    "time-series",
+    "headless",
     "typescript"
   ],
   "homepage": "https://kvickchart.com/",

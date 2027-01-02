@@ -1,6 +1,8 @@
 ---
 title: Customize
 description: Change the definition for the drawing, and the props for everything around it.
+search-title: Customize React charts
+search-description: Change the axes, colors, legend, tooltip, and zoom of a chart, stack plots, and link charts. Each change has a live example and its code.
 ---
 
 ## The definition

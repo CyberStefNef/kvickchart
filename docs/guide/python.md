@@ -1,6 +1,8 @@
 ---
 title: Python
 description: The same charts in scripts and notebooks.
+search-title: Python charts for large data and notebooks
+search-description: Interactive Python charts for Jupyter and scripts, from NumPy, pandas, Polars, or Arrow. Saves PNG, SVG, and HTML without a browser.
 ---
 
 ## First chart
