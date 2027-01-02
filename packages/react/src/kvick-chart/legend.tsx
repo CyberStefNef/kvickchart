@@ -1,5 +1,5 @@
 import type { ComponentProps, ComponentType } from "react";
-import type { AxisCategory, Color } from "@kvickchart/core";
+import { DEFAULT_SERIES_PALETTE, type AxisCategory, type Color } from "@kvickchart/core";
 import { useSelector } from "@tanstack/react-store";
 import { useChartInspection, useChartSeries, useKvickChartInstance } from "../chart.tsx";
 import { cssColor, cx } from "./shared.ts";
@@ -70,6 +70,12 @@ export type KvickChartCategoryLegendProps = ComponentProps<"ul"> & {
 
 /** Nobody reads more names than that, and thousands of them would keep the page busy. */
 const mostCategories = 40;
+
+/** The colors that the renderer gives to categories. After the last color of a palette, it goes on with the default one. */
+export function categoryColors(count: number, palette: readonly Color[]): readonly Color[] {
+  return Array.from({ length: Math.min(count, mostCategories) }, (_, index) =>
+    palette[index] ?? DEFAULT_SERIES_PALETTE[index % DEFAULT_SERIES_PALETTE.length]!);
+}
 
 /**
  * Names and colors of the categories in a pie or another chart that colors its categories. Shows

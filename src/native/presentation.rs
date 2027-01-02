@@ -162,11 +162,17 @@ fn solids(
         let paint = v.color;
         let mut elements = Vec::new();
         while i + 2 < vertices.len() && vertices[i].color == paint && vertices[i].rect[2] == 0.0 {
-            for (j, v) in vertices[i..i + 3].iter().enumerate() {
-                let [x, y] = point(v.position, w, h);
-                elements.push(if j == 0 { MoveTo(x, y) } else { LineTo(x, y) });
+            let [a, mut b, mut c] = [0, 1, 2].map(|j| point(vertices[i + j].position, w, h));
+            // All the same way round, or a renderer leaves a thin line between two neighbors.
+            if (b[0] - a[0]) * (c[1] - a[1]) < (b[1] - a[1]) * (c[0] - a[0]) {
+                std::mem::swap(&mut b, &mut c);
             }
-            elements.push(Close);
+            elements.extend([
+                MoveTo(a[0], a[1]),
+                LineTo(b[0], b[1]),
+                LineTo(c[0], c[1]),
+                Close,
+            ]);
             i += 3;
         }
         if elements.is_empty() {
@@ -512,7 +518,22 @@ fn axis_labels(
         [0.1, 0.12, 0.14, 1.0]
     };
     let mut labels = Vec::new();
+    let definition = &chart.metadata["definition"];
     for pane in &input.panes {
+        if let Some(series) = round::round_series(definition, &pane.id) {
+            if series["type"] == "radar" {
+                let plot = layout.panes.iter().find(|p| p.pane_id == pane.id);
+                labels.extend(round::radar_names(
+                    definition,
+                    series,
+                    plot.ok_or("Unknown radar pane")?.rect,
+                    f64::from(chart.width),
+                    font,
+                    foreground,
+                ));
+            }
+            continue;
+        }
         for id in pane.x_axes.iter().chain(&pane.y_axes) {
             let axis = input.axes.iter().find(|a| &a.id == id).unwrap();
             let raw = chart.metadata["definition"]["axes"]

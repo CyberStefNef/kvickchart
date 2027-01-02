@@ -416,8 +416,11 @@ fn all_mark_presentations_paint_directly() {
                 > 10,
             "{kind}: missing colored marks"
         );
-        assert!(
-            chart.bounds("#labels .axis-label").unwrap().width > 0.0,
+        // Round charts have no axes.
+        let titled = chart.bounds("#labels .axis-label").is_ok();
+        assert_eq!(
+            titled,
+            !["pie", "radar", "radial"].contains(&kind),
             "{kind}"
         );
         let svg = String::from_utf8(chart.svg().unwrap()).unwrap();
@@ -1450,4 +1453,125 @@ fn png_rows_use_the_filter_that_leaves_most_zeros() {
     let rows = picture(|_, y| y as u8 * 3);
     assert!(matches!(row_filter(&columns, 64 * 4), png::Filter::Up));
     assert!(matches!(row_filter(&rows, 64 * 4), png::Filter::Sub));
+}
+
+#[test]
+fn a_legend_names_slices_in_their_colors() {
+    let (mut m, data) = fixture();
+    m["title"] = json!("");
+    m["definition"]["series"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    m["definition"]["series"][0]["type"] = json!("pie");
+    m["definition"]["axes"][0]["type"] = json!("category");
+    m["definition"]["axes"][0]["categories"] =
+        json!(["A", "B", "C", {"id": "d", "label": "D <d>"}]);
+    let fills = |c: &mut CssChart| -> Vec<[f32; 4]> {
+        let presentation = c.native.as_mut().unwrap().presentation().unwrap();
+        assert!(presentation.labels.is_empty());
+        let shapes = presentation.panes.iter().flat_map(|pane| &pane.shapes);
+        shapes
+            .filter_map(|shape| match shape {
+                kvickchart::native::PresentationShape::Path(path) => path.fill,
+                _ => None,
+            })
+            .collect()
+    };
+    let near = |a: [f32; 4], b: [f32; 4]| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 0.01);
+    for (name, css, change) in [
+        ("default", "", json!({})),
+        (
+            "stylesheet",
+            ":root{--kvick-series-0:#111;--kvick-series-1:#00f;--kvick-series-3:#f00}",
+            json!({}),
+        ),
+        (
+            "a short palette",
+            "",
+            json!({"theme": {"palette": [[1, 0, 0, 1], [0, 1, 0, 1]]}}),
+        ),
+        ("dark", "", json!({"theme": {"background": [0, 0, 0, 1]}})),
+        ("own", "", json!({"colors": [[1, 0, 1, 1], [0, 1, 1, 1]]})),
+    ] {
+        let mut m = m.clone();
+        if let Some(theme) = change.get("theme") {
+            m["definition"]["theme"] = theme.clone();
+        }
+        if let Some(colors) = change.get("colors") {
+            m["definition"]["series"][0]["colors"] = colors.clone();
+        }
+        let mut c = CssChart::new(&m.to_string(), &data, css, 600, 400).unwrap();
+        c.png().unwrap();
+        let fills = fills(&mut c);
+        for i in 0..4 {
+            let swatch = c
+                .resolved(&format!("#slice-{i} .swatch"), "background-color")
+                .unwrap();
+            let swatch = rgba(&linear_css(&swatch).unwrap()).unwrap();
+            assert!(
+                fills.iter().any(|fill| near(*fill, swatch)),
+                "{name}: the name of slice {i} has another color than the slice"
+            );
+        }
+        let text = c.html();
+        assert!(text.contains("D &lt;d&gt;") && !text.contains("id=\"legend-0\""));
+        assert_eq!(c.legend_hit(300.0, 20.0), None, "slices cannot be hidden");
+    }
+}
+
+#[test]
+fn a_long_legend_leaves_the_chart_most_of_the_picture() {
+    let (mut pie, data) = fixture();
+    pie["definition"]["series"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    pie["definition"]["series"][0]["type"] = json!("pie");
+    pie["definition"]["axes"][0]["type"] = json!("category");
+    pie["definition"]["axes"][0]["categories"] =
+        (0..60).map(|i| format!("Country number {i}")).collect();
+    let (mut lines, _) = fixture();
+    let line = lines["definition"]["series"][0].clone();
+    lines["definition"]["series"] = (0..60)
+        .map(|i| {
+            let mut line = line.clone();
+            line["id"] = json!(format!("line {i}"));
+            line["label"] = json!(format!("Country number {i}"));
+            line
+        })
+        .collect();
+    for (kind, mut meta) in [("pie", pie), ("lines", lines)] {
+        for position in ["top", "bottom", "right", "left"] {
+            meta["layout"]["legendPosition"] = json!(position);
+            let mut c = CssChart::new(&meta.to_string(), &data, "", 620, 380).unwrap();
+            c.png().unwrap();
+            let plot = c.bounds("#plot").unwrap();
+            let legend = c.bounds(".legend").unwrap();
+            let beside = ["right", "left"].contains(&position);
+            let least = if beside { 290.0 } else { 195.0 };
+            assert!(plot.height >= least, "{kind}, {position}: {plot:?}");
+            assert!(plot.y + plot.height <= 380.0, "{kind}, {position}");
+            assert!(
+                legend.y + legend.height <= 380.0,
+                "{kind}, {position}: {legend:?}"
+            );
+            let text = c.doc.as_ref().unwrap();
+            let text = text
+                .get_node(text.query_selector(".legend").unwrap().unwrap())
+                .unwrap()
+                .text_content();
+            let shown = text.matches("Country number").count();
+            assert!((8..40).contains(&shown), "{kind}, {position}: {shown}");
+            assert!(
+                text.ends_with(&format!("and {} more", 60 - shown)),
+                "{kind}, {position}: {text}"
+            );
+            let measured = CssChart::new(&meta.to_string(), &[], "", 620, 380)
+                .and_then(|c| c.measure_layout());
+            if let Ok(measured) = measured {
+                assert_eq!(measured["plot"]["height"], json!(plot.height));
+            }
+        }
+    }
 }

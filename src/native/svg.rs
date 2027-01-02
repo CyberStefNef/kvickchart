@@ -8,7 +8,7 @@ pub(super) fn escape(value: &str) -> String {
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
 }
-fn color(c: Color) -> String {
+pub(super) fn color(c: Color) -> String {
     let [r, g, b, _] = srgb8(c);
     format!("#{r:02x}{g:02x}{b:02x}")
 }
@@ -129,11 +129,20 @@ pub(super) fn present(
         text(&mut out, 16.0, font * 1.3, &chart.title, font * 1.15);
     }
     for entry in chart.legend_entries() {
-        let LegendEntry { index, x, y, .. } = entry;
+        let LegendEntry { x, y, .. } = entry;
         let definition = &chart.metadata["definition"];
-        let paint =
-            NativeChart::explicit_series_color(&definition["series"][index], &definition["theme"])
-                .unwrap_or_else(|| input.theme.palette_color(index));
+        let paint = match entry.mark {
+            LegendMark::Series(index) => NativeChart::explicit_series_color(
+                &definition["series"][index],
+                &definition["theme"],
+            )
+            .unwrap_or_else(|| input.theme.palette_color(index)),
+            LegendMark::Category(color) => color,
+            LegendMark::More => {
+                text(&mut out, x, y, &entry.label, font);
+                continue;
+            }
+        };
         let _ = write!(
             out,
             "<g opacity=\"{}\"><rect x=\"{x:.2}\" y=\"{:.2}\" width=\"12\" height=\"8\" fill=\"{}\"/>",

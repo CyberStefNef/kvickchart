@@ -9,9 +9,9 @@ declare global {
 
 const background = 'var(--kvick-background, var(--kvickchart-preview-background, var(--vscode-editor-background, var(--jp-layout-color0, Canvas))))';
 const foreground = 'var(--kvick-foreground, var(--kvickchart-preview-foreground, var(--vscode-editor-foreground, var(--jp-ui-font-color1, CanvasText))))';
-const values = [background, foreground,
-  `var(--kvick-grid-color, color-mix(in srgb, ${foreground} 10%, ${background}))`,
-  `var(--kvick-axis-color, color-mix(in srgb, ${foreground} 22%, ${background}))`];
+const lines = (ink: string, ground: string) => [
+  `var(--kvick-grid-color, color-mix(in srgb, ${ink} 10%, ${ground}))`,
+  `var(--kvick-axis-color, color-mix(in srgb, ${ink} 22%, ${ground}))`];
 
 export function cssColor(color: Color): string {
   return `${colorToHex(color)}${Math.round(color[3]*255).toString(16).padStart(2,'0')}`;
@@ -26,11 +26,14 @@ export function backdrop(own: Color | undefined, page: Color): Color {
   return own && own[3] >= .5 ? own : page;
 }
 
+/** The text on a background that the chart brings along, whatever color the page has. */
+export const inkOn = (ground: Color) => ground[0]*.2126+ground[1]*.7152+ground[2]*.0722 > .4 ? '#222' : '#eee';
+
 /** The background, the text, the grid, the axis lines and then the series. */
 function resolveColors(element: HTMLElement, paletteSize: number, own?: Color): readonly Color[] {
-  const colors = colorsFromCss(values,element);
-  const palette = lookFor(backdrop(own,colors[0])).palette!;
-  return [...colors, ...colorsFromCss(Array.from({length:Math.max(paletteSize,palette.length)},(_,i)=>
+  const page = colorsFromCss([background,foreground],element), behind = backdrop(own,page[0]);
+  const palette = lookFor(behind).palette!;
+  return [...page, ...colorsFromCss(behind===page[0] ? lines(foreground,background) : lines(inkOn(behind),cssColor(behind)),element), ...colorsFromCss(Array.from({length:Math.max(paletteSize,palette.length)},(_,i)=>
     `var(--kvick-series-${i},${cssColor(palette[i % palette.length])})`),element)];
 }
 
