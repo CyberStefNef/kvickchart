@@ -4,6 +4,16 @@ name: Benchmark
 # neither blocks a merge nor a release. See tests/startup/README.md.
 on:
   workflow_dispatch:
+    inputs:
+      libraries:
+        description: "What to compare, such as: control recharts tanstack uplot chartjs"
+        default: control release
+      points:
+        description: "Points per chart, separated by commas"
+        default: "100,10000"
+      runs:
+        description: "Rounds"
+        default: "40"
   pull_request:
     paths:
       - '.github/workflows/benchmark.yml'
@@ -76,6 +86,9 @@ jobs:
         with:
           cache-bin: false
       - name: Compare the first chart
-        run: pnpm bench:page control release
+        # The names are split into words on purpose.
+        run: pnpm bench:page $LIBRARIES
         env:
-          RUNS: 40
+          LIBRARIES: ${{ inputs.libraries || 'control release' }}
+          POINTS: ${{ inputs.points || '100,10000' }}
+          RUNS: ${{ inputs.runs || '40' }}
