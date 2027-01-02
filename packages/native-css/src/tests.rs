@@ -1519,3 +1519,59 @@ fn a_legend_names_slices_in_their_colors() {
         assert_eq!(c.legend_hit(300.0, 20.0), None, "slices cannot be hidden");
     }
 }
+
+#[test]
+fn a_long_legend_leaves_the_chart_most_of_the_picture() {
+    let (mut pie, data) = fixture();
+    pie["definition"]["series"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    pie["definition"]["series"][0]["type"] = json!("pie");
+    pie["definition"]["axes"][0]["type"] = json!("category");
+    pie["definition"]["axes"][0]["categories"] =
+        (0..60).map(|i| format!("Country number {i}")).collect();
+    let (mut lines, _) = fixture();
+    let line = lines["definition"]["series"][0].clone();
+    lines["definition"]["series"] = (0..60)
+        .map(|i| {
+            let mut line = line.clone();
+            line["id"] = json!(format!("line {i}"));
+            line["label"] = json!(format!("Country number {i}"));
+            line
+        })
+        .collect();
+    for (kind, mut meta) in [("pie", pie), ("lines", lines)] {
+        for position in ["top", "bottom", "right", "left"] {
+            meta["layout"]["legendPosition"] = json!(position);
+            let mut c = CssChart::new(&meta.to_string(), &data, "", 620, 380).unwrap();
+            c.png().unwrap();
+            let plot = c.bounds("#plot").unwrap();
+            let legend = c.bounds(".legend").unwrap();
+            let beside = ["right", "left"].contains(&position);
+            let least = if beside { 290.0 } else { 195.0 };
+            assert!(plot.height >= least, "{kind}, {position}: {plot:?}");
+            assert!(plot.y + plot.height <= 380.0, "{kind}, {position}");
+            assert!(
+                legend.y + legend.height <= 380.0,
+                "{kind}, {position}: {legend:?}"
+            );
+            let text = c.doc.as_ref().unwrap();
+            let text = text
+                .get_node(text.query_selector(".legend").unwrap().unwrap())
+                .unwrap()
+                .text_content();
+            let shown = text.matches("Country number").count();
+            assert!((8..40).contains(&shown), "{kind}, {position}: {shown}");
+            assert!(
+                text.ends_with(&format!("and {} more", 60 - shown)),
+                "{kind}, {position}: {text}"
+            );
+            let measured = CssChart::new(&meta.to_string(), &[], "", 620, 380)
+                .and_then(|c| c.measure_layout());
+            if let Ok(measured) = measured {
+                assert_eq!(measured["plot"]["height"], json!(plot.height));
+            }
+        }
+    }
+}

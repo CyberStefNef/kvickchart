@@ -20,6 +20,7 @@ def cases():
     financial={'time':[datetime(2025,1,1,tzinfo=timezone.utc)+timedelta(days=i) for i in range(3)],'close':[4,3,5],'open':[3,4,3],'high':[5,5,6],'low':[2,2,2]}
     for kind in ('candlestick','ohlc'):
         yield kind, chart_fixture(financial,kind,x='time',y='close',open='open',high='high',low='low',layout={'legend':True})
+    yield 'dark', chart_fixture(numeric,'line',theme={'background':'#111827'})
     yield 'boxplot', chart_fixture({'x':[0,1],'median':[3,4],'low':[1,2],'q1':[2,3],'q3':[4,5],'high':[5,6]},'boxplot',y='median',low='low',q1='q1',q3='q3',high='high',layout={'legend':True})
     yield 'errorbar', chart_fixture({'x':[0,1],'y':[3,4],'low':[2,3],'high':[4,5]},'errorbar',low='low',high='high',layout={'legend':True})
     chart=kc.Chart(data=numeric)

@@ -4,7 +4,7 @@ import {createKvickChartCore, formatAxisTickValues, formatAxisDetailValue,
 import {createWorkerWasmRendererBridge} from '@kvickchart/wasm-renderer';
 import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
-import {observePreviewColors, backdrop, lookFor, cssColor, copyChartPng} from './preview';
+import {observePreviewColors, backdrop, inkOn, lookFor, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
 import {categoryLegend, radarNames, roundMargin, roundSeries} from './round';
 
@@ -178,7 +178,9 @@ export function mount(element: HTMLElement, payload: Payload) {
           result.ticks.forEach((tick,i)=>{
             const x=tick.polar?tick.x:horizontal?tick.x:negative?rect.x-8-offset:rect.x+rect.width+8+offset;
             const y=tick.polar?tick.y:!horizontal?tick.y:negative?rect.y-8-offset:rect.y+rect.height+8+offset;
-            const label=node('span',group,{position:'absolute',left:`${x}px`,top:`${y}px`,fontSize:'11px',whiteSpace:'nowrap',pointerEvents:tick.polar?'none':'auto',transform:tick.polar?'translate(-50%,-50%)':horizontal?`translate(-50%,${negative?'-100%':'0'}) rotate(var(--kvick-tick-angle,0deg))`:`translate(${negative?'-100%':'0'},-50%)`},texts[i]);label.className='kvick-axis-tick-label';label.dataset.axisId=id;label.dataset.paneId=pane.id;label.dataset.side=axis.side;
+            // Text at the ends of a plot stays above it, as in React. The name of a category belongs to its middle.
+            const along=axis.type==='category'?'-50%':tick.x-rect.x<24?'0':rect.x+rect.width-tick.x<48?'-100%':'-50%';
+            const label=node('span',group,{position:'absolute',left:`${x}px`,top:`${y}px`,fontSize:'11px',whiteSpace:'nowrap',pointerEvents:tick.polar?'none':'auto',transform:tick.polar?'translate(-50%,-50%)':horizontal?`translate(${along},${negative?'-100%':'0'}) rotate(var(--kvick-tick-angle,0deg))`:`translate(${negative?'-100%':'0'},-50%)`},texts[i]);label.className='kvick-axis-tick-label';label.dataset.axisId=id;label.dataset.paneId=pane.id;label.dataset.side=axis.side;
           });
           if (axis.label) {
             const distance=tickLane+labelLane/2+offset;
@@ -246,7 +248,7 @@ export function mount(element: HTMLElement, payload: Payload) {
     cleanups.push(observePreviewColors(element,colors=>{
       const original=model.definition.theme;
       const background=original?.background ?? colors[0], behind=backdrop(original?.background,colors[0]), look=lookFor(behind), border=original?.grid?.color ?? colors[2];
-      const foreground=behind===colors[0] ? cssColor(colors[1]) : behind[0]*.2126+behind[1]*.7152+behind[2]*.0722>.4?'#222':'#eee';
+      const foreground=behind===colors[0] ? cssColor(colors[1]) : inkOn(behind);
       preview.style.background=cssColor(background);preview.style.color=foreground;
       preview.style.setProperty('--kc-border',cssColor(border));
       tooltip.style.background=cssColor(behind);

@@ -761,9 +761,11 @@ impl NativeChart {
             font * 3.0
         };
         let definition = &self.metadata["definition"];
+        let mut more = 0;
         let names: Vec<(LegendMark, String, String, bool)> =
             if let Some(legend) = Self::category_legend(definition) {
-                let mut names: Vec<_> = legend
+                more = legend.more;
+                legend
                     .entries
                     .into_iter()
                     .enumerate()
@@ -771,12 +773,7 @@ impl NativeChart {
                         let color = color.unwrap_or_else(|| Self::default_series_color(index));
                         (LegendMark::Category(color), String::new(), name, true)
                     })
-                    .collect();
-                if legend.more > 0 {
-                    let label = format!("and {} more", legend.more);
-                    names.push((LegendMark::More, String::new(), label, true));
-                }
-                names
+                    .collect()
             } else {
                 self.series()
                     .into_iter()
@@ -793,10 +790,18 @@ impl NativeChart {
                     })
                     .collect()
             };
-        let mut result = Vec::new();
-        for (mark, id, label, visible) in names {
-            let width = font * (label.chars().count() as f64 * 0.6 + 3.0);
-            if x + width > self.width as f64 - 16.0 && x > 16.0 {
+        let right = f64::from(self.width) - 16.0;
+        let room = |label: &str| font * (label.chars().count() as f64 * 0.6 + 3.0);
+        let mut result: Vec<LegendEntry> = Vec::new();
+        let mut names = names.into_iter();
+        while let Some((mark, id, label, visible)) = names.next() {
+            let width = room(&label);
+            if x + width > right && x > 16.0 {
+                if y + font * 2.1 > f64::from(self.height) / 3.0 {
+                    // The marks need the rest of the picture.
+                    more += names.len() + 1;
+                    break;
+                }
                 x = 16.0;
                 y += font * 1.4;
             }
@@ -810,6 +815,26 @@ impl NativeChart {
                 width,
             });
             x += width;
+        }
+        if more > 0 {
+            let text = |more: usize| format!("and {more} more");
+            // It takes the place of names that leave it no room in the last row.
+            while x + room(&text(more)) > right
+                && let Some(last) = result.pop_if(|last| last.x > 16.0)
+            {
+                more += 1;
+                x = last.x;
+            }
+            let label = text(more);
+            result.push(LegendEntry {
+                mark: LegendMark::More,
+                id: String::new(),
+                width: room(&label),
+                label,
+                visible: true,
+                x,
+                y,
+            });
         }
         result
     }

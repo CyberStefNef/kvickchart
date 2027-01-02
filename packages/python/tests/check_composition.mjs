@@ -49,7 +49,29 @@ try{
     assert.equal(new Set(colors).size,3,item.name+' has a color for each name');
    }
   }
+  const beyond=await page.locator('[data-kvickchart-chart]').evaluate(chart=>{
+   const {left,right}=chart.getBoundingClientRect();
+   return [...chart.querySelectorAll('.kvick-axis-tick-label')].filter(label=>{const box=label.getBoundingClientRect();return box.left<left||box.right>right;}).map(label=>label.textContent);
+  });
+  assert.deepEqual(beyond,[],item.name+' has its numbers and dates inside of the chart');
+  if(item.name==='dark') {
+   // The page is light, and its light lines would glare on the dark background of the chart.
+   const {grid,axisLine}=input.definition.theme;
+   for(const {color} of [grid,axisLine])assert(Math.max(...color.slice(0,3))<.15,'the grid fits the background of the chart');
+  }
   const canvas=page.locator('canvas');
+  if(item.name==='heatmap') {
+   // The cells meet exactly between two pixels here. They still have a gap, as in an exported picture.
+   const plot=await page.locator('[data-pane]').boundingBox();
+   const shot=(await page.screenshot({clip:{x:plot.x+plot.width/2-4,y:Math.round(plot.y+plot.height/8),width:8,height:1}})).toString('base64');
+   const light=await page.evaluate(async shot=>{
+    const image=await createImageBitmap(await (await fetch('data:image/png;base64,'+shot)).blob());
+    const context=new OffscreenCanvas(image.width,1).getContext('2d');context.drawImage(image,0,0);
+    const {data}=context.getImageData(0,0,image.width,1);
+    return [...Array(image.width).keys()].filter(i=>data[4*i]>240).length;
+   },shot);
+   assert.equal(light,1,'one pixel between the cells of a heatmap');
+  }
   await canvas.screenshot({path:resolve(directory,item.name+'.png')});
   if(item.name==='mixed-panes'){
    assert.equal(await page.getByRole('button',{name:'trend',exact:true}).getAttribute('aria-pressed'),'true');

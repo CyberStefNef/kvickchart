@@ -759,8 +759,13 @@ fn a_legend_names_slices_and_rings_instead_of_axes() {
         .frame()
         .unwrap()
         .svg;
-    assert!(svg.contains(">Part 39</text>") && !svg.contains(">Part 40</text>"));
-    assert!(svg.contains(">and 1160 more</text>"));
+    assert!(svg.contains(">Part 12</text>") && !svg.contains(">Part 40</text>"));
+    let shown = svg.matches(">Part ").count();
+    assert!(svg.contains(&format!(">and {} more</text>", 1200 - shown)));
+    let mut chart = round_chart("pie", json!(many), &|_| {});
+    let last = chart.legend_entries().pop().unwrap();
+    assert!(last.y <= 120.0 && last.x + last.width <= 584.0);
+    assert!(chart.presentation().unwrap().panes[0].clip[3] >= 200);
 }
 
 #[test]

@@ -202,7 +202,8 @@ const ChartFrame = memo(function ChartFrame({
   const { ids } = chart;
   const { series, axes } = model.definition;
   const polar = series.length > 0 && series.every(({ type }) => polarTypes.includes(type));
-  const radar = series.find(({ type }) => type === "radar");
+  /** What is round has its pane for itself, without axes. */
+  const roundIn = (pane: string) => series.find((mark) => mark.pane === pane && polarTypes.includes(mark.type));
   useSurroundingColors(
     root, chart, Math.max(series.length, ...axes.map((axis) => axis.categories?.length ?? 0)), theme, className,
   );
@@ -212,7 +213,7 @@ const ChartFrame = memo(function ChartFrame({
   const nameLane = useNameLane(root, lines.map((id) => model.seriesById.get(id)?.label ?? id));
 
   // Radar charts and polar bars have names around them.
-  const polarRoom = series.some(({ type }) => type === "radar" || type === "polar-bar") ? 48 : 12;
+  const polarRoom = ({ type }: { readonly type: string }) => type === "radar" || type === "polar-bar" ? 48 : 12;
 
   // Plots on one time axis are read together, with a line through all of them.
   const stacked = model.paneOrder.length > 1;
@@ -224,9 +225,10 @@ const ChartFrame = memo(function ChartFrame({
     dense.current || (state.renderInput?.data.rowCount ?? 0) * series.length > mostSharpPoints);
   /** The axes with numbers at this pane. Stacked plots share those of an x axis at the outer one. */
   const labeledAxes = (pane: string) => {
+    if (roundIn(pane)) return [];
     const { xAxes, yAxes } = model.panesById.get(pane)!;
     return [...yAxes, ...xAxes.filter((axis) => {
-      const sharing = model.paneOrder.filter((other) => model.panesById.get(other)!.xAxes.includes(axis));
+      const sharing = model.paneOrder.filter((other) => !roundIn(other) && model.panesById.get(other)!.xAxes.includes(axis));
       return pane === sharing[model.axesById.get(axis)!.side === "top" ? 0 : sharing.length - 1];
     })];
   };
@@ -238,7 +240,8 @@ const ChartFrame = memo(function ChartFrame({
   const beside = (side: string) =>
     Math.max(side === "right" && nameLane ? nameLane : 16, ...model.paneOrder.map((pane) => axesOn(pane, side) * (lane + titleRoom(side))));
   const along = (pane: string, side: string, least: number) => {
-    if (polar) return polarRoom;
+    const round = roundIn(pane);
+    if (round) return polarRoom(round);
     const count = axesOn(pane, side);
     return Math.max(least, count && count * horizontalTickLane + titleRoom(side));
   };
@@ -279,12 +282,13 @@ const ChartFrame = memo(function ChartFrame({
       >
         {model.paneOrder.map((id) => {
           const pane = model.panesById.get(id)!;
+          const round = roundIn(id);
           return (
             <Chart.Pane
               key={id}
               id={ids.panes[id]!}
               className="kvick-pane"
-              style={{ padding: polar ? polarRoom : `${along(id, "top", 12)}px ${beside("right")}px ${along(id, "bottom", 16)}px ${beside("left")}px` }}
+              style={{ padding: round ? polarRoom(round) : `${along(id, "top", 12)}px ${beside("right")}px ${along(id, "bottom", 16)}px ${beside("left")}px` }}
             >
               <Chart.Plot className="kvick-plot" data-slot="kvick-chart-frame-plot">
                 {pane.xAxes.map((axis) => <Chart.SelectionOverlay key={axis} axisId={ids.axes[axis]!} />)}
@@ -293,7 +297,7 @@ const ChartFrame = memo(function ChartFrame({
           );
         })}
       </div>
-      {!polar && model.paneOrder.flatMap((id) => {
+      {model.paneOrder.flatMap((id) => {
         const labeled = labeledAxes(id);
         return labeled.map((axis) => {
           const { dimension, side } = model.axesById.get(axis)!;
@@ -313,7 +317,10 @@ const ChartFrame = memo(function ChartFrame({
           );
         });
       })}
-      {radar && <KvickChartRadarLabels seriesId={radar.id} />}
+      {model.paneOrder.map((id) => {
+        const round = roundIn(id);
+        return round?.type === "radar" && <KvickChartRadarLabels key={id} seriesId={round.id} />;
+      })}
       {nameLane && <KvickChartLineNames seriesIds={lines} />}
       <Chart.InteractionOverlay className="kvick-selection" data-slot="kvick-chart-interaction-overlay" />
       <Chart.Cursor aria-hidden="true" guide={stacked ? "auto" : "none"} className="kvick-cursor" data-slot="kvick-chart-cursor" />

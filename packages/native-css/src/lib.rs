@@ -253,9 +253,14 @@ impl CssChart {
             rgba: self.rgba,
         }
     }
+    #[cfg(test)]
     fn html(&self) -> String {
+        self.html_with(usize::MAX)
+    }
+    /// The page of a picture, whose legend has no more than that many names.
+    fn html_with(&self, most_names: usize) -> String {
         let title = self.metadata["title"].as_str().unwrap_or("");
-        let mut legend_html = String::new();
+        let mut names: Vec<String> = Vec::new();
         // Resolve palette tokens independently of optional legend DOM.
         let mut probes = String::new();
         let series = self.metadata["definition"]["series"].as_array().unwrap();
@@ -321,22 +326,16 @@ impl CssChart {
         let reversed = self.metadata["layout"]["legendOrder"] == "reversed";
         if let Some(legend) = &slices {
             entries.clear();
-            let mut names: Vec<_> = legend.entries.iter().enumerate().collect();
+            let mut slices: Vec<_> = legend.entries.iter().enumerate().collect();
             if reversed {
-                names.reverse();
+                slices.reverse();
             }
-            for (i, (name, color)) in names {
-                legend_html += &format!(
+            for (i, (name, color)) in slices {
+                names.push(format!(
                     "<span id=\"slice-{i}\" class=\"legend-item kvick-legend-item\" style=\"--series-color:{}\"><span class=\"swatch block\"></span><span class=\"legend-label kvick-legend-label\">{}</span></span>",
                     paint(i, *color),
                     escape(name)
-                );
-            }
-            if legend.more > 0 {
-                legend_html += &format!(
-                    "<span class=\"legend-item kvick-legend-item\"><span class=\"legend-label kvick-legend-label\">and {} more</span></span>",
-                    legend.more
-                );
+                ));
             }
         }
         if reversed {
@@ -363,14 +362,22 @@ impl CssChart {
                 _ => " dashed",
             };
             let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
-            legend_html += &format!(
+            names.push(format!(
                 "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
                 if hidden { " hidden" } else { "" },
                 escape(id),
                 paint(i, NativeChart::explicit_series_color(s, theme)),
                 escape(label)
-            );
+            ));
         }
+        let more = names.len().saturating_sub(most_names) + slices.map_or(0, |legend| legend.more);
+        names.truncate(most_names);
+        if more > 0 {
+            names.push(format!(
+                "<span class=\"legend-item kvick-legend-item\"><span class=\"legend-label kvick-legend-label\">and {more} more</span></span>"
+            ));
+        }
+        let legend_html = names.concat();
         let background = rgba(&self.metadata["definition"]["theme"]["background"])
             .map(hex)
             .unwrap_or("#ffffff".into());
@@ -412,11 +419,57 @@ impl CssChart {
             self.css
         )
     }
+    /// The page with its layout. A legend that would leave the chart too little room names fewer things.
+    fn page(&self, config: impl Fn() -> DocumentConfig) -> Result<HtmlDocument> {
+        let mut most_names = usize::MAX;
+        loop {
+            let mut doc = HtmlDocument::from_html(&self.html_with(most_names), config());
+            doc.resolve_at_time_origin();
+            match self.fitting_names(&doc)? {
+                Some(fitting) if most_names > 1 => {
+                    // The number of the others takes the place of a name.
+                    most_names = fitting.min(most_names).saturating_sub(1).max(1);
+                }
+                _ => return Ok(doc),
+            }
+        }
+    }
+    /// How many names have room in the legend, unless all of them do. It takes a third of the picture at
+    /// most, or beside the chart as much height as that.
+    fn fitting_names(&self, doc: &HtmlDocument) -> Result<Option<usize>> {
+        let bounds = |selector: &str| -> Result<Vec<BoundingRect>> {
+            let found = doc
+                .query_selector_all(selector)
+                .map_err(|e| format!("{e:?}"))?;
+            Ok(found
+                .into_iter()
+                .filter_map(|id| doc.get_client_bounding_rect(id))
+                .collect())
+        };
+        let (legend, plot) = (bounds(".legend")?, bounds("#plot")?);
+        let ([legend], [plot]) = (legend.as_slice(), plot.as_slice()) else {
+            return Ok(None);
+        };
+        if legend.width <= 0.0 || legend.height <= 0.0 {
+            return Ok(None);
+        }
+        let beside = legend.x >= plot.x + plot.width || legend.x + legend.width <= plot.x;
+        let end = if beside {
+            plot.y + plot.height
+        } else {
+            legend.y + f64::from(self.height) / 3.0
+        };
+        let names = bounds(".legend-item")?;
+        let fitting = names
+            .iter()
+            .take_while(|name| name.y + name.height <= end + 0.5)
+            .count();
+        Ok((fitting < names.len()).then_some(fitting))
+    }
     /// Measure frame slots independently of chart geometry or source data.
     /// Applications can use this for custom surrounding layout before export.
     pub fn measure_layout(&self) -> Result<Value> {
-        let mut doc = HtmlDocument::from_html(&self.html(), config(self.width, self.height));
-        doc.resolve_at_time_origin();
+        let doc = self.page(|| config(self.width, self.height))?;
         let mut result = serde_json::Map::new();
         for (name, selector) in [
             ("plot", "#marks"),
@@ -438,8 +491,7 @@ impl CssChart {
     fn document(&mut self, scale: f64) -> Result<(HtmlDocument, Scene, Value)> {
         let begin = Instant::now();
         let (width, height) = output_size(self.width, self.height, scale)?;
-        let mut doc = HtmlDocument::from_html(&self.html(), config_scaled(width, height, scale));
-        doc.resolve_at_time_origin();
+        let mut doc = self.page(|| config_scaled(width, height, scale))?;
         let plot_id = doc
             .query_selector("#plot")
             .map_err(|e| format!("{e:?}"))?
