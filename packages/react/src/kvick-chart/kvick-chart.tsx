@@ -8,7 +8,7 @@ import { shouldRunDevelopmentDiagnostics } from "../internal/runtime-status.ts";
 import { useChartAxisDomain } from "../axis-domain.ts";
 import { useKvickChart, type KvickChartReactInstance, type UseKvickChartOptions } from "../runtime.ts";
 import { useAxisLane } from "./axis-lane.ts";
-import { KvickChartCategoryLegend, KvickChartColorLegend, KvickChartLegend } from "./legend.tsx";
+import { categoryColors, KvickChartCategoryLegend, KvickChartColorLegend, KvickChartLegend } from "./legend.tsx";
 import { KvickChartLineNames, namedLines, useNameLane } from "./line-names.tsx";
 import { useSurroundingColors } from "./page-theme.ts";
 import { KvickChartDataTable, KvickChartSeriesPanel, Panel, type SeriesVisibility } from "./panels.tsx";
@@ -387,9 +387,8 @@ function Legend({ kind, chart, openPanel }: {
   if (kind === "compact" || series.length > 1) return <KvickChartLegend />;
   const only = series[0];
   if (only?.type === "pie" || only?.type === "radial") {
-    // The renderer gives each category the color at its place in the palette.
     const categories: readonly AxisCategory[] = axes.find(({ id }) => id === only.xAxis)?.categories ?? [];
-    const colors = only.colors?.length ? only.colors : palette;
+    const colors = only.colors?.length ? only.colors : palette && categoryColors(categories.length, palette);
     return colors ? <KvickChartCategoryLegend categories={categories} colors={colors} /> : null;
   }
   if (only?.type === "heatmap" && only.colorScale?.domain) {

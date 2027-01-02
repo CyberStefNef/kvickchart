@@ -8,11 +8,13 @@ use std::sync::LazyLock;
 mod annotations;
 mod format;
 mod presentation;
+mod round;
 mod svg;
 pub use presentation::{
     AxisLabelContext, LabelKind, PathElement, Presentation, PresentationJoin, PresentationLabel,
     PresentationPane, PresentationPath, PresentationShape, PresentationStroke, TextAnchor,
 };
+pub use round::CategoryLegend;
 #[cfg(feature = "native-window")]
 mod window;
 #[cfg(feature = "native-window")]
@@ -36,11 +38,20 @@ pub struct NativeChart {
     layout: Option<NativePreparedLayout>,
 }
 
-/// A series in the legend.
+/// What a name in the legend stands for.
+enum LegendMark {
+    /// Its place among all series, also those that the legend leaves out.
+    Series(usize),
+    /// A slice or a ring, by its color.
+    Category([f32; 4]),
+    /// The number of names that are left out.
+    More,
+}
+/// A name in the legend.
 #[cfg_attr(not(feature = "native-window"), allow(dead_code))]
 struct LegendEntry {
-    /// Among all series, also those that the legend leaves out.
-    index: usize,
+    mark: LegendMark,
+    /// Of the series.
     id: String,
     label: String,
     visible: bool,
@@ -505,10 +516,13 @@ impl NativeChart {
                 .count() as f64
         };
         let minimum = self.text_margins.get(&pane.id).copied().unwrap_or([0.0; 4]);
-        let left = margin("left", 10.0 + lane("left") * font * 4.5)?.max(minimum[0]);
-        let right = margin("right", 12.0 + lane("right") * font * 4.5)?.max(minimum[1]);
-        let top = margin("top", 12.0 + lane("top") * font * 3.0)?.max(minimum[2]);
-        let bottom = margin("bottom", 10.0 + lane("bottom") * font * 3.0)?.max(minimum[3]);
+        let round =
+            round::round_series(&self.metadata["definition"], &pane.id).map(round::round_margin);
+        let room = |edge: f64, lanes: f64| round.unwrap_or(edge + lanes);
+        let left = margin("left", room(10.0, lane("left") * font * 4.5))?.max(minimum[0]);
+        let right = margin("right", room(12.0, lane("right") * font * 4.5))?.max(minimum[1]);
+        let top = margin("top", room(12.0, lane("top") * font * 3.0))?.max(minimum[2]);
+        let bottom = margin("bottom", room(10.0, lane("bottom") * font * 3.0))?.max(minimum[3]);
         Ok([left, right, top, bottom])
     }
 
@@ -746,25 +760,48 @@ impl NativeChart {
         } else {
             font * 3.0
         };
+        let definition = &self.metadata["definition"];
+        let names: Vec<(LegendMark, String, String, bool)> =
+            if let Some(legend) = Self::category_legend(definition) {
+                let mut names: Vec<_> = legend
+                    .entries
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, (name, color))| {
+                        let color = color.unwrap_or_else(|| Self::default_series_color(index));
+                        (LegendMark::Category(color), String::new(), name, true)
+                    })
+                    .collect();
+                if legend.more > 0 {
+                    let label = format!("and {} more", legend.more);
+                    names.push((LegendMark::More, String::new(), label, true));
+                }
+                names
+            } else {
+                self.series()
+                    .into_iter()
+                    .enumerate()
+                    .filter(|(_, (id, ..))| {
+                        !definition["series"].as_array().is_some_and(|series| {
+                            series
+                                .iter()
+                                .any(|s| s["id"] == *id && s["showLegend"] == false)
+                        })
+                    })
+                    .map(|(index, (id, label, visible))| {
+                        (LegendMark::Series(index), id, label, visible)
+                    })
+                    .collect()
+            };
         let mut result = Vec::new();
-        for (index, (id, label, visible)) in self.series().into_iter().enumerate() {
-            if self.metadata["definition"]["series"]
-                .as_array()
-                .is_some_and(|series| {
-                    series
-                        .iter()
-                        .any(|s| s["id"] == id && s["showLegend"] == false)
-                })
-            {
-                continue;
-            }
+        for (mark, id, label, visible) in names {
             let width = font * (label.chars().count() as f64 * 0.6 + 3.0);
             if x + width > self.width as f64 - 16.0 && x > 16.0 {
                 x = 16.0;
                 y += font * 1.4;
             }
             result.push(LegendEntry {
-                index,
+                mark,
                 id,
                 label,
                 visible,
@@ -780,6 +817,7 @@ impl NativeChart {
     fn legend_hit(&self, x: f64, y: f64) -> Option<String> {
         self.legend_entries()
             .into_iter()
+            .filter(|entry| matches!(entry.mark, LegendMark::Series(_)))
             .find(|entry| {
                 x >= entry.x
                     && x <= entry.x + entry.width
@@ -789,16 +827,7 @@ impl NativeChart {
             .map(|entry| entry.id)
     }
     fn legend(&self) -> bool {
-        self.metadata
-            .pointer("/layout/legend")
-            .and_then(Value::as_bool)
-            .unwrap_or(
-                self.metadata["definition"]["series"]
-                    .as_array()
-                    .unwrap()
-                    .len()
-                    > 1,
-            )
+        Self::shows_legend(&self.metadata)
     }
     fn font_size(&self) -> Result<f64> {
         let size = number(&self.metadata["layout"], "fontSize", 14.0);

@@ -50,7 +50,8 @@ fn all_thirteen_marks_produce_complete_native_images() {
         let mut chart = NativeChart::from_snapshot(&metadata, &bytes, 800, 440).unwrap();
         let frame = chart.frame().unwrap_or_else(|e| panic!("{kind}: {e}"));
         assert!(frame.svg.contains("Native &lt;chart&gt;"));
-        assert!(frame.svg.contains("Time &amp; &lt;x&gt;"));
+        let round = ["pie", "radar", "radial"].contains(&kind);
+        assert_eq!(!round, frame.svg.contains("Time &amp; &lt;x&gt;"), "{kind}");
         let raster = frame.rasterize(1.0).unwrap();
         let colored = raster
             .pixels()
@@ -138,16 +139,13 @@ fn typed_presentation_keeps_labels_marks_and_navigation() {
             view.panes.iter().any(|pane| !pane.shapes.is_empty()),
             "{kind}"
         );
-        assert!(
-            view.labels
-                .iter()
-                .any(|label| label.text == "Time & <x>" && label.kind == LabelKind::Axis)
-        );
-        assert!(
-            view.labels
-                .iter()
-                .any(|label| label.text == "Value" && label.angle == -90.0)
-        );
+        let round = ["pie", "radar", "radial"].contains(&kind);
+        for (text, angle) in [("Time & <x>", 0.0), ("Value", -90.0)] {
+            let titled = view.labels.iter().any(|label| {
+                label.text == text && label.angle == angle && label.kind == LabelKind::Axis
+            });
+            assert_eq!(!round, titled, "{kind}: {text}");
+        }
         // SVG and direct backends must agree on escaped labels and coordinates.
         let svg = chart.frame().unwrap().svg;
         for label in &view.labels {
@@ -718,4 +716,119 @@ fn text_has_the_font_of_the_library_and_a_second_one_for_what_it_lacks() {
     };
     // The Greek letter is only in the second font.
     assert_ne!(picture("Δ"), picture("\u{a0}"));
+}
+
+/// A round chart with these names, from the fixture.
+fn round_chart(kind: &str, names: Value, change: &dyn Fn(&mut Value)) -> NativeChart {
+    let (metadata, bytes) = fixture(kind);
+    let mut metadata: Value = serde_json::from_str(&metadata).unwrap();
+    metadata["definition"]["axes"][0]["type"] = json!("category");
+    metadata["definition"]["axes"][0]["categories"] = names;
+    metadata["layout"] = json!({});
+    change(&mut metadata);
+    NativeChart::from_snapshot(&metadata.to_string(), &bytes, 600, 360).unwrap()
+}
+
+#[test]
+fn a_legend_names_slices_and_rings_instead_of_axes() {
+    let names = json!(["Direct", {"id": "b", "label": "Search & ads"}, {"id": "Mail"}, "Social"]);
+    for kind in ["pie", "radial"] {
+        let mut chart = round_chart(kind, names.clone(), &|_| {});
+        assert!(chart.presentation().unwrap().labels.is_empty(), "{kind}");
+        let svg = chart.frame().unwrap().svg;
+        for name in ["Direct", "Search &amp; ads", "Mail", "Social"] {
+            assert!(svg.contains(&format!(">{name}</text>")), "{kind}: {name}");
+        }
+        // Each name has the color of its slice.
+        for index in 0..4 {
+            let paint = svg::color(NativeChart::default_series_color(index));
+            assert!(svg.matches(&paint).count() > 1, "{kind}: {index}");
+        }
+        let mut own = round_chart(kind, names.clone(), &|chart| {
+            chart["definition"]["series"][0]["colors"] = json!([[1, 0, 0, 1], [0, 0, 1, 1]]);
+        });
+        let svg = own.frame().unwrap().svg;
+        assert!(svg.matches("#ff0000").count() > 2, "{kind}");
+        let mut silent = round_chart(kind, names.clone(), &|chart| {
+            chart["layout"]["legend"] = json!(false);
+        });
+        assert!(!silent.frame().unwrap().svg.contains("Direct"), "{kind}");
+    }
+    let many: Vec<_> = (0..1200).map(|i| format!("Part {i}")).collect();
+    let svg = round_chart("pie", json!(many), &|_| {})
+        .frame()
+        .unwrap()
+        .svg;
+    assert!(svg.contains(">Part 39</text>") && !svg.contains(">Part 40</text>"));
+    assert!(svg.contains(">and 1160 more</text>"));
+}
+
+#[test]
+fn the_names_of_a_radar_stand_at_its_corners() {
+    let names = json!(["North", "East", "South", "West"]);
+    let labels = round_chart("radar", names.clone(), &|_| {})
+        .presentation()
+        .unwrap()
+        .labels;
+    let label = |text: &str| labels.iter().find(|label| label.text == text).unwrap();
+    let [north, east, south, west] = ["North", "East", "South", "West"].map(label);
+    assert_eq!(labels.len(), 4);
+    assert!((north.x - south.x).abs() < 1e-9 && north.y < east.y && east.y < south.y);
+    assert!(west.x < north.x && north.x < east.x && (west.y - east.y).abs() < 1e-9);
+    assert_eq!(north.anchor, TextAnchor::Middle);
+    assert_eq!(east.anchor, TextAnchor::Start);
+    assert_eq!(west.anchor, TextAnchor::End);
+
+    // No name leaves the picture, and too many of them do not pile up.
+    let long = "A very long name that no picture of this width has the room for";
+    let labels = round_chart("radar", json!([long, long, long, long]), &|_| {})
+        .presentation()
+        .unwrap()
+        .labels;
+    assert!(labels.iter().skip(1).any(|label| label.text.ends_with('…')));
+    let many: Vec<_> = (0..500).map(|i| format!("Score {i}")).collect();
+    let labels = round_chart("radar", json!(many), &|_| {})
+        .presentation()
+        .unwrap()
+        .labels;
+    assert!((8..40).contains(&labels.len()), "{}", labels.len());
+
+    // Whoever draws the names elsewhere can turn them off.
+    let silent = |chart: &mut Value| chart["definition"]["axes"][0]["tickValues"] = json!([]);
+    let mut chart = round_chart("radar", names, &silent);
+    assert!(chart.presentation().unwrap().labels.is_empty());
+}
+
+#[test]
+fn no_thin_lines_run_through_the_ends_of_slices_and_rings() {
+    // A renderer leaves one between two triangles that do not go the same way round.
+    for kind in ["pie", "radial"] {
+        let names = json!(["Direct", "Search", "Mail", "Social"]);
+        let mut chart = round_chart(kind, names, &|chart| {
+            chart["definition"]["series"][0]["innerRadius"] = json!(0.6);
+            chart["definition"]["series"][0]["cornerRadius"] = json!(4);
+        });
+        let presentation = chart.presentation().unwrap();
+        let mut triangles = 0;
+        for shape in presentation.panes.iter().flat_map(|pane| &pane.shapes) {
+            let PresentationShape::Path(path) = shape else {
+                continue;
+            };
+            for triangle in path.elements.chunks(4) {
+                let [
+                    PathElement::MoveTo(ax, ay),
+                    PathElement::LineTo(bx, by),
+                    PathElement::LineTo(cx, cy),
+                    PathElement::Close,
+                ] = *triangle
+                else {
+                    continue;
+                };
+                triangles += 1;
+                let turn = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+                assert!(turn >= 0.0, "{kind}: {turn}");
+            }
+        }
+        assert!(triangles > 100, "{kind}: {triangles}");
+    }
 }

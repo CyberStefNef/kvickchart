@@ -6,6 +6,7 @@ import workerSource from 'virtual:kvickchart-worker';
 import {decode, type Payload} from './data';
 import {observePreviewColors, backdrop, lookFor, cssColor, copyChartPng} from './preview';
 import {connectInput} from './input';
+import {categoryLegend, radarNames, roundMargin, roundSeries} from './round';
 
 type Style = Partial<CSSStyleDeclaration>;
 function node<K extends keyof HTMLElementTagNameMap>(tag: K, parent: HTMLElement, style: Style = {}, text = '') {
@@ -36,7 +37,8 @@ export function mount(element: HTMLElement, payload: Payload) {
     const renderer = createWorkerWasmRendererBridge({createWorker:startWorker});
     const model = chart.model;
     const layout = payload.layout ?? {};
-    const showLegend = layout.legend ?? model.definition.series.length > 1;
+    const slices = categoryLegend(model.definition);
+    const showLegend = layout.legend ?? (model.definition.series.length > 1 || slices !== undefined);
     const header = (payload.title ? 30 : 8) + (showLegend ? 32 : 0);
     const gap = layout.gap ?? 20;
     const weights = model.paneOrder.map(id=>layout.paneWeights?.[id] ?? 1);
@@ -48,9 +50,10 @@ export function mount(element: HTMLElement, payload: Payload) {
       consumed += weights[index];
       const sides = {left:0,right:0,top:0,bottom:0}, labels = {left:false,right:false,top:false,bottom:false};
       for (const id of [...pane.xAxes,...pane.yAxes]) {const axis=model.axesById.get(id)!;sides[axis.side]++;labels[axis.side] ||= Boolean(axis.label);}
-      const margin = {left:16+sides.left*(64+(labels.left?24:0)),right:20+sides.right*(64+(labels.right?24:0)),top:12+sides.top*(28+(labels.top?24:0)),bottom:16+sides.bottom*(28+(labels.bottom?24:0)),...layout.margin};
+      const round = roundSeries(model.definition,pane.id), edge = round && roundMargin(round);
+      const margin = {...(edge!==undefined ? {left:edge,right:edge,top:edge,bottom:edge} : {left:16+sides.left*(64+(labels.left?24:0)),right:20+sides.right*(64+(labels.right?24:0)),top:12+sides.top*(28+(labels.top?24:0)),bottom:16+sides.bottom*(28+(labels.bottom?24:0))}),...layout.margin};
       if (Object.values(margin).some(v=>!Number.isFinite(v)||v<0||v>500)) throw new Error('Invalid pane margin');
-      return {pane,start,size,index,margin,labels};
+      return {pane,start,size,index,margin,labels,round};
     });
     element.replaceChildren();
     const preview = node('div',element,{fontFamily:'var(--vscode-font-family, sans-serif)'});
@@ -117,8 +120,11 @@ export function mount(element: HTMLElement, payload: Payload) {
       renderer.destroy();for(const resolve of idleWaiters.splice(0)) resolve();
     };
     mounted.set(element,dispose);
+    const swatches: HTMLElement[] = [];
     function updateLegend() {
       if (!legend) return;
+      const palette=chart.resolvedAtoms.renderInput!.get()?.definition.theme?.palette;
+      swatches.forEach((swatch,i)=>{swatch.style.background=cssColor(slices!.color(i,palette));});
       const state=chart.store.state.seriesVisibility;
       for (const button of legend.querySelectorAll('button')) {
         const id=button.dataset.series!;
@@ -127,7 +133,14 @@ export function mount(element: HTMLElement, payload: Payload) {
         button.style.color=cssColor(chart.resolvedAtoms.seriesStyles.get()[id].color);
       }
     }
-    for (const series of model.definition.series) {
+    if (legend && slices) {
+      for (const name of slices.names) {
+        const item=node('span',legend,{display:'inline-flex',alignItems:'center',gap:'6px',whiteSpace:'nowrap',fontSize:'12px'});item.className='kvick-legend-item';
+        swatches.push(node('span',item,{width:'10px',height:'10px',borderRadius:'2px'}));
+        node('span',item,{},name).className='kvick-legend-label';
+      }
+      if (slices.more) node('span',legend,{alignSelf:'center',whiteSpace:'nowrap',fontSize:'12px'},`and ${slices.more.toLocaleString('en-US')} more`);
+    } else for (const series of model.definition.series) {
       if (!legend) break;
       const button=node('button',legend,{border:'0',background:'transparent',cursor:'pointer',whiteSpace:'nowrap'});button.className='kvick-legend-item';node('span',button,{},series.label ?? series.id).className='kvick-legend-label';
       button.type='button';button.dataset.series=series.id;
@@ -138,9 +151,18 @@ export function mount(element: HTMLElement, payload: Payload) {
       const key=JSON.stringify([input.axisDomains,input.plotRects,input.definition.series.filter(s=>s.type==='polar-bar')]);
       if (key===axesKey) return;
       const fragment=document.createElement('div');
-      for (const {pane,labels} of panes) {
+      for (const {pane,labels,round} of panes) {
         const rect=input.plotRects.find(r=>r.paneId===pane.id);
         if (!rect) continue;
+        if (round?.type==='radar') {
+          const group=node('div',fragment,{position:'absolute',inset:'0',pointerEvents:'none'});
+          group.className='kvick-radar-labels';group.dataset.axisId=round.xAxis;group.dataset.paneId=pane.id;
+          for (const name of radarNames(input.definition,round,rect,width)) {
+            const label=node('span',group,{position:'absolute',left:`${name.left}px`,top:`${name.top}px`,maxWidth:`${name.room}px`,overflow:'hidden',textOverflow:'ellipsis',fontSize:'11px',whiteSpace:'nowrap',transform:`translate(${name.shift}%,-50%)`},name.text);
+            label.className='kvick-axis-tick-label';label.dataset.axisId=round.xAxis;
+          }
+        }
+        if (round) continue;
         for (const id of [...pane.xAxes,...pane.yAxes]) {
           const axis=model.axesById.get(id)!;
           const result=checked(await renderer.axisTicks({paneId:pane.id,axisId:id}));
@@ -231,7 +253,7 @@ export function mount(element: HTMLElement, payload: Payload) {
       colors.slice(4).forEach((color,i)=>preview.style.setProperty(`--kc-series-${i}`,cssColor(color)));
       // The theme of the chart itself wins.
       chart.setBaseTheme({...look,background,grid:{...look.grid,color:colors[2]},axisLine:{color:colors[3]},palette:colors.slice(4)});
-    },model.definition.series.length,model.definition.theme?.background));
+    },Math.max(model.definition.series.length,slices?.names.length ?? 0),model.definition.theme?.background));
     function showHover(hover: RendererPickResult, keyboard=false) {
       if (disposed) return;
       chart.setHover(hover,keyboard?'keyboard':'renderer');

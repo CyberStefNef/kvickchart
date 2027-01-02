@@ -255,7 +255,7 @@ impl CssChart {
     }
     fn html(&self) -> String {
         let title = self.metadata["title"].as_str().unwrap_or("");
-        let mut legend = String::new();
+        let mut legend_html = String::new();
         // Resolve palette tokens independently of optional legend DOM.
         let mut probes = String::new();
         let series = self.metadata["definition"]["series"].as_array().unwrap();
@@ -270,6 +270,18 @@ impl CssChart {
                 format!("var(--kvick-series-{i},{fallback})")
             }
         };
+        // Slices and rings take more colors than there are series.
+        let slices = NativeChart::category_legend(&self.metadata["definition"]);
+        let colors = match &slices {
+            Some(legend) if palette.is_none() => legend.entries.len().max(series.len()),
+            _ => series.len(),
+        };
+        for i in series.len()..colors {
+            probes += &format!(
+                "<span id=\"paint-{i}\" style=\"display:none;color:{}\"></span>",
+                paint(i, None)
+            );
+        }
         for (i, s) in series.iter().enumerate() {
             probes += &format!(
                 "<span id=\"paint-{i}\" style=\"display:none;color:{}\"></span>",
@@ -306,7 +318,28 @@ impl CssChart {
         }
         let visible = self.native.as_ref().map(NativeChart::series);
         let mut entries: Vec<_> = series.iter().enumerate().collect();
-        if self.metadata["layout"]["legendOrder"] == "reversed" {
+        let reversed = self.metadata["layout"]["legendOrder"] == "reversed";
+        if let Some(legend) = &slices {
+            entries.clear();
+            let mut names: Vec<_> = legend.entries.iter().enumerate().collect();
+            if reversed {
+                names.reverse();
+            }
+            for (i, (name, color)) in names {
+                legend_html += &format!(
+                    "<span id=\"slice-{i}\" class=\"legend-item kvick-legend-item\" style=\"--series-color:{}\"><span class=\"swatch block\"></span><span class=\"legend-label kvick-legend-label\">{}</span></span>",
+                    paint(i, *color),
+                    escape(name)
+                );
+            }
+            if legend.more > 0 {
+                legend_html += &format!(
+                    "<span class=\"legend-item kvick-legend-item\"><span class=\"legend-label kvick-legend-label\">and {} more</span></span>",
+                    legend.more
+                );
+            }
+        }
+        if reversed {
             entries.reverse();
         }
         for (i, s) in entries {
@@ -330,7 +363,7 @@ impl CssChart {
                 _ => " dashed",
             };
             let stroke_width = s["stroke"]["width"].as_f64().unwrap_or(2.0);
-            legend += &format!(
+            legend_html += &format!(
                 "<button id=\"legend-{i}\" class=\"legend-item kvick-legend-item{}\" data-series=\"{}\" style=\"--series-color:{};--swatch-width:{stroke_width}px\"><span class=\"swatch {kind}{dash}\"></span><span class=\"legend-label kvick-legend-label\">{}</span></button>",
                 if hidden { " hidden" } else { "" },
                 escape(id),
@@ -355,19 +388,14 @@ impl CssChart {
         } else {
             format!("<h1 id=\"title\">{}</h1>", escape(title))
         };
-        let legend_style = if self
-            .metadata
-            .pointer("/layout/legend")
-            .and_then(Value::as_bool)
-            .unwrap_or(series.len() > 1)
-        {
+        let legend_style = if NativeChart::shows_legend(&self.metadata) {
             ""
         } else {
             "display:none"
         };
         let position = match self.metadata["layout"]["legendPosition"].as_str() {
             Some(p @ ("right" | "left" | "bottom"))
-                if legend_style.is_empty() && !legend.is_empty() =>
+                if legend_style.is_empty() && !legend_html.is_empty() =>
             {
                 p
             }
@@ -376,7 +404,7 @@ impl CssChart {
         let title_class = if title.is_empty() { "" } else { " has-title" };
         let class_name = escape(self.metadata["layout"]["className"].as_str().unwrap_or(""));
         format!(
-            "<!doctype html><html><head><style>{DEFAULT_CSS}\n:root{{--tick-size:{}px;--background:{background};--foreground:{foreground}}}\n{}</style></head><body><div class=\"chart kvick-chart legend-{position}{title_class} {class_name}\">{probes}<header class=\"header kvick-header\">{title_html}</header><nav class=\"legend kvick-legend\" style=\"{legend_style}\">{legend}</nav><div id=\"plot\" class=\"plot kvick-plot\"><span class=\"label tick\" id=\"tick-probe\">0123456789</span><object class=\"marks\" id=\"marks\"></object><div id=\"labels\"></div></div></div></body></html>",
+            "<!doctype html><html><head><style>{DEFAULT_CSS}\n:root{{--tick-size:{}px;--background:{background};--foreground:{foreground}}}\n{}</style></head><body><div class=\"chart kvick-chart legend-{position}{title_class} {class_name}\">{probes}<header class=\"header kvick-header\">{title_html}</header><nav class=\"legend kvick-legend\" style=\"{legend_style}\">{legend_html}</nav><div id=\"plot\" class=\"plot kvick-plot\"><span class=\"label tick\" id=\"tick-probe\">0123456789</span><object class=\"marks\" id=\"marks\"></object><div id=\"labels\"></div></div></div></body></html>",
             self.metadata
                 .pointer("/layout/fontSize")
                 .and_then(Value::as_f64)
@@ -480,7 +508,11 @@ impl CssChart {
             return self.document(scale);
         }
         let own_palette = !meta["definition"]["theme"]["palette"].is_null();
-        let count = meta["definition"]["series"].as_array().unwrap().len();
+        let series = meta["definition"]["series"].as_array().unwrap().len();
+        let count = match NativeChart::category_legend(&meta["definition"]) {
+            Some(legend) if !own_palette => legend.entries.len().max(series),
+            _ => series,
+        };
         let mut palette = meta["definition"]["theme"]["palette"]
             .as_array()
             .cloned()
@@ -490,7 +522,7 @@ impl CssChart {
             palette.push(linear_css(&doc.resolved_style_value(node, "color"))?);
         }
         if !own_palette {
-            // Slices and sectors take more of them than there are series.
+            // Sectors take more of them than there are series.
             for i in count..look(dark)["palette"].as_array().unwrap().len() {
                 palette.push(json!(look_color(dark, i)));
             }
