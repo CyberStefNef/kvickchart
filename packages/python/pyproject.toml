@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "kvickchart"
-version = "0.6.4"
+version = "0.6.5"
 description = "Interactive Python charts for millions of points, in notebooks and scripts, with browser-free PNG and SVG export"
 readme = "PYPI_README.md"
 requires-python = ">=3.10"

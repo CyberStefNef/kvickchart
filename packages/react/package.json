@@ -1,6 +1,6 @@
 {
   "name": "@kvickchart/react",
-  "version": "0.6.4",
+  "version": "0.6.5",
   "description": "React chart library for millions of points: line, candlestick, heatmap, and more, drawn with Rust, WebAssembly, and WebGL2.",
   "type": "module",
   "license": "MIT",
